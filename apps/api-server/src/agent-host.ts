@@ -56,6 +56,7 @@ import {
   ProviderConfigStore,
   ThreadActivityStore,
   PushSubscriptionStore,
+  ApprovalVerdictStore,
   CapabilityPreferencesStore,
   LocalFolderStore,
   RunMaintenance,
@@ -492,6 +493,7 @@ export class AgentHost {
   readonly threadActivity: ThreadActivityStore;
   readonly pushNotifications: PushNotifier;
   readonly pushSubscriptions: PushSubscriptionStore;
+  readonly approvalVerdicts: ApprovalVerdictStore;
   readonly capabilityPreferences: CapabilityPreferencesStore;
   readonly localFolders: LocalFolderStore;
   modelId: string;
@@ -569,6 +571,7 @@ export class AgentHost {
       badgeCount: () => attentionCount(this.threadStore.list(1000), this.todoService.list()),
     });
     this.pushNotifications.start();
+    this.approvalVerdicts = this.appDb.approvalVerdicts;
     this.capabilityPreferences = this.appDb.capabilityPreferences;
     this.localFolders = this.appDb.localFolders;
     this.explicitModelId = explicitModelId ?? process.env.PIZZA_MODEL ?? null;
@@ -801,6 +804,7 @@ export class AgentHost {
       this.attachments?.deleteByThread(threadId);
       this.evidence?.deleteByThread(threadId);
       this.threadActivity.deleteByThread(threadId);
+      this.approvalVerdicts.deleteByThread(threadId);
       const deleted = this.threadStore.delete(threadId);
       // Startup recovery would otherwise relaunch a paused trigger run on the deleted thread.
       this.triggers.killWaitingOccurrencesForThread(threadId, "thread deleted", new Date().toISOString());

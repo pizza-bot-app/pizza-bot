@@ -2,6 +2,7 @@
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AgentHost } from "./agent-host.js";
+import { approvalAuditor, dispatchesAction } from "./approval-audit.js";
 import { RunBusyError, type RunEvent, type RunRecord } from "./run-manager.js";
 import { graphRunRefusal, parseRunRequest, RunRequestError } from "./run-request.js";
 import { streamSignal } from "./stream-signal.js";
@@ -11,6 +12,7 @@ const RUN_EVENTS = new Set(["metadata", "error", "end"]);
 
 export function runsRoutes(host: AgentHost): Hono {
   const app = new Hono();
+  const auditApproval = approvalAuditor({ verdicts: host.approvalVerdicts, evidence: host.evidence });
 
   const createRun = async (c: Context): Promise<Response | { run: RunRecord; cancelOnDisconnect: boolean }> => {
     const threadId = c.req.param("thread_id")!;
@@ -33,6 +35,10 @@ export function runsRoutes(host: AgentHost): Hono {
     }
     const refusal = graphRunRefusal(request, thread?.graphId);
     if (refusal) return c.json(refusal, 409);
+    // The resume consumes the interrupt, so the drafted args must be read first.
+    const audited = dispatchesAction(resume)
+      ? { resume, state: await (await host.threadGraph(threadId)).getState(threadId) }
+      : undefined;
     if (request.multitaskStrategy === "reject" && host.isThreadRunning(threadId)) {
       return c.json({ error: "busy", message: `Thread ${threadId} already has a run in progress.` }, 409);
     }
@@ -44,7 +50,14 @@ export function runsRoutes(host: AgentHost): Hono {
         ...(request.configurable ? { configurable: request.configurable } : {}),
         ...(request.assistantId ? { assistantId: request.assistantId } : {}),
         ...(request.metadata ? { metadata: request.metadata } : {}),
-        ...(resume ? { onResumeAccepted: () => host.clearThreadAwaitingAction(threadId, resume) } : {}),
+        ...(resume
+          ? {
+              onResumeAccepted: () => {
+                if (audited) auditApproval({ threadId, runId: run.run_id, ...audited });
+                return host.clearThreadAwaitingAction(threadId, resume);
+              },
+            }
+          : {}),
       });
     } catch (error) {
       if (error instanceof RunBusyError) return c.json({ error: "busy", message: error.message }, 409);
