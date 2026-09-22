@@ -30,7 +30,12 @@ async function* chunksInRunContext(
   opts: RunOptions & { recursionLimit?: number },
 ): AsyncIterable<StreamRunChunk> {
   const stream = await graph.stream(input, {
-    configurable: { thread_id: opts.threadId, ...opts.configurable },
+    // `run_id` is what scopes a run's evidence ledger inside tool middleware.
+    configurable: {
+      thread_id: opts.threadId,
+      ...(opts.runId ? { run_id: opts.runId } : {}),
+      ...opts.configurable,
+    },
     streamMode: [...STREAM_RUN_MODES],
     subgraphs: true,
     ...(opts.recursionLimit !== undefined ? { recursionLimit: opts.recursionLimit } : {}),

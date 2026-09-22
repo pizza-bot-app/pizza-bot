@@ -47,6 +47,8 @@ import { localFolderContextMiddleware } from "./local-folder-context-middleware.
 import { createWorkerCodeInterpreterMiddleware } from "./code-interpreter-middleware.js";
 import { taskDispatchMiddleware } from "./task-dispatch-middleware.js";
 import { OWNED_TODO_PROMPT, ownedTodoTools } from "./owned-todo-tools.js";
+import { applyAgentGrounding } from "./agent-grounding.js";
+import { evidenceLedgerMiddleware } from "./evidence-ledger-middleware.js";
 import { todoTools } from "./todo-tools.js";
 import { AMBIENT_PROMPT, ambientTools } from "./ambient-tools.js";
 import { ASK_USER_INTERRUPT_ON, askUserGuardMiddleware, askUserTool, gatesApproval } from "./ask-user.js";
@@ -163,6 +165,15 @@ function qualifyInterruptOn(
 function executableToolName(ref: string): string {
   const [, server, tool] = ref.split(":");
   return `${server}__${tool}`;
+}
+
+/** Inverts the executable name a model calls back to the ref that named the tool. */
+function executableRefIndex(
+  refs: readonly string[],
+  catalog: ToolCatalog | undefined,
+): Map<string, string> {
+  const { expanded } = resolveToolReferences([...refs], catalog ?? {});
+  return new Map(expanded.map((ref) => [executableToolName(ref), ref]));
 }
 
 function hasEvalTool(refs: readonly string[]): boolean {
@@ -293,14 +304,27 @@ export async function resolveAgentSubagents(
       }
       middleware.push(...subagentPromptCaching());
       const who = `agent "${agent.id}"`;
+      const grounding = applyAgentGrounding(
+        resolveToolRefs(mcpToolRefs(agent.declaredTools), deps, who),
+        qualifyInterruptOn(agent.interruptOn, deps.catalog, who, logger),
+      );
       const tools = [
-        ...resolveToolRefs(mcpToolRefs(agent.declaredTools), deps, who),
+        ...grounding.tools,
         ...(deps.checkpointer ? [askUserTool()] : []),
       ];
       const interruptOn = {
-        ...qualifyInterruptOn(agent.interruptOn, deps.catalog, who, logger),
+        ...grounding.interruptOn,
         ...(deps.checkpointer ? ASK_USER_INTERRUPT_ON : {}),
       };
+      // Only an agent that cites anything needs a ledger to cite from.
+      if (grounding.groundedTools.length > 0 && deps.evidenceRecorder) {
+        middleware.push(evidenceLedgerMiddleware({
+          recorder: deps.evidenceRecorder,
+          refsByToolName: executableRefIndex(mcpToolRefs(agent.declaredTools), deps.catalog),
+          gatedToolNames: new Set(Object.keys(interruptOn)),
+          ...(logger ? { logger } : {}),
+        }));
+      }
       return {
         name: agent.id,
         description: agent.description,
