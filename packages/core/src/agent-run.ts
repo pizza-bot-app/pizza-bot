@@ -63,6 +63,12 @@ export interface RuntimeDeps {
   attachmentResolver?: AttachmentResolver;
   /** The user's Todo list, exposed to the root agent only; absence withholds the Todo tools. */
   todos?: TodoAccess;
+  /**
+   * A DeepAgents `SandboxBackendProtocolV2` with guest-absolute paths, mounted at
+   * `/workspace/` and given to the orchestrator's `execute` tool. Absence leaves
+   * the agent without shell execution.
+   */
+  sandbox?: unknown;
   /** Per-run root-agent tool-call limit; -1 disables the limiter. */
   maxToolCalls?: number;
   /** Per-run subagent tool-call limit; -1 disables the limiter. */
