@@ -60,7 +60,7 @@ export async function dispatchProtocolCommand(opts: {
       const paused = audit ? await stateReader.getState(threadId) : undefined;
       const handle = runs.start(threadId, input, runOptsFromCommand(command.params));
       if (audit && paused) {
-        audit.record({
+        void audit.record({
           threadId,
           runId: handle.runId,
           state: paused,

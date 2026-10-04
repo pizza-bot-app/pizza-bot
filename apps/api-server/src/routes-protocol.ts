@@ -21,9 +21,10 @@ function isStringArray(value: unknown): value is string[] {
 
 export function protocolRoutes(host: AgentHost): Hono {
   const app = new Hono();
-  const auditApproval = host.approvalVerdicts
-    ? approvalAuditor({ verdicts: host.approvalVerdicts, evidence: host.evidence })
-    : undefined;
+  const auditApproval = approvalAuditor({
+    verdicts: host.approvalVerdicts,
+    judge: host.groundingJudge,
+  });
 
   app.post("/threads/:thread_id/commands", async (c) => {
     const runs = host.protocolRuns;
