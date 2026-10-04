@@ -1,3 +1,5 @@
+import type { GroundingJudgeSetting } from "./grounding-judge.js";
+
 export type ThemePreference = "light" | "dark" | "system";
 export const THEME_PALETTE_PRESETS = [
   "golden",
@@ -28,6 +30,8 @@ export interface AppSettings {
   maxSubagentToolCalls: number;
   /** Qualified `provider:model` ids listed first in model pickers; never affects automatic selection. */
   favoriteModels: string[];
+  /** Which model checks cited claims at an approval gate; `off` leaves every claim unchecked. */
+  groundingJudge: GroundingJudgeSetting;
 }
 
 /** Favorites change one model at a time, so a stale client cannot overwrite the whole list. */
@@ -41,6 +45,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   maxToolCalls: 100,
   maxSubagentToolCalls: 150,
   favoriteModels: [],
+  groundingJudge: "off",
 };
 
 /** Bounds the persona addendum so it cannot bloat every prompt unboundedly. */
@@ -78,4 +83,8 @@ const MAX_MODEL_ID_LENGTH = 1024;
 /** A `provider:model` id; the model part may itself contain colons. */
 export function isQualifiedModelId(value: unknown): value is string {
   return typeof value === "string" && value.length <= MAX_MODEL_ID_LENGTH && /^[^:\s\p{Cc}]+:[^\s\p{Cc}]\P{Cc}*$/u.test(value);
+}
+
+export function isGroundingJudgeSetting(value: unknown): value is GroundingJudgeSetting {
+  return value === "off" || value === "auto" || isQualifiedModelId(value);
 }

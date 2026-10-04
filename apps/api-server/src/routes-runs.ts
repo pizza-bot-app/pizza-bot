@@ -12,7 +12,7 @@ const RUN_EVENTS = new Set(["metadata", "error", "end"]);
 
 export function runsRoutes(host: AgentHost): Hono {
   const app = new Hono();
-  const auditApproval = approvalAuditor({ verdicts: host.approvalVerdicts, evidence: host.evidence });
+  const auditApproval = approvalAuditor({ verdicts: host.approvalVerdicts, judge: host.groundingJudge });
 
   const createRun = async (c: Context): Promise<Response | { run: RunRecord; cancelOnDisconnect: boolean }> => {
     const threadId = c.req.param("thread_id")!;
@@ -53,7 +53,7 @@ export function runsRoutes(host: AgentHost): Hono {
         ...(resume
           ? {
               onResumeAccepted: () => {
-                if (audited) auditApproval({ threadId, runId: run.run_id, ...audited });
+                if (audited) void auditApproval({ threadId, runId: run.run_id, ...audited });
                 return host.clearThreadAwaitingAction(threadId, resume);
               },
             }

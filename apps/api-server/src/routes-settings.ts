@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import {
   MAX_FAVORITE_MODELS,
+  isGroundingJudgeSetting,
   isMaxToolCalls,
   isPromptAddendum,
   isQualifiedModelId,
@@ -26,6 +27,7 @@ export function settingsRoutes(host: AgentHost): Hono {
     if (typeof raw.enableMemories === "boolean") patch.enableMemories = raw.enableMemories;
     if (isMaxToolCalls(raw.maxToolCalls)) patch.maxToolCalls = raw.maxToolCalls;
     if (isMaxToolCalls(raw.maxSubagentToolCalls)) patch.maxSubagentToolCalls = raw.maxSubagentToolCalls;
+    if (isGroundingJudgeSetting(raw.groundingJudge)) patch.groundingJudge = raw.groundingJudge;
 
     const before = host.settings.get();
     const settings = host.settings.patch(patch);

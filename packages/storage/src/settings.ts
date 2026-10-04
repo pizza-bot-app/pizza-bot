@@ -2,6 +2,7 @@
 import Database from "better-sqlite3";
 import {
   DEFAULT_SETTINGS,
+  isGroundingJudgeSetting,
   isMaxToolCalls,
   isPromptAddendum,
   isQualifiedModelId,
@@ -66,6 +67,9 @@ export class SettingsStore {
       favoriteModels: Array.isArray(stored.favoriteModels)
         ? [...new Set(stored.favoriteModels.filter(isQualifiedModelId))]
         : [],
+      groundingJudge: isGroundingJudgeSetting(stored.groundingJudge)
+        ? stored.groundingJudge
+        : DEFAULT_SETTINGS.groundingJudge,
     };
   }
 
@@ -112,6 +116,9 @@ export class SettingsStore {
     }
     if (patch.maxSubagentToolCalls !== undefined) {
       entries.push({ key: "maxSubagentToolCalls", value: JSON.stringify(patch.maxSubagentToolCalls) });
+    }
+    if (patch.groundingJudge !== undefined) {
+      entries.push({ key: "groundingJudge", value: JSON.stringify(patch.groundingJudge) });
     }
     if (entries.length > 0) writeAll(entries);
     return this.get();
