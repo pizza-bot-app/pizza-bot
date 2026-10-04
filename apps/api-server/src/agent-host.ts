@@ -30,6 +30,7 @@ import {
   type SkillInfo,
   type ThreadActivityOutcome,
   type GraphSpec,
+  pickJudgeModel,
 } from "@pizza-bot/core";
 import { registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
 import {
@@ -113,6 +114,7 @@ import { TodoService, type AgentStatus } from "./todo-service.js";
 import { SystemMessage, HumanMessage, type AIMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { GraphManager } from "./graph-manager.js";
+import { GroundingJudge, type JudgeModel } from "./grounding-judge.js";
 import {
   buildAgentGeneratorPrompt,
   buildSkillGeneratorPrompt,
@@ -400,6 +402,7 @@ export class AgentHost {
   readonly providerConfigs: ProviderConfigStore;
   readonly threadActivity: ThreadActivityStore;
   readonly approvalVerdicts: ApprovalVerdictStore;
+  readonly groundingJudge: GroundingJudge;
   readonly capabilityPreferences: CapabilityPreferencesStore;
   readonly localFolders: LocalFolderStore;
   modelId: string;
@@ -474,6 +477,10 @@ export class AgentHost {
     if (this.appDb.attachments) this.attachments = this.appDb.attachments;
     this.graphRegistry = new GraphRegistry(join(dataRoot, "graphs"));
     if (this.appDb.evidence) this.evidence = this.appDb.evidence;
+    this.groundingJudge = new GroundingJudge({
+      evidence: this.evidence,
+      resolveJudge: () => this.resolveJudgeModel(),
+    });
     this.triggerService = new TriggerService(protocolRunLauncher(this.protocolRuns), this.triggers, {
       isEnabled: () => this.settings.get().enableAutomations,
       awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
@@ -563,6 +570,7 @@ export class AgentHost {
           // persists sidebar metadata, making the paused thread discoverable again.
           if (status === "interrupted") {
             interruptIds = await this.readThreadInterruptIds(threadId);
+            void this.prewarmGrounding(threadId);
             this.threadStore.ensure({ threadId });
             this.threadStore.update(threadId, { unread: true, awaitingAction: true });
             if (this.threadStore.get(threadId)?.background) {
@@ -742,6 +750,28 @@ export class AgentHost {
     } catch {
       return recorded;
     }
+  }
+
+  /** A paused action is graded while it waits, so the reviewer's card opens already judged. */
+  private async prewarmGrounding(threadId: string): Promise<void> {
+    try {
+      this.groundingJudge.prewarm(threadId, await this.agent.getState(threadId));
+    } catch (err) {
+      console.error("[grounding] could not read the paused thread to grade it:", err);
+    }
+  }
+
+  private async resolveJudgeModel(): Promise<JudgeModel | undefined> {
+    await this.warmup;
+    const graphs = this.graphs;
+    if (!graphs) return undefined;
+    const setting = this.settings.get().groundingJudge;
+    if (setting === "off") return undefined;
+    const available = setting === "auto" ? (await graphs.listModels()).map((m) => m.id) : [];
+    const id = pickJudgeModel(setting, graphs.defaultModelId(), available);
+    if (!id) return undefined;
+    // Built per read so a reconfigured provider's credentials take effect at once.
+    return { id, model: await graphs.buildModel(id) };
   }
 
   private async readThreadInterruptIds(threadId: string): Promise<string[]> {
