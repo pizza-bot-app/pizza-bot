@@ -1,7 +1,10 @@
 import {
   BUILTIN_EVAL_TOOL_DESCRIPTION,
   BUILTIN_EVAL_TOOL_REF,
-  BUILTIN_TOOL_REFS,
+  BUILTIN_EXECUTE_TOOL_DESCRIPTION,
+  BUILTIN_EXECUTE_TOOL_REF,
+  BUILTIN_TASK_TOOL_DESCRIPTION,
+  BUILTIN_TASK_TOOL_REF,
   TODO_DIGEST_CRON,
   ModelRegistry,
   ModelUnavailableError,
@@ -762,6 +765,17 @@ export class AgentHost {
     return this.readinessState;
   }
 
+  /** Built-in tools an agent definition can grant on this host. */
+  builtinTools(): Array<{ ref: string; name: string; description: string }> {
+    return [
+      { ref: BUILTIN_EVAL_TOOL_REF, name: "eval", description: BUILTIN_EVAL_TOOL_DESCRIPTION },
+      { ref: BUILTIN_TASK_TOOL_REF, name: "task", description: BUILTIN_TASK_TOOL_DESCRIPTION },
+      ...(this.sandbox
+        ? [{ ref: BUILTIN_EXECUTE_TOOL_REF, name: "execute", description: BUILTIN_EXECUTE_TOOL_DESCRIPTION }]
+        : []),
+    ];
+  }
+
   async toolCatalog(): Promise<ToolCatalog> {
     await this.warmup;
     return this.mcpCatalog;
@@ -892,10 +906,9 @@ export class AgentHost {
 
     const catalog = await this.toolCatalog();
     const tools: GeneratorTool[] = [
-      {
-        ref: BUILTIN_EVAL_TOOL_REF,
-        description: BUILTIN_EVAL_TOOL_DESCRIPTION,
-      },
+      ...this.builtinTools()
+        .filter(({ ref }) => ref !== BUILTIN_TASK_TOOL_REF)
+        .map(({ ref, description }) => ({ ref, description })),
       ...Object.entries(catalog).flatMap(([server, names]) => [
         {
           ref: `mcp:${server}:*`,
@@ -1301,7 +1314,7 @@ export class AgentHost {
         catalog,
         tools: new Set(Object.keys(tools)),
         mcpServers,
-        builtins: new Set(BUILTIN_TOOL_REFS),
+        builtins: new Set(this.builtinTools().map((tool) => tool.ref)),
         skills: new Set(skills.keys()),
       }),
       skills,

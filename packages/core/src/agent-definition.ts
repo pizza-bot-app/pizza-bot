@@ -11,7 +11,16 @@ export const BUILTIN_TASK_TOOL_REF = "builtin:task";
 
 export const BUILTIN_TASK_TOOL_DESCRIPTION = "Delegate work to other agents.";
 
-export const BUILTIN_TOOL_REFS: readonly string[] = [BUILTIN_EVAL_TOOL_REF, BUILTIN_TASK_TOOL_REF];
+/** Offered only while a shell sandbox is configured (`PIZZA_SANDBOX`). */
+export const BUILTIN_EXECUTE_TOOL_REF = "builtin:execute";
+
+export const BUILTIN_EXECUTE_TOOL_DESCRIPTION = "Run shell commands in this conversation's sandbox VM.";
+
+export const BUILTIN_TOOL_REFS: readonly string[] = [
+  BUILTIN_EVAL_TOOL_REF,
+  BUILTIN_TASK_TOOL_REF,
+  BUILTIN_EXECUTE_TOOL_REF,
+];
 
 /** An absent `model` and this value both mean the conversation's model. */
 export const INHERIT_MODEL = "inherit";
@@ -20,7 +29,7 @@ export const toolRefSchema = z
   .string()
   .refine(
     (ref) => BUILTIN_TOOL_REFS.includes(ref) || /^mcp:[^:\s]+:[^:\s]+$/.test(ref),
-    "Tool ref must be builtin:eval, builtin:task, or mcp:<server>:<tool> (wildcards allowed)",
+    "Tool ref must be builtin:eval, builtin:task, builtin:execute, or mcp:<server>:<tool> (wildcards allowed)",
   );
 
 export const interruptToolRefSchema = toolRefSchema.refine(
