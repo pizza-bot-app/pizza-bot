@@ -106,7 +106,7 @@ CLI development, desktop packages, and remote backends.
 
 A running api-server needs access to at least one model provider; HTTP clients
 do not. Configure Amazon Bedrock, Anthropic, Google Gemini, OpenAI, OpenRouter,
-Requesty, Opper, UberLLM, Cheaper Inference, TrustedRouter, LLMTR, LiteLLM, or Ollama
+Requesty, Opper, UberLLM, Cheaper Inference, TrustedRouter, LLMTR, Morse, LiteLLM, or Ollama
 in **Settings > Providers**. Bedrock accepts an AWS profile, AWS access keys, or a
 Bedrock API key, with an optional region
 override; otherwise `AWS_REGION` or `us-west-2` is used. Bedrock combines its
