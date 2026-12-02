@@ -114,18 +114,18 @@ configuration persists only environment-variable references.
 | --- | --- | --- |
 | Amazon Bedrock | `bedrock` | AWS profile, AWS access keys, or a Bedrock API key. Region: the override, then `AWS_REGION`, then `us-west-2`. |
 | Anthropic | `anthropic` | Optional base URL; `x-api-key` or bearer authentication. |
-| Google Gemini | `google` | Auto-detects AI Studio vs Vertex AI Express from the key. Optional Vertex AI project ID and location (or `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`); leave the project blank for an AI Studio key. |
-| OpenAI | `openai` | Optional base URL; Responses or Chat Completions. |
-| OpenRouter | `openrouter` | — |
-| Requesty | `requesty` | Optional base URL, such as `https://router.eu.requesty.ai/v1` for the EU. |
-| Opper | `opper` | — |
-| UberLLM | `uberllm` | — |
 | Cheaper Inference | `cheaperinference` | — |
-| TrustedRouter | `trustedrouter` | Privacy presets such as `trustedrouter/zdr`, or `{"min_privacy": 2}` in **Advanced request JSON**. |
+| Google Gemini | `google` | Auto-detects AI Studio vs Vertex AI Express from the key. Optional Vertex AI project ID and location (or `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`); leave the project blank for an AI Studio key. |
+| LiteLLM | `litellm` | Proxy URL (default `http://localhost:4000/v1`); a key only if the proxy has a master key. |
 | LLMTR | `llmtr` | — |
 | Morse | `morse` | — |
-| LiteLLM | `litellm` | Proxy URL (default `http://localhost:4000/v1`); a key only if the proxy has a master key. |
 | Ollama | `ollama` | No key; optional host. |
+| OpenAI | `openai` | Optional base URL; Responses or Chat Completions. |
+| OpenRouter | `openrouter` | — |
+| Opper | `opper` | — |
+| Requesty | `requesty` | Optional base URL, such as `https://router.eu.requesty.ai/v1` for the EU. |
+| TrustedRouter | `trustedrouter` | Privacy presets such as `trustedrouter/zdr`, or `{"min_privacy": 2}` in **Advanced request JSON**. |
+| UberLLM | `uberllm` | — |
 
 OpenAI, OpenRouter, and the OpenAI-compatible gateways accept **Advanced request
 JSON** merged into every request, such as `{"service_tier": "flex"}`.
