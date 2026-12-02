@@ -20,7 +20,7 @@
     "clean": "rimraf dist .turbo tsconfig.tsbuildinfo"
   },
   "dependencies": {
-    "@langchain/core": "^1.4.2",
+    "@langchain/core": "^1.5.1",
     "zod": "^4.0.0"
   }
 }

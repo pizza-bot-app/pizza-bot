@@ -36,7 +36,9 @@ const CONTENT_FILTER_REASONS = new Set([
   "refusal",
   "safety",
 ]);
+// A native v3 stream that sets only the normalized reason leaves `finish_reason` unset.
 const REASON_KEYS = [
+  "normalized_finish_reason",
   "finish_reason",
   "finishReason",
   "stop_reason",
