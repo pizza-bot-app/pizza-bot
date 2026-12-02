@@ -12,6 +12,7 @@ import { UberLlmLangChainModelProvider } from "./providers/uberllm.js";
 import { CheaperInferenceLangChainModelProvider } from "./providers/cheaperinference.js";
 import { TrustedRouterLangChainModelProvider } from "./providers/trustedrouter.js";
 import { LlmtrLangChainModelProvider } from "./providers/llmtr.js";
+import { MorseLangChainModelProvider } from "./providers/morse.js";
 import { LiteLLMLangChainModelProvider } from "./providers/litellm.js";
 import { OllamaLangChainModelProvider } from "./providers/ollama.js";
 
@@ -33,6 +34,7 @@ export async function registerBuiltinProviders(registry: ModelRegistry, configs?
     new CheaperInferenceLangChainModelProvider(),
     new TrustedRouterLangChainModelProvider(),
     new LlmtrLangChainModelProvider(),
+    new MorseLangChainModelProvider(),
     new LiteLLMLangChainModelProvider(),
     new OllamaLangChainModelProvider(),
   ];
