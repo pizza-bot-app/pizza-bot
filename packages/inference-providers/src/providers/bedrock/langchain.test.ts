@@ -186,6 +186,42 @@ describe("BedrockLangChainModelProvider authentication", () => {
     });
   });
 
+  it("requests reasoning summaries from the catalog's reasoning controls", async () => {
+    const ids = ["global.anthropic.claude-haiku-5-5", "global.anthropic.claude-haiku-4-5-20251001-v1:0"];
+    const client = {
+      send: vi.fn(async (command: unknown) =>
+        command?.constructor.name === "ListInferenceProfilesCommand"
+          ? {
+              inferenceProfileSummaries: ids.map((id) => ({
+                inferenceProfileId: id,
+                inferenceProfileName: id,
+                status: "ACTIVE",
+              })),
+            }
+          : { modelSummaries: [] }),
+    };
+    const provider = new BedrockLangChainModelProvider({
+      client,
+      fetch: vi.fn(async () => new Response(JSON.stringify({ data: [] }), { status: 200 })),
+      modelsDevFetch: vi.fn(async () => new Response(JSON.stringify({
+        "amazon-bedrock": {
+          models: {
+            [ids[0]!]: { reasoning: true, reasoning_options: [{ type: "effort" }] },
+            [ids[1]!]: { reasoning: true, reasoning_options: [{ type: "budget_tokens" }] },
+          },
+        },
+      }), { status: 200 })),
+    });
+    provider.configure({ method: "aws-profile", values: { profile: "production" } });
+
+    await provider.buildModel(ids[0]!);
+    expect(sdk.chatConfig?.additionalModelRequestFields).toEqual({
+      reasoning_config: { type: "adaptive", display: "summarized" },
+    });
+    await provider.buildModel(ids[1]!);
+    expect(sdk.chatConfig?.additionalModelRequestFields).toBeUndefined();
+  });
+
   it.each(["_generate", "_streamResponseChunks", "_streamChatModelEvents"] as const)(
     "drops an incomplete tool-only turn before %s reaches Bedrock",
     async (entryPoint) => {

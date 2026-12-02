@@ -1,4 +1,4 @@
-import type { ModelDescriptor } from "@pizza-bot/core";
+import type { ModelDescriptor, ReasoningControl } from "@pizza-bot/core";
 
 const MODELS_DEV_URL = "https://models.dev/api.json";
 const FETCH_TIMEOUT_MS = 5_000;
@@ -12,6 +12,8 @@ export interface ModelsDevModel {
     output?: number;
   };
   tool_call?: boolean;
+  reasoning?: boolean;
+  reasoning_options?: Array<{ type?: string }>;
   modalities?: {
     input?: string[];
     output?: string[];
@@ -105,6 +107,9 @@ export function enrichModelDescriptor(
   if (!metadata) return descriptor;
   const contextWindow = positiveInteger(metadata.limit?.context);
   const maxOutputTokens = positiveInteger(metadata.limit?.output);
+  const reasoningControls = descriptor.reasoningControls === undefined
+    ? catalogReasoningControls(metadata)
+    : undefined;
   return {
     ...descriptor,
     ...(descriptor.contextWindow === undefined && contextWindow
@@ -119,7 +124,25 @@ export function enrichModelDescriptor(
     ...(descriptor.supportsVision === undefined && metadata.modalities?.input
       ? { supportsVision: metadata.modalities.input.includes("image") }
       : {}),
+    ...(reasoningControls ? { reasoningControls } : {}),
   };
+}
+
+const CATALOG_REASONING_CONTROLS = new Map<unknown, ReasoningControl>([
+  ["toggle", "toggle"],
+  ["effort", "effort"],
+  ["budget_tokens", "budget"],
+]);
+
+function catalogReasoningControls(metadata: ModelsDevModel): ReasoningControl[] | undefined {
+  if (metadata.reasoning === false) return [];
+  if (!Array.isArray(metadata.reasoning_options)) return undefined;
+  const controls = new Set(metadata.reasoning_options.flatMap((option) => {
+    const control = CATALOG_REASONING_CONTROLS.get(option?.type);
+    return control ? [control] : [];
+  }));
+  // A reasoning model with no recognized option is unknown, not non-reasoning.
+  return controls.size > 0 ? [...controls] : undefined;
 }
 
 function needsEnrichment(descriptor: ModelDescriptor): boolean {
