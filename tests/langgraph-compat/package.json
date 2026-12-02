@@ -14,9 +14,9 @@
     "@pizza-bot/runtime-langgraph": "*"
   },
   "devDependencies": {
-    "@langchain/core": "^1.4.2",
+    "@langchain/core": "^1.5.1",
     "@langchain/langgraph": "^1.7.5",
-    "deepagents": "^1.17.0",
+    "deepagents": "^1.17.1",
     "vitest": "^4.1.12"
   }
 }

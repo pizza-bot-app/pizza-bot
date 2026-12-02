@@ -14,11 +14,11 @@
     "clean": "rimraf dist .turbo tsconfig.tsbuildinfo"
   },
   "dependencies": {
-    "@langchain/core": "^1.4.2",
+    "@langchain/core": "^1.5.1",
     "@langchain/langgraph": "^1.7.5",
     "@pizza-bot/core": "*",
-    "deepagents": "^1.17.0",
-    "langchain": "^1.6.7"
+    "deepagents": "^1.17.1",
+    "langchain": "^1.6.8"
   },
   "devDependencies": {
     "tsx": "^4.23.15"
