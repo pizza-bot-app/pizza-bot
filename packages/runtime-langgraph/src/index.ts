@@ -32,7 +32,12 @@ import {
 } from "@pizza-bot/core";
 import type { ThreadStateValues } from "@pizza-bot/core";
 import type { ProtocolEvent, StateSnapshot } from "@langchain/langgraph";
-import { modelCallLimitMiddleware, toolCallLimitMiddleware } from "langchain";
+import {
+  anthropicPromptCachingMiddleware,
+  bedrockPromptCachingMiddleware,
+  modelCallLimitMiddleware,
+  toolCallLimitMiddleware,
+} from "langchain";
 import { buildBackend } from "./backend.js";
 import { toolErrorRecoveryMiddleware } from "./tool-error-middleware.js";
 import { outputTruncationMiddleware, blankTurnMiddleware } from "./output-truncation-middleware.js";
@@ -348,6 +353,24 @@ interface AssembledAgent {
   skillSeed?: Record<string, StateFile>;
 }
 
+type CachingOptions = Parameters<typeof bedrockPromptCachingMiddleware>[0];
+
+/**
+ * DeepAgents adds prompt caching only to the agents it builds, never to these
+ * subagents. Upstream's Bedrock gate skips Amazon Ergo, which Bedrock caches
+ * implicitly; Converse rejects an Ergo cache point after tools or a tool result.
+ */
+function subagentPromptCaching(): NonNullable<SubAgent["middleware"]> {
+  // The published option types infer through a zod/v3 schema and resolve to `undefined`.
+  return [
+    anthropicPromptCachingMiddleware({
+      unsupportedModelBehavior: "ignore",
+      minMessagesToCache: 1,
+    } as unknown as CachingOptions),
+    bedrockPromptCachingMiddleware({ unsupportedModelBehavior: "ignore" } as unknown as CachingOptions),
+  ];
+}
+
 async function assemblePizzaBot(systemPrompt: string, deps: RuntimeDeps): Promise<AssembledAgent> {
   // DeepAgents builds one backend shared by the orchestrator and subagents.
   const backend = buildBackend({
@@ -392,6 +415,7 @@ async function assemblePizzaBot(systemPrompt: string, deps: RuntimeDeps): Promis
       middleware: [
         createFilesystemMiddleware({ backend }),
         ...(subagent.middleware ?? []),
+        ...subagentPromptCaching(),
       ],
     };
   });
