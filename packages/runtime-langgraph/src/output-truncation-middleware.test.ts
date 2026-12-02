@@ -222,6 +222,18 @@ describe("blankTurnReason", () => {
     expect(blankTurnReason(message)).toBe("length");
   });
 
+  it.each([
+    ["length", "length"],
+    ["content_filter", "content_filter"],
+    ["refusal", "content_filter"],
+  ] as const)("reads a normalized_finish_reason of %s with no finish_reason", (normalized, expected) => {
+    const message = new AIMessage({
+      content: [],
+      response_metadata: { normalized_finish_reason: normalized, output_version: "v1" },
+    } as unknown as AIMessageFields);
+    expect(blankTurnReason(message)).toBe(expected);
+  });
+
   it("is content_filter for an empty reply the provider's filter blocked", () => {
     const message = new AIMessage({
       content: [],
