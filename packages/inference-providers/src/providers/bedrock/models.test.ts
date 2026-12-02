@@ -3,7 +3,7 @@ import {
   resolveMaxTokens,
   resolveRegion,
   supportedToolChoiceValues,
-  supportsReasoning,
+  reasoningRequestFields,
 } from "./models.js";
 
 describe("resolveMaxTokens", () => {
@@ -77,14 +77,46 @@ describe("supportedToolChoiceValues", () => {
   });
 });
 
-describe("supportsReasoning", () => {
-  it("is true for the adaptive-thinking models (verified live: Sonnet 5, Opus)", () => {
-    expect(supportsReasoning("global.anthropic.claude-sonnet-5")).toBe(true);
-    expect(supportsReasoning("global.anthropic.claude-opus-5")).toBe(true);
+describe("reasoningRequestFields", () => {
+  const anthropic = { reasoning_config: { type: "adaptive", display: "summarized" } };
+  const ergo = { reasoning: { summary: "auto" } };
+
+  it("follows the catalog's effort control, so new Claude families need no code change", () => {
+    expect(reasoningRequestFields("global.anthropic.claude-haiku-5-5", ["toggle", "effort"]))
+      .toEqual(anthropic);
+    expect(reasoningRequestFields("global.anthropic.claude-fable-5-2", ["effort"])).toEqual(anthropic);
   });
 
-  it("is false for Haiku (rejects adaptive thinking) and non-Claude models", () => {
-    expect(supportsReasoning("us.anthropic.claude-haiku-4-5-20251001-v1:0")).toBe(false);
-    expect(supportsReasoning("mistral.mistral-large-2407-v1:0")).toBe(false);
+  it("sends nothing to budget-only models, which reject adaptive reasoning", () => {
+    expect(reasoningRequestFields("global.anthropic.claude-haiku-4-5-20251001-v1:0", [
+      "toggle",
+      "budget",
+    ])).toBeUndefined();
+  });
+
+  it("uses the Ergo summary field, since Ergo rejects Anthropic's", () => {
+    expect(reasoningRequestFields("global.amazon.ergo-1.0", ["effort"])).toEqual(ergo);
+  });
+
+  it("sends nothing for an effort model whose vendor field is unknown", () => {
+    expect(reasoningRequestFields("us.amazon.nova-2-lite-v1:0", ["toggle", "effort"])).toBeUndefined();
+  });
+
+  it("falls back to the model id when the catalog is unavailable", () => {
+    for (const id of [
+      "global.anthropic.claude-sonnet-5",
+      "global.anthropic.claude-haiku-5-5",
+      "global.anthropic.claude-fable-5-2",
+      "global.anthropic.claude-opus-4-6-v1",
+      "anthropic.claude-opus-4-8",
+    ]) {
+      expect(reasoningRequestFields(id, undefined), id).toEqual(anthropic);
+    }
+    expect(reasoningRequestFields("us.amazon.ergo-1.0", undefined)).toEqual(ergo);
+    expect(reasoningRequestFields("us.anthropic.claude-haiku-4-5-20251001-v1:0", undefined))
+      .toBeUndefined();
+    expect(reasoningRequestFields("global.anthropic.claude-sonnet-4-5-20250929-v1:0", undefined))
+      .toBeUndefined();
+    expect(reasoningRequestFields("mistral.mistral-large-2407-v1:0", undefined)).toBeUndefined();
   });
 });

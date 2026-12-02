@@ -10,7 +10,12 @@ export interface ModelDescriptor {
   maxOutputTokens?: number;
   supportsTools?: boolean;
   supportsVision?: boolean;
+  /** How reasoning can be controlled; empty means the model does not reason, absent means unknown. */
+  reasoningControls?: readonly ReasoningControl[];
 }
+
+/** `effort` is level-based (adaptive) thinking; `budget` is token-budgeted thinking. */
+export type ReasoningControl = "toggle" | "effort" | "budget";
 
 export type ModelCatalogErrorCode =
   | "credentials"

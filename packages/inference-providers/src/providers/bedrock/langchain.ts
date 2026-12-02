@@ -13,11 +13,10 @@ import {
 } from "@pizza-bot/core";
 import { discoverAwsProfiles } from "./aws-profiles.js";
 import {
-  REASONING_REQUEST_FIELDS,
+  reasoningRequestFields,
   resolveRegion,
   resolveMaxTokens,
   supportedToolChoiceValues,
-  supportsReasoning,
   translateBedrockError,
   type BedrockProviderOptions,
 } from "./models.js";
@@ -381,7 +380,7 @@ export class BedrockLangChainModelProvider implements ModelProvider {
     descriptor: ModelDescriptor | undefined,
   ): Promise<BaseChatModel> {
     const { ChatBedrockConverse } = await import("@langchain/aws");
-    const reasoning = supportsReasoning(modelId);
+    const reasoningFields = reasoningRequestFields(modelId, descriptor?.reasoningControls);
 
     // The base signatures use `this["ParsedCallOptions"]`, which cannot be named
     // from this dynamically imported class, so only `messages` remains typed.
@@ -462,7 +461,7 @@ export class BedrockLangChainModelProvider implements ModelProvider {
       model: modelId,
       region: this.region,
       ...auth,
-      ...(reasoning ? { additionalModelRequestFields: REASONING_REQUEST_FIELDS } : {}),
+      ...(reasoningFields ? { additionalModelRequestFields: reasoningFields } : {}),
       maxTokens: this.maxTokens,
       streamIdleTimeout: STREAM_IDLE_TIMEOUT_MS,
       ...(() => {
