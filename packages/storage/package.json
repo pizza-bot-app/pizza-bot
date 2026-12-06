@@ -17,7 +17,7 @@
     "@pizza-bot/core": "*",
     "@langchain/langgraph": "^1.7.5",
     "@langchain/langgraph-checkpoint-sqlite": "^1.1.1",
-    "better-sqlite3": "^13.0.0",
+    "better-sqlite3": "^13.2.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {

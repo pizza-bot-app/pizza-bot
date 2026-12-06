@@ -10,7 +10,8 @@ afterEach(() => {
 });
 
 describe("lazy Streamdown plugins", () => {
-  it("enhances a rendered message after the shared plugin bundle loads", async () => {
+  // Importing the real plugin bundle (Mermaid, Shiki, KaTeX) runs past the 5s default under full-suite load.
+  it("enhances a rendered message after the shared plugin bundle loads", { timeout: 20_000 }, async () => {
     const { loadStreamdownPlugins } = await import("./streamdown-plugins.js");
     const plugins = await loadStreamdownPlugins();
     expect(Object.keys(plugins ?? {}).sort()).toEqual(["cjk", "code", "math", "mermaid"]);

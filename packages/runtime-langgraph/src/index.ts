@@ -28,7 +28,12 @@ import {
   DEFAULT_SETTINGS,
 } from "@pizza-bot/core";
 import type { ProtocolEvent } from "@langchain/langgraph";
-import { modelCallLimitMiddleware, toolCallLimitMiddleware } from "langchain";
+import {
+  anthropicPromptCachingMiddleware,
+  bedrockPromptCachingMiddleware,
+  modelCallLimitMiddleware,
+  toolCallLimitMiddleware,
+} from "langchain";
 import { buildBackend } from "./backend.js";
 import { toolErrorRecoveryMiddleware } from "./tool-error-middleware.js";
 import { outputTruncationMiddleware, blankTurnMiddleware } from "./output-truncation-middleware.js";
@@ -277,6 +282,7 @@ export async function resolveAgentSubagents(
       if (hasEvalTool(agent.declaredTools)) {
         middleware.push(await codeInterpreterMiddleware(false));
       }
+      middleware.push(...subagentPromptCaching());
       const who = `agent "${agent.id}"`;
       const tools = resolveToolRefs(mcpToolRefs(agent.declaredTools), deps, who);
       const interruptOn = qualifyInterruptOn(agent.interruptOn, deps.catalog, who, logger);
@@ -312,6 +318,24 @@ export function withSkillReload(
 interface AssembledAgent {
   compiled: unknown;
   reloadsSkills: boolean;
+}
+
+type CachingOptions = Parameters<typeof bedrockPromptCachingMiddleware>[0];
+
+/**
+ * DeepAgents adds prompt caching only to the agents it builds, never to these
+ * subagents. Upstream's Bedrock gate skips Amazon Ergo, which Bedrock caches
+ * implicitly; Converse rejects an Ergo cache point after tools or a tool result.
+ */
+function subagentPromptCaching(): NonNullable<SubAgent["middleware"]> {
+  // The published option types infer through a zod/v3 schema and resolve to `undefined`.
+  return [
+    anthropicPromptCachingMiddleware({
+      unsupportedModelBehavior: "ignore",
+      minMessagesToCache: 1,
+    } as unknown as CachingOptions),
+    bedrockPromptCachingMiddleware({ unsupportedModelBehavior: "ignore" } as unknown as CachingOptions),
+  ];
 }
 
 async function assemblePizzaBot(systemPrompt: string, deps: RuntimeDeps): Promise<AssembledAgent> {

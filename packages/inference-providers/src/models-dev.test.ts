@@ -65,6 +65,35 @@ describe("ModelsDevCatalogLoader", () => {
     }]);
   });
 
+  it("projects catalog reasoning options into reasoning controls", async () => {
+    const loader = new ModelsDevCatalogLoader({
+      fetch: vi.fn(async () => new Response(JSON.stringify({
+        p: {
+          models: {
+            adaptive: {
+              reasoning: true,
+              reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low"] }],
+            },
+            budget: { reasoning: true, reasoning_options: [{ type: "budget_tokens", min: 1024 }] },
+            none: { reasoning: false },
+            unrecognized: { reasoning: true, reasoning_options: [{ type: "constructor" }] },
+          },
+        },
+      }), { status: 200 })),
+    });
+    const descriptors = ["adaptive", "budget", "none", "unrecognized"]
+      .map((id) => ({ id, provider: "p", displayName: id }));
+
+    const enriched = await enrichModelDescriptors(descriptors, "p", loader);
+
+    expect(enriched.map((d) => d.reasoningControls)).toEqual([
+      ["toggle", "effort"],
+      ["budget"],
+      [],
+      undefined,
+    ]);
+  });
+
   it("leaves descriptors unchanged when the catalog is unavailable", async () => {
     const loader = new ModelsDevCatalogLoader({
       fetch: vi.fn(async () => new Response(null, { status: 503 })),

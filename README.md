@@ -104,37 +104,31 @@ CLI development, desktop packages, and remote backends.
 
 ### Model providers
 
-A running api-server needs access to at least one model provider; HTTP clients
-do not. Configure Amazon Bedrock, Anthropic, Google Gemini, OpenAI, OpenRouter,
-Requesty, Opper, UberLLM, Cheaper Inference, TrustedRouter, LLMTR, LiteLLM, or Ollama
-in **Settings > Providers**. Bedrock accepts an AWS profile, AWS access keys, or a
-Bedrock API key, with an optional region
-override; otherwise `AWS_REGION` or `us-west-2` is used. Bedrock combines its
-native catalog with the regional Mantle catalog and routes models through
-Converse, OpenAI Responses or Chat Completions, or Anthropic Messages according
-to their advertised API family. Google Gemini auto-detects Google AI Studio vs
-Vertex AI Express from the API key. Models Express does not serve (such as
-Gemini 4) are retried on the key's own project at the `global` location, or an
-optional **Vertex AI project ID** and **Vertex AI location** (default `global`;
-also read from `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` on Vertex AI)
-route Vertex requests through that project-qualified endpoint. A saved project
-ID selects Vertex AI under Auto-detect, so leave it blank for an AI Studio key.
-OpenAI and Anthropic also accept custom base URLs for compatible endpoints;
-OpenAI can explicitly select Responses or Chat Completions, and Anthropic
-supports `x-api-key` or bearer authentication. Requesty accepts a base URL
-override such as `https://router.eu.requesty.ai/v1` for its EU region. Cheaper
-Inference uses bare model ids such as `gpt-5.4-mini`. TrustedRouter exposes
-privacy presets such as `trustedrouter/zdr` alongside `vendor/model` ids and
-accepts `{"min_privacy": 2}` in **Advanced request JSON**. LLMTR is a prepaid
-OpenAI-compatible gateway at `https://llmtr.com/v1`; model ids are `vendor/model`
-values such as `qwen/qwen3.8-flash`. LiteLLM connects to a
-proxy URL (default `http://localhost:4000/v1`) and needs a key only when the
-proxy has a master key. OpenAI, OpenRouter, and the OpenAI-compatible gateways and proxies
-take an optional **Advanced request JSON** that is merged into every request,
-for options such as `{"service_tier": "flex"}`. Select a
-model with `PIZZA_MODEL=<provider>:<id>`. The desktop protects entered secrets
-with Electron `safeStorage`; server configuration persists only
-environment-variable references.
+A running api-server needs at least one model provider; HTTP clients do not.
+Configure providers in **Settings > Providers** and select a model with
+`PIZZA_MODEL=<provider>:<id>`, such as `bedrock:global.anthropic.claude-sonnet-5`.
+The desktop protects entered secrets with Electron `safeStorage`; server
+configuration persists only environment-variable references.
+
+| Provider | `<provider>` | Setup beyond an API key |
+| --- | --- | --- |
+| Amazon Bedrock | `bedrock` | AWS profile, AWS access keys, or a Bedrock API key. Region: the override, then `AWS_REGION`, then `us-west-2`. |
+| Anthropic | `anthropic` | Optional base URL; `x-api-key` or bearer authentication. |
+| Cheaper Inference | `cheaperinference` | — |
+| Google Gemini | `google` | Auto-detects AI Studio vs Vertex AI Express from the key. Optional Vertex AI project ID and location (or `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`); leave the project blank for an AI Studio key. |
+| LiteLLM | `litellm` | Proxy URL (default `http://localhost:4000/v1`); a key only if the proxy has a master key. |
+| LLMTR | `llmtr` | — |
+| Morse | `morse` | — |
+| Ollama | `ollama` | No key; optional host. |
+| OpenAI | `openai` | Optional base URL; Responses or Chat Completions. |
+| OpenRouter | `openrouter` | — |
+| Opper | `opper` | — |
+| Requesty | `requesty` | Optional base URL, such as `https://router.eu.requesty.ai/v1` for the EU. |
+| TrustedRouter | `trustedrouter` | Privacy presets such as `trustedrouter/zdr`, or `{"min_privacy": 2}` in **Advanced request JSON**. |
+| UberLLM | `uberllm` | — |
+
+OpenAI, OpenRouter, and the OpenAI-compatible gateways accept **Advanced request
+JSON** merged into every request, such as `{"service_tier": "flex"}`.
 
 ## Extend it
 

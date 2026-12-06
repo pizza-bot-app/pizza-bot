@@ -1,5 +1,5 @@
 /** Bedrock model configuration helpers. */
-import type { ModelDescriptor } from "@pizza-bot/core";
+import type { ModelDescriptor, ReasoningControl } from "@pizza-bot/core";
 import type { ModelsDevCatalogLoader } from "../../models-dev.js";
 
 export function resolveRegion(explicit?: string): string {
@@ -16,18 +16,34 @@ export function resolveMaxTokens(explicit?: number): number {
   return Number.isFinite(env) && env > 0 ? env : 8192;
 }
 
-/** Sonnet 5 and Opus accept adaptive reasoning; Haiku 4.5 rejects it. */
-export function supportsReasoning(modelId: string): boolean {
-  return /claude-(sonnet-5|opus-4-8|opus-5)/.test(modelId);
-}
-
 /**
- * Bedrock requires this shape for visible reasoning summaries; without it,
- * adaptive models return only an opaque signature block.
+ * Bedrock returns only an opaque signature for reasoning unless the request asks
+ * for summaries, and each vendor names that field differently.
  */
-export const REASONING_REQUEST_FIELDS = {
+const ANTHROPIC_REASONING_FIELDS = {
   reasoning_config: { type: "adaptive", display: "summarized" },
 } as const;
+const ERGO_REASONING_FIELDS = { reasoning: { summary: "auto" } } as const;
+
+/**
+ * Request fields that surface reasoning summaries. Only effort-controlled models
+ * qualify: budget-only Claude models reject adaptive reasoning with a
+ * ValidationException. Without catalog data, Claude 4.6+ and Ergo are assumed
+ * effort-controlled.
+ */
+export function reasoningRequestFields(
+  modelId: string,
+  controls: readonly ReasoningControl[] | undefined,
+): typeof ANTHROPIC_REASONING_FIELDS | typeof ERGO_REASONING_FIELDS | undefined {
+  const id = modelId.toLowerCase();
+  const effort = controls
+    ? controls.includes("effort")
+    : /claude-[a-z]+-(4-[6-9]|[5-9])(?!\d)|amazon\.ergo-/.test(id);
+  if (!effort) return undefined;
+  if (/(^|\.)anthropic\.claude-/.test(id)) return ANTHROPIC_REASONING_FIELDS;
+  if (/(^|\.)amazon\.ergo-/.test(id)) return ERGO_REASONING_FIELDS;
+  return undefined;
+}
 
 export type BedrockToolChoiceValue = "auto" | "any" | "tool";
 
