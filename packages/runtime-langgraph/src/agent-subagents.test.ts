@@ -82,6 +82,8 @@ describe("resolveAgentSubagents", () => {
       "toolErrorRecovery",
       "outputTruncation",
       "DynamicSystemPromptMiddleware",
+      "PromptCachingMiddleware",
+      "BedrockPromptCachingMiddleware",
     ]);
   });
 
@@ -198,6 +200,8 @@ describe("resolveAgentSubagents", () => {
       "outputTruncation",
       "DynamicSystemPromptMiddleware",
       "CodeInterpreterMiddleware",
+      "PromptCachingMiddleware",
+      "BedrockPromptCachingMiddleware",
     ]);
   });
 
