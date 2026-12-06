@@ -30,6 +30,7 @@ import {
   type SkillInfo,
   type ThreadActivityOutcome,
   type GraphSpec,
+  pickJudgeModel,
 } from "@pizza-bot/core";
 import { registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
 import {
@@ -51,6 +52,7 @@ import {
   SettingsStore,
   ProviderConfigStore,
   ThreadActivityStore,
+  ApprovalVerdictStore,
   CapabilityPreferencesStore,
   LocalFolderStore,
   RunMaintenance,
@@ -59,6 +61,7 @@ import {
   isDefaultTitle,
   type AppDatabase,
   type AttachmentStore,
+  type EvidenceStore,
   type IndexableMessage,
   type Persistence,
   type CapabilityPreferenceKey,
@@ -111,6 +114,7 @@ import { TodoService, type AgentStatus } from "./todo-service.js";
 import { SystemMessage, HumanMessage, type AIMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { GraphManager } from "./graph-manager.js";
+import { GroundingJudge, type JudgeModel } from "./grounding-judge.js";
 import {
   buildAgentGeneratorPrompt,
   buildSkillGeneratorPrompt,
@@ -397,10 +401,13 @@ export class AgentHost {
   readonly settings: SettingsStore;
   readonly providerConfigs: ProviderConfigStore;
   readonly threadActivity: ThreadActivityStore;
+  readonly approvalVerdicts: ApprovalVerdictStore;
+  readonly groundingJudge: GroundingJudge;
   readonly capabilityPreferences: CapabilityPreferencesStore;
   readonly localFolders: LocalFolderStore;
   modelId: string;
   readonly attachments?: AttachmentStore;
+  readonly evidence?: EvidenceStore;
 
   private readonly appDb: AppDatabase;
   private readonly explicitModelId: string | null;
@@ -448,11 +455,12 @@ export class AgentHost {
     explicitModelId: string | undefined,
     appDbPath: string,
     attachmentsDir: string | false,
+    evidenceDir: string | false,
     warm: (host: AgentHost) => Promise<GraphManager>,
   ) {
     this.protocolRuns = new ProtocolRunManager((input, opts) => this.streamProtocolReady(input, opts));
     // All app stores share one SQLite handle and one close owner.
-    this.appDb = openAppDatabase(appDbPath, attachmentsDir || undefined);
+    this.appDb = openAppDatabase(appDbPath, attachmentsDir || undefined, evidenceDir || undefined);
     this.triggers = this.appDb.triggers;
     this.threadStore = this.appDb.threadStore;
     this.folderStore = this.appDb.folders;
@@ -461,12 +469,18 @@ export class AgentHost {
     this.settings = this.appDb.settings;
     this.providerConfigs = this.appDb.providerConfigs;
     this.threadActivity = this.appDb.threadActivity;
+    this.approvalVerdicts = this.appDb.approvalVerdicts;
     this.capabilityPreferences = this.appDb.capabilityPreferences;
     this.localFolders = this.appDb.localFolders;
     this.explicitModelId = explicitModelId ?? process.env.PIZZA_MODEL ?? null;
     this.modelId = this.selectDefaultModel();
     if (this.appDb.attachments) this.attachments = this.appDb.attachments;
     this.graphRegistry = new GraphRegistry(join(dataRoot, "graphs"));
+    if (this.appDb.evidence) this.evidence = this.appDb.evidence;
+    this.groundingJudge = new GroundingJudge({
+      evidence: this.evidence,
+      resolveJudge: () => this.resolveJudgeModel(),
+    });
     this.triggerService = new TriggerService(protocolRunLauncher(this.protocolRuns), this.triggers, {
       isEnabled: () => this.settings.get().enableAutomations,
       awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
@@ -556,6 +570,7 @@ export class AgentHost {
           // persists sidebar metadata, making the paused thread discoverable again.
           if (status === "interrupted") {
             interruptIds = await this.readThreadInterruptIds(threadId);
+            void this.prewarmGrounding(threadId);
             this.threadStore.ensure({ threadId });
             this.threadStore.update(threadId, { unread: true, awaitingAction: true });
             if (this.threadStore.get(threadId)?.background) {
@@ -654,7 +669,9 @@ export class AgentHost {
     try {
       await this.waitForThreadMaintenance(threadId);
       this.attachments?.deleteByThread(threadId);
+      this.evidence?.deleteByThread(threadId);
       this.threadActivity.deleteByThread(threadId);
+      this.approvalVerdicts.deleteByThread(threadId);
       const deleted = this.threadStore.delete(threadId);
       // Startup recovery would otherwise relaunch a paused trigger run on the deleted thread.
       this.triggers.killWaitingOccurrencesForThread(threadId, "thread deleted", new Date().toISOString());
@@ -733,6 +750,28 @@ export class AgentHost {
     } catch {
       return recorded;
     }
+  }
+
+  /** A paused action is graded while it waits, so the reviewer's card opens already judged. */
+  private async prewarmGrounding(threadId: string): Promise<void> {
+    try {
+      this.groundingJudge.prewarm(threadId, await this.agent.getState(threadId));
+    } catch (err) {
+      console.error("[grounding] could not read the paused thread to grade it:", err);
+    }
+  }
+
+  private async resolveJudgeModel(): Promise<JudgeModel | undefined> {
+    await this.warmup;
+    const graphs = this.graphs;
+    if (!graphs) return undefined;
+    const setting = this.settings.get().groundingJudge;
+    if (setting === "off") return undefined;
+    const available = setting === "auto" ? (await graphs.listModels()).map((m) => m.id) : [];
+    const id = pickJudgeModel(setting, graphs.defaultModelId(), available);
+    if (!id) return undefined;
+    // Built per read so a reconfigured provider's credentials take effect at once.
+    return { id, model: await graphs.buildModel(id) };
   }
 
   private async readThreadInterruptIds(threadId: string): Promise<string[]> {
@@ -2240,6 +2279,7 @@ export class AgentHost {
         localFolders: () => host.localFolders.list(),
         todos: host.todoService,
         ...(host.attachments ? { attachmentResolver: host.attachments.resolver } : {}),
+        ...(host.evidence ? { evidenceRecorder: host.evidence.recorder } : {}),
         ...(Object.keys(tools).length > 0 ? { tools } : {}),
         ...(Object.keys(catalog).length > 0 ? { catalog } : {}),
         ...(projection.skills.size > 0 ? { skills: projection.skills } : {}),
@@ -2274,6 +2314,7 @@ export class AgentHost {
     const isMemory = opts.dataRoot === ":memory:" || opts.dataRoot.startsWith("file::memory:");
     const appDbPath = isMemory ? ":memory:" : resolveLayout(opts.dataRoot).appDb;
     const attachmentsDir = isMemory ? false : resolveLayout(opts.dataRoot).attachmentsDir;
+    const evidenceDir = isMemory ? false : resolveLayout(opts.dataRoot).evidenceDir;
 
     return new AgentHost(
       lazyPersistence,
@@ -2281,6 +2322,7 @@ export class AgentHost {
       explicitModelId,
       appDbPath,
       attachmentsDir,
+      evidenceDir,
       warm,
     );
   }
