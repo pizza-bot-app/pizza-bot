@@ -31,6 +31,7 @@ import { loadSkillCatalog } from "./skill-catalog.js";
 const STATE_FILE = "state.json";
 const SNAPSHOTS_DIR = "snapshots";
 const MAX_DIAGNOSTIC_BYTES = 64 * 1024;
+const STDIO_CLOSE_GRACE_MS = 1_000;
 
 export type PluginMaterializationState = "synced" | "stale" | "error";
 
@@ -198,7 +199,6 @@ async function runMaterializer(options: RunMaterializerOptions): Promise<void> {
       },
     );
     let settled = false;
-    let timeoutError: Error | undefined;
     let stdout: Uint8Array = new Uint8Array();
     let stderr: Uint8Array = new Uint8Array();
     const append = (
@@ -213,27 +213,24 @@ async function runMaterializer(options: RunMaterializerOptions): Promise<void> {
       stderr = append(stderr, chunk);
     });
 
+    let stdioGrace: ReturnType<typeof setTimeout> | undefined;
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(stdioGrace);
       if (error) rejectRun(error);
       else resolveRun();
     };
-    const timer = setTimeout(() => {
-      timeoutError = new Error(
-        `Materializer timed out after ${options.timeoutMs}ms`,
-      );
-      child.kill("SIGKILL");
-    }, options.timeoutMs);
-    timer.unref?.();
-
-    child.once("error", (error) => finish(error));
-    child.once("close", (code, signal) => {
-      if (timeoutError) {
-        finish(timeoutError);
-        return;
-      }
+    // A grandchild that inherited stdio can hold the pipes open indefinitely.
+    const releaseStdio = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    const finishFromExit = (
+      code: number | null,
+      signal: NodeJS.Signals | null,
+    ) => {
       if (code === 0) {
         finish();
         return;
@@ -246,7 +243,25 @@ async function runMaterializer(options: RunMaterializerOptions): Promise<void> {
           `Materializer exited with ${signal ? `signal ${signal}` : `code ${code ?? "unknown"}`}${suffix}`,
         ),
       );
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      releaseStdio();
+      finish(new Error(`Materializer timed out after ${options.timeoutMs}ms`));
+    }, options.timeoutMs);
+    timer.unref?.();
+
+    child.once("error", (error) => finish(error));
+    // Prefer "close" so trailing output is captured, but bound the wait after "exit".
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      stdioGrace = setTimeout(() => {
+        releaseStdio();
+        finishFromExit(code, signal);
+      }, STDIO_CLOSE_GRACE_MS);
+      stdioGrace.unref?.();
     });
+    child.once("close", (code, signal) => finishFromExit(code, signal));
   });
 }
 

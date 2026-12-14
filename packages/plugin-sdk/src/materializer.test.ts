@@ -224,6 +224,59 @@ writeFileSync(join(output, "skills", "broken", "SKILL.md"), "# Missing frontmatt
     });
   });
 
+  // The grandchild inherits the materializer's stdio, holding its pipes open.
+  const pipeHolder = [
+    'import { spawn } from "node:child_process";',
+    'import { tmpdir } from "node:os";',
+    'spawn(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], {',
+    '  cwd: tmpdir(), detached: true, stdio: "inherit",',
+    "}).unref();",
+  ].join("\n");
+
+  it("reports the exit without waiting on a grandchild that holds stdio", async () => {
+    const fixture = await createPlugin({ timeoutMs: 30_000 });
+    await writeFile(
+      join(fixture.pluginRoot, "materialize.mjs"),
+      `${pipeHolder}\nconsole.error("boom");\nprocess.exit(1);\n`,
+    );
+
+    const started = Date.now();
+    const result = await materializePlugin({
+      pluginRoot: fixture.pluginRoot,
+      manifest: fixture.manifest,
+      cacheRoot: fixture.cacheRoot,
+      reason: "manual",
+    });
+
+    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(result.status).toMatchObject({
+      state: "error",
+      detail: "Materializer exited with code 1: boom",
+    });
+  });
+
+  it("enforces the timeout when a grandchild holds stdio", async () => {
+    const fixture = await createPlugin({ timeoutMs: 200 });
+    await writeFile(
+      join(fixture.pluginRoot, "materialize.mjs"),
+      `${pipeHolder}\nsetInterval(() => {}, 1000);\n`,
+    );
+
+    const started = Date.now();
+    const result = await materializePlugin({
+      pluginRoot: fixture.pluginRoot,
+      manifest: fixture.manifest,
+      cacheRoot: fixture.cacheRoot,
+      reason: "manual",
+    });
+
+    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(result.status).toMatchObject({
+      state: "error",
+      detail: "Materializer timed out after 200ms",
+    });
+  });
+
   it("keeps the last successful snapshot when a later sync fails", async () => {
     const fixture = await createPlugin();
     const first = await materializePlugin({
