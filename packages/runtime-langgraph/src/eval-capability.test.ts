@@ -108,7 +108,7 @@ describe("Pizza Bot graph assembly", () => {
       subagents?: unknown[];
     };
     expect(params.middleware.map((middleware) => middleware.name)).toContain(
-      "DynamicSystemPromptMiddleware",
+      "currentDateTime",
     );
     expect(params.middleware.map((middleware) => middleware.name)).toEqual(
       expect.arrayContaining([
@@ -245,7 +245,7 @@ describe("Pizza Bot graph assembly", () => {
     };
     expect(params.middleware.map((middleware) => middleware.name)).toEqual(
       expect.arrayContaining([
-        "DynamicSystemPromptMiddleware",
+        "currentDateTime",
         "localFolderContext",
       ]),
     );
@@ -253,7 +253,7 @@ describe("Pizza Bot graph assembly", () => {
     const subagentParams = dispatchedRoster()[0]!;
     expect(subagentParams.middleware.map((middleware) => middleware.name)).toEqual(
       expect.arrayContaining([
-        "DynamicSystemPromptMiddleware",
+        "currentDateTime",
         "localFolderContext",
       ]),
     );

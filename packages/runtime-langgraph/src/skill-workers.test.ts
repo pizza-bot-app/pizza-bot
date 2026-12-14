@@ -55,7 +55,7 @@ describe("resolveSkillSubagents", () => {
       "structuredResponse",
       "toolErrorRecovery",
       "outputTruncation",
-      "DynamicSystemPromptMiddleware",
+      "currentDateTime",
     ]);
   });
 
@@ -170,7 +170,7 @@ describe("resolveSkillSubagents", () => {
       "structuredResponse",
       "toolErrorRecovery",
       "outputTruncation",
-      "DynamicSystemPromptMiddleware",
+      "currentDateTime",
       "CodeInterpreterMiddleware",
     ]);
   });
