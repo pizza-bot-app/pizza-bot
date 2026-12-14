@@ -68,6 +68,8 @@ export interface SidecarOptions {
    * this map so secrets cannot shadow process configuration.
    */
   extraEnv?: Record<string, string>;
+  /** Live extra-env supplier read on every spawn (initial boot and restarts). */
+  getExtraEnv?: () => Record<string, string>;
   /**
    * Packaged contribution roots. Bundle-relative fallbacks resolve outside the
    * application, so packaged children require explicit resource paths.
@@ -236,12 +238,13 @@ export interface OutputCapture {
  */
 export function attachOutputCapture(
   child: ChildProcess,
-  knownSecrets: readonly string[],
+  knownSecrets: readonly string[] | (() => readonly string[]),
 ): OutputCapture {
   installStdioErrorGuard();
   const redact = (text: string): string => {
+    const secrets = typeof knownSecrets === "function" ? knownSecrets() : knownSecrets;
     let out = text;
-    for (const secret of knownSecrets) out = out.split(secret).join("<redacted>");
+    for (const secret of secrets) out = out.split(secret).join("<redacted>");
     return out;
   };
   const tee = (
@@ -264,6 +267,8 @@ export function attachOutputCapture(
 
 async function spawnOnce(
   opts: SidecarOptions,
+  extraEnv: Record<string, string>,
+  getKnownSecrets: () => readonly string[],
 ): Promise<{ child: ChildProcess; handshake: SidecarHandshake; output: OutputCapture }> {
   const handshakeTimeoutMs = opts.handshakeTimeoutMs ?? 30_000;
 
@@ -285,7 +290,7 @@ async function spawnOnce(
     env: {
       ...process.env,
       // Fixed variables below override decrypted secrets.
-      ...(opts.extraEnv ?? {}),
+      ...extraEnv,
       ELECTRON_RUN_AS_NODE: "1",
       // Packaged paths with spaces can break the entry's import.meta.url guard.
       PIZZA_SERVE: "1",
@@ -312,13 +317,10 @@ async function spawnOnce(
     // POSIX process groups make MCP grandchildren killable as one tree.
     detached: !isWindows,
   });
-  // These values live only in the child's env (below), never in this process's
+  // These values live only in the child's env (above), never in this process's
   // own — its structured logger's env-derived redaction never sees them, so
   // raw captured output needs its own pass to keep them out of the desktop log.
-  const knownSecrets = [opts.apiToken, ...Object.values(opts.extraEnv ?? {})].filter(
-    (value): value is string => typeof value === "string" && value.length >= 4,
-  );
-  const output = attachOutputCapture(child, knownSecrets);
+  const output = attachOutputCapture(child, getKnownSecrets);
 
   return await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -399,7 +401,25 @@ export async function startSidecar(opts: SidecarOptions): Promise<Sidecar> {
   // later, unrelated exit as ordered.
   let killOrdered: ChildProcess | undefined;
 
-  const boot = await spawnOnce(opts);
+  const currentExtraEnv: Record<string, string> = { ...(opts.extraEnv ?? {}) };
+  // Retain every secret ever passed to the child so crash tails still redact
+  // values that were later rotated or deleted.
+  const seenSecrets = new Set<string>();
+  const recordSecrets = (values: Iterable<string | null | undefined>): void => {
+    for (const value of values) {
+      if (typeof value === "string" && value.length >= 4) seenSecrets.add(value);
+    }
+  };
+  recordSecrets([opts.apiToken, ...Object.values(currentExtraEnv)]);
+  const resolveExtraEnv = (): Record<string, string> => {
+    const resolved = opts.getExtraEnv ? opts.getExtraEnv() : { ...currentExtraEnv };
+    recordSecrets(Object.values(resolved));
+    return resolved;
+  };
+  const getKnownSecrets = (): readonly string[] =>
+    [...seenSecrets].sort((a, b) => b.length - a.length);
+
+  const boot = await spawnOnce(opts, resolveExtraEnv(), getKnownSecrets);
   child = boot.child;
   handshake = boot.handshake;
   output = boot.output;
@@ -485,7 +505,7 @@ export async function startSidecar(opts: SidecarOptions): Promise<Sidecar> {
       detach();
       const previousBaseUrl = baseUrl;
       try {
-        const replacement = await spawnOnce(opts);
+        const replacement = await spawnOnce(opts, resolveExtraEnv(), getKnownSecrets);
         if (stopped) {
           await stopProcess(replacement.child);
           return;
@@ -536,6 +556,7 @@ export async function startSidecar(opts: SidecarOptions): Promise<Sidecar> {
     if (!Object.keys(values).every(isDesktopSecretName)) {
       throw new Error("sidecar secret update contains an invalid name");
     }
+    recordSecrets(Object.values(values));
     if (stopped || !child.connected) {
       throw new Error("sidecar IPC channel is unavailable");
     }
@@ -588,6 +609,10 @@ export async function startSidecar(opts: SidecarOptions): Promise<Sidecar> {
         );
       }
     });
+    for (const [name, secret] of Object.entries(values)) {
+      if (secret === null) delete currentExtraEnv[name];
+      else currentExtraEnv[name] = secret;
+    }
   }
 
   // Self-scheduling prevents overlapping health requests.

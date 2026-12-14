@@ -114,6 +114,7 @@ configuration persists only environment-variable references.
 | --- | --- | --- |
 | Amazon Bedrock | `bedrock` | AWS profile, AWS access keys, or a Bedrock API key. Region: the override, then `AWS_REGION`, then `us-west-2`. |
 | Anthropic | `anthropic` | Optional base URL; `x-api-key` or bearer authentication. |
+| Atlara | `atlara` | — |
 | Cheaper Inference | `cheaperinference` | — |
 | Google Gemini | `google` | Auto-detects AI Studio vs Vertex AI Express from the key. Optional Vertex AI project ID and location (or `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`); leave the project blank for an AI Studio key. |
 | LiteLLM | `litellm` | Proxy URL (default `http://localhost:4000/v1`); a key only if the proxy has a master key. |

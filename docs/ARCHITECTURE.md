@@ -102,7 +102,7 @@ The production transport is **HTTP** (the SDK's `HttpAgentServerAdapter`), which
 talks to `api-server`'s Agent-Protocol routes (§6). Every client — web, desktop,
 and the terminal CLI — uses it to reach a running server.
 
-The server caps ordinary JSON request bodies at 1 MiB before route parsing.
+The server caps ordinary request bodies at 1 MiB before route parsing.
 Skill create/update requests allow the 50 MiB uncompressed skill limit after
 base64 expansion, plus 1 MiB for JSON metadata (about 67.7 MiB). Multipart
 attachment, skill, and plugin uploads have separate limits based on their

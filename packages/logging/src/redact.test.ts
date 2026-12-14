@@ -34,6 +34,24 @@ describe("redaction", () => {
     });
   });
 
+  it("redacts Basic auth, JSON-serialized secrets, and URL userinfo credentials", () => {
+    const redact = createRedactor();
+    expect(redact.text("Authorization: Basic dXNlcjpwYXNz==")).toBe("Authorization: <redacted>");
+    expect(redact.text("rejected Basic dXNlcjpwYXNz")).toBe("rejected Basic <redacted>");
+    expect(
+      redact.text('{"api_key":"sk-live-secret","password":"my\\"pass","safe":"ok"}'),
+    ).toBe('{"api_key":<redacted>,"password":<redacted>,"safe":"ok"}');
+    expect(redact.text("postgres://admin:supersecret@db:5432/prod")).toBe(
+      "postgres://admin:<redacted>@db:5432/prod",
+    );
+    expect(redact.text("https://user:tok@example.com/path")).toBe(
+      "https://user:<redacted>@example.com/path",
+    );
+    expect(redact.text("https://example.com:8443/users/alice@example.com")).toBe(
+      "https://example.com:8443/users/alice@example.com",
+    );
+  });
+
   it("bounds cyclic and binary values", () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;

@@ -47,7 +47,10 @@ class DispatchingModel extends BaseChatModel<Record<string, never>> {
     messages: BaseMessage[],
   ): Promise<{ generations: Array<{ message: AIMessage; text: string }> }> {
     this.humanTurns.push(
-      messages.filter((message) => message.getType() === "human").map((message) => message.text),
+      messages
+        .filter((message) => message.getType() === "human")
+        // The send-time line is model-call context, like the system prompt.
+        .map((message) => message.text.replace(/^\[Sent: [^\n]*\]\n/, "")),
     );
     const message = this.call++ === 0
       ? new AIMessage({

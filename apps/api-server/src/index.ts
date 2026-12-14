@@ -32,7 +32,7 @@ import { todoRoutes } from "./routes-todos.js";
 import { logRoutes } from "./routes-logs.js";
 import { localFolderRoutes } from "./routes-local-folders.js";
 import { mountWebApp } from "./routes-web.js";
-import { limitJsonBody, MAX_JSON_BODY_BYTES } from "./request-limits.js";
+import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from "./request-limits.js";
 import {
   configureLogging,
   getLogger,
@@ -149,11 +149,18 @@ export function buildApp(
   );
   app.use(
     "*",
-    limitJsonBody((method, path) => {
+    limitRequestBody((method, path) => {
+      // Multipart upload routes enforce their own per-artifact body limits.
+      if (
+        method === "POST" &&
+        (path === "/attachments" || path === "/skills/import" || path === "/plugins/import")
+      ) {
+        return null;
+      }
       const writesSkillBundle =
         (method === "POST" && path === "/skills") ||
         (method === "PATCH" && /^\/skills\/[^/]+$/.test(path));
-      return writesSkillBundle ? MAX_SKILL_JSON_BODY_BYTES : MAX_JSON_BODY_BYTES;
+      return writesSkillBundle ? MAX_SKILL_JSON_BODY_BYTES : MAX_REQUEST_BODY_BYTES;
     }),
   );
   app.use("*", async (c, next) => {

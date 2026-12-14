@@ -186,7 +186,8 @@ export function safeArchivePath(value: string): boolean {
     value.endsWith("/") ||
     value.includes("\\") ||
     value.includes("\0") ||
-    value.startsWith("/")
+    value.startsWith("/") ||
+    /^[a-z]:/i.test(value)
   ) {
     return false;
   }
@@ -194,6 +195,7 @@ export function safeArchivePath(value: string): boolean {
     segment.length > 0 &&
     segment !== "." &&
     segment !== ".." &&
+    !/^[a-z]:/i.test(segment) &&
     !hasAsciiControlCharacter(segment)
   );
 }

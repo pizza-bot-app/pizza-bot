@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import {
-  limitJsonBody,
+  limitRequestBody,
   limitMultipartBody,
   multipartRequestLimit,
 } from "./request-limits.js";
@@ -36,34 +36,54 @@ describe("limitMultipartBody", () => {
   });
 });
 
-describe("limitJsonBody", () => {
-  it("bounds streamed JSON without limiting other content types", async () => {
+describe("limitRequestBody", () => {
+  it("bounds streamed bodies regardless of Content-Type", async () => {
     const app = new Hono();
-    app.use("*", limitJsonBody(4));
+    app.use("*", limitRequestBody(4));
     app.post("/", async (c) => {
       await c.req.arrayBuffer();
       return c.body(null, 204);
     });
 
-    const oversized = await app.request("/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "12345",
-    });
-    expect(oversized.status).toBe(413);
-    expect(await oversized.json()).toMatchObject({ error: "request_too_large" });
+    for (const headers of [
+      { "content-type": "application/json" },
+      { "content-type": "text/plain" },
+      { "content-type": "multipart/form-data; boundary=test" },
+      {},
+    ]) {
+      const oversized = await app.request("/", {
+        method: "POST",
+        headers,
+        body: "12345",
+      });
+      expect(oversized.status).toBe(413);
+      expect(await oversized.json()).toMatchObject({ error: "request_too_large" });
+    }
+  });
 
-    const other = await app.request("/", {
-      method: "POST",
-      headers: { "content-type": "text/plain" },
-      body: "12345",
+  it("defers routes returning null to route-specific upload limits", async () => {
+    const app = new Hono();
+    app.use("*", limitRequestBody((_method, path) => (path === "/upload" ? null : 4)));
+    app.post("/upload", async (c) => {
+      await c.req.arrayBuffer();
+      return c.body(null, 204);
     });
-    expect(other.status).toBe(204);
+    app.post("/other", async (c) => {
+      await c.req.arrayBuffer();
+      return c.body(null, 204);
+    });
+
+    expect(
+      (await app.request("/upload", { method: "POST", body: "12345" })).status,
+    ).toBe(204);
+    expect(
+      (await app.request("/other", { method: "POST", body: "12345" })).status,
+    ).toBe(413);
   });
 
   it("selects a larger limit for an explicitly matched route", async () => {
     const app = new Hono();
-    app.use("*", limitJsonBody((_method, path) => path === "/bundle" ? 8 : 4));
+    app.use("*", limitRequestBody((_method, path) => path === "/bundle" ? 8 : 4));
     app.post("*", async (c) => {
       await c.req.arrayBuffer();
       return c.body(null, 204);

@@ -1,6 +1,6 @@
 {
   "name": "@pizza-bot/inference-providers",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "description": "Built-in model providers and their api-server registration.",
@@ -16,7 +16,7 @@
   "dependencies": {
     "@aws-sdk/client-bedrock": "^3.1179.0",
     "@aws-sdk/credential-providers": "^3.1179.0",
-    "@langchain/anthropic": "^1.6.6",
+    "@langchain/anthropic": "^1.6.9",
     "@langchain/aws": "^1.5.3",
     "@langchain/core": "^1.5.1",
     "@langchain/google": "^0.2.17",

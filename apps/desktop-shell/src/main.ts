@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { startSidecar, type Sidecar } from "./sidecar.js";
+import { isDesktopSecretName } from "@pizza-bot/api-server/sidecar-ipc";
 import { SecretStore } from "./secret-store.js";
 import {
   ConnectionStore,
@@ -398,6 +399,12 @@ function reportSidecarFatal(err: Error): void {
     });
 }
 
+function filterDesktopSecrets(values: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(values).filter(([name]) => isDesktopSecretName(name)),
+  );
+}
+
 /** Fork the sidecar with secrets decrypted from current storage. */
 async function bootSidecar(dataRoot: string, apiToken: string): Promise<Sidecar> {
   // The child, and every stdio MCP server it spawns, inherits this process's PATH.
@@ -408,7 +415,9 @@ async function bootSidecar(dataRoot: string, apiToken: string): Promise<Sidecar>
     dataRoot,
     apiToken,
     expectedApiVersion: EXPECTED_API_VERSION,
-    ...(secretStore ? { extraEnv: secretStore.decryptAll() } : {}),
+    ...(secretStore
+      ? { getExtraEnv: () => filterDesktopSecrets(secretStore?.decryptAll() ?? {}) }
+      : {}),
     ...(mcpNodePath ? { mcpNodePath } : {}),
     // In dev the renderer loads from the Vite origin and calls the sidecar
     // directly, so that origin must be on the child's CORS allowlist.
@@ -483,12 +492,32 @@ function replaceWindowForConnection(connection: ActiveConnection): void {
 
 /** Keep plaintext in main-to-sidecar IPC instead of the renderer's HTTP path. */
 function registerSecretIpc(): void {
-  ipcMain.handle(SECRET_CHANNELS.list, () => secretStore?.list() ?? []);
-  ipcMain.handle(SECRET_CHANNELS.set, async (_e, name: string, value: string) => {
+  const assertAuthorized = (event: Electron.IpcMainInvokeEvent): void => {
+    if (
+      activeConnection?.mode !== "local" ||
+      !mainWindow ||
+      event.sender !== mainWindow.webContents
+    ) {
+      throw new Error("Desktop secrets are available only for the embedded backend.");
+    }
+  };
+  ipcMain.handle(SECRET_CHANNELS.list, (event) => {
+    assertAuthorized(event);
+    return (secretStore?.list() ?? []).filter(isDesktopSecretName);
+  });
+  ipcMain.handle(SECRET_CHANNELS.set, async (event, name: string, value: string) => {
+    assertAuthorized(event);
+    if (typeof name !== "string" || !isDesktopSecretName(name) || typeof value !== "string") {
+      throw new Error("Invalid desktop secret name or value.");
+    }
     secretStore?.set(name, value);
     await sidecar?.updateSecrets({ [name]: value });
   });
-  ipcMain.handle(SECRET_CHANNELS.delete, async (_e, name: string) => {
+  ipcMain.handle(SECRET_CHANNELS.delete, async (event, name: string) => {
+    assertAuthorized(event);
+    if (typeof name !== "string" || !isDesktopSecretName(name)) {
+      throw new Error("Invalid desktop secret name.");
+    }
     secretStore?.delete(name);
     await sidecar?.updateSecrets({ [name]: null });
   });
