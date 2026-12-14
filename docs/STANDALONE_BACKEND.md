@@ -369,7 +369,7 @@ version, `<major>.<minor>`, and `sha-<commit>`. Only a release publishes, so
 `latest` is the newest release rather than the tip of `main`:
 
 ```bash
-docker pull ghcr.io/pizza-bot-app/pizza-bot:1.4.0
+docker pull ghcr.io/pizza-bot-app/pizza-bot:1.5.0
 ```
 
 Pin a version for a deployment. `latest` moves under you on the next release, and

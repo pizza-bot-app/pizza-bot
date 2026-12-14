@@ -81,7 +81,7 @@ describe("resolveAgentSubagents", () => {
       "structuredResponse",
       "toolErrorRecovery",
       "outputTruncation",
-      "DynamicSystemPromptMiddleware",
+      "currentDateTime",
       "PromptCachingMiddleware",
       "BedrockPromptCachingMiddleware",
     ]);
@@ -198,7 +198,7 @@ describe("resolveAgentSubagents", () => {
       "structuredResponse",
       "toolErrorRecovery",
       "outputTruncation",
-      "DynamicSystemPromptMiddleware",
+      "currentDateTime",
       "CodeInterpreterMiddleware",
       "PromptCachingMiddleware",
       "BedrockPromptCachingMiddleware",

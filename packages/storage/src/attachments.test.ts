@@ -142,11 +142,23 @@ describe("AttachmentStore: validation", () => {
     expect(meta.mediaType).toBe("application/pdf");
   });
 
-  it("rejects a path-traversal id", () => {
+  it("rejects a path-traversal or nested id", () => {
     const { store } = openStore();
+    for (const id of ["../escape", "sub/file", "sub\\file", ".", "..", ""]) {
+      expect(() =>
+        store.create({ id, bytes: Buffer.from("x"), filename: "a.txt", mediaType: "text/plain" }),
+      ).toThrow(AttachmentValidationError);
+    }
+  });
+
+  it("preserves an existing blob when create() fails on a duplicate id", () => {
+    const { store } = openStore();
+    store.create({ id: "dup", bytes: Buffer.from("original"), filename: "a.txt", mediaType: "text/plain" });
+
     expect(() =>
-      store.create({ id: "../escape", bytes: Buffer.from("x"), filename: "a.txt", mediaType: "text/plain" }),
-    ).toThrow(AttachmentValidationError);
+      store.create({ id: "dup", bytes: Buffer.from("replacement"), filename: "b.txt", mediaType: "text/plain" }),
+    ).toThrow();
+    expect(store.readBytes("dup")?.toString("utf8")).toBe("original");
   });
 });
 

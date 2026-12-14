@@ -43,12 +43,28 @@ describe("attachment routes: POST /attachments, GET /attachments/:id", () => {
     expect(existsSync(join(dataRoot, "attachments", meta.id))).toBe(true);
   });
 
-  it("serves the stored bytes back with the right content-type", async () => {
+  it("serves the stored bytes back with the right content-type and security headers", async () => {
     const meta = (await (await upload(new File(["hello"], "note.txt", { type: "text/plain" }))).json()) as AttachmentMeta;
     const got = await app.request(`/attachments/${meta.id}`);
     expect(got.status).toBe(200);
     expect(got.headers.get("content-type")).toBe("text/plain");
+    expect(got.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(got.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
     expect(await got.text()).toBe("hello");
+  });
+
+  it("forces download disposition and sandbox headers for HTML attachments", async () => {
+    const meta = (await (
+      await upload(new File(["<script>alert(1)</script>"], "page.html", { type: "text/html" }))
+    ).json()) as AttachmentMeta;
+    const got = await app.request(`/attachments/${meta.id}`);
+    expect(got.status).toBe(200);
+    expect(got.headers.get("content-type")).toBe("text/html");
+    expect(got.headers.get("content-disposition")).toBe(
+      `attachment; filename="page.html"; filename*=UTF-8''page.html`,
+    );
+    expect(got.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(got.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
   });
 
   it("serves previews whose filenames contain non-ASCII characters", async () => {

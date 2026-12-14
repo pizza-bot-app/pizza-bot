@@ -45,7 +45,9 @@ export async function parsePluginArchive(bytes: Uint8Array): Promise<ImportedPlu
     throw error;
   }
 
-  const manifestFiles = archiveFiles.filter((file) => file.path.endsWith(MANIFEST_REL));
+  const manifestFiles = archiveFiles.filter(
+    (file) => file.path === MANIFEST_REL || file.path.endsWith(`/${MANIFEST_REL}`),
+  );
   if (manifestFiles.length !== 1) {
     throw new PluginImportError(
       "invalid_bundle",
