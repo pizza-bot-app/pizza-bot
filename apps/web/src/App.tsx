@@ -238,12 +238,13 @@ export function App() {
 
   const showMobileList = mobileListVisible || activeThreadId === null;
 
-  // Entering mobile closes the desktop rail so resize cannot leave a blocking drawer.
+  // The mobile rail is a per-conversation drawer: close it on entering mobile and
+  // whenever the list shows, so it never reopens over the next thread unasked.
   useEffect(() => {
-    if (isMobile) {
+    if (isMobile && showMobileList) {
       setShowRail(false);
     }
-  }, [isMobile]);
+  }, [isMobile, showMobileList]);
 
   useEffect(() => {
     const narrowLayout = window.matchMedia("(max-width: 1180px)");
@@ -532,17 +533,19 @@ export function App() {
             >
               <ModuleHeader icon={<Inbox size={18} />} title={L.inboxSection} count={threadCount}>
                 <span className="module-header-spacer" />
-                <button
-                  className={`rail-toggle${showRail ? " active" : ""}`}
-                  title={showRail ? "Hide activity" : "Show activity"}
-                  aria-pressed={showRail}
-                  onClick={() => setShowRail((v) => !v)}
-                >
-                  <Activity size={15} /> Activity
-                  {Object.keys(delegations).length > 0 && (
-                    <span className="rail-toggle-indicator" aria-hidden="true" />
-                  )}
-                </button>
+                {!isMobile && (
+                  <button
+                    className={`rail-toggle${showRail ? " active" : ""}`}
+                    title={showRail ? "Hide activity" : "Show activity"}
+                    aria-pressed={showRail}
+                    onClick={() => setShowRail((v) => !v)}
+                  >
+                    <Activity size={15} /> Activity
+                    {Object.keys(delegations).length > 0 && (
+                      <span className="rail-toggle-indicator" aria-hidden="true" />
+                    )}
+                  </button>
+                )}
               </ModuleHeader>
 
               <div className="inbox-body">
