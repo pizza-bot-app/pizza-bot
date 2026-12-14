@@ -178,21 +178,19 @@ class DelegatingModel extends BaseChatModel<Record<string, never>> {
 }
 
 describe("subagent clock", () => {
-  it("stamps the delegated task so a skill worker knows the time", async () => {
+  it("stamps the delegated task so a subagent knows the time", async () => {
     const model = new DelegatingModel({});
     const agent = await createPizzaBotAgent("Help the user.", {
       model,
-      skills: new Map([["worker", {
+      agents: new Map([["worker", {
         id: "worker",
         name: "Worker",
         description: "Handles delegated work.",
+        systemPrompt: "Work.",
         source: "user",
         declaredTools: [],
+        skills: [],
         interruptOn: {},
-        files: [{
-          path: "/skills/worker/SKILL.md",
-          content: "---\nname: worker\ndescription: Handles delegated work.\n---\n\nWork.",
-        }],
       }]]),
     });
     for await (const _ of agent.streamProtocol(
