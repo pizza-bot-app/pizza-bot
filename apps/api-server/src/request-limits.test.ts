@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import {
-  limitJsonBody,
+  limitRequestBody,
   limitMultipartBody,
   multipartRequestLimit,
 } from "./request-limits.js";
@@ -36,10 +36,10 @@ describe("limitMultipartBody", () => {
   });
 });
 
-describe("limitJsonBody", () => {
+describe("limitRequestBody", () => {
   it("bounds streamed bodies regardless of Content-Type", async () => {
     const app = new Hono();
-    app.use("*", limitJsonBody(4));
+    app.use("*", limitRequestBody(4));
     app.post("/", async (c) => {
       await c.req.arrayBuffer();
       return c.body(null, 204);
@@ -63,7 +63,7 @@ describe("limitJsonBody", () => {
 
   it("defers routes returning null to route-specific upload limits", async () => {
     const app = new Hono();
-    app.use("*", limitJsonBody((_method, path) => (path === "/upload" ? null : 4)));
+    app.use("*", limitRequestBody((_method, path) => (path === "/upload" ? null : 4)));
     app.post("/upload", async (c) => {
       await c.req.arrayBuffer();
       return c.body(null, 204);
@@ -83,7 +83,7 @@ describe("limitJsonBody", () => {
 
   it("selects a larger limit for an explicitly matched route", async () => {
     const app = new Hono();
-    app.use("*", limitJsonBody((_method, path) => path === "/bundle" ? 8 : 4));
+    app.use("*", limitRequestBody((_method, path) => path === "/bundle" ? 8 : 4));
     app.post("*", async (c) => {
       await c.req.arrayBuffer();
       return c.body(null, 204);

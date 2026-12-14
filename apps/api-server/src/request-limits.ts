@@ -2,8 +2,8 @@ import { bodyLimit } from "hono/body-limit";
 import type { MiddlewareHandler } from "hono";
 
 const MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
-export const MAX_JSON_BODY_BYTES = 1024 * 1024;
-export type JsonBodyLimit = number | ((method: string, path: string) => number | null);
+export const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+export type RequestBodyLimit = number | ((method: string, path: string) => number | null);
 
 export function multipartRequestLimit(maxFileBytes: number): number {
   return maxFileBytes + MULTIPART_OVERHEAD_BYTES;
@@ -23,7 +23,7 @@ export function limitMultipartBody(maxFileBytes: number) {
   });
 }
 
-export function limitJsonBody(maxBytes: JsonBodyLimit = MAX_JSON_BODY_BYTES): MiddlewareHandler {
+export function limitRequestBody(maxBytes: RequestBodyLimit = MAX_REQUEST_BODY_BYTES): MiddlewareHandler {
   const limits = new Map<number, MiddlewareHandler>();
   return (c, next) => {
     const requestLimit =

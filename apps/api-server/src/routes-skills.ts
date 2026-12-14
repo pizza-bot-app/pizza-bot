@@ -15,8 +15,8 @@ import {
   type SkillCatalogEntry,
   type SkillInterruptOn,
 } from "@pizza-bot/core";
-import { CapabilityDependencyError, type AgentHost } from "./agent-host.js";
 import { redactDiagnosticText } from "@pizza-bot/logging";
+import { CapabilityDependencyError, type AgentHost } from "./agent-host.js";
 import { fileResourceRoutes, type ParseResult } from "./resource-crud.js";
 import {
   MAX_SKILL_UPLOAD_BYTES,
