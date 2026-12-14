@@ -64,4 +64,17 @@ describe("parsePluginArchive", () => {
       { path: "other/rogue.txt", content: "x" },
     ]))).rejects.toBeInstanceOf(PluginImportError);
   });
+
+  it("requires a directory boundary before .claude-plugin/plugin.json", async () => {
+    await expect(parsePluginArchive(zip([
+      { path: "foo.claude-plugin/plugin.json", content: manifest("weather") },
+    ]))).rejects.toMatchObject({ code: "invalid_bundle" });
+  });
+
+  it("rejects Windows drive prefixes exposed after stripping the top-level root", async () => {
+    await expect(parsePluginArchive(zip([
+      { path: "weather/.claude-plugin/plugin.json", content: manifest("weather") },
+      { path: "weather/C:/evil.txt", content: "x" },
+    ]))).rejects.toMatchObject({ code: "unsafe_path" });
+  });
 });

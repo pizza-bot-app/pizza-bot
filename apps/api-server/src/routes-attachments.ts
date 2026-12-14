@@ -5,7 +5,19 @@ import { MAX_ATTACHMENT_BYTES } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
 import { limitMultipartBody } from "./request-limits.js";
 
-function contentDisposition(filename: string): string {
+const INLINE_SAFE_MEDIA_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "application/pdf",
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+]);
+
+function contentDisposition(filename: string, mediaType: string): string {
+  const disposition = INLINE_SAFE_MEDIA_TYPES.has(mediaType.toLowerCase()) ? "inline" : "attachment";
   const fallback = filename
     .normalize("NFKD")
     .replace(/[^\x20-\x7e]/g, "_")
@@ -14,7 +26,7 @@ function contentDisposition(filename: string): string {
     /['()*]/g,
     (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-  return `inline; filename="${fallback || "attachment"}"; filename*=UTF-8''${encoded}`;
+  return `${disposition}; filename="${fallback || "attachment"}"; filename*=UTF-8''${encoded}`;
 }
 
 export function attachmentRoutes(host: AgentHost): Hono {
@@ -59,7 +71,9 @@ export function attachmentRoutes(host: AgentHost): Hono {
     if (!meta || !bytes) return c.json({ error: "not_found" }, 404);
     c.header("Content-Type", meta.mediaType);
     c.header("Content-Length", String(meta.sizeBytes));
-    c.header("Content-Disposition", contentDisposition(meta.filename));
+    c.header("Content-Disposition", contentDisposition(meta.filename, meta.mediaType));
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Content-Security-Policy", "default-src 'none'; sandbox");
     c.header("Cache-Control", "private, max-age=31536000, immutable");
     return c.body(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
   });

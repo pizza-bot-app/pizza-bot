@@ -15,6 +15,7 @@ import {
   type SkillCatalogEntry,
   type SkillInterruptOn,
 } from "@pizza-bot/core";
+import { redactDiagnosticText } from "@pizza-bot/logging";
 import { CapabilityDependencyError, type AgentHost } from "./agent-host.js";
 import { fileResourceRoutes, type ParseResult } from "./resource-crud.js";
 import {
@@ -358,7 +359,7 @@ export function skillRoutes(host: AgentHost): Hono {
     try {
       return c.json(await host.generateSkillDraft(prompt));
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
+      const detail = redactDiagnosticText(err instanceof Error ? err.message : String(err));
       console.error("[skills] generate failed:", detail);
       return c.json({ error: "generate_failed", detail }, 500);
     }

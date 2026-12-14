@@ -79,12 +79,29 @@ export class AttachmentStore {
    * All attachment filesystem access must pass through this check.
    */
   private absPath(id: string): string {
-    const abs = path.resolve(this.dir, id);
+    if (
+      id.length === 0 ||
+      id === "." ||
+      id === ".." ||
+      id.includes("/") ||
+      id.includes("\\") ||
+      id.includes("\0") ||
+      path.basename(id) !== id
+    ) {
+      throw new AttachmentValidationError(`invalid attachment id: ${id}`, "unsupported_type");
+    }
     const base = path.resolve(this.dir);
+    const abs = path.resolve(base, id);
     if (abs !== path.join(base, id) || !abs.startsWith(base + path.sep)) {
       throw new AttachmentValidationError(`invalid attachment id: ${id}`, "unsupported_type");
     }
     return abs;
+  }
+
+  private readRow(id: string): AttachmentRow | undefined {
+    return this.db
+      .prepare<[string], AttachmentRow>("SELECT * FROM attachments WHERE id = ?")
+      .get(id);
   }
 
   create(input: NewAttachmentInput): AttachmentMeta {
@@ -111,7 +128,8 @@ export class AttachmentStore {
 
     const abs = this.absPath(input.id);
     ensurePrivateDirectory(this.dir);
-    fs.writeFileSync(abs, input.bytes);
+    // Exclusive create prevents a duplicate id from overwriting or deleting an existing blob.
+    fs.writeFileSync(abs, input.bytes, { flag: "wx", mode: 0o600 });
     ensurePrivateFile(abs);
 
     const row: AttachmentRow = {
@@ -191,11 +209,10 @@ export class AttachmentStore {
 
   /** Returns undefined when either the metadata row or blob is missing. */
   readBytes(id: string): Buffer | undefined {
-    const meta = this.get(id);
-    if (!meta) return undefined;
-    const abs = this.absPath(id);
+    const row = this.readRow(id);
+    if (!row) return undefined;
     try {
-      return fs.readFileSync(abs);
+      return fs.readFileSync(this.absPath(row.rel_path));
     } catch {
       return undefined;
     }
@@ -204,11 +221,15 @@ export class AttachmentStore {
   /** Missing blobs resolve to `undefined` so model inlining can omit them. */
   get resolver(): AttachmentResolver {
     return async (id: string): Promise<ResolvedAttachment | undefined> => {
-      const meta = this.get(id);
-      if (!meta) return undefined;
-      const bytes = this.readBytes(id);
-      if (!bytes) return undefined;
-      return { data: bytes.toString("base64"), mediaType: meta.mediaType, name: meta.filename };
+      const row = this.readRow(id);
+      if (!row) return undefined;
+      let bytes: Buffer;
+      try {
+        bytes = fs.readFileSync(this.absPath(row.rel_path));
+      } catch {
+        return undefined;
+      }
+      return { data: bytes.toString("base64"), mediaType: row.media_type, name: row.filename };
     };
   }
 }
