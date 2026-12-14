@@ -229,7 +229,7 @@ async function runMaterializer(options: RunMaterializerOptions): Promise<void> {
     timer.unref?.();
 
     child.once("error", (error) => finish(error));
-    child.once("exit", (code, signal) => {
+    child.once("close", (code, signal) => {
       if (timeoutError) {
         finish(timeoutError);
         return;
@@ -290,6 +290,9 @@ async function readState(
     ) as Partial<PersistedMaterializationState>;
     if (
       typeof parsed.snapshot === "string"
+      && parsed.snapshot.length > 0
+      && parsed.snapshot !== "."
+      && parsed.snapshot !== ".."
       && basename(parsed.snapshot) === parsed.snapshot
       && typeof parsed.lastSyncedAt === "string"
     ) {
@@ -308,7 +311,7 @@ async function writeState(
   cacheDir: string,
   state: PersistedMaterializationState,
 ): Promise<void> {
-  const temp = join(cacheDir, `${STATE_FILE}.tmp`);
+  const temp = join(cacheDir, `${STATE_FILE}.${randomUUID()}.tmp`);
   await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`, "utf8");
   await rename(temp, join(cacheDir, STATE_FILE));
 }

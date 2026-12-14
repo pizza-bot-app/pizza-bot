@@ -329,6 +329,9 @@ describe("startSidecar (real api-server)", () => {
       onEndpointChanged: (baseUrl) => resolveEndpoint(baseUrl),
     });
     const original = sidecar.baseUrl;
+    await sidecar.updateSecrets({
+      PIZZA_SECRET_RESTART_KEY: "persisted-across-restart",
+    });
 
     process.kill(sidecar.handshake.pid, "SIGKILL");
     const recovered = await Promise.race([
@@ -348,6 +351,18 @@ describe("startSidecar (real api-server)", () => {
         })
       ).status,
     ).toBe(200);
+    const providerSave = await fetch(`${recovered}/providers/openai`, {
+      method: "PUT",
+      headers: {
+        authorization: "Bearer restart-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        method: "api-key",
+        values: { apiKey: "${PIZZA_SECRET_RESTART_KEY}" },
+      }),
+    });
+    expect(providerSave.status).toBe(200);
   }, 90_000);
 
   it("reports the exit code, signal, and output tail for a death it did not order", async () => {
@@ -417,6 +432,20 @@ describe("attachOutputCapture", () => {
 
     const { stdoutTail } = capture.getTails();
     expect(stdoutTail).not.toContain("s3cr3t-token-value");
+    expect(stdoutTail).toContain("<redacted>");
+  });
+
+  it("redacts secrets added after spawn when given a live getter", async () => {
+    const stdout = new Readable({ read() {} });
+    const secrets = ["initial-secret"];
+    const capture = attachOutputCapture(fakeChild(stdout), () => secrets);
+    secrets.push("rotated-later-secret");
+    stdout.push(Buffer.from("failed with rotated-later-secret\n"));
+    stdout.push(null);
+    await once(stdout, "end");
+
+    const { stdoutTail } = capture.getTails();
+    expect(stdoutTail).not.toContain("rotated-later-secret");
     expect(stdoutTail).toContain("<redacted>");
   });
 });

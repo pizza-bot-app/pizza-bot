@@ -694,4 +694,28 @@ describe("skill routes", () => {
     expect(await readFile(join(target, "SKILL.md"), "utf8")).toBe("original");
     expect(await readdir(join(target, ".git"))).toEqual(["HEAD"]);
   });
+
+  it("redacts secrets from /skills/generate 500 diagnostics", async () => {
+    const skillsDir = await mkdtemp(join(tmpdir(), "pizza-skill-routes-"));
+    roots.push(skillsDir);
+    const host = {
+      skillsDirectory: async () => skillsDir,
+      generateSkillDraft: async () => {
+        throw new Error("upstream failed with Authorization: Bearer sk-secret-123");
+      },
+    } as unknown as AgentHost;
+    const app = skillRoutes(host);
+
+    const response = await app.request("/skills/generate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: "Make a helper skill" }),
+    });
+
+    expect(response.status).toBe(500);
+    const payload = (await response.json()) as { error: string; detail: string };
+    expect(payload.error).toBe("generate_failed");
+    expect(payload.detail).not.toContain("sk-secret-123");
+    expect(payload.detail).toContain("<redacted>");
+  });
 });

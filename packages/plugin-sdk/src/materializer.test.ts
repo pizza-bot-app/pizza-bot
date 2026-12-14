@@ -258,4 +258,29 @@ writeFileSync(join(output, "skills", "broken", "SKILL.md"), "# Missing frontmatt
       ),
     ).toContain("description: from source");
   });
+
+  it("ignores corrupt state.json snapshot traversal segments like '..'", async () => {
+    const fixture = await createPlugin();
+    const cacheDir = join(fixture.cacheRoot, fixture.manifest.name);
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(
+      join(cacheDir, "state.json"),
+      JSON.stringify({ snapshot: "..", lastSyncedAt: "2026-01-01T00:00:00.000Z" }),
+      "utf8",
+    );
+    await writeFile(
+      join(fixture.pluginRoot, "materialize.mjs"),
+      'throw new Error("boom");\n',
+    );
+
+    const result = await materializePlugin({
+      pluginRoot: fixture.pluginRoot,
+      manifest: fixture.manifest,
+      cacheRoot: fixture.cacheRoot,
+      reason: "startup",
+    });
+
+    expect(result.root).toBeUndefined();
+    expect(result.status.state).toBe("error");
+  });
 });

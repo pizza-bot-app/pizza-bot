@@ -147,6 +147,13 @@ export function buildApp(
   app.use(
     "*",
     limitJsonBody((method, path) => {
+      // Multipart upload routes enforce their own per-artifact body limits.
+      if (
+        method === "POST" &&
+        (path === "/attachments" || path === "/skills/import" || path === "/plugins/import")
+      ) {
+        return null;
+      }
       const writesSkillBundle =
         (method === "POST" && path === "/skills") ||
         (method === "PATCH" && /^\/skills\/[^/]+$/.test(path));

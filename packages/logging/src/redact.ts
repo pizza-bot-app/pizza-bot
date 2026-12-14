@@ -2,10 +2,11 @@ import type { LogError, LogValue } from "./types.js";
 
 const SENSITIVE_KEY =
   /(authorization|cookie|password|passwd|secret|token|api[_-]?key|private[_-]?key|credential|session)/i;
-const BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi;
+const AUTH_SCHEME = /\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]+/gi;
+const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:)[^@\s/]+@/gi;
 const URL_CREDENTIAL = /([?&](?:access_token|api_key|key|secret|token)=)[^&#\s]+/gi;
 const ASSIGNMENT =
-  /\b((?:api[_-]?key|password|passwd|secret|token|authorization)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi;
+  /\b((?:api[_-]?key|password|passwd|secret|token|authorization)["']?\s*[=:]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:(?:Bearer|Basic)\s+)?[^\s,;}"']+)/gi;
 const MAX_DEPTH = 8;
 const MAX_STRING = 32_000;
 const MAX_ARRAY = 100;
@@ -25,7 +26,8 @@ export function createRedactor(knownSecrets: readonly string[] = []): Redactor {
     let out = input.slice(0, MAX_STRING);
     for (const secret of secrets) out = out.split(secret).join("<redacted>");
     return out
-      .replace(BEARER, "$1<redacted>")
+      .replace(AUTH_SCHEME, "$1<redacted>")
+      .replace(URL_USERINFO, "$1<redacted>@")
       .replace(URL_CREDENTIAL, "$1<redacted>")
       .replace(ASSIGNMENT, "$1<redacted>");
   }
