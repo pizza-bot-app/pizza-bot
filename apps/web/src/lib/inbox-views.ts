@@ -35,6 +35,11 @@ export function isWaiting(thread: Pick<ThreadInfo, "awaitingAction" | "snoozedUn
   return thread.awaitingAction && !activeSnooze(thread.snoozedUntil, now);
 }
 
+/** When a snoozed thread returns, e.g. "Tue 9:00 AM". */
+export function formatSnoozeTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
 /** Why a thread is in the Action queue, or undefined when nothing is owed. */
 export function waitingReason(thread: Pick<ThreadInfo, "awaitingAction" | "background" | "graphId">): string | undefined {
   if (!thread.awaitingAction) return undefined;

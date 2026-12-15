@@ -30,10 +30,11 @@ import { GraphsModule } from "./components/graphs/GraphsModule.js";
 import { GraphRunPane } from "./components/graphs/GraphRunPane.js";
 import { TodosModule } from "./components/todos/TodosModule.js";
 import type { WorkThreadHint } from "./components/todos/TodoDetail.js";
+import { SnoozeMenu } from "./components/SnoozeMenu.js";
 import { FlagThreadButton } from "./components/todos/FlagThreadButton.js";
 import { flaggedThreadTodos, openTodoForThread, todoForThread } from "./lib/todo-views.js";
-import { activeSnooze, knownWorkThreads } from "./lib/todo-ownership.js";
-import { isWaiting } from "./lib/inbox-views.js";
+import { activeSnooze, knownWorkThreads, snoozePresets } from "./lib/todo-ownership.js";
+import { formatSnoozeTime, isWaiting } from "./lib/inbox-views.js";
 import { recipientOptions, threadAgent } from "./lib/thread-agent.js";
 import { subscribeSidebarRefresh } from "./sidebar-refresh.js";
 import {
@@ -361,6 +362,27 @@ export function App() {
     [openThread],
   );
   // A thread that starts waiting on the user while they are elsewhere is easy to miss in a count.
+  const snoozeActive = useCallback(
+    async (until: string) => {
+      const threadId = activeThreadIdRef.current;
+      if (!threadId) return;
+      try {
+        await client.snoozeThread(threadId, until);
+        notify({
+          title: `Snoozed until ${formatSnoozeTime(until)}`,
+          tone: "success",
+          action: { label: "Undo", onSelect: () => void client.snoozeThread(threadId, null) },
+        });
+      } catch (error) {
+        notify({ title: "Could not snooze", description: error instanceof Error ? error.message : undefined, tone: "error" });
+      }
+    },
+    [client, notify],
+  );
+  useHotkey("app.snoozeThread", () => {
+    const [later] = snoozePresets();
+    if (later && activeThreadIdRef.current && awaitingThreadIds.has(activeThreadIdRef.current)) void snoozeActive(later.until);
+  });
   const seenWaitingRef = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!threadsSeeded) return;
@@ -947,6 +969,9 @@ export function App() {
                               : {})}
                             headerActions={
                               <>
+                                {awaitingThreadIds.has(activeThreadId) && (
+                                  <SnoozeMenu labeled={!isMobile} onSnooze={(until) => void snoozeActive(until)} />
+                                )}
                                 {threadTitles.has(activeThreadId) &&
                                   !backgroundThreadIds.has(activeThreadId) && (
                                   <FlagThreadButton

@@ -46,6 +46,13 @@ export const HOTKEY_CATALOG: HotkeyActionDef[] = [
     scope: "global",
   },
   {
+    id: "app.snoozeThread",
+    label: "Snooze this waiting item until later today",
+    category: "navigation",
+    defaultChord: "CmdOrCtrl+Shift+J",
+    scope: "global",
+  },
+  {
     id: "app.focusSearch",
     label: "Focus list search",
     category: "navigation",

@@ -52,8 +52,9 @@ import { useAppToast } from "./AppToast.js";
 import { SwipeToDelete } from "./SwipeToDelete.js";
 import { FolderNameDialog } from "./FolderNameDialog.js";
 import { L } from "../lexicon.js";
-import { snoozePresets, activeSnooze } from "../lib/todo-ownership.js";
-import { inboxThreads, isListed, isWaiting, mergeThreadRows, waitingReason, type InboxFilter } from "../lib/inbox-views.js";
+import { activeSnooze } from "../lib/todo-ownership.js";
+import { SnoozeMenu } from "./SnoozeMenu.js";
+import { formatSnoozeTime, inboxThreads, isListed, isWaiting, mergeThreadRows, waitingReason, type InboxFilter } from "../lib/inbox-views.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -454,6 +455,13 @@ export function Sidebar({
   );
 
   const activeRow = rows.find((t) => t.threadId === activeThreadId);
+  const snoozedRows = useMemo(
+    () =>
+      rows
+        .filter((t) => t.awaitingAction && activeSnooze(t.snoozedUntil, now))
+        .sort((a, b) => Date.parse(a.snoozedUntil!) - Date.parse(b.snoozedUntil!)),
+    [rows, now],
+  );
   const otherWaiting = useMemo(
     () => rows.filter((t) => isWaiting(t, now) && t.threadId !== activeThreadId),
     [rows, activeThreadId, now],
@@ -726,7 +734,11 @@ export function Sidebar({
           filter === "waiting" ? (
             <div className="sidebar-empty">
               <div className="sidebar-empty-title">Nothing is waiting on you</div>
-              <div className="sidebar-empty-sub">Questions from agents and workflow decisions show up here. See All for every conversation.</div>
+              <div className="sidebar-empty-sub">
+                {snoozedRows.length > 0
+                  ? `${snoozedRows.length} snoozed — the next returns ${formatSnoozeTime(snoozedRows[0]!.snoozedUntil!)}.`
+                  : "Questions from agents and workflow decisions show up here. See All for every conversation."}
+              </div>
             </div>
           ) : (
             <div className="sidebar-empty">
@@ -844,31 +856,7 @@ export function Sidebar({
                                 )}
                                 {t.source === "fork" && <span className="thread-badge">⑂</span>}
                                 <span className="thread-actions">
-                                  {needsAction && (
-                                    <DropdownMenu>
-                                      <DropdownMenuTrigger asChild>
-                                        <button
-                                          className="thread-action"
-                                          aria-label="Snooze"
-                                          title="Snooze"
-                                          onClick={(e) => e.stopPropagation()}
-                                        >
-                                          <Clock size={14} />
-                                        </button>
-                                      </DropdownMenuTrigger>
-                                      <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
-                                        <DropdownMenuLabel>Snooze until</DropdownMenuLabel>
-                                        {snoozePresets().map((preset) => (
-                                          <DropdownMenuItem key={preset.label} onSelect={() => void onSnooze(t, preset.until)}>
-                                            {preset.label}
-                                          </DropdownMenuItem>
-                                        ))}
-                                        {snoozedUntil && (
-                                          <DropdownMenuItem onSelect={() => void onSnooze(t, null)}>Wake now</DropdownMenuItem>
-                                        )}
-                                      </DropdownMenuContent>
-                                    </DropdownMenu>
-                                  )}
+                                  {needsAction && <SnoozeMenu onSnooze={(until) => void onSnooze(t, until)} />}
                                   <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
                                       <button
@@ -944,6 +932,24 @@ export function Sidebar({
               );
             })}
           </div>
+        )}
+        {filter === "waiting" && snoozedRows.length > 0 && (
+          <details className="snoozed-section">
+            <summary>Snoozed ({snoozedRows.length})</summary>
+            <ul>
+              {snoozedRows.map((t) => (
+                <li key={t.threadId}>
+                  <button type="button" className="snoozed-open" onClick={() => openOrSelect(t)}>
+                    <span className="snoozed-title">{t.title}</span>
+                    <span className="snoozed-when">Returns {formatSnoozeTime(t.snoozedUntil!)}</span>
+                  </button>
+                  <button type="button" className="snoozed-wake" onClick={() => void onSnooze(t, null)}>
+                    Wake now
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </div>
 
