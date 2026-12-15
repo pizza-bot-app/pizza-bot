@@ -48,6 +48,8 @@ export function mountWebApp(app: Hono, options: WebAppOptions): void {
     };
     c.header("Content-Type", "text/javascript; charset=utf-8");
     c.header("Cache-Control", "no-store");
+    c.header("Cross-Origin-Resource-Policy", "same-origin");
+    c.header("X-Content-Type-Options", "nosniff");
     return c.body(`window.__PIZZA_CONFIG__ = ${JSON.stringify(config)};\n`);
   });
 
