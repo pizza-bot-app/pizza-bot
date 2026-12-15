@@ -51,34 +51,36 @@ export class RunMaintenance {
 
   /** Reindexing must create the thread row before title generation reads it. */
   async onRunEnd(threadId: string): Promise<void> {
-    await this.reindexThread(threadId);
-    await this.maybeGenerateTitle(threadId);
+    const messages = await this.reindexThread(threadId);
+    await this.maybeGenerateTitle(threadId, messages);
   }
 
-  async reindexThread(threadId: string): Promise<void> {
+  async reindexThread(threadId: string): Promise<IndexableMessage[] | undefined> {
+    let messages: IndexableMessage[] | undefined;
     try {
       // Run activity remains authoritative even if checkpoint reads or indexing fail.
       this.deps.threadStore.ensure({ threadId });
       this.deps.threadStore.touch(threadId);
-      const messages = await this.deps.getMessages(threadId);
+      messages = await this.deps.getMessages(threadId);
       this.deps.search.reindexThread(threadId, messages);
       this.deps.threadStore.update(threadId, previewOf(messages));
     } catch (error) {
       // Search indexing is best-effort.
       this.logFailure("reindex", threadId, error);
     }
+    return messages;
   }
 
   /**
    * Generate only from a completed opening exchange, and never replace a
    * non-default title.
    */
-  async maybeGenerateTitle(threadId: string): Promise<void> {
+  async maybeGenerateTitle(threadId: string, loaded?: IndexableMessage[]): Promise<void> {
     try {
       const thread = this.deps.threadStore.get(threadId);
       if (!thread || !isDefaultTitle(thread.title)) return;
 
-      const messages = await this.deps.getMessages(threadId);
+      const messages = loaded ?? (await this.deps.getMessages(threadId));
       const userMessage = firstTextByRole(messages, "human");
       const assistantMessage = firstTextByRole(messages, "ai");
       if (!userMessage || !assistantMessage) return;

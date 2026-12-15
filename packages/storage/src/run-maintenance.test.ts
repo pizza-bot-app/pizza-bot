@@ -130,6 +130,23 @@ describe("RunMaintenance", () => {
     expect(app.threadStore.get("t1")?.lastActivityAt).not.toBe(before.lastActivityAt);
   });
 
+  it("reads the checkpoint once when a run ends", async () => {
+    app.threadStore.create({ threadId: "t1" });
+    let reads = 0;
+    const rm = new RunMaintenance({
+      threadStore: app.threadStore,
+      search: app.search,
+      getMessages: async () => {
+        reads += 1;
+        return [human("h1", "q"), ai("a1", "a")];
+      },
+      generateTitle: async () => "A title",
+    });
+    await rm.onRunEnd("t1");
+    expect(app.threadStore.get("t1")?.title).toBe("A title");
+    expect(reads).toBe(1);
+  });
+
   it("logs the failures it swallows", async () => {
     app.threadStore.create({ threadId: "t1" });
     const log: string[] = [];

@@ -77,7 +77,7 @@ export class SearchStore {
       CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
         thread_id UNINDEXED,
         message_id UNINDEXED,
-        role,
+        role UNINDEXED,
         text,
         tokenize = 'porter'
       );

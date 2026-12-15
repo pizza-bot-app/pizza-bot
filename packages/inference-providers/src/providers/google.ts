@@ -220,7 +220,6 @@ export class GoogleLangChainModelProvider implements ModelProvider {
 
     try {
       const result = await this.discover(apiKey);
-      if (!result) return [];
       this.detectedPlatform = result.platform;
       this.descriptors.clear();
       for (const descriptor of result.models) {
@@ -394,12 +393,6 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     if (this.detectedPlatform) return this.detectedPlatform;
     if (this.models) return "gai";
     const result = await this.discover(apiKey);
-    if (!result) {
-      throw new GoogleBuildError(
-        "The Google API key was not accepted by Google AI Studio or Vertex AI Express.",
-        "AUTH_EXPIRED",
-      );
-    }
     this.detectedPlatform = result.platform;
     for (const descriptor of result.models) {
       this.descriptors.set(descriptor.id, descriptor);
@@ -407,7 +400,7 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     return result.platform;
   }
 
-  private async discover(apiKey: string): Promise<DiscoveryResult | undefined> {
+  private async discover(apiKey: string): Promise<DiscoveryResult> {
     const requested = this.requestedPlatform();
     if (requested !== "gcp") {
       const models = await this.discoverAiModels(apiKey);
@@ -416,7 +409,6 @@ export class GoogleLangChainModelProvider implements ModelProvider {
       if (models && (await this.aiStudioCanGenerate(apiKey, models))) {
         return { platform: "gai", models };
       }
-      if (requested === "gai") return undefined;
     }
 
     const models = await this.discoverModelsDev("google-vertex");
