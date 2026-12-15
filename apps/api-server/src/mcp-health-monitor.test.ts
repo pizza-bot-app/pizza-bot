@@ -68,6 +68,22 @@ describe("McpHealthMonitor", () => {
     ]);
   });
 
+  it("listens to a connection's stderr once across re-arms", async () => {
+    const mon = new McpHealthMonitor();
+    const stderr = new PassThrough();
+    const conns = { outlook: { transport: { stderr } } as FakeConn };
+    await mon.arm(fakeClient(conns), catalogOf({ outlook: ["email_read"] }), () => {});
+    stderr.emit("data", Buffer.from("before re-arm\n"));
+    mon.disarm();
+    await mon.arm(fakeClient(conns), catalogOf({ outlook: ["email_read"] }), () => {});
+
+    stderr.emit("data", Buffer.from("after re-arm\n"));
+    conns.outlook.onclose?.();
+
+    expect(stderr.listenerCount("data")).toBe(1);
+    expect(mon.snapshot().outlook!.stderrTail).toEqual(["after re-arm"]);
+  });
+
   it("does NOT treat a close as a crash after disarm (intentional teardown)", async () => {
     const mon = new McpHealthMonitor();
     const conns = { outlook: {} as FakeConn };

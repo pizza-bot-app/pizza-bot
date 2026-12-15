@@ -336,6 +336,33 @@ function sameStringRecord(
   );
 }
 
+interface McpCapabilities {
+  tools: Record<string, unknown>;
+  catalog: ToolCatalog;
+}
+
+type McpCapabilityUpdate = (current: McpCapabilities) => McpCapabilities;
+
+const keepMcpCapabilities: McpCapabilityUpdate = (current) => current;
+
+/** Replaces one server's tools with those `source` holds for it, or drops them. */
+function withMcpServer(
+  current: McpCapabilities,
+  server: string,
+  source?: McpCapabilities,
+): McpCapabilities {
+  const owned = (name: string) => name.startsWith(`mcp:${server}:`);
+  const tools = Object.fromEntries([
+    ...Object.entries(current.tools).filter(([name]) => !owned(name)),
+    ...Object.entries(source?.tools ?? {}).filter(([name]) => owned(name)),
+  ]);
+  const catalog: ToolCatalog = { ...current.catalog };
+  delete catalog[server];
+  const names = source?.catalog[server];
+  if (names) catalog[server] = names;
+  return { tools, catalog };
+}
+
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
@@ -433,11 +460,10 @@ export class AgentHost {
   private readonly mcpLifecycle = new Map<string, McpLifecycleState>();
   private mcpTools: Record<string, unknown> = {};
   private mcpCatalog: ToolCatalog = {};
-  private pendingMcpCapabilities: {
-    tools: Record<string, unknown>;
-    catalog: ToolCatalog;
-  } | undefined;
+  private mcpClient?: McpClientPool | undefined;
+  private pendingMcpCapabilities: McpCapabilityUpdate | undefined;
   private mcpCapabilityUpdates: Promise<void> = Promise.resolve();
+  private mcpCapabilityApplies: Promise<void> = Promise.resolve();
   private mcpCapabilityDrainScheduled = false;
   private mcpReloads: Promise<void> = Promise.resolve();
   private readonly mcpRetirements = new Set<Promise<void>>();
@@ -615,6 +641,7 @@ export class AgentHost {
       (graphs) => {
         this.graphs = graphs;
         this.readinessState = "ready";
+        if (this.closing) return;
         this.initialMcpStartup = this.reloadMcpServers().catch((err) => {
           console.error("[mcp] initial background startup failed:", err);
         });
@@ -1197,19 +1224,21 @@ export class AgentHost {
     modelId: string,
     build: (qualified: string) => Promise<BaseChatModel>,
   ): Promise<BaseChatModel> {
-    return build(modelId).catch((err: unknown) => {
-      console.warn(
-        `[model] "${modelId}" unavailable — configure its provider in Settings. (${err instanceof Error ? err.message : String(err)})`,
-      );
-      return new UnavailableChatModel(
-        `Model "${modelId}" is not available. Configure an inference provider in Settings.`,
-      );
-    });
+    return build(modelId).catch((err: unknown) => this.unavailableModel(modelId, err));
+  }
+
+  private unavailableModel(modelId: string, err: unknown): BaseChatModel {
+    console.warn(
+      `[model] "${modelId}" unavailable — configure its provider in Settings. (${err instanceof Error ? err.message : String(err)})`,
+    );
+    return new UnavailableChatModel(
+      `Model "${modelId}" is not available. Configure an inference provider in Settings.`,
+    );
   }
 
   /**
    * Single authority for the global default: validates a non-null selection,
-   * persists it, then re-points the live default so `agentFor(undefined)`,
+   * re-points the live default, then persists it so `agentFor(undefined)`,
    * `/status`, and `/models` all agree without a restart.
    */
   async setDefaultModel(qualified: string | null): Promise<string> {
@@ -1233,9 +1262,9 @@ export class AgentHost {
           (remembered) => this.graphs!.automaticModels(remembered),
           (modelId) => this.graphs!.buildModel(modelId),
         );
+    await this.graphs!.setDefaultModel(selected.modelId, selected.model);
     this.providerConfigs.setDefaultModel(qualified);
     this.modelId = selected.modelId;
-    await this.graphs!.setDefaultModel(selected.modelId, selected.model);
     return this.modelId;
   }
 
@@ -1329,6 +1358,23 @@ export class AgentHost {
     };
   }
 
+  /**
+   * Changes the live MCP tool set. Updates run one at a time and derive from the
+   * set current when they start, so a stale snapshot cannot revive a crashed server.
+   */
+  private updateMcpCapabilities(
+    update: McpCapabilityUpdate,
+    forceRebuild = false,
+  ): Promise<void> {
+    const applied = this.mcpCapabilityApplies.then(() => {
+      const next = update({ tools: this.mcpTools, catalog: this.mcpCatalog });
+      return this.applyMcpCapabilities(next.tools, next.catalog, forceRebuild);
+    });
+    this.mcpCapabilityApplies = applied.catch(() => {});
+    return applied;
+  }
+
+  /** Call through `updateMcpCapabilities`, which serializes it. */
   private async applyMcpCapabilities(
     tools: Record<string, unknown>,
     catalog: ToolCatalog,
@@ -1355,11 +1401,8 @@ export class AgentHost {
     }
   }
 
-  private queueMcpCapabilities(
-    tools: Record<string, unknown>,
-    catalog: ToolCatalog,
-  ): void {
-    this.pendingMcpCapabilities = { tools, catalog };
+  private queueMcpCapabilities(pending: McpCapabilityUpdate): void {
+    this.pendingMcpCapabilities = pending;
     if (this.mcpCapabilityDrainScheduled) return;
     this.mcpCapabilityDrainScheduled = true;
     const update = this.mcpCapabilityUpdates
@@ -1368,16 +1411,13 @@ export class AgentHost {
         while (this.pendingMcpCapabilities) {
           const next = this.pendingMcpCapabilities;
           this.pendingMcpCapabilities = undefined;
-          await this.applyMcpCapabilities(next.tools, next.catalog);
+          await this.updateMcpCapabilities(next);
         }
       })
       .finally(() => {
         this.mcpCapabilityDrainScheduled = false;
         if (this.pendingMcpCapabilities) {
-          this.queueMcpCapabilities(
-            this.pendingMcpCapabilities.tools,
-            this.pendingMcpCapabilities.catalog,
-          );
+          this.queueMcpCapabilities(this.pendingMcpCapabilities);
         }
       });
     this.mcpCapabilityUpdates = update;
@@ -1406,7 +1446,7 @@ export class AgentHost {
     try {
       // Skill files are captured when graphs are built, so force replacement even
       // when readiness and tool grants did not change.
-      await this.applyMcpCapabilities(this.mcpTools, this.mcpCatalog, true);
+      await this.updateMcpCapabilities(keepMcpCapabilities, true);
     } catch (error) {
       this.skillInventory = previousInventory;
       throw error;
@@ -1434,7 +1474,7 @@ export class AgentHost {
     this.agentInventory = merged;
     try {
       // Prompts and models are captured when graphs are built.
-      await this.applyMcpCapabilities(this.mcpTools, this.mcpCatalog, true);
+      await this.updateMcpCapabilities(keepMcpCapabilities, true);
     } catch (error) {
       this.agentInventory = previousInventory;
       throw error;
@@ -1476,7 +1516,7 @@ export class AgentHost {
     const previous = this.capabilityPreferences.get(key);
     this.capabilityPreferences.set(key, enabled);
     try {
-      await this.applyMcpCapabilities(this.mcpTools, this.mcpCatalog, true);
+      await this.updateMcpCapabilities(keepMcpCapabilities, true);
     } catch (error) {
       if (previous === undefined) this.capabilityPreferences.delete(key);
       else this.capabilityPreferences.set(key, previous);
@@ -1636,11 +1676,7 @@ export class AgentHost {
     else if (event.status === "retrying") mcpLog.warn("Retrying MCP server connection", context);
     else mcpLog.info(`MCP server ${event.status}`, context);
     if (event.status === "error" && this.graphs) {
-      const latest = this.pendingMcpCapabilities ?? {
-        tools: this.mcpTools,
-        catalog: this.mcpCatalog,
-      };
-      this.queueMcpCapabilities(latest.tools, latest.catalog);
+      this.queueMcpCapabilities(this.pendingMcpCapabilities ?? keepMcpCapabilities);
     }
   }
 
@@ -1664,7 +1700,7 @@ export class AgentHost {
   }
 
   private async armMcpHealth(): Promise<void> {
-    const client = this.pluginsImpl?.client as McpClientLike | undefined;
+    const client = this.mcpClient as McpClientLike | undefined;
     if (!client) return;
     await this.mcpHealth.arm(client, this.mcpCatalog, (server) =>
       this.handleMcpCrash(server),
@@ -1672,9 +1708,6 @@ export class AgentHost {
   }
 
   private handleMcpCrash(server: string): void {
-    const plugins = this.pluginsImpl;
-    if (!plugins) return;
-    const deadToolNames = new Set(this.mcpCatalog[server] ?? []);
     const crashed = this.mcpHealth.snapshot()[server];
     this.mcpLifecycle.set(server, {
       status: "crashed",
@@ -1683,18 +1716,10 @@ export class AgentHost {
       detail: crashed?.detail ?? "connection closed unexpectedly",
     });
     console.error(
-      `[mcp] server "${server}" crashed — invalidating ${deadToolNames.size} tool(s); ` +
+      `[mcp] server "${server}" crashed — invalidating ${this.mcpCatalog[server]?.length ?? 0} tool(s); ` +
         "scheduling reconnect",
     );
-    const nextCatalog: ToolCatalog = { ...this.mcpCatalog };
-    delete nextCatalog[server];
-    const nextTools: Record<string, unknown> = {};
-    for (const [name, tool] of Object.entries(this.mcpTools)) {
-      if (!name.startsWith(`mcp:${server}:`)) {
-        nextTools[name] = tool;
-      }
-    }
-    void this.applyMcpCapabilities(nextTools, nextCatalog).catch((err) => {
+    void this.updateMcpCapabilities((current) => withMcpServer(current, server)).catch((err) => {
       console.error(`[mcp] failed to rebuild tools after "${server}" crash:`, err);
     });
     this.scheduleMcpRecovery(server);
@@ -1714,7 +1739,7 @@ export class AgentHost {
   }
 
   private retireMcpClient(client: McpClientPool | undefined): void {
-    if (!client || client === this.pluginsImpl?.client) return;
+    if (!client || client === this.mcpClient) return;
     const retirement = this.protocolRuns
       .whenIdle()
       .then(() => client.close());
@@ -1751,8 +1776,6 @@ export class AgentHost {
     }
 
     const previousLifecycle = this.mcpLifecycle.get(id);
-    const previousTools = this.mcpTools;
-    const previousCatalog = this.mcpCatalog;
     this.mcpLifecycle.set(id, { status: "loading", toolCount: 0 });
 
     const result = await connectMcpServers(
@@ -1777,26 +1800,7 @@ export class AgentHost {
       return (await this.listMcpServers()).find((server) => server.id === id);
     }
 
-    const nextTools = Object.fromEntries(
-      Object.entries(previousTools).filter(
-        ([name]) => !name.startsWith(`mcp:${id}:`),
-      ),
-    );
-    Object.assign(nextTools, result.tools);
-    const nextCatalog: ToolCatalog = {
-      ...previousCatalog,
-      [id]: connectedTools,
-    };
-    const plugins = this.pluginsImpl;
-    if (!plugins) {
-      await result.client.close().catch(() => {});
-      if (previousLifecycle) this.mcpLifecycle.set(id, previousLifecycle);
-      else this.mcpLifecycle.delete(id);
-      throw new Error("MCP client pool is unavailable");
-    }
-
-    const mutable = plugins as { client?: McpClientPool };
-    const existingPool = mutable.client;
+    const existingPool = this.mcpClient;
     let activePool: McpClientPool;
     let displaced: McpClientPool | undefined;
     if (existingPool) {
@@ -1804,11 +1808,15 @@ export class AgentHost {
       activePool = existingPool;
     } else {
       activePool = result.client;
-      mutable.client = activePool;
+      this.mcpClient = activePool;
     }
 
+    let previous: McpCapabilities | undefined;
     try {
-      await this.applyMcpCapabilities(nextTools, nextCatalog);
+      await this.updateMcpCapabilities((current) => {
+        previous = current;
+        return withMcpServer(current, id, result);
+      });
       await this.mcpHealth.armServer(
         activePool as McpClientLike,
         id,
@@ -1821,13 +1829,15 @@ export class AgentHost {
       if (existingPool) {
         failedReplacement = existingPool.replaceServer(id, displaced);
       } else {
-        delete mutable.client;
+        this.mcpClient = undefined;
         failedReplacement = activePool;
       }
       await failedReplacement?.close().catch(() => {});
       if (previousLifecycle) this.mcpLifecycle.set(id, previousLifecycle);
       else this.mcpLifecycle.delete(id);
-      await this.applyMcpCapabilities(previousTools, previousCatalog).catch(() => {});
+      await this.updateMcpCapabilities((current) => withMcpServer(current, id, previous)).catch(
+        () => {},
+      );
       throw error;
     }
 
@@ -1867,14 +1877,16 @@ export class AgentHost {
     apply: (result: McpConnectResult) => Promise<void>,
   ): Promise<void> {
     const previousLifecycle = this.beginMcpReload(merged);
-    const previousTools = this.mcpTools;
-    const previousCatalog = this.mcpCatalog;
+    let previous: McpCapabilities = { tools: this.mcpTools, catalog: this.mcpCatalog };
     this.mcpHealth.disarm();
-    const previousClient = this.pluginsImpl?.client;
+    const previousClient = this.mcpClient;
     let replacementClient: McpClientPool | undefined;
     try {
       // Normal turns continue against a graph containing dependency-free skills.
-      await this.applyMcpCapabilities({}, {});
+      await this.updateMcpCapabilities((current) => {
+        previous = current;
+        return { tools: {}, catalog: {} };
+      });
       const result = await connectMcpServers(
         merged,
         process.env.PIZZA_MCP_NODE_PATH ?? undefined,
@@ -1892,19 +1904,21 @@ export class AgentHost {
           ),
           onStatus: (event) => this.recordMcpStatus(event),
           onProgress: ({ tools, catalog }) => {
-            this.queueMcpCapabilities(tools, catalog);
+            this.queueMcpCapabilities(() => ({ tools, catalog }));
           },
         },
       );
       replacementClient = result.client;
       await this.flushMcpCapabilities();
       await apply(result);
+      this.mcpClient = result.client;
       await this.armMcpHealth();
       this.retireMcpClient(previousClient);
     } catch (err) {
       await replacementClient?.close().catch(() => {});
+      this.mcpClient = previousClient;
       this.restoreMcpLifecycle(previousLifecycle);
-      await this.applyMcpCapabilities(previousTools, previousCatalog).catch(() => {});
+      await this.updateMcpCapabilities(() => previous).catch(() => {});
       await this.armMcpHealth();
       throw err;
     }
@@ -1940,8 +1954,7 @@ export class AgentHost {
     const nextPluginEntries = mcpEntriesFromRegistry(next.registry);
     const mergedEntries = this.effectiveMcpEntries(nextPluginEntries, userEntries, next);
 
-    await this.connectAndSwap(mergedEntries, async ({ client, tools, catalog }) => {
-      if (client) (next as { client?: McpClientPool }).client = client;
+    await this.connectAndSwap(mergedEntries, async ({ tools, catalog }) => {
       (next as { tools: Record<string, unknown> }).tools = tools;
       (next as { catalog: ToolCatalog }).catalog = catalog;
 
@@ -1963,7 +1976,7 @@ export class AgentHost {
       this.skillInventory = skills;
       this.agentInventory = agents;
       try {
-        await this.applyMcpCapabilities(tools, catalog, true);
+        await this.updateMcpCapabilities(() => ({ tools, catalog }), true);
         this.pluginsImpl = next;
         this.pluginMcpServers = nextPluginEntries;
         this.pluginSkills = next.skills;
@@ -2085,14 +2098,8 @@ export class AgentHost {
       userEntries,
     );
 
-    await this.connectAndSwap(merged, async ({ client, tools: mcpTools, catalog }) => {
-      await this.applyMcpCapabilities(mcpTools, catalog);
-
-      if (this.pluginsImpl) {
-        const mutable = this.pluginsImpl as { client?: McpClientPool };
-        if (client) mutable.client = client;
-        else delete mutable.client;
-      }
+    await this.connectAndSwap(merged, async ({ tools, catalog }) => {
+      await this.updateMcpCapabilities(() => ({ tools, catalog }));
       console.log(
         `[mcp] reloaded ${Object.keys(userEntries).length} user server(s); catalog now ${Object.keys(catalog).length} connected`,
       );
@@ -2278,6 +2285,7 @@ export class AgentHost {
         modelId: host.modelId,
         models: registry,
         dependencies,
+        buildFallbackModel: (modelId, error) => host.unavailableModel(modelId, error),
         getPersonaAddendum: () => host.settings.get().customPromptAddendum,
         getMaxToolCalls: () => host.settings.get().maxToolCalls,
         getMaxSubagentToolCalls: () => host.settings.get().maxSubagentToolCalls,
@@ -2331,7 +2339,9 @@ export class AgentHost {
     await Promise.allSettled(this.mcpRetirements);
     // Disarm before closing transports because their onclose hooks also fire here.
     this.mcpHealth.disarm();
-    await this.pluginsImpl?.client?.close().catch(() => {});
+    await this.mcpCapabilityUpdates.catch(() => {});
+    await this.mcpCapabilityApplies;
+    await this.mcpClient?.close().catch(() => {});
     this.persistence.close();
     // The app SQLite handle closes last so no drained write lands on a closed DB.
     this.appDb.close();

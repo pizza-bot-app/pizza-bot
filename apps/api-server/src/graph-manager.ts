@@ -21,6 +21,8 @@ export interface GraphManagerOptions {
   modelId: string;
   models: ModelRegistry;
   dependencies: RuntimeDeps;
+  /** Stands in for a default model that cannot be built, so a rebuild still succeeds. */
+  buildFallbackModel?: (modelId: string, error: unknown) => BaseChatModel;
   /** Read at every graph build so a persona change takes effect on rebuild. */
   getPersonaAddendum?: () => string;
   /** Read at every graph build so a tool-call limit change takes effect on rebuild. */
@@ -75,6 +77,7 @@ export class GraphManager {
   private modelId: string;
   private readonly models: ModelRegistry;
   private dependencies: RuntimeDeps;
+  private readonly buildFallbackModel: GraphManagerOptions["buildFallbackModel"];
   private readonly getPersonaAddendum: () => string;
   private readonly getMaxToolCalls: () => number;
   private readonly getMaxSubagentToolCalls: () => number;
@@ -90,6 +93,7 @@ export class GraphManager {
     this.modelId = opts.modelId;
     this.models = opts.models;
     this.dependencies = opts.dependencies;
+    this.buildFallbackModel = opts.buildFallbackModel;
     this.getPersonaAddendum = opts.getPersonaAddendum ?? (() => "");
     this.getMaxToolCalls = opts.getMaxToolCalls ?? (() => DEFAULT_SETTINGS.maxToolCalls);
     this.getMaxSubagentToolCalls = opts.getMaxSubagentToolCalls ??
@@ -229,7 +233,15 @@ export class GraphManager {
 
   async configureProvider(providerId: string, config: ResolvedProviderConfig): Promise<void> {
     if (!this.models.configureProvider(providerId, config)) return;
-    await this.enqueueUpdate(() => this.rebuild());
+    await this.enqueueUpdate(async () => {
+      // A configuration that breaks its own provider's default must be rejected
+      // rather than hidden behind the fallback.
+      if (this.modelId.startsWith(`${providerId}:`)) {
+        await this.applyCapabilities(await this.buildDefaultModel());
+      } else {
+        await this.rebuild();
+      }
+    });
   }
 
   /** The live default served by `agentFor(undefined)` and reported by `/status`. */
@@ -247,10 +259,9 @@ export class GraphManager {
    * warmup) so an as-yet-uncredentialed default degrades rather than throws.
    */
   async setDefaultModel(qualified: string, model: BaseChatModel): Promise<void> {
-    if (qualified === this.modelId) return;
     await this.enqueueUpdate(async () => {
-      this.modelId = qualified;
-      await this.applyCapabilities(model);
+      if (qualified === this.modelId) return;
+      await this.applyCapabilities(model, this.dependencies, qualified);
     });
   }
 
@@ -313,7 +324,7 @@ export class GraphManager {
       return createPizzaBotAgent(this.systemPrompt(deps), this.depsForModel(deps, model));
     })().catch((err) => {
       // Rejected promises must not poison the graph cache.
-      this.cache.delete(resolvedModelId);
+      if (this.cache.get(resolvedModelId) === built) this.cache.delete(resolvedModelId);
       throw err;
     });
     this.cache.set(resolvedModelId, built);
@@ -371,12 +382,17 @@ export class GraphManager {
   }
 
   private async rebuild(dependencies = this.dependencies): Promise<void> {
-    await this.applyCapabilities(await this.buildDefaultModel(), dependencies);
+    const model = await this.buildDefaultModel().catch((error: unknown) => {
+      if (!this.buildFallbackModel) throw error;
+      return this.buildFallbackModel(this.modelId, error);
+    });
+    await this.applyCapabilities(model, dependencies);
   }
 
   private async applyCapabilities(
     model: BaseChatModel,
     dependencies = this.dependencies,
+    modelId = this.modelId,
   ): Promise<void> {
     const runtimeSettings = this.readRuntimeSettings(dependencies);
     const resolved = await this.withAgentModels(dependencies);
@@ -389,6 +405,7 @@ export class GraphManager {
     this.compiledAvailability = resolved.agentAvailability;
     this.agentImpl = agent;
     this.appliedRuntimeSettings = runtimeSettings;
+    this.modelId = modelId;
     this.cache.clear();
     this.cache.set(this.modelId, Promise.resolve(agent));
     this.rootAgents.clear();
