@@ -16,15 +16,8 @@ export class GraphRegistry {
   constructor(readonly dir: string) {}
 
   async list(): Promise<GraphListing> {
-    let files: string[];
-    try {
-      files = (await readdir(this.dir)).filter((file) => file.endsWith(".json")).sort();
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { graphs: [], invalid: [] };
-      throw error;
-    }
     const listing: GraphListing = { graphs: [], invalid: [] };
-    for (const file of files) {
+    for (const file of await this.files()) {
       const loaded = await this.load(file);
       if (loaded.ok && loaded.spec.id === file.slice(0, -".json".length)) listing.graphs.push(loaded.spec);
       else listing.invalid.push({ file, errors: loaded.ok ? ["id does not match file name"] : loaded.errors });
@@ -55,9 +48,12 @@ export class GraphRegistry {
     });
   }
 
+  /** Deletes any file `list` reports, including one that does not parse. */
   async delete(id: string): Promise<boolean> {
-    if (!(await this.get(id))) return false;
-    await this.serialized(id, () => rm(join(this.dir, `${id}.json`), { force: true }));
+    const file = `${id}.json`;
+    // Matching a directory entry also keeps an id with path separators inside `dir`.
+    if (!(await this.files()).includes(file)) return false;
+    await this.serialized(id, () => rm(join(this.dir, file), { force: true }));
     return true;
   }
 
@@ -71,6 +67,15 @@ export class GraphRegistry {
       if (this.pendingWrites.get(id) === settled) this.pendingWrites.delete(id);
     });
     return turn;
+  }
+
+  private async files(): Promise<string[]> {
+    try {
+      return (await readdir(this.dir)).filter((file) => file.endsWith(".json")).sort();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
   }
 
   private async load(file: string): Promise<{ ok: true; spec: GraphSpec } | { ok: false; errors: string[] }> {
