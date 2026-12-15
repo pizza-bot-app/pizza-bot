@@ -49,7 +49,7 @@ export const HOTKEY_CATALOG: HotkeyActionDef[] = [
     id: "app.snoozeThread",
     label: "Snooze this waiting item until later today",
     category: "navigation",
-    defaultChord: "CmdOrCtrl+Shift+J",
+    defaultChord: "CmdOrCtrl+Shift+H",
     scope: "global",
   },
   {
