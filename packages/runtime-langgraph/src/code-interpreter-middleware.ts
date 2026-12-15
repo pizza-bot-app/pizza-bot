@@ -200,8 +200,13 @@ export async function createWorkerCodeInterpreterMiddleware(
       if (--session.hostCallsInFlight === 0) session.watchdog?.resume();
       try {
         session.worker.postMessage(payload);
-      } catch {
-        // The worker is already gone; its pending guest calls die with it.
+      } catch (error) {
+        // Structured clone rejected the value; the guest still needs an answer.
+        session.worker.postMessage({
+          kind: "settle",
+          id: message.id,
+          error: error instanceof Error ? error.message : String(error),
+        } satisfies HostToWorker);
       }
     };
     try {
@@ -424,9 +429,12 @@ export async function createWorkerCodeInterpreterMiddleware(
         agentTools.filter((candidate) => candidate.name !== template.name)
           .map((candidate) => [candidate.name, candidate]),
       );
-      ptcTools = options.ptc
-        .map((name) => byName.get(name))
-        .filter((candidate): candidate is ToolLike => candidate !== undefined);
+      // Concurrent invocations share this binding, and one's final call carries no tools.
+      if (agentTools.length > 0) {
+        ptcTools = options.ptc
+          .map((name) => byName.get(name))
+          .filter((candidate): candidate is ToolLike => candidate !== undefined);
+      }
       taskTool = agentTools.find((candidate) => candidate.name === "task") ?? taskTool;
       // Upstream still builds the system prompt, including the generated `tools.*`
       // type declarations, off the same tool list.
