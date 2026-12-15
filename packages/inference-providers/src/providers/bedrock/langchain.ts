@@ -245,7 +245,10 @@ export class BedrockLangChainModelProvider implements ModelProvider {
         ListFoundationModelsCommand,
         ListInferenceProfilesCommand,
       } = await import("@aws-sdk/client-bedrock");
-      const client = this.client ?? new BedrockClient(await this.clientConfig());
+      const ownedClient = this.client
+        ? undefined
+        : new BedrockClient(await this.clientConfig());
+      const client = this.client ?? ownedClient!;
       const [foundationResult, profileResult, mantleResult] = await Promise.allSettled([
         client.send(new ListFoundationModelsCommand({
           byInferenceType: "ON_DEMAND",
@@ -253,7 +256,7 @@ export class BedrockLangChainModelProvider implements ModelProvider {
         })),
         client.send(new ListInferenceProfilesCommand({ maxResults: 1000 })),
         this.listMantleModels(),
-      ]);
+      ]).finally(() => ownedClient?.destroy());
       if (
         foundationResult.status === "rejected" &&
         profileResult.status === "rejected" &&
@@ -462,7 +465,10 @@ export class BedrockLangChainModelProvider implements ModelProvider {
       region: this.region,
       ...auth,
       ...(reasoningFields ? { additionalModelRequestFields: reasoningFields } : {}),
-      maxTokens: this.maxTokens,
+      maxTokens: Math.min(
+        this.maxTokens,
+        descriptor?.maxOutputTokens ?? Number.POSITIVE_INFINITY,
+      ),
       streamIdleTimeout: STREAM_IDLE_TIMEOUT_MS,
       ...(() => {
         const v = supportedToolChoiceValues(modelId);

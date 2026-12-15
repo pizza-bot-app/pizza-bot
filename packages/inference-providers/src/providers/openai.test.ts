@@ -90,6 +90,20 @@ describe("OpenAI model discovery", () => {
     ).not.toThrow();
   });
 
+  it("keeps the live endpoint when a new configuration is rejected", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "");
+    vi.stubEnv("OPENAI_BASE_URL", "");
+    const fetchFn = vi.fn(async () => Response.json({ data: [{ id: "local-chat-model" }] }));
+    const provider = new OpenAiLangChainModelProvider({
+      baseUrl: "http://localhost:8080/v1",
+      fetch: fetchFn,
+    });
+
+    expect(() => provider.configure({ method: "api-key", values: {} })).toThrow(/Base URL/);
+
+    await expect(provider.listModels()).resolves.toMatchObject([{ id: "local-chat-model" }]);
+  });
+
   it("excludes known non-chat model families", () => {
     expect(isChatModel("gpt-5")).toBe(true);
     expect(isChatModel("gpt-4o-search-preview")).toBe(true);
@@ -409,7 +423,10 @@ describe("OpenAI model construction", () => {
 });
 
 describe("OpenAI attachment conversion", () => {
-  it("projects base64 images into native Responses input blocks", async () => {
+  it.each([
+    ["responses", "responses-vision-model"],
+    ["auto", "gpt-5.5-pro"],
+  ])("projects base64 images into native Responses input blocks in %s mode", async (apiMode, modelId) => {
     let requestBody: Record<string, unknown> | undefined;
     const provider = new OpenAiLangChainModelProvider({
       fetch: vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
@@ -417,7 +434,7 @@ describe("OpenAI attachment conversion", () => {
         return openAiError("stop");
       }),
       models: [{
-        id: "responses-vision-model",
+        id: modelId,
         provider: "openai",
         displayName: "Responses Vision Model",
       }],
@@ -427,7 +444,7 @@ describe("OpenAI attachment conversion", () => {
       values: {
         apiKey: "test-key",
         baseUrl: "https://proxy.example/openai/v1",
-        apiMode: "responses",
+        apiMode,
       },
     });
     const message = new HumanMessage({
@@ -442,7 +459,7 @@ describe("OpenAI attachment conversion", () => {
       ] as unknown as string,
     });
 
-    const model = await provider.buildModel("responses-vision-model");
+    const model = await provider.buildModel(modelId);
     await expect(consume(model.stream([message]))).rejects.toThrow("stop");
 
     expect(requestBody?.input).toEqual([{

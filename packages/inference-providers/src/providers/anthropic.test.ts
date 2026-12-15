@@ -353,6 +353,23 @@ describe("Anthropic refusals", () => {
 
     expect(message.contentBlocks.map((block) => block.type)).toEqual(["text"]);
   });
+
+  it("caps the output budget at the model's advertised limit", async () => {
+    const provider = new AnthropicLangChainModelProvider({
+      apiKey: "test-key",
+      maxTokens: 8_192,
+      models: [{
+        id: "claude-small",
+        provider: "anthropic",
+        displayName: "Claude Small",
+        maxOutputTokens: 4_096,
+      }],
+    });
+
+    const model = await provider.buildModel("claude-small");
+
+    expect((model as unknown as { maxTokens: number }).maxTokens).toBe(4_096);
+  });
 });
 
 async function collect<T>(stream: Promise<AsyncIterable<T>>): Promise<T[]> {

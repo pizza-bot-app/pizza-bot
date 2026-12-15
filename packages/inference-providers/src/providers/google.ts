@@ -24,6 +24,7 @@ import {
 import { withContextWindow } from "../model-profile.js";
 import {
   catalogConnectionError,
+  catalogHttpError,
   missingCatalogCredentials,
 } from "../catalog-error.js";
 
@@ -449,7 +450,13 @@ export class GoogleLangChainModelProvider implements ModelProvider {
         headers: { "x-goog-api-key": apiKey },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
-      if (!response.ok) return undefined;
+      if (!response.ok) {
+        // Auto-detect reads a rejection as "try Vertex AI"; an explicit choice has no fallback.
+        if (this.requestedPlatform() === "gai") {
+          throw catalogHttpError("Google", response.status);
+        }
+        return undefined;
+      }
       const body = (await response.json()) as GoogleModelsResponse;
       for (const model of body.models ?? []) {
         const descriptor = googleModelDescriptor(model);

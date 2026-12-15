@@ -165,4 +165,64 @@ describe("Google thought-signature compatibility", () => {
       content: { type: "tool_call", id: "lc-tool-call-generated" },
     });
   });
+
+  it("does not mutate an emitted start event as later chunks arrive", async () => {
+    const chunks = (async function* () {
+      for (const text of ["Hel", "lo"]) {
+        yield new ChatGenerationChunk({ text, message: new AIMessageChunk(text) });
+      }
+    })();
+
+    const events = [];
+    for await (const event of convertGoogleChunksToEvents(chunks)) events.push(event);
+
+    expect(events.filter((event) => event.event.startsWith("content-block-"))).toEqual([
+      { event: "content-block-start", index: 0, content: { type: "text", text: "" } },
+      { event: "content-block-delta", index: 0, delta: { type: "text-delta", text: "Hel" } },
+      { event: "content-block-delta", index: 0, delta: { type: "text-delta", text: "lo" } },
+      { event: "content-block-finish", index: 0, content: { type: "text", text: "Hello" } },
+    ]);
+  });
+
+  it.each([
+    ["with provider IDs", ["call-a", "call-b"]],
+    ["without provider IDs", [undefined, undefined]],
+  ])("keeps parallel tool calls from separate chunks apart %s", async (_label, ids) => {
+    const chunks = (async function* () {
+      for (const [position, id] of ids.entries()) {
+        yield new ChatGenerationChunk({
+          text: "",
+          message: new AIMessageChunk({
+            content: "",
+            tool_calls: [{
+              type: "tool_call",
+              ...(id ? { id } : {}),
+              name: "read_file",
+              args: { file_path: `/${position}` },
+            }],
+          } as unknown as AIMessageChunkFields),
+        });
+      }
+    })();
+
+    let generated = 0;
+    const events = [];
+    for await (const event of convertGoogleChunksToEvents(chunks, () => `generated-${generated++}`)) {
+      events.push(event);
+    }
+
+    expect(events.filter((event) => event.event === "content-block-finish")).toEqual(
+      ids.map((id, index) => ({
+        event: "content-block-finish",
+        index,
+        content: {
+          type: "tool_call",
+          id: id ?? `generated-${index}`,
+          name: "read_file",
+          args: { file_path: `/${index}` },
+          index,
+        },
+      })),
+    );
+  });
 });
