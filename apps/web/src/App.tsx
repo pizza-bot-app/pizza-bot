@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiClient, type SearchHit, type ThreadInfo } from "@/api-client";
 import {
   Activity,
+  ArrowLeft,
   Inbox,
   MessageCircle,
 } from "lucide-react";
+import { useAppToast } from "@/components/AppToast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ChatPane } from "./components/ChatPane.js";
 import { Sidebar } from "./components/Sidebar.js";
@@ -28,9 +30,11 @@ import { GraphsModule } from "./components/graphs/GraphsModule.js";
 import { GraphRunPane } from "./components/graphs/GraphRunPane.js";
 import { TodosModule } from "./components/todos/TodosModule.js";
 import type { WorkThreadHint } from "./components/todos/TodoDetail.js";
+import { SnoozeMenu } from "./components/SnoozeMenu.js";
 import { FlagThreadButton } from "./components/todos/FlagThreadButton.js";
-import { flaggedThreadIds, openTodoForThread } from "./lib/todo-views.js";
-import { knownWorkThreads } from "./lib/todo-ownership.js";
+import { flaggedThreadTodos, openTodoForThread, todoForThread } from "./lib/todo-views.js";
+import { activeSnooze, knownWorkThreads, snoozePresets } from "./lib/todo-ownership.js";
+import { formatSnoozeTime, isWaiting } from "./lib/inbox-views.js";
 import { recipientOptions, threadAgent } from "./lib/thread-agent.js";
 import { subscribeSidebarRefresh } from "./sidebar-refresh.js";
 import {
@@ -84,6 +88,8 @@ export function App() {
   );
 
   const [view, setView] = useState<AppView>("inbox");
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [pluginFocus, setPluginFocus] = useState<string | undefined>(undefined);
   const openPlugin = (pluginName: string) => {
     setPluginFocus(pluginName);
@@ -95,6 +101,10 @@ export function App() {
   const visibleAdmin = adminVisibility(view);
   const desktopConnection = useDesktopConnection();
   const runningThreadIds = useRunningThreadIds();
+  const runningThreadIdsRef = useRef(runningThreadIds);
+  runningThreadIdsRef.current = runningThreadIds;
+  /** Conversations the user opened with New and has not sent in; a second New reuses one instead of adding another. */
+  const blankDraftsRef = useRef(new Set<string>());
 
   const agent = useMemo(
     () => ({
@@ -163,7 +173,7 @@ export function App() {
   const graphs = useGraphs(client, 5_000, visibleAdmin.graphs || view === "todos");
   const todos = useTodos(client);
   const refreshTodos = todos.refresh;
-  const flaggedThreads = useMemo(() => flaggedThreadIds(todos.todos), [todos.todos]);
+  const threadTodos = useMemo(() => flaggedThreadTodos(todos.todos), [todos.todos]);
   const [todoFocus, setTodoFocus] = useState<{ id: string; token: number } | null>(null);
   const openTodo = useCallback((todoId: string) => {
     setTodoFocus((prev) => ({ id: todoId, token: (prev?.token ?? 0) + 1 }));
@@ -173,6 +183,8 @@ export function App() {
   const { theme, persona, features, agent: agentSettings } = useSettings(client);
 
   const [threadTitles, setThreadTitles] = useState<Map<string, string>>(() => new Map());
+  const [threadActivity, setThreadActivity] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [returnThreadId, setReturnThreadId] = useState<string | null>(null);
   const [threadModels, setThreadModels] = useState<Map<string, string>>(() => new Map());
   // A thread's graph is fixed at creation, so entries are only ever added.
   const [threadGraphIds, setThreadGraphIds] = useState<Map<string, string>>(() => new Map());
@@ -216,14 +228,46 @@ export function App() {
     });
   }, []);
 
+  const mountedRef = useRef(true);
+  const snoozeWakeRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const seedThreadMetadataRef = useRef<(rows: ThreadInfo[]) => void>(() => {});
   const seedThreadMetadata = useCallback((rows: ThreadInfo[]) => {
-    setThreadCount(rows.filter((row) => !row.background).length);
+    setThreadCount(rows.filter((row) => isWaiting(row)).length);
+    clearTimeout(snoozeWakeRef.current);
+    const wakeAt = Math.min(
+      ...rows.filter((row) => row.awaitingAction && activeSnooze(row.snoozedUntil)).map((row) => Date.parse(row.snoozedUntil!)),
+    );
+    if (Number.isFinite(wakeAt)) {
+      let retryDelay = 5_000;
+      const refreshOnWake = () => {
+        client
+          .listThreads()
+          .then((fresh) => {
+            if (mountedRef.current) seedThreadMetadataRef.current(fresh);
+          })
+          .catch((error: unknown) => {
+            console.error("snooze wake refresh failed", error);
+            if (!mountedRef.current) return;
+            snoozeWakeRef.current = setTimeout(refreshOnWake, retryDelay);
+            retryDelay = Math.min(retryDelay * 2, 30_000);
+          });
+      };
+      snoozeWakeRef.current = setTimeout(
+        refreshOnWake,
+        Math.min(wakeAt - Date.now() + 500, 2 ** 31 - 1),
+      );
+    }
+    setThreadsSeeded(true);
     noteGraphThreads(rows);
     noteAgentThreads(rows);
     noteBackgroundThreads(rows.filter((row) => row.background).map((row) => row.threadId));
     setAwaitingThreadIds((prev) => {
-      const next = new Set(rows.filter((row) => row.awaitingAction).map((row) => row.threadId));
+      const next = new Set(rows.filter((row) => isWaiting(row)).map((row) => row.threadId));
       return next.size === prev.size && [...next].every((threadId) => prev.has(threadId)) ? prev : next;
+    });
+    setThreadActivity((prev) => {
+      const next = new Map(rows.filter((row) => row.lastActivityAt).map((row) => [row.threadId, row.lastActivityAt]));
+      return next.size === prev.size && [...next].every(([id, at]) => prev.get(id) === at) ? prev : next;
     });
     setThreadTitles((prev) => {
       let changed = false;
@@ -251,7 +295,8 @@ export function App() {
     // overriding a thread the user already opened.
     if (!didAutoOpenRef.current && activeThreadIdRef.current === null) {
       didAutoOpenRef.current = true;
-      const threadId = initialThreadId(rows.filter((row) => !row.background));
+      const waiting = rows.filter((row) => isWaiting(row));
+      const threadId = initialThreadId(waiting.length > 0 ? waiting : rows.filter((row) => !row.background));
       if (threadId) {
         setOpenedThreads((prev) =>
           prev.has(threadId) ? prev : new Set(prev).add(threadId),
@@ -259,7 +304,7 @@ export function App() {
         setActiveThreadId(threadId);
       }
     }
-  }, [noteAgentThreads, noteBackgroundThreads, noteGraphThreads]);
+  }, [client, noteAgentThreads, noteBackgroundThreads, noteGraphThreads]);
 
   // The thread-change stream also reports Todo edits, including the orchestrator's.
   const onMetadataChanged = useCallback(() => {
@@ -267,6 +312,15 @@ export function App() {
   }, [refreshTodos]);
   // Outside the Inbox no Sidebar follows the stream, so the Todos view follows it itself.
   const viewingTodos = view === "todos";
+  seedThreadMetadataRef.current = seedThreadMetadata;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(snoozeWakeRef.current);
+    };
+  }, []);
+
   useEffect(() => {
     if (!viewingTodos) return;
     return subscribeSidebarRefresh(
@@ -288,6 +342,9 @@ export function App() {
   // hydrate on mount; a brand-new chat is the active thread but stays out until it persists.
   const [openedThreads, setOpenedThreads] = useState<Set<string>>(() => new Set());
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [revealToken, setRevealToken] = useState(0);
+  const threadTitlesRef = useRef(threadTitles);
+  threadTitlesRef.current = threadTitles;
   const activeThreadIdRef = useRef<string | null>(null);
   activeThreadIdRef.current = activeThreadId;
   const didAutoOpenRef = useRef(false);
@@ -298,6 +355,12 @@ export function App() {
   } | null>(null);
   const searchTargetToken = useRef(0);
   const [threadCount, setThreadCount] = useState(0);
+  const [threadsSeeded, setThreadsSeeded] = useState(false);
+  const baseTitleRef = useRef(document.title);
+  useEffect(() => {
+    document.title = threadCount > 0 ? `(${threadCount}) ${baseTitleRef.current}` : baseTitleRef.current;
+  }, [threadCount]);
+  const notify = useAppToast();
   const [showRail, setShowRail] = useState(false);
 
   const isMobile = useIsMobile();
@@ -311,6 +374,7 @@ export function App() {
   const openThread = useCallback((threadId: string, hydrate: boolean) => {
     if (hydrate) setOpenedThreads((prev) => (prev.has(threadId) ? prev : new Set(prev).add(threadId)));
     setActiveThreadId(threadId);
+    setRevealToken((n) => n + 1);
     setMobileListVisible(false);
   }, []);
 
@@ -322,6 +386,64 @@ export function App() {
     },
     [openThread],
   );
+  // A thread that starts waiting on the user while they are elsewhere is easy to miss in a count.
+  const snoozeActive = useCallback(
+    async (until: string) => {
+      const threadId = activeThreadIdRef.current;
+      if (!threadId) return;
+      try {
+        await client.snoozeThread(threadId, until);
+        notify({
+          title: `Snoozed until ${formatSnoozeTime(until)}`,
+          tone: "success",
+          action: {
+            label: "Undo",
+            onSelect: () =>
+              void client.snoozeThread(threadId, null).catch((error: unknown) => {
+                notify({
+                  title: "Could not undo snooze",
+                  description: error instanceof Error ? error.message : undefined,
+                  tone: "error",
+                });
+              }),
+          },
+        });
+      } catch (error) {
+        notify({ title: "Could not snooze", description: error instanceof Error ? error.message : undefined, tone: "error" });
+      }
+    },
+    [client, notify],
+  );
+  useHotkey(
+    "app.snoozeThread",
+    () => {
+      const [later] = snoozePresets();
+      if (later) void snoozeActive(later.until);
+    },
+    { enabled: view === "inbox" && activeThreadId !== null && awaitingThreadIds.has(activeThreadId) },
+  );
+  const seenWaitingRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!threadsSeeded) return;
+    if (seenWaitingRef.current === null) {
+      seenWaitingRef.current = new Set(awaitingThreadIds);
+      return;
+    }
+    for (const threadId of seenWaitingRef.current) {
+      if (!awaitingThreadIds.has(threadId)) seenWaitingRef.current.delete(threadId);
+    }
+    for (const threadId of awaitingThreadIds) {
+      if (seenWaitingRef.current.has(threadId)) continue;
+      seenWaitingRef.current.add(threadId);
+      if (viewRef.current === "inbox" && threadId === activeThreadIdRef.current) continue;
+      notify({
+        title: `${threadTitles.get(threadId) ?? "A conversation"} is waiting on you`,
+        tone: "warning",
+        action: { label: "Open", onSelect: () => openNotifiedThread(threadId) },
+      });
+    }
+  }, [awaitingThreadIds, threadsSeeded, threadTitles, notify, openNotifiedThread]);
+
   const openTodoThread = useCallback(
     (threadId: string, workThread?: WorkThreadHint) => {
       if (workThread) {
@@ -333,6 +455,7 @@ export function App() {
         );
       }
       openNotifiedThread(threadId);
+      setReturnThreadId(threadId);
     },
     [noteAgentThreads, noteBackgroundThreads, noteGraphThreads, openNotifiedThread],
   );
@@ -344,6 +467,7 @@ export function App() {
   const onSelectThread = useCallback((threadId: string) => {
     setSearchTarget(null);
     setActiveThreadId(threadId);
+    setRevealToken((n) => n + 1);
     setMobileListVisible(false);
   }, []);
 
@@ -383,10 +507,33 @@ export function App() {
     shouldFocusComposerRef.current = true;
     setSearchTarget(null);
     setView("inbox");
+    const current = activeThreadIdRef.current;
+    if (
+      current !== null &&
+      blankDraftsRef.current.has(current) &&
+      !threadTitlesRef.current.has(current) &&
+      !runningThreadIdsRef.current.includes(current)
+    ) {
+      setThreadDrafts((prev) => {
+        const existing = prev.get(current);
+        if ((existing?.folderId ?? undefined) === folderId) return prev;
+        const next = new Map(prev);
+        const { folderId: _previousFolder, ...rest } = existing ?? {};
+        if (folderId) next.set(current, { ...rest, folderId });
+        else if (Object.keys(rest).length > 0) next.set(current, rest);
+        else next.delete(current);
+        return next;
+      });
+      setRevealToken((n) => n + 1);
+      setMobileListVisible(false);
+      focusComposer();
+      return;
+    }
     const threadId = freshThreadId();
+    blankDraftsRef.current.add(threadId);
     if (folderId) setThreadDrafts((prev) => new Map(prev).set(threadId, { folderId }));
     openThread(threadId, false);
-  }, [openThread]);
+  }, [openThread, focusComposer]);
 
   const setDraftRecipient = useCallback((threadId: string, agentId: string | undefined) => {
     setThreadDrafts((prev) => {
@@ -580,7 +727,10 @@ export function App() {
             view={view}
             enableAutomations={features.enableAutomations}
             enableMemories={features.enableMemories}
-            onViewChange={setView}
+            onViewChange={(nextView) => {
+              setRevealToken(0);
+              setView(nextView);
+            }}
           />
 
           {view === "todos" ? (
@@ -594,6 +744,7 @@ export function App() {
                 graphs={graphs.listing.graphs}
                 automationsEnabled={features.enableAutomations}
                 awaitingThreadIds={awaitingThreadIds}
+                threadActivity={threadActivity}
                 onCreate={todos.create}
                 onUpdate={todos.update}
                 onDelete={todos.remove}
@@ -781,8 +932,10 @@ export function App() {
                   onThreadsLoaded={seedThreadMetadata}
                   onMetadataChanged={onMetadataChanged}
                   threadTitles={threadTitles}
-                  flaggedThreadIds={flaggedThreads}
+                  threadTodos={threadTodos}
+                  awaitingThreadIds={awaitingThreadIds}
                   backgroundThreadIds={backgroundThreadIds}
+                  revealToken={revealToken}
                   listRef={listRef}
                   onFocusComposer={focusComposer}
                 />
@@ -790,6 +943,25 @@ export function App() {
                 <main className="content">
                   <div className={panesClass(railVisible)}>
                     <section className="chat-pane">
+                      {activeThreadId && activeThreadId === returnThreadId && (
+                        <button
+                          type="button"
+                          className="thread-back-to-todo"
+                          onClick={() => {
+                            const todo = todoForThread(todos.todos, activeThreadId);
+                            setReturnThreadId(null);
+                            if (todo) openTodo(todo.id);
+                            else setView("todos");
+                          }}
+                        >
+                          <ArrowLeft size={13} aria-hidden="true" />
+                          Back to todo
+                          {(() => {
+                            const todo = todoForThread(todos.todos, activeThreadId);
+                            return todo ? `: ${todo.title}` : "";
+                          })()}
+                        </button>
+                      )}
                       <div className="pane-slot" style={{ display: "flex" }}>
                         {activeThreadId && activeGraphId ? (
                           <GraphRunPane
@@ -800,6 +972,11 @@ export function App() {
                             title={activeThreadTitle ?? activeGraphId}
                             onRename={(title) => onRename(activeThreadId, title)}
                             {...(isMobile ? { onBack: onBackToList } : {})}
+                            headerActions={
+                              awaitingThreadIds.has(activeThreadId) ? (
+                                <SnoozeMenu labeled={!isMobile} onSnooze={(until) => void snoozeActive(until)} />
+                              ) : undefined
+                            }
                           />
                         ) : activeThreadId ? (
                           <ChatPane
@@ -853,6 +1030,9 @@ export function App() {
                               : {})}
                             headerActions={
                               <>
+                                {awaitingThreadIds.has(activeThreadId) && (
+                                  <SnoozeMenu labeled={!isMobile} onSnooze={(until) => void snoozeActive(until)} />
+                                )}
                                 {threadTitles.has(activeThreadId) &&
                                   !backgroundThreadIds.has(activeThreadId) && (
                                   <FlagThreadButton

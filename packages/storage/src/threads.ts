@@ -14,6 +14,8 @@ export interface ThreadRecord {
   unread: boolean;
   /** Indicates a durable HITL pause that requires a user decision. */
   awaitingAction: boolean;
+  /** While in the future, the user has deferred the pause; cleared once the thread stops awaiting. */
+  snoozedUntil?: string;
   createdAt: string;
   /** Most recent message or run activity; metadata-only edits do not change it. */
   lastActivityAt: string;
@@ -44,6 +46,7 @@ interface ThreadRow {
   pinned: number;
   unread: number;
   awaiting_action: number;
+  snoozed_until: string | null;
   model_id: string | null;
   graph_id: string | null;
   agent_id: string | null;
@@ -89,6 +92,7 @@ export type ThreadPatch = Partial<
   >
 > & {
   folderId?: string | null;
+  snoozedUntil?: string | null;
 };
 
 export class ThreadStore {
@@ -138,6 +142,9 @@ export class ThreadStore {
     }
     if (!columns.some((column) => column.name === "todo_id")) {
       this.db.exec("ALTER TABLE threads ADD COLUMN todo_id TEXT");
+    }
+    if (!columns.some((column) => column.name === "snoozed_until")) {
+      this.db.exec("ALTER TABLE threads ADD COLUMN snoozed_until TEXT");
     }
     if (!columns.some((column) => column.name === "graph_spec")) {
       this.db.exec("ALTER TABLE threads ADD COLUMN graph_spec TEXT");
@@ -261,7 +268,7 @@ export class ThreadStore {
   update(threadId: string, patch: ThreadPatch): ThreadRecord | undefined {
     const current = this.get(threadId);
     if (!current) return undefined;
-    const { folderId, ...rest } = patch;
+    const { folderId, snoozedUntil, ...rest } = patch;
     const merged: ThreadRecord = {
       ...current,
       ...rest,
@@ -271,13 +278,16 @@ export class ThreadStore {
       ...(folderId ? { folderId } : {}),
     };
     if ("folderId" in patch && folderId === null) delete merged.folderId;
+    if (snoozedUntil) merged.snoozedUntil = snoozedUntil;
+    else if ("snoozedUntil" in patch) delete merged.snoozedUntil;
+    if (!merged.awaitingAction) delete merged.snoozedUntil;
     this.db
       .prepare(
         `UPDATE threads SET
            title = @title, folder_id = @folder_id, parent_thread_id = @parent_thread_id,
            parent_checkpoint_id = @parent_checkpoint_id, source = @source,
            pinned = @pinned, unread = @unread, awaiting_action = @awaiting_action,
-           model_id = @model_id,
+           snoozed_until = @snoozed_until, model_id = @model_id,
            last_message = @last_message, last_message_role = @last_message_role
          WHERE thread_id = @thread_id`,
       )
@@ -327,6 +337,7 @@ function toThread(row: ThreadRow): ThreadRecord {
     lastActivityAt: row.last_activity_at,
   };
   if (row.folder_id !== null) rec.folderId = row.folder_id;
+  if (row.snoozed_until !== null) rec.snoozedUntil = row.snoozed_until;
   if (row.parent_thread_id !== null) rec.parentThreadId = row.parent_thread_id;
   if (row.parent_checkpoint_id !== null) rec.parentCheckpointId = row.parent_checkpoint_id;
   if (row.model_id !== null) rec.modelId = row.model_id;
@@ -351,6 +362,7 @@ function toRow(rec: ThreadRecord): ThreadRow {
     pinned: rec.pinned ? 1 : 0,
     unread: rec.unread ? 1 : 0,
     awaiting_action: rec.awaitingAction ? 1 : 0,
+    snoozed_until: rec.snoozedUntil ?? null,
     model_id: rec.modelId ?? null,
     graph_id: rec.graphId ?? null,
     agent_id: rec.agentId ?? null,

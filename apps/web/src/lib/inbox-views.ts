@@ -1,18 +1,75 @@
-/** Inbox filters: an agent's background work threads show only in the Action view. */
+/** Inbox views: Waiting is the queue of threads that need the user; an agent's work threads appear only there. */
 import type { ThreadInfo } from "@/api-client";
+import { activeSnooze } from "./todo-ownership.js";
 
-export type InboxFilter = "all" | "unread" | "action" | "unfiled" | `folder:${string}`;
+export type InboxFilter = "all" | "waiting" | "unfiled" | `folder:${string}`;
 
-type FilterableThread = Pick<ThreadInfo, "threadId" | "awaitingAction" | "folderId" | "background">;
+type FilterableThread = Pick<
+  ThreadInfo,
+  "threadId" | "awaitingAction" | "snoozedUntil" | "folderId" | "background" | "agentHome" | "createdAt" | "title" | "lastMessage"
+>;
+
+/** A conversation the user opened with New and has not sent in: it exists only in this window. */
+export function isBlankDraft(thread: Pick<ThreadInfo, "createdAt" | "title" | "lastMessage">): boolean {
+  return thread.createdAt === "" && thread.title === "New conversation" && !thread.lastMessage;
+}
+
+/**
+ * Whether a thread belongs in the browsable lists. A work thread never does, and an agent's home
+ * conversation does only while it holds something unread or is open; otherwise it is reached from Agents.
+ */
+export function isListed<T extends FilterableThread>(
+  thread: T,
+  isUnread: (thread: T) => boolean,
+  activeThreadId?: string | null,
+): boolean {
+  if (thread.background) return false;
+  if (isBlankDraft(thread)) return thread.threadId === activeThreadId;
+  if (!thread.agentHome) return true;
+  return thread.awaitingAction || isUnread(thread) || thread.threadId === activeThreadId;
+}
+
+/** Waiting on the user and not deferred: what the Waiting queue, its count and the interrupt cues cover. */
+export function isWaiting(thread: Pick<ThreadInfo, "awaitingAction" | "snoozedUntil">, now = Date.now()): boolean {
+  return thread.awaitingAction && !activeSnooze(thread.snoozedUntil, now);
+}
+
+/** Next waiting thread after the active one (wrapping around), or undefined when no other thread is waiting. */
+export function nextWaitingThread<T extends Pick<ThreadInfo, "threadId" | "awaitingAction" | "snoozedUntil">>(
+  rows: readonly T[],
+  activeThreadId: string | null | undefined,
+  now = Date.now(),
+): T | undefined {
+  const waiting = rows.filter((row) => isWaiting(row, now));
+  if (waiting.length === 0) return undefined;
+  const activeIndex = activeThreadId ? waiting.findIndex((row) => row.threadId === activeThreadId) : -1;
+  if (activeIndex === -1) return waiting[0];
+  if (waiting.length === 1) return undefined;
+  return waiting[(activeIndex + 1) % waiting.length];
+}
+
+/** When a snoozed thread returns, e.g. "Tue 9:00 AM". */
+export function formatSnoozeTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
+/** Why a thread is in the Waiting queue, or undefined when nothing is owed. */
+export function waitingReason(thread: Pick<ThreadInfo, "awaitingAction" | "background" | "graphId">): string | undefined {
+  if (!thread.awaitingAction) return undefined;
+  if (thread.background) return "Asked you a question";
+  if (thread.graphId) return "Needs your decision";
+  return "Waiting for your answer";
+}
 
 export function inboxThreads<T extends FilterableThread>(
   rows: readonly T[],
   filter: InboxFilter,
   isUnread: (thread: T) => boolean,
+  activeThreadId?: string | null,
+  now = Date.now(),
 ): T[] {
-  if (filter === "action") return rows.filter((thread) => thread.awaitingAction);
-  const listed = rows.filter((thread) => !thread.background);
-  if (filter === "unread") return listed.filter(isUnread);
+  if (filter === "waiting") return rows.filter((thread) => isWaiting(thread, now));
+  const listed = rows.filter((thread) => isListed(thread, isUnread, activeThreadId));
   if (filter === "unfiled") return listed.filter((thread) => !thread.folderId);
   if (filter.startsWith("folder:")) {
     const folderId = filter.slice("folder:".length);

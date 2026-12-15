@@ -46,6 +46,8 @@ export interface TodoDetailProps {
   todo: Todo;
   today: string;
   threadTitles: ReadonlyMap<string, string>;
+  awaitingThreadIds?: ReadonlySet<string>;
+  threadActivity?: ReadonlyMap<string, string>;
   agents: readonly AgentCatalogEntryInfo[];
   graphs?: readonly TodoGraphOption[];
   /** Every Todo, for this one's parent and subtasks. */
@@ -77,6 +79,8 @@ export function TodoDetail({
   todo,
   today,
   threadTitles,
+  awaitingThreadIds,
+  threadActivity,
   agents,
   graphs = [],
   todos = [],
@@ -332,7 +336,7 @@ export function TodoDetail({
           <MessageSquare size={14} /> Conversations
         </h3>
         {todo.threadIds.length === 0 ? (
-          <p className="field-hint">Flag a conversation from its header to link it here.</p>
+          <p className="field-hint">Use “{L.flagThread}” in a conversation’s header to link it here.</p>
         ) : (
           <ul className="todo-threads">
             {todo.threadIds.map((threadId) => (
@@ -340,6 +344,13 @@ export function TodoDetail({
                 <button type="button" className="todo-thread-open" onClick={() => onOpenThread(threadId)}>
                   {threadTitles.get(threadId) ?? "Conversation"}
                 </button>
+                {awaitingThreadIds?.has(threadId) ? (
+                  <span className="todo-thread-meta waiting">{L.todoWaitingForYou}</span>
+                ) : (
+                  threadActivity?.get(threadId) && (
+                    <span className="todo-thread-meta">{relativeTime(threadActivity.get(threadId)!)}</span>
+                  )
+                )}
                 <button
                   type="button"
                   className="todo-icon-btn"

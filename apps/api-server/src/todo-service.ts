@@ -256,10 +256,11 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     if (!actor) return;
     this.deps.todos.appendEvent(todo.id, { kind: "asked", actor, threadId, ...(question ? { note: question } : {}) });
     if (todo.owner && question) {
-      // Best effort: the question still waits in the Action view if the home thread is busy.
-      // The paused work thread already raises its own notification.
-      await this.postToHome(todo.owner, `I have a question about "${todo.title}": ${question}\n\nAnswer it in the Action view.`, {
+      // Best effort, and a record only: the paused work thread is the one place to answer and already
+      // raises the notification, so a second unread flag here would compete with the Waiting queue.
+      await this.postToHome(todo.owner, `I asked about "${todo.title}": ${question}\n\nAnswer it under Waiting in your Inbox.`, {
         notify: false,
+        unread: false,
       }).catch(() => undefined);
     }
   }
@@ -547,7 +548,11 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   }
 
   /** Writes to one home thread run one at a time: concurrent writes would branch the same checkpoint. */
-  private async postToHome(agentId: string, text: string, options = { notify: true }): Promise<string> {
+  private async postToHome(
+    agentId: string,
+    text: string,
+    options: { notify: boolean; unread?: boolean } = { notify: true },
+  ): Promise<string> {
     const previous = this.homeWrites.get(agentId) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(() => this.writeToHome(agentId, text, options));
     this.homeWrites.set(agentId, next);
@@ -558,7 +563,11 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     }
   }
 
-  private async writeToHome(agentId: string, text: string, options: { notify: boolean }): Promise<string> {
+  private async writeToHome(
+    agentId: string,
+    text: string,
+    options: { notify: boolean; unread?: boolean },
+  ): Promise<string> {
     const status = this.deps.agentStatus(agentId);
     const home =
       this.deps.threads.agentHome(agentId) ??
@@ -581,12 +590,12 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     }
     await this.deps.postToThread(home.threadId, text);
     this.deps.threads.update(home.threadId, {
-      unread: true,
+      ...(options.unread !== false ? { unread: true } : {}),
       lastMessage: text.slice(0, 500),
       lastMessageRole: "assistant",
     });
     this.deps.threads.touch(home.threadId);
-    await this.deps.announce(home.threadId, options);
+    await this.deps.announce(home.threadId, { notify: options.notify });
     return home.threadId;
   }
 

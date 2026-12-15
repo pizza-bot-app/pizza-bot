@@ -78,7 +78,12 @@ export interface ChatFeedProps {
   searchTarget?: { messageId: string; token: number };
   onSearchTargetHandled?: (token: number) => void;
   onSurfacePointerDown?: PointerEventHandler<HTMLDivElement>;
+  /** An agent's work thread opens on its internal check-in prompt; fold it so the question is what shows. */
+  foldFirstUserMessage?: boolean;
 }
+
+/** What an agent receives when the user declines a question instead of answering it. */
+const DISMISSED_ANSWER = "The user dismissed this question without answering. Do not ask it again; proceed without an answer or stop if you cannot.";
 
 export function ChatFeed({
   messages,
@@ -89,6 +94,7 @@ export function ChatFeed({
   searchTarget,
   onSearchTargetHandled,
   onSurfacePointerDown,
+  foldFirstUserMessage = false,
 }: ChatFeedProps) {
   const assistantName = assistant?.name ?? "Pizza Bot";
   // An agent without an avatar shows its initials; only the default assistant is 🍕.
@@ -140,8 +146,21 @@ export function ChatFeed({
             description="Type a message below to start the conversation"
           />
         ) : (
-          messages.map((m) => {
+          messages.map((m, index) => {
             const rawIndex = rawIndexOf(m.id);
+            const partViews = m.parts.map((part, i) => (
+              <PartErrorBoundary key={i}>
+                <PartView
+                  part={part}
+                  literalHtml={m.role === "user"}
+                  client={client}
+                  onDecision={onDecision}
+                  searchTargetMessageId={searchTarget?.messageId}
+                  registerSearchTarget={registerSearchTarget}
+                />
+              </PartErrorBoundary>
+            ));
+            const folded = foldFirstUserMessage && index === 0 && m.role === "user";
             return (
               <Message
                 from={m.role}
@@ -159,18 +178,14 @@ export function ChatFeed({
                   </div>
                 )}
                 <MessageContent>
-                  {m.parts.map((part, i) => (
-                    <PartErrorBoundary key={i}>
-                      <PartView
-                        part={part}
-                        literalHtml={m.role === "user"}
-                        client={client}
-                        onDecision={onDecision}
-                        searchTargetMessageId={searchTarget?.messageId}
-                        registerSearchTarget={registerSearchTarget}
-                      />
-                    </PartErrorBoundary>
-                  ))}
+                  {folded ? (
+                    <details className="work-prompt">
+                      <summary>Check-in prompt</summary>
+                      {partViews}
+                    </details>
+                  ) : (
+                    partViews
+                  )}
                   {onFork && rawIndex !== null && isForkableTurn(m) && (
                     <button
                       type="button"
@@ -418,14 +433,28 @@ export function InterruptConfirmation({
               className="hitl-response-editor"
               rows={3}
               aria-label={L.agentQuestionPlaceholder}
+              data-answer-field=""
               value={responseDraft}
               onChange={(e) => setResponseDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submitRespond();
+                }
+              }}
               placeholder={L.agentQuestionPlaceholder}
             />
           </div>
           <ConfirmationActions className="hitl-actions">
             <ConfirmationAction disabled={!responseDraft.trim()} onClick={submitRespond}>
               {L.agentQuestionSend}
+            </ConfirmationAction>
+            <ConfirmationAction
+              variant="outline"
+              title="Tell the agent you are not answering"
+              onClick={() => onDecision?.(part.toolCallId, "respond", undefined, undefined, DISMISSED_ANSWER)}
+            >
+              {L.agentQuestionDismiss}
             </ConfirmationAction>
           </ConfirmationActions>
         </ConfirmationRequest>

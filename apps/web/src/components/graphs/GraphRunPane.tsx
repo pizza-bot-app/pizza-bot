@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CircleStop, Loader2 } from "lucide-react";
 import type { GraphSpec } from "@pizza-bot/core";
 import {
@@ -44,6 +44,7 @@ export function GraphRunPane({
   title,
   onRename,
   onBack,
+  headerActions,
 }: {
   client: ApiClient;
   threadId: string;
@@ -51,6 +52,7 @@ export function GraphRunPane({
   title: string;
   onRename?: (title: string) => Promise<void>;
   onBack?: () => void;
+  headerActions?: ReactNode;
 }) {
   const [spec, setSpec] = useState<GraphSpec | null | undefined>(undefined);
   useEffect(() => {
@@ -93,6 +95,7 @@ export function GraphRunPane({
         {...(onBack ? { onBack } : {})}
         actions={
           <>
+            {headerActions}
             <span className={`graph-run-status phase-${phase}`}>
               {phase === "running" && <Loader2 size={13} className="spin" />}
               {PHASE_LABEL[phase]}
@@ -199,13 +202,17 @@ function RequestCard({
         <textarea
           className="graph-request-input"
           aria-label="Your answer"
+          data-answer-field=""
           rows={3}
           value={answer}
           disabled={busy}
           onChange={(event) => setAnswer(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
               event.currentTarget.form?.requestSubmit();
+            } else if (event.key === "Escape") {
+              document.querySelector<HTMLElement>('[role="listbox"][aria-label="Conversations"]')?.focus();
             }
           }}
         />

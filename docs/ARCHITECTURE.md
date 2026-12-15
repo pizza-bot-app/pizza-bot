@@ -738,19 +738,28 @@ linked source annotations. The
 Activity panel renders observed subagent delegations and transcript drill-downs,
 not model-maintained progress state.
 
-The inbox sidebar treats `All`, `Unread`, and `Action` as global smart views.
+The inbox opens on **Waiting**, the queue of every thread that needs the user (a chat
+approval, a graph human step, an agent's question on a Todo); `All` is the archive,
+with unread threads in bold. Each row carries an icon for its kind (chat, workflow
+run, agent conversation, an agent's work on a Todo). An agent's home conversation is
+listed only while it is unread, waiting, or open. A thread that starts waiting while the
+user is elsewhere raises a toast and the tab title carries the waiting count; Enter on
+the list focuses a pending answer box, Enter sends it, and Cmd/Ctrl+J or the "Next
+waiting" button opens the next waiting thread. A waiting row can be snoozed (`snoozedUntil` on
+the thread record, cleared when it stops waiting) and returns to the queue, with a toast, when
+the time passes; a question card's Dismiss replies that the user declined to answer.
 A new conversation has a **To:** picker (Pizza Bot or an enabled agent) until
 its first message; choosing an agent creates the thread with `metadata.agent_id`.
 Agent threads show the agent's name in the Inbox and welcome state, and the Agents
 view's Message action opens the agent's home thread.
 
 A Todo's detail assigns it to an agent with a check-in schedule and shows its
-timeline. Background check-in threads appear only in the Action view, and an
+timeline. Background check-in threads appear only in the Waiting view, and an
 `ask_user` pause renders as a question card that takes a typed answer.
 
 **Todos** sit beside the Inbox with their own smart views (Today, Planned,
-Important, All, Completed). Flagging a thread creates a Todo linked to it, and the
-Inbox marks threads linked to an incomplete Todo. Todo edits ride the
+Important, All, Completed). "Make a todo" in a conversation's header creates a Todo linked to it, and the
+Inbox row of a thread linked to an incomplete Todo carries a chip naming it. Todo edits ride the
 `/threads/events` change stream, so a Todo the assistant creates mid-run appears
 without polling.
 

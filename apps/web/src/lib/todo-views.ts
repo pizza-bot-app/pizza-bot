@@ -86,13 +86,19 @@ export function stepProgress(todo: Todo): { done: number; total: number } | unde
   return { done: todo.steps.filter((step) => step.completed).length, total: todo.steps.length };
 }
 
-/** Threads linked to at least one incomplete Todo: the Inbox's flag badge. */
-export function flaggedThreadIds(todos: readonly Todo[]): Set<string> {
-  const flagged = new Set<string>();
+/** The open Todo each linked thread belongs to; the oldest wins when several link it. */
+export function flaggedThreadTodos(todos: readonly Todo[]): Map<string, Todo> {
+  const flagged = new Map<string, Todo>();
   for (const todo of todos) {
-    if (!todo.completed) for (const threadId of todo.threadIds) flagged.add(threadId);
+    if (todo.completed) continue;
+    for (const threadId of todo.threadIds) if (!flagged.has(threadId)) flagged.set(threadId, todo);
   }
   return flagged;
+}
+
+/** The Todo a thread belongs to, as a linked conversation or as its work thread. */
+export function todoForThread(todos: readonly Todo[], threadId: string): Todo | undefined {
+  return todos.find((todo) => todo.threadIds.includes(threadId) || todo.backgroundThreadId === threadId);
 }
 
 export function openTodoForThread(todos: readonly Todo[], threadId: string): Todo | undefined {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Todo } from "@pizza-bot/core";
 import { errorMessage } from "@/api-client";
-import { Flag } from "lucide-react";
+import { ListTodo } from "lucide-react";
 import { useAppToast } from "../AppToast.js";
 import { L } from "../../lexicon.js";
 
@@ -22,9 +22,9 @@ export function FlagThreadButton({ todo, compact = false, onFlag, onOpenTodo }: 
     setBusy(true);
     try {
       await onFlag();
-      notify({ title: `Added to ${L.todosSection}`, tone: "success" });
+      notify({ title: "Todo created", tone: "success" });
     } catch (error) {
-      notify({ title: "Could not add to Todos", description: errorMessage(error), tone: "error" });
+      notify({ title: "Could not create the todo", description: errorMessage(error), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -35,11 +35,11 @@ export function FlagThreadButton({ todo, compact = false, onFlag, onOpenTodo }: 
       type="button"
       className={`rail-toggle todo-flag${todo ? " active" : ""}${compact ? " icon-only" : ""}`}
       title={todo ? `Open “${todo.title}” in ${L.todosSection}` : label}
-      aria-label={todo ? `${label}: open “${todo.title}”` : label}
+      aria-label={todo ? `${label}: “${todo.title}”` : label}
       disabled={busy}
       onClick={() => (todo ? onOpenTodo(todo.id) : void flag())}
     >
-      <Flag size={compact ? 16 : 15} fill={todo ? "currentColor" : "none"} />
+      <ListTodo size={compact ? 16 : 15} />
       {!compact && label}
     </button>
   );

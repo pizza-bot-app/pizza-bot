@@ -31,6 +31,7 @@ describe("InterruptConfirmation", () => {
     expect(html).toContain("Question");
     expect(html).toContain("Which passport office should I book?");
     expect(html).toContain("Send answer");
+    expect(html).toContain(">Dismiss</button>");
     expect(html).not.toContain("Approve");
     expect(html).not.toContain("Reject");
   });
@@ -46,6 +47,7 @@ describe("InterruptConfirmation", () => {
     const rejectOrRespond = renderToStaticMarkup(
       <InterruptConfirmation part={approvalPart({ allowedDecisions: ["reject", "respond"] })} />,
     );
+    expect(rejectOrRespond).not.toContain(">Dismiss</button>");
     expect(rejectOrRespond).toContain(">Reject</button>");
     expect(rejectOrRespond).toContain(">Respond</button>");
     expect(rejectOrRespond).not.toContain(">Approve</button>");
