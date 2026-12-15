@@ -1087,7 +1087,7 @@ button.sidebar-folder-row:hover,
   width: min(360px, calc(100vw - 32px)); pointer-events: none;
 }
 .app-toast {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 10px;
+  display: grid; grid-auto-flow: column; grid-template-columns: auto minmax(0, 1fr); grid-auto-columns: auto; align-items: start; gap: 10px;
   padding: 11px 10px 11px 12px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--popover); color: var(--popover-foreground);
   box-shadow: 0 12px 32px color-mix(in srgb, #000 24%, transparent);
@@ -2482,3 +2482,4 @@ select:focus-visible,
 .work-prompt > summary::before { content: "▸ "; }
 .work-prompt[open] > summary::before { content: "▾ "; }
 .work-prompt[open] > summary { margin-bottom: 8px; }
+.thread-action-pill.snoozed { display: inline-flex; align-items: center; gap: 3px; color: var(--dim); background: transparent; border-color: var(--border); }

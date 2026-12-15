@@ -32,7 +32,8 @@ import { TodosModule } from "./components/todos/TodosModule.js";
 import type { WorkThreadHint } from "./components/todos/TodoDetail.js";
 import { FlagThreadButton } from "./components/todos/FlagThreadButton.js";
 import { flaggedThreadTodos, openTodoForThread, todoForThread } from "./lib/todo-views.js";
-import { knownWorkThreads } from "./lib/todo-ownership.js";
+import { activeSnooze, knownWorkThreads } from "./lib/todo-ownership.js";
+import { isWaiting } from "./lib/inbox-views.js";
 import { recipientOptions, threadAgent } from "./lib/thread-agent.js";
 import { subscribeSidebarRefresh } from "./sidebar-refresh.js";
 import {
@@ -224,14 +225,26 @@ export function App() {
     });
   }, []);
 
+  const snoozeWakeRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const seedThreadMetadataRef = useRef<(rows: ThreadInfo[]) => void>(() => {});
   const seedThreadMetadata = useCallback((rows: ThreadInfo[]) => {
-    setThreadCount(rows.filter((row) => row.awaitingAction).length);
+    setThreadCount(rows.filter((row) => isWaiting(row)).length);
+    clearTimeout(snoozeWakeRef.current);
+    const wakeAt = Math.min(
+      ...rows.filter((row) => row.awaitingAction && activeSnooze(row.snoozedUntil)).map((row) => Date.parse(row.snoozedUntil!)),
+    );
+    if (Number.isFinite(wakeAt)) {
+      snoozeWakeRef.current = setTimeout(
+        () => void client.listThreads().then(seedThreadMetadataRef.current),
+        Math.min(wakeAt - Date.now() + 500, 2 ** 31 - 1),
+      );
+    }
     setThreadsSeeded(true);
     noteGraphThreads(rows);
     noteAgentThreads(rows);
     noteBackgroundThreads(rows.filter((row) => row.background).map((row) => row.threadId));
     setAwaitingThreadIds((prev) => {
-      const next = new Set(rows.filter((row) => row.awaitingAction).map((row) => row.threadId));
+      const next = new Set(rows.filter((row) => isWaiting(row)).map((row) => row.threadId));
       return next.size === prev.size && [...next].every((threadId) => prev.has(threadId)) ? prev : next;
     });
     setThreadActivity((prev) => {
@@ -273,7 +286,7 @@ export function App() {
         setActiveThreadId(threadId);
       }
     }
-  }, [noteAgentThreads, noteBackgroundThreads, noteGraphThreads]);
+  }, [client, noteAgentThreads, noteBackgroundThreads, noteGraphThreads]);
 
   // The thread-change stream also reports Todo edits, including the orchestrator's.
   const onMetadataChanged = useCallback(() => {
@@ -281,6 +294,9 @@ export function App() {
   }, [refreshTodos]);
   // Outside the Inbox no Sidebar follows the stream, so the Todos view follows it itself.
   const viewingTodos = view === "todos";
+  seedThreadMetadataRef.current = seedThreadMetadata;
+  useEffect(() => () => clearTimeout(snoozeWakeRef.current), []);
+
   useEffect(() => {
     if (!viewingTodos) return;
     return subscribeSidebarRefresh(
@@ -351,6 +367,9 @@ export function App() {
     if (seenWaitingRef.current === null) {
       seenWaitingRef.current = new Set(awaitingThreadIds);
       return;
+    }
+    for (const threadId of seenWaitingRef.current) {
+      if (!awaitingThreadIds.has(threadId)) seenWaitingRef.current.delete(threadId);
     }
     for (const threadId of awaitingThreadIds) {
       if (seenWaitingRef.current.has(threadId)) continue;

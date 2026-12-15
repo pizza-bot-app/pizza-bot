@@ -22,6 +22,7 @@ import {
   MessageSquare,
   Network,
   Bot,
+  Clock,
   type LucideIcon,
 } from "lucide-react";
 import { useAgentName } from "./agent-names.js";
@@ -51,7 +52,8 @@ import { useAppToast } from "./AppToast.js";
 import { SwipeToDelete } from "./SwipeToDelete.js";
 import { FolderNameDialog } from "./FolderNameDialog.js";
 import { L } from "../lexicon.js";
-import { inboxThreads, isListed, mergeThreadRows, waitingReason, type InboxFilter } from "../lib/inbox-views.js";
+import { snoozePresets, activeSnooze } from "../lib/todo-ownership.js";
+import { inboxThreads, isListed, isWaiting, mergeThreadRows, waitingReason, type InboxFilter } from "../lib/inbox-views.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -339,7 +341,34 @@ export function Sidebar({
     [activeThreadId],
   );
 
-  const visibleRows = inboxThreads(rows, filter, isUnread, activeThreadId);
+  // A snooze ending returns its thread to the queue without any server event.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const next = rows
+      .map((t) => (activeSnooze(t.snoozedUntil, Date.now()) ? Date.parse(t.snoozedUntil!) : Infinity))
+      .reduce((a, b) => Math.min(a, b), Infinity);
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - Date.now() + 250, 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [rows, now]);
+  const onSnooze = useCallback(
+    async (t: ThreadInfo, until: string | null) => {
+      try {
+        await client.snoozeThread(t.threadId, until);
+        await refresh();
+      } catch (err) {
+        console.error("snooze failed", err);
+        notify({
+          title: "Could not snooze",
+          description: err instanceof Error ? err.message : undefined,
+          tone: "error",
+        });
+      }
+    },
+    [client, notify, refresh],
+  );
+
+  const visibleRows = inboxThreads(rows, filter, isUnread, activeThreadId, now);
 
   // Opening a thread the Action queue does not list (a todo's conversation, a new chat) would leave it
   // unselected in the list, so switch to the view that has it. The first thread the app opens on load is
@@ -361,8 +390,8 @@ export function Sidebar({
     [rows, isUnread, activeThreadId],
   );
   const actionCount = useMemo(
-    () => rows.filter((t) => t.awaitingAction).length,
-    [rows],
+    () => rows.filter((t) => isWaiting(t, now)).length,
+    [rows, now],
   );
   const folderCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -426,8 +455,8 @@ export function Sidebar({
 
   const activeRow = rows.find((t) => t.threadId === activeThreadId);
   const otherWaiting = useMemo(
-    () => rows.filter((t) => t.awaitingAction && t.threadId !== activeThreadId),
-    [rows, activeThreadId],
+    () => rows.filter((t) => isWaiting(t, now) && t.threadId !== activeThreadId),
+    [rows, activeThreadId, now],
   );
   const openNextWaiting = useCallback(() => {
     const target = otherWaiting[0];
@@ -654,7 +683,7 @@ export function Sidebar({
         </div>
       )}
 
-      {otherWaiting.length > 0 && !activeRow?.awaitingAction && (
+      {otherWaiting.length > 0 && !(activeRow && isWaiting(activeRow, now)) && (
         <button type="button" className="sidebar-next-waiting" onClick={openNextWaiting}>
           Next waiting ({otherWaiting.length})
           <ArrowRight size={14} aria-hidden="true" />
@@ -733,6 +762,7 @@ export function Sidebar({
                       {groupRows.map((t) => {
                         const running = localRunning.includes(t.threadId);
                         const unread = isUnread(t);
+                        const snoozedUntil = t.awaitingAction ? activeSnooze(t.snoozedUntil, now) : undefined;
                         const needsAction = t.awaitingAction;
                         const reason = waitingReason(t);
                         const todoLink = threadTodos?.get(t.threadId);
@@ -807,8 +837,38 @@ export function Sidebar({
                                     Waiting
                                   </span>
                                 )}
+                                {needsAction && snoozedUntil && (
+                                  <span className="thread-action-pill snoozed" title={`Snoozed until ${new Date(snoozedUntil).toLocaleString()}`}>
+                                    <Clock size={11} aria-hidden="true" /> Snoozed
+                                  </span>
+                                )}
                                 {t.source === "fork" && <span className="thread-badge">⑂</span>}
                                 <span className="thread-actions">
+                                  {needsAction && (
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <button
+                                          className="thread-action"
+                                          aria-label="Snooze"
+                                          title="Snooze"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <Clock size={14} />
+                                        </button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
+                                        <DropdownMenuLabel>Snooze until</DropdownMenuLabel>
+                                        {snoozePresets().map((preset) => (
+                                          <DropdownMenuItem key={preset.label} onSelect={() => void onSnooze(t, preset.until)}>
+                                            {preset.label}
+                                          </DropdownMenuItem>
+                                        ))}
+                                        {snoozedUntil && (
+                                          <DropdownMenuItem onSelect={() => void onSnooze(t, null)}>Wake now</DropdownMenuItem>
+                                        )}
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                  )}
                                   <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
                                       <button

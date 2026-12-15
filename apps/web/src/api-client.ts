@@ -572,6 +572,13 @@ export class ApiClient {
     });
   }
 
+  async snoozeThread(threadId: string, until: string | null): Promise<ThreadInfo> {
+    return this.json("snooze thread", `/threads/${encodeURIComponent(threadId)}`, {
+      method: "PATCH",
+      body: { snoozedUntil: until },
+    });
+  }
+
   async markThreadRead(threadId: string): Promise<ThreadInfo> {
     return this.json("mark thread read", `/threads/${encodeURIComponent(threadId)}`, {
       method: "PATCH",
@@ -848,6 +855,8 @@ export interface ThreadInfo {
    */
   unread: boolean;
   awaitingAction: boolean;
+  /** While in the future, the user has deferred this waiting thread. */
+  snoozedUntil?: string;
   createdAt: string;
   lastActivityAt: string;
   parentThreadId?: string;

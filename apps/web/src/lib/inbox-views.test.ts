@@ -32,6 +32,13 @@ describe("inboxThreads", () => {
     expect(ids("all", "home-read")).toContain("home-read");
   });
 
+  it("keeps a snoozed thread out of Waiting until the snooze passes", () => {
+    const snoozed = [{ ...base, threadId: "s", awaitingAction: true, unread: false, snoozedUntil: "2030-01-01T00:00:00Z" }];
+    expect(inboxThreads(snoozed, "waiting", () => false, null, Date.parse("2029-12-31T00:00:00Z"))).toEqual([]);
+    expect(inboxThreads(snoozed, "waiting", () => false, null, Date.parse("2030-01-02T00:00:00Z"))).toHaveLength(1);
+    expect(inboxThreads(snoozed, "all", () => false)).toHaveLength(1);
+  });
+
   it("lists an unsent draft only while it is open", () => {
     expect(ids("all")).not.toContain("draft");
     expect(ids("all", "draft")).toContain("draft");

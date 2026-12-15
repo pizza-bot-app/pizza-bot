@@ -3,9 +3,11 @@ import type { ThreadInfo } from "@/api-client";
 
 export type InboxFilter = "all" | "waiting" | "unfiled" | `folder:${string}`;
 
+import { activeSnooze } from "./todo-ownership.js";
+
 type FilterableThread = Pick<
   ThreadInfo,
-  "threadId" | "awaitingAction" | "folderId" | "background" | "agentHome" | "createdAt" | "title" | "lastMessage"
+  "threadId" | "awaitingAction" | "snoozedUntil" | "folderId" | "background" | "agentHome" | "createdAt" | "title" | "lastMessage"
 >;
 
 /** A conversation the user opened with New and has not sent in: it exists only in this window. */
@@ -28,6 +30,11 @@ export function isListed<T extends FilterableThread>(
   return thread.awaitingAction || isUnread(thread) || thread.threadId === activeThreadId;
 }
 
+/** Waiting on the user and not deferred: what the Waiting queue, its count and the interrupt cues cover. */
+export function isWaiting(thread: Pick<ThreadInfo, "awaitingAction" | "snoozedUntil">, now = Date.now()): boolean {
+  return thread.awaitingAction && !activeSnooze(thread.snoozedUntil, now);
+}
+
 /** Why a thread is in the Action queue, or undefined when nothing is owed. */
 export function waitingReason(thread: Pick<ThreadInfo, "awaitingAction" | "background" | "graphId">): string | undefined {
   if (!thread.awaitingAction) return undefined;
@@ -41,8 +48,9 @@ export function inboxThreads<T extends FilterableThread>(
   filter: InboxFilter,
   isUnread: (thread: T) => boolean,
   activeThreadId?: string | null,
+  now = Date.now(),
 ): T[] {
-  if (filter === "waiting") return rows.filter((thread) => thread.awaitingAction);
+  if (filter === "waiting") return rows.filter((thread) => isWaiting(thread, now));
   const listed = rows.filter((thread) => isListed(thread, isUnread, activeThreadId));
   if (filter === "unfiled") return listed.filter((thread) => !thread.folderId);
   if (filter.startsWith("folder:")) {
