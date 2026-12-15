@@ -11,10 +11,9 @@ import {
   type RuntimeDeps,
   type AgentAvailability,
   type AgentCatalog,
-  type AmbientTodoAccess,
   type SkillCatalog,
 } from "@pizza-bot/core";
-import { createAgentRootAgent, createPizzaBotAgent, type LangGraphAgent } from "@pizza-bot/runtime-langgraph";
+import { createAgentRootAgent, createPizzaBotAgent, type AgentRootOptions, type LangGraphAgent } from "@pizza-bot/runtime-langgraph";
 import type { ToolCatalog } from "@pizza-bot/plugin-sdk";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 
@@ -323,19 +322,19 @@ export class GraphManager {
 
   /**
    * An agent definition compiled as a thread's top-level agent. Its pinned model
-   * wins over `modelId`; the returned `modelId` is the one it runs on. With
-   * `ambient` it is compiled for a background Todo check-in.
+   * wins over `modelId`; the returned `modelId` is the one it runs on. `options`
+   * selects a Todo check-in or a conversation; a graph's agent node gets neither.
    */
   async rootAgentFor(
     agentId: string,
     modelId?: string,
-    ambient?: AmbientTodoAccess,
+    options: AgentRootOptions = {},
   ): Promise<{ agent: LangGraphAgent; modelId: string }> {
     await this.ensureSettings();
     const definition = this.dependencies.agents?.get(agentId);
     if (!definition) throw new Error(this.unavailableAgentMessage(agentId));
     const resolvedModelId = definition.model ?? modelId ?? this.modelId;
-    const key = JSON.stringify([agentId, resolvedModelId, ambient !== undefined]);
+    const key = JSON.stringify([agentId, resolvedModelId, ...Object.keys(options)]);
     const cached = this.rootAgents.get(key);
     if (cached) return cached;
 
@@ -345,7 +344,7 @@ export class GraphManager {
       const agent = await createAgentRootAgent(
         definition,
         this.depsForModel(deps, model),
-        ambient ? { ambient } : {},
+        options,
       );
       return { agent, modelId: resolvedModelId };
     })().catch((err) => {

@@ -37,12 +37,22 @@ function memoryTodos(): TodoAccess & { all: Todo[] } {
       return todo;
     },
     linkThread: () => undefined,
+    async assign(id, assignment) {
+      const todo = all.find((candidate) => candidate.id === id);
+      if (!todo) return undefined;
+      delete todo.owner;
+      delete todo.ownerGraph;
+      if (assignment.owner?.startsWith("graph:")) todo.ownerGraph = assignment.owner.slice("graph:".length);
+      else if (assignment.owner) todo.owner = assignment.owner;
+      if (assignment.checkIn) todo.checkIn = { cron: assignment.checkIn, timezone: "UTC" };
+      return todo;
+    },
   };
 }
 
 function byName(todos: TodoAccess) {
-  const [list_todos, create_todo, update_todo] = todoTools(todos);
-  return { list_todos, create_todo, update_todo };
+  const [list_todos, create_todo, update_todo, assign_todo] = todoTools(todos);
+  return { list_todos, create_todo, update_todo, assign_todo };
 }
 
 const inThread = { configurable: { thread_id: "th-1" } };
@@ -90,5 +100,19 @@ describe("todoTools", () => {
     expect(updated).toMatchObject({ completed: true });
     expect(updated.dueDate).toBeUndefined();
     await expect(tools.update_todo.invoke({ id: "missing", title: "x" })).rejects.toThrow(/list_todos/);
+  });
+
+  it("assigns a Todo to an agent or workflow, shows who has it, and takes it back", async () => {
+    const todos = memoryTodos();
+    const tools = byName(todos);
+    const { id } = todos.create({ title: "a" });
+    expect(JSON.parse(await tools.assign_todo.invoke({ id, owner: "researcher", checkIn: "0 * * * *" }))).toMatchObject({
+      owner: "researcher",
+      checkIn: { cron: "0 * * * *" },
+    });
+    await tools.assign_todo.invoke({ id, owner: "graph:triage" });
+    expect(JSON.parse(await tools.list_todos.invoke({}))[0].owner).toBe("graph:triage");
+    expect(JSON.parse(await tools.assign_todo.invoke({ id, owner: null })).owner).toBeUndefined();
+    await expect(tools.assign_todo.invoke({ id: "missing", owner: "researcher" })).rejects.toThrow(/list_todos/);
   });
 });

@@ -176,17 +176,21 @@ in `core/src/protocol-types.ts`:
   `graphId`) runs that agent definition as its top-level agent through
   `createAgentRootAgent`: the definition's prompt, tools, skills, and approvals,
   on its pinned model or else the conversation's. It gets no persona addendum,
-  no Todo tools, and no `eval` unless it declares `builtin:eval`. Delegation is a
+  and no `eval` unless it declares `builtin:eval`. In a conversation its Todo tools
+  (`runtime-langgraph/src/owned-todo-tools.ts`) read and update only the Todos it
+  owns, which is how it knows about its background check-ins; a graph's agent node
+  gets none. Delegation is a
   grant: `builtin:task` gives it a `task` tool over the other ready agents, and
   without it the tool is absent. `GraphManager.rootAgentFor` caches one compiled
   graph per agent and model, cleared with the assistant's on capability changes.
   An agent's home thread is its single pinned `agentHome` thread
   (`POST /agents/:id/home`). An unavailable agent's thread still reads its
   history through the assistant; runs on it fail with the agent's status.
-- **Todo tools** (`list_todos`, `create_todo`, `update_todo`,
-  `runtime-langgraph/src/todo-tools.ts`) go to the root agent only, over the
+- **Todo tools** (`list_todos`, `create_todo`, `update_todo`, `assign_todo`,
+  `runtime-langgraph/src/todo-tools.ts`) go to the assistant only, over the
   `TodoAccess` seam in `RuntimeDeps`; subagents never receive them. A Todo created
-  in a run is linked to that run's thread. An agent that owns a Todo works on it
+  in a run is linked to that run's thread. `assign_todo` goes through the same
+  checks as the Todos view and counts as the user's own assignment. An agent that owns a Todo works on it
   in background check-ins (§7).
 - **Runaway-call limits** are per agent invocation, with no combined parent/child
   budget. The orchestrator allows 40 model calls and its user-configured per-run

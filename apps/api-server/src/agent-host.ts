@@ -34,6 +34,7 @@ import {
 import { registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
 import {
   compileGraphSpec,
+  type AgentRootOptions,
   type LangGraphAgent,
   type LangGraphThreadGraph,
 } from "@pizza-bot/runtime-langgraph";
@@ -986,7 +987,11 @@ export class AgentHost {
     modelId: string | undefined,
   ): Promise<LangGraphThreadGraph> {
     if (!this.graphs!.hasRootAgent(agentId)) return this.agent;
-    return (await this.graphs!.rootAgentFor(agentId, modelId, background ? this.todoService : undefined)).agent;
+    return (await this.graphs!.rootAgentFor(agentId, modelId, this.todoTools(background))).agent;
+  }
+
+  private todoTools(background: boolean): AgentRootOptions {
+    return background ? { ambient: this.todoService } : { ownedTodos: this.todoService };
   }
 
   /** Enabled agents only, with whether they can run now. */
@@ -1094,7 +1099,7 @@ export class AgentHost {
       ? await this.graphs!.rootAgentFor(
           existing.agentId,
           requestedModelId,
-          existing.background ? this.todoService : undefined,
+          this.todoTools(existing.background === true),
         )
       : { agent: await this.agentFor(requestedModelId), modelId: requestedModelId };
     const thread = this.threadStore.ensure({ threadId: opts.threadId, modelId });

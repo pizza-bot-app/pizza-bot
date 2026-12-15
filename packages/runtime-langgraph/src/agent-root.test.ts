@@ -8,11 +8,13 @@ import {
   BUILTIN_TASK_TOOL_REF,
   type AgentCatalog,
   type AgentCatalogEntry,
+  type AmbientTodoAccess,
+  type OwnedTodoAccess,
   type TodoAccess,
 } from "@pizza-bot/core";
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
-import { createAgentRootAgent } from "./index.js";
+import { createAgentRootAgent, type AgentRootOptions } from "./index.js";
 
 class ToolCapturingModel extends BaseChatModel<Record<string, never>> {
   readonly boundToolSets: string[][] = [];
@@ -55,14 +57,14 @@ function definition(id: string, overrides: Partial<AgentCatalogEntry> = {}): Age
 
 const unusedTodos = { list: () => [] } as unknown as TodoAccess;
 
-async function firstTurn(agent: AgentCatalogEntry, agents: AgentCatalog = new Map()) {
+async function firstTurn(agent: AgentCatalogEntry, agents: AgentCatalog = new Map(), options: AgentRootOptions = {}) {
   const model = new ToolCapturingModel({});
   const root = await createAgentRootAgent(agent, {
     model,
     checkpointer: new MemorySaver(),
     agents,
     todos: unusedTodos,
-  });
+  }, options);
   for await (const _event of root.streamProtocol(
     { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }] },
     { threadId: `t-${agent.id}` },
@@ -82,6 +84,22 @@ describe("createAgentRootAgent", () => {
     expect(tools).not.toContain("task");
     expect(tools).not.toContain("eval");
     expect(tools).not.toContain("create_todo");
+    expect(tools).not.toContain("list_todos");
+  });
+
+  it("reads and updates its own Todos in a conversation, without the check-in or assistant tools", async () => {
+    const model = await firstTurn(definition("researcher"), new Map(), { ownedTodos: {} as OwnedTodoAccess });
+    const tools = model.boundToolSets[0] ?? [];
+    expect(tools).toEqual(expect.arrayContaining(["list_todos", "update_todo"]));
+    for (const name of ["create_todo", "assign_todo", "notify_user", "reassign_todo"]) expect(tools).not.toContain(name);
+    expect(model.systemPrompts[0]).toContain("background check-ins");
+  });
+
+  it("gets only the check-in tools during a check-in", async () => {
+    const model = await firstTurn(definition("researcher"), new Map(), { ambient: {} as AmbientTodoAccess });
+    const tools = model.boundToolSets[0] ?? [];
+    expect(tools).toContain("notify_user");
+    expect(tools).not.toContain("list_todos");
   });
 
   it("delegates to the other agents only when granted builtin:task", async () => {
