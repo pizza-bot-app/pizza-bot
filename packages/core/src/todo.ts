@@ -176,6 +176,12 @@ export interface AmbientTodoAccess {
   requestTodo(threadId: string, toAgentId: string, title: string, note: string): Promise<Todo>;
 }
 
+/** What an agent may do to the Todos it owns while the user talks to it; the host refuses any other Todo. */
+export interface OwnedTodoAccess {
+  listOwned(agentId: string, options?: { includeCompleted?: boolean }): Todo[];
+  updateOwned(agentId: string, todoId: string, update: { note: string } & Pick<TodoPatch, "completed" | "steps">): Todo;
+}
+
 /** The runtime's view of the Todo list; the orchestrator's Todo tools call only this. */
 export interface TodoAccess {
   list(options?: { includeCompleted?: boolean }): Todo[];
@@ -183,4 +189,6 @@ export interface TodoAccess {
   create(input: TodoCreateInput): Todo;
   update(id: string, patch: TodoPatch): Todo | undefined;
   linkThread(id: string, threadId: string): Todo | undefined;
+  /** Acts as the user, so it restarts the Todo's handoff, subtask, and check-in limits. */
+  assign(id: string, assignment: TodoAssignment): Promise<Todo | undefined>;
 }

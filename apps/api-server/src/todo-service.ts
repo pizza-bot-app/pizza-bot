@@ -9,6 +9,7 @@ import {
   TODO_MAX_SUBTASKS,
   TODO_NOTIFY_LIMIT_PER_DAY,
   type AmbientTodoAccess,
+  type OwnedTodoAccess,
   type Todo,
   type TodoAccess,
   type TodoAssignment,
@@ -79,7 +80,7 @@ let threadCounter = 0;
 
 type AgentOwned = StoredTodo & { owner: string };
 
-export class TodoService implements TodoAccess, AmbientTodoAccess {
+export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAccess {
   private readonly newThreadId: () => string;
   private readonly now: () => number;
   private graphs: GraphSummary[] = [];
@@ -325,7 +326,26 @@ export class TodoService implements TodoAccess, AmbientTodoAccess {
     threadId: string,
     update: { note: string } & Pick<TodoPatch, "completed" | "steps">,
   ): Todo {
-    const todo = this.ownedBy(threadId);
+    return this.progress(this.ownedBy(threadId), update);
+  }
+
+  listOwned(agentId: string, options?: { includeCompleted?: boolean }): Todo[] {
+    return this.list(options).filter((todo) => todo.owner === agentId);
+  }
+
+  updateOwned(
+    agentId: string,
+    todoId: string,
+    update: { note: string } & Pick<TodoPatch, "completed" | "steps">,
+  ): Todo {
+    const todo = this.deps.todos.get(todoId);
+    if (todo?.owner !== agentId) {
+      throw new TodoRefusal(`You own no Todo with id ${JSON.stringify(todoId)}; call list_todos for the ones you own.`);
+    }
+    return this.progress(todo as AgentOwned, update);
+  }
+
+  private progress(todo: AgentOwned, update: { note: string } & Pick<TodoPatch, "completed" | "steps">): Todo {
     const { note, ...patch } = update;
     this.deps.todos.appendEvent(todo.id, { kind: "progress", actor: todo.owner, note });
     const updated = Object.keys(patch).length > 0 ? this.update(todo.id, patch, todo.owner) : undefined;
@@ -586,6 +606,14 @@ export class TodoService implements TodoAccess, AmbientTodoAccess {
     return depth;
   }
 
+  private assignableOwners(): string {
+    const owners = [
+      ...this.deps.readyAgents().map((agent) => agent.id),
+      ...this.graphs.map((graph) => `${TODO_GRAPH_OWNER_PREFIX}${graph.id}`),
+    ];
+    return owners.length > 0 ? `Available: ${owners.join(", ")}.` : "No agent or workflow is available.";
+  }
+
   private handoffTargets(owner: string): string {
     const agents = this.deps.readyAgents().filter((agent) => agent.id !== owner).map((agent) => agent.id);
     const graphs = this.graphs.filter((graph) => graph.settlesTodos).map((graph) => `${TODO_GRAPH_OWNER_PREFIX}${graph.id}`);
@@ -634,7 +662,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess {
       return;
     }
     const status = this.deps.agentStatus(owner);
-    if (!status) throw new TodoRefusal(`There is no enabled agent "${owner}".`);
+    if (!status) throw new TodoRefusal(`There is no enabled agent "${owner}". ${this.assignableOwners()}`);
     if (!status.ready) {
       throw new TodoRefusal(`${status.name} is unavailable${status.detail ? ` (${status.detail})` : ""}.`);
     }
@@ -643,7 +671,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess {
   private async requireGraph(graphId: string, options: { settlesTodos?: boolean } = {}): Promise<void> {
     await this.refreshGraphs();
     const graph = this.graphs.find((candidate) => candidate.id === graphId);
-    if (!graph) throw new TodoRefusal(`There is no workflow "${graphId}".`);
+    if (!graph) throw new TodoRefusal(`There is no workflow "${graphId}". ${this.assignableOwners()}`);
     if (options.settlesTodos && !graph.settlesTodos) {
       throw new TodoRefusal(`The ${graph.name} workflow cannot finish a Todo (its spec names no todoOutcome).`);
     }

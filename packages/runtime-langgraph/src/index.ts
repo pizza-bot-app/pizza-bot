@@ -13,6 +13,7 @@ import {
   type AgentCatalog,
   type AgentCatalogEntry,
   type AmbientTodoAccess,
+  type OwnedTodoAccess,
   type RuntimeDeps,
   type RunInput,
   type RunOptions,
@@ -44,6 +45,7 @@ import { currentDateTimeMiddleware } from "./current-date-time-middleware.js";
 import { localFolderContextMiddleware } from "./local-folder-context-middleware.js";
 import { createWorkerCodeInterpreterMiddleware } from "./code-interpreter-middleware.js";
 import { taskDispatchMiddleware } from "./task-dispatch-middleware.js";
+import { OWNED_TODO_PROMPT, ownedTodoTools } from "./owned-todo-tools.js";
 import { todoTools } from "./todo-tools.js";
 import { AMBIENT_INTERRUPT_ON, AMBIENT_PROMPT, ambientTools } from "./ambient-tools.js";
 import { streamProtocolEvents, toLangGraphInput, withoutResentTurn } from "./stream-protocol.js";
@@ -454,24 +456,28 @@ export async function createPizzaBotAgent(
   return new LangGraphAgent(compiled as CompiledGraph, reloadsSkills);
 }
 
+export type AgentRootOptions = { ambient?: AmbientTodoAccess } | { ownedTodos?: OwnedTodoAccess };
+
 /**
  * Compile one agent definition as the thread's top-level agent: its own prompt,
  * model (`deps.model`, already resolved by the caller), tools, skills, and
  * approvals. It delegates only if it declares `builtin:task`, and then only to
  * the other ready agents; the assistant's Todo tools are not part of its surface.
  * With `ambient` it runs a background check-in and reaches the user only through
- * the ambient tools.
+ * the ambient tools; with `ownedTodos` it is in a conversation and sees the Todos it owns.
  */
 export async function createAgentRootAgent(
   agent: AgentCatalogEntry,
   deps: RuntimeDeps,
-  options: { ambient?: AmbientTodoAccess } = {},
+  options: AgentRootOptions = {},
 ): Promise<LangGraphAgent> {
   const who = `agent "${agent.id}"`;
+  const ambient = "ambient" in options ? options.ambient : undefined;
+  const ownedTodos = "ownedTodos" in options ? options.ownedTodos : undefined;
   if (!deps.model) throw new Error(`${who}: no model resolved`);
   const interruptOn = {
     ...qualifyInterruptOn(agent.interruptOn, deps.catalog, who, deps.logger),
-    ...(options.ambient ? AMBIENT_INTERRUPT_ON : {}),
+    ...(ambient ? AMBIENT_INTERRUPT_ON : {}),
   };
   const approvals = Object.keys(interruptOn).length > 0 ? interruptOn : undefined;
   if (approvals && !deps.checkpointer) {
@@ -517,13 +523,14 @@ export async function createAgentRootAgent(
 
   const basePrompt = agent.systemPrompt || agent.description;
   const params: Record<string, unknown> = {
-    systemPrompt: options.ambient ? `${basePrompt}\n\n${AMBIENT_PROMPT}` : basePrompt,
+    systemPrompt: [basePrompt, ...(ambient ? [AMBIENT_PROMPT] : []), ...(ownedTodos ? [OWNED_TODO_PROMPT] : [])].join("\n\n"),
     model: deps.model,
     backend,
     middleware,
     tools: [
       ...resolveToolRefs(mcpToolRefs(agent.declaredTools), deps, who),
-      ...(options.ambient ? ambientTools(options.ambient) : []),
+      ...(ambient ? ambientTools(ambient) : []),
+      ...(ownedTodos ? ownedTodoTools(ownedTodos, agent.id) : []),
     ],
   };
   if (approvals) params.interruptOn = approvals;

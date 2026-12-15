@@ -59,7 +59,7 @@ export interface DigestEntry {
 export type StoredTodo = Omit<Todo, "checkIn">;
 
 /** Inputs are expected to have passed `todoCreateSchema` / `todoPatchSchema`. */
-export class TodoStore implements TodoAccess {
+export class TodoStore implements Omit<TodoAccess, "assign"> {
   private readonly listeners = new Set<() => void>();
 
   constructor(

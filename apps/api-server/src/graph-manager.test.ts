@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ModelRegistry,
   type AgentCatalogEntry,
+  type OwnedTodoAccess,
   type SkillCatalog,
   type SkillCatalogEntry,
 } from "@pizza-bot/core";
@@ -164,6 +165,13 @@ describe("GraphManager", () => {
 
       await registry.replaceCapabilities({ skills: new Map() });
       expect((await registry.rootAgentFor("researcher")).agent).not.toBe(first.agent);
+    });
+
+    it("compiles a conversation separately from a root without Todo access", async () => {
+      const registry = await withAgents(agent("researcher"));
+      const plain = (await registry.rootAgentFor("researcher")).agent;
+      const chat = (await registry.rootAgentFor("researcher", MODEL_ID, { ownedTodos: {} as OwnedTodoAccess })).agent;
+      expect(chat).not.toBe(plain);
     });
 
     it("offers only a ready agent as a thread's top-level agent", async () => {

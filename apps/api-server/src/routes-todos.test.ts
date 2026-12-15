@@ -136,7 +136,7 @@ describe("todoRoutes", () => {
     const todo = appDb.todos.create({ title: "a" });
     const refused = await routes.request(`/todos/${todo.id}`, json("PATCH", { owner: "ghost", title: "renamed" }));
     expect(refused.status).toBe(400);
-    expect(await refused.json()).toEqual({ error: "invalid", detail: 'There is no enabled agent "ghost".' });
+    expect(await refused.json()).toEqual({ error: "invalid", detail: 'There is no enabled agent "ghost". No agent or workflow is available.' });
     expect(appDb.todos.get(todo.id)?.title).toBe("a");
   });
 

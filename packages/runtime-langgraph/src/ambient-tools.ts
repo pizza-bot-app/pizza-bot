@@ -38,6 +38,17 @@ function summary(todo: Todo): string {
   });
 }
 
+export const todoStepsInput = z
+  .array(
+    z.object({
+      id: z.string().optional(),
+      title: z.string().trim().min(1).max(TODO_TITLE_MAX),
+      completed: z.boolean().optional(),
+    }),
+  )
+  .max(TODO_STEPS_MAX)
+  .describe("Replaces the whole checklist. Repeat a step's id to keep it; omit id for a new step.");
+
 const note = z.string().trim().min(1).max(TODO_NOTE_MAX);
 
 export function ambientTools(access: AmbientTodoAccess) {
@@ -58,17 +69,7 @@ export function ambientTools(access: AmbientTodoAccess) {
       schema: z.object({
         note: note.describe("What you did or learned since the last check-in."),
         completed: z.boolean().optional(),
-        steps: z
-          .array(
-            z.object({
-              id: z.string().optional(),
-              title: z.string().trim().min(1).max(TODO_TITLE_MAX),
-              completed: z.boolean().optional(),
-            }),
-          )
-          .max(TODO_STEPS_MAX)
-          .optional()
-          .describe("Replaces the whole checklist. Repeat a step's id to keep it; omit id for a new step."),
+        steps: todoStepsInput.optional(),
       }),
     },
   );

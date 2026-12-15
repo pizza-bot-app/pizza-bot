@@ -111,8 +111,9 @@ describe("TodoService assignment", () => {
     const { service } = harness();
     const todo = service.create({ title: "a" });
     await expect(service.assign(todo.id, { owner: "ghost" })).rejects.toThrow(TodoRefusal);
+    await expect(service.assign(todo.id, { owner: "ghost" })).rejects.toThrow(/Available: researcher, booker, writer/);
     await expect(service.assign(todo.id, { owner: "broken" })).rejects.toThrow("Broken is unavailable (mail is not configured).");
-    await expect(service.assign(todo.id, { owner: "graph:ghost" })).rejects.toThrow('There is no workflow "ghost".');
+    await expect(service.assign(todo.id, { owner: "graph:ghost" })).rejects.toThrow(/no workflow "ghost"\. Available: .*graph:triage/);
     await expect(service.assign(todo.id, { owner: "researcher", checkIn: "every day" })).rejects.toThrow(/not a valid check-in schedule/);
     await expect(service.assign(todo.id, { snoozedUntil: "2026-01-01T00:00:00Z" })).rejects.toThrow(/in the future/);
     await expect(service.assign(todo.id, { snoozedUntil: "2027-11-01T00:00:00Z" })).rejects.toThrow(/at most 90 days/);
@@ -247,6 +248,37 @@ async function ownedTodo(h: ReturnType<typeof harness>, owner = "researcher") {
   const threadId = thread(h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("cron")));
   return { todo, threadId };
 }
+
+describe("TodoService conversation access", () => {
+  it("shows an agent only its own Todos and records its updates as the agent", async () => {
+    const { service } = harness();
+    const mine = service.create({ title: "Compare flights" });
+    const theirs = service.create({ title: "Book hotel" });
+    const unowned = service.create({ title: "Renew passport" });
+    await service.assign(mine.id, { owner: "researcher" });
+    await service.assign(theirs.id, { owner: "booker" });
+
+    expect(service.listOwned("researcher").map((todo) => todo.title)).toEqual(["Compare flights"]);
+    service.updateOwned("researcher", mine.id, { note: "Nonstop only.", completed: true });
+    const updated = service.get(mine.id)!;
+    expect(updated.completed).toBe(true);
+    expect(updated.history.slice(-2)).toMatchObject([
+      { kind: "progress", actor: "researcher", note: "Nonstop only." },
+      { kind: "completed", actor: "researcher" },
+    ]);
+    for (const id of [theirs.id, unowned.id, "missing"]) {
+      expect(() => service.updateOwned("researcher", id, { note: "x" })).toThrow(TodoRefusal);
+    }
+  });
+
+  it("cannot touch a Todo after it changes hands", async () => {
+    const { service } = harness();
+    const todo = service.create({ title: "a" });
+    await service.assign(todo.id, { owner: "researcher" });
+    await service.assign(todo.id, { owner: "booker" });
+    expect(() => service.updateOwned("researcher", todo.id, { note: "x" })).toThrow(/You own no Todo/);
+  });
+});
 
 describe("TodoService ambient access", () => {
   it("records progress and completion as the owner", async () => {

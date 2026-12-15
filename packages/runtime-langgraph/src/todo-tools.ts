@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   todoCreateSchema,
   todoPatchSchema,
+  TODO_GRAPH_OWNER_PREFIX,
   TODO_STEPS_MAX,
   type Todo,
   type TodoAccess,
@@ -47,9 +48,30 @@ const updateSchema = z.object({
     .describe("Replaces the whole checklist. Repeat a step's id to keep it; omit id for a new step."),
 });
 
+const assignSchema = z.object({
+  id: z.string().describe("The Todo id from list_todos or create_todo."),
+  owner: z
+    .string()
+    .min(1)
+    .nullable()
+    .describe("An agent's id, graph:<id> for a workflow, or null to return the Todo to the user."),
+  checkIn: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "Five-field cron in the user's local time for how often it checks in. Omit to keep the current " +
+        "schedule (9 am daily for a new assignment); null to check in only when the user asks.",
+    ),
+});
+
 function threadIdOf(config: ToolRunnableConfig | undefined): string | undefined {
   const threadId = (config?.configurable as { thread_id?: unknown } | undefined)?.thread_id;
   return typeof threadId === "string" && threadId ? threadId : undefined;
+}
+
+function ownerOf(todo: Todo): string | undefined {
+  return todo.ownerGraph ? `${TODO_GRAPH_OWNER_PREFIX}${todo.ownerGraph}` : todo.owner;
 }
 
 function view(todo: Todo): Record<string, unknown> {
@@ -61,6 +83,8 @@ function view(todo: Todo): Record<string, unknown> {
       : {}),
     ...(todo.dueDate ? { dueDate: todo.dueDate } : {}),
     importance: todo.importance,
+    ...(ownerOf(todo) ? { owner: ownerOf(todo) } : {}),
+    ...(todo.checkIn ? { checkIn: todo.checkIn } : {}),
     completed: todo.completed,
     steps: todo.steps,
     linkedConversations: todo.threadIds.length,
@@ -130,5 +154,25 @@ export function todoTools(todos: TodoAccess) {
     },
   );
 
-  return [listTodos, createTodo, updateTodo] as const;
+  const assignTodo = tool(
+    async (input: z.infer<typeof assignSchema>) => {
+      const updated = await todos.assign(input.id, {
+        owner: input.owner,
+        ...(input.checkIn !== undefined ? { checkIn: input.checkIn } : {}),
+      });
+      if (!updated) throw new Error(`No Todo has id ${JSON.stringify(input.id)}; call list_todos for current ids.`);
+      return JSON.stringify(view(updated));
+    },
+    {
+      name: "assign_todo",
+      description:
+        "Assign one of the user's Todos to an agent or workflow, which works on it in background " +
+        "check-ins starting at the next scheduled one, or take it back. Only when the user asks for it. " +
+        "Tell the user who has it and when it next checks in. A checkIn without nextRunAt is paused, " +
+        "usually because Automations is turned off in Settings; say so.",
+      schema: assignSchema,
+    },
+  );
+
+  return [listTodos, createTodo, updateTodo, assignTodo] as const;
 }

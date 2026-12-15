@@ -62,7 +62,7 @@ describe("Todo tools", () => {
       // drain
     }
     const [root, ...rest] = model.boundToolSets;
-    expect(root).toEqual(expect.arrayContaining(["list_todos", "create_todo", "update_todo", "task"]));
+    expect(root).toEqual(expect.arrayContaining(["list_todos", "create_todo", "update_todo", "assign_todo", "task"]));
     expect(rest.length).toBeGreaterThan(0);
     const subagentSets = rest.filter((tools) => !tools.includes("task"));
     expect(subagentSets.length).toBeGreaterThan(0);
