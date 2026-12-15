@@ -492,6 +492,52 @@ describe("TriggerService: automations gate and recovery", () => {
     expect(svc.cronJob("t")).toBe(original);
     svc.stop();
   });
+
+  it("recovers the remaining work when one launch fails", () => {
+    const store = memStore();
+    const now = Date.parse("2026-07-05T12:30:00.000Z");
+    for (const id of ["a", "b"]) {
+      store.create({ id, kind: "webhook", enabled: true, prompt: id });
+      store.createOccurrence({
+        id: `occ_${id}`,
+        triggerId: id,
+        scheduledAt: "2026-07-05T10:00:00.000Z",
+        reason: "webhook",
+        now: "2026-07-05T10:00:00.000Z",
+      });
+      store.create({
+        id: `cron_${id}`,
+        kind: "cron",
+        enabled: true,
+        cron: "0 * * * *",
+        createdAt: "2026-07-05T09:15:00.000Z",
+      });
+    }
+    const m = mockLauncher();
+    const failed = new Set<string>();
+    const launcher: RunLauncher = {
+      ...m.launcher,
+      start(threadId, input, opts) {
+        const kind = String(opts?.configurable?.trigger_id).startsWith("cron_") ? "cron" : "webhook";
+        if (!failed.has(kind)) {
+          failed.add(kind);
+          throw new Error("launcher offline");
+        }
+        return m.launcher.start(threadId, input, opts);
+      },
+    };
+    const log: string[] = [];
+    const svc = new TriggerService(launcher, store, {
+      now: () => now,
+      log: (message) => log.push(message),
+    });
+
+    expect(() => svc.start()).not.toThrow();
+
+    expect(m.starts).toHaveLength(2);
+    expect(log.filter((line) => line.includes("launcher offline"))).toHaveLength(2);
+    svc.stop();
+  });
 });
 
 describe("TriggerService: graph targets", () => {

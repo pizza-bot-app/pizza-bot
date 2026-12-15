@@ -472,6 +472,28 @@ describe("api-server: checkpoint-shaped state surface", () => {
     expect(res.headers.get("x-accel-buffering")).toBe("no");
   });
 
+  it("stops observing when only the event stream's response is cancelled", async () => {
+    const host = fakeHost();
+    let observed: AbortSignal | undefined;
+    host.protocolRuns.observe = async function* (_threadId, _filter, signal) {
+      observed = signal;
+      yield* [];
+      await new Promise<void>((resolve) => {
+        signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+    };
+    const res = await buildApp(host).request("/threads/t1/stream/events", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channels: ["lifecycle"] }),
+    });
+    expect(observed?.aborted).toBe(false);
+
+    await res.body!.cancel();
+
+    expect(observed?.aborted).toBe(true);
+  });
+
   it("clears awaiting action after accepting an HITL response", async () => {
     const host = fakeHost();
     const clearThreadAwaitingAction = vi.fn(async () => {});

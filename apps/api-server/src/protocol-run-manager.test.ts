@@ -798,6 +798,29 @@ describe("ProtocolRunManager", () => {
     expect(got).toHaveLength(1);
     expect(got[0]!.method).toBe("messages");
   });
+
+  it("shutdown ends observers after they drain the finished run", async () => {
+    const mgr = new ProtocolRunManager(async function* () {
+      yield frame("messages", []);
+    });
+    const observe = async (threadId: string) => {
+      const methods: string[] = [];
+      for await (const event of mgr.observe(threadId, { channels: ["messages", "lifecycle"] })) {
+        methods.push(event.method);
+      }
+      return methods;
+    };
+    const parked = observe("never-started");
+    mgr.start("finished", { messages: [] });
+    const caughtUp = observe("finished");
+    await tick();
+
+    await mgr.shutdown();
+
+    await expect(parked).resolves.toEqual([]);
+    await expect(caughtUp).resolves.toEqual(["messages", "lifecycle"]);
+    await expect(observe("opened-late")).resolves.toEqual([]);
+  }, 2_000);
 });
 
 async function drainAll(

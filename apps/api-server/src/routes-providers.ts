@@ -7,6 +7,7 @@ import {
   type SavedProviderConfig,
 } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
+import { readJsonObject } from "./request-body.js";
 
 // Password values are never returned to clients. This sentinel retains a stored
 // reference without requiring the client to read and resubmit it.
@@ -80,7 +81,7 @@ export function providerRoutes(host: AgentHost): Hono {
   });
 
   app.put("/providers/default", async (c) => {
-    const raw = (await c.req.json().catch(() => ({}))) as { default?: unknown };
+    const raw = (await readJsonObject(c)) as { default?: unknown };
     if (raw.default !== null && typeof raw.default !== "string") {
       return c.json({ error: "Body must be { default: string | null }." }, 400);
     }
@@ -105,7 +106,7 @@ export function providerRoutes(host: AgentHost): Hono {
     const id = c.req.param("id");
     const provider = (await host.listProviders()).find((candidate) => candidate.id === id);
     if (!provider) return c.json({ error: `Unknown provider "${id}".` }, 404);
-    const raw = (await c.req.json().catch(() => ({}))) as {
+    const raw = (await readJsonObject(c)) as {
       mode?: unknown;
       selected?: unknown;
     };
@@ -135,7 +136,7 @@ export function providerRoutes(host: AgentHost): Hono {
     const provider = providers.find((p) => p.id === id);
     if (!provider) return c.json({ error: `Unknown provider "${id}".` }, 404);
 
-    const raw = (await c.req.json().catch(() => ({}))) as {
+    const raw = (await readJsonObject(c)) as {
       method?: unknown;
       values?: unknown;
     };

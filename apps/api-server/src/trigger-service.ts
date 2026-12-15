@@ -263,12 +263,12 @@ export class TriggerService {
     }
     if (!scheduledAt) return;
     const occurrence = this.createOccurrence(trigger.id, "cron-recovery", { scheduledAt });
-    this.launchOccurrence(occurrence.id);
+    this.recoverOccurrence(occurrence.id);
   }
 
   private recoverOccurrences(): void {
     for (const occurrence of this.store.listRecoverableOccurrences()) {
-      this.launchOccurrence(occurrence.id);
+      this.recoverOccurrence(occurrence.id);
     }
     if (this.awaitsInput) {
       for (const occurrence of this.store.listWaitingOccurrences()) void this.recoverInterruptedResume(occurrence);
@@ -335,6 +335,15 @@ export class TriggerService {
       ...(options.promptOverride !== undefined ? { promptOverride: options.promptOverride } : {}),
       ...(options.inputOverride !== undefined ? { inputOverride: options.inputOverride } : {}),
     }).occurrence;
+  }
+
+  /** One failed launch must not strand the work queued behind it. */
+  private recoverOccurrence(id: string): void {
+    try {
+      this.launchOccurrence(id);
+    } catch (error) {
+      this.log(`recovery of occurrence ${id} failed: ${errorMessage(error)}`);
+    }
   }
 
   private launchOccurrence(occurrenceId: string): RunHandle | undefined {
