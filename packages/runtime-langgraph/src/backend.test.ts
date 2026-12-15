@@ -453,6 +453,6 @@ describe("agent memory", () => {
 
   it("refuses an agent id that could leave the memory root", () => {
     expect(agentMemoryPath("/root", "planner")).toBe(join("/root", "planner"));
-    for (const id of ["..", "../x", "a/b", "", ".hidden", "a\\b"]) expect(agentMemoryPath("/root", id)).toBeUndefined();
+    for (const id of ["..", "../x", "a/b", "", ".hidden", "a\\b", "a.b"]) expect(agentMemoryPath("/root", id)).toBeUndefined();
   });
 });

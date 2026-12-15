@@ -690,11 +690,12 @@ export function buildBackend(opts: BuildBackendOptions): AnyBackendProtocol {
 }
 
 export const AGENT_MEMORY_FILE = "/agent-memory/AGENTS.md";
-const SAFE_AGENT_DIR = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+/** Same shape as the API's resource ids, so the runtime and the notes editor agree on which agents have notes. */
+const SAFE_AGENT_DIR = /^[a-z0-9][a-z0-9_-]*$/i;
 
 /** An agent's private memory directory, or undefined when the id could escape the root. */
 export function agentMemoryPath(root: string, agentId: string): string | undefined {
-  return SAFE_AGENT_DIR.test(agentId) && agentId !== ".." ? path.join(root, agentId) : undefined;
+  return SAFE_AGENT_DIR.test(agentId) ? path.join(root, agentId) : undefined;
 }
 
 /** DeepAgents' memory tool edits an existing file, so the agent's notes file must exist before its first turn. */
