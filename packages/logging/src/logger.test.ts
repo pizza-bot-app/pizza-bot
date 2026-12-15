@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { queryLogFiles } from "./file-store.js";
-import { configureLogging, getLogger } from "./logger.js";
+import { configureLogging, getLogger, installConsoleCapture } from "./logger.js";
 
 const tempRoots: string[] = [];
 
@@ -41,5 +41,19 @@ describe("structured logger", () => {
       error: { message: "<redacted>" },
       context: { requestId: "r1", apiKey: "<redacted>" },
     });
+  });
+
+  it("keeps an Error passed to a captured non-error console call", () => {
+    const root = tempRoot("pizza-logger-console-");
+    configureLogging({ dataRoot: root, processName: "test", console: false });
+    const restore = installConsoleCapture();
+    try {
+      console.warn("reload failed:", new Error("disk offline"));
+    } finally {
+      restore();
+    }
+    const [record] = queryLogFiles(path.join(root, "logs")).records;
+    expect(record).toMatchObject({ level: "warn" });
+    expect(record?.message).toMatch(/^reload failed: Error: disk offline/);
   });
 });

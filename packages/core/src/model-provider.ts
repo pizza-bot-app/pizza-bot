@@ -1,6 +1,6 @@
 /** Provider-agnostic registry keyed by `provider:model`. */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import type { ErrorCode } from "./protocol-types.js";
+import { ERROR_CODES, type ErrorCode } from "./protocol-types.js";
 
 export interface ModelDescriptor {
   id: string;
@@ -321,6 +321,7 @@ export class ModelRegistry {
 
   register(provider: ModelProvider): void {
     this.providers.set(provider.id, provider);
+    this.lastGoodModels.delete(provider.id);
     this.catalog = undefined;
     this.catalogGeneration += 1;
   }
@@ -329,6 +330,7 @@ export class ModelRegistry {
     const provider = this.providers.get(providerId);
     if (!provider?.configure) return false;
     provider.configure(config);
+    this.lastGoodModels.delete(providerId);
     this.catalog = undefined;
     this.catalogGeneration += 1;
     return true;
@@ -560,7 +562,9 @@ export interface ProviderInfo {
 function codeOf(err: unknown): ErrorCode | undefined {
   if (err && typeof err === "object") {
     const code = (err as { code?: unknown }).code;
-    if (typeof code === "string") return code as ErrorCode;
+    if (typeof code === "string" && (ERROR_CODES as readonly string[]).includes(code)) {
+      return code as ErrorCode;
+    }
   }
   return undefined;
 }

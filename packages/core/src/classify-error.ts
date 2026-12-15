@@ -1,7 +1,6 @@
 import { ERROR_CODES, type ErrorCode } from "./protocol-types.js";
 
 function messageOf(err: unknown): string {
-  if (err instanceof Error) return `${err.name}: ${err.message}`.toLowerCase();
   if (typeof err === "string") return err.toLowerCase();
   if (err && typeof err === "object") {
     const o = err as { name?: unknown; message?: unknown; code?: unknown; Code?: unknown };
