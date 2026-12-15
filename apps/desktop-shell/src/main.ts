@@ -4,6 +4,7 @@ import {
   BrowserWindow,
   Notification,
   powerMonitor,
+  protocol,
   shell,
   ipcMain,
   safeStorage,
@@ -11,7 +12,7 @@ import {
 } from "electron";
 import path from "node:path";
 import { homedir } from "node:os";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { startSidecar, type Sidecar } from "./sidecar.js";
@@ -26,6 +27,14 @@ import { probeRemoteConnection } from "./connection-probe.js";
 import { findMcpNode } from "@pizza-bot/plugin-sdk/runtime-resolver";
 import { PROTOCOL_VERSION } from "@pizza-bot/core";
 import { isAllowedRendererNavigation } from "./navigation-policy.js";
+import {
+  createRendererProtocolHandler,
+  DESKTOP_RENDERER_ENTRY,
+  DESKTOP_RENDERER_ORIGIN,
+  DESKTOP_RENDERER_SCHEME,
+  DESKTOP_RENDERER_SCHEME_PRIVILEGES,
+  resolveRendererDistDir,
+} from "./renderer-protocol.js";
 import { handleSquirrelStartup, SQUIRREL_APP_ID } from "./squirrel-startup.js";
 import { resolveWindowIconPath } from "./window-icon.js";
 import { type LoginShellPathResult, mergePath, readLoginShellPath } from "./login-shell-path.js";
@@ -102,6 +111,10 @@ const WEB_DEV_URL = process.env.PIZZA_WEB_URL ?? "http://localhost:5173";
 const WEB_DIST = process.env.PIZZA_WEB_DIST;
 const isDev = !app.isPackaged && !WEB_DIST;
 
+if (!isDev) {
+  protocol.registerSchemesAsPrivileged([DESKTOP_RENDERER_SCHEME_PRIVILEGES]);
+}
+
 function resolveDataRoot(): string {
   return process.env.PIZZA_DATA_ROOT ?? path.join(homedir(), ".pizza-bot-oss");
 }
@@ -166,6 +179,16 @@ void main();
 async function main(): Promise<void> {
   loginShellPathApplied = applyLoginShellPath(readLoginShellPath());
   await app.whenReady();
+  if (!isDev) {
+    const rendererDistDir = resolveRendererDistDir({
+      ...(WEB_DIST ? { webDist: WEB_DIST } : {}),
+      resourcesPath: process.resourcesPath,
+    });
+    protocol.handle(
+      DESKTOP_RENDERER_SCHEME,
+      createRendererProtocolHandler(rendererDistDir),
+    );
+  }
   shellLogger.info("Desktop shell ready", {
     event: "desktop.ready",
     packaged: app.isPackaged,
@@ -419,9 +442,7 @@ async function bootSidecar(dataRoot: string, apiToken: string): Promise<Sidecar>
       ? { getExtraEnv: () => filterDesktopSecrets(secretStore?.decryptAll() ?? {}) }
       : {}),
     ...(mcpNodePath ? { mcpNodePath } : {}),
-    // In dev the renderer loads from the Vite origin and calls the sidecar
-    // directly, so that origin must be on the child's CORS allowlist.
-    ...(isDev ? { allowedOrigins: `null,${WEB_DEV_URL}` } : {}),
+    allowedOrigins: rendererOrigin(),
     // Packaged paths pin native ABI resolution and locate shipped contributions.
     ...(app.isPackaged
       ? {
@@ -640,7 +661,9 @@ function publicConnectionState(): {
 }
 
 function rendererOrigin(): string {
-  return isDev ? new URL(WEB_DEV_URL).origin : "null";
+  // Node's URL parser yields "null" for non-special schemes like app://, so
+  // return the privileged origin constant directly.
+  return isDev ? new URL(WEB_DEV_URL).origin : DESKTOP_RENDERER_ORIGIN;
 }
 
 async function activateRemoteConnection(next: ActiveConnection): Promise<void> {
@@ -798,9 +821,7 @@ function openThreadFromNotification(threadId: string): void {
 }
 
 function resolveRendererEntry(): string {
-  if (isDev) return WEB_DEV_URL;
-  const rendererPath = WEB_DIST ?? path.join(process.resourcesPath, "dist", "index.html");
-  return pathToFileURL(rendererPath).href;
+  return isDev ? WEB_DEV_URL : DESKTOP_RENDERER_ENTRY;
 }
 
 app.on("window-all-closed", () => {

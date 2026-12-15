@@ -433,7 +433,7 @@ export PIZZA_API_TOKEN="$(openssl rand -hex 32)"
 PIZZA_DATA_ROOT=/srv/pizza-bot \
 PIZZA_HOST=0.0.0.0 \
 PORT=8080 \
-PIZZA_ALLOWED_ORIGINS="null,https://app.example.com" \
+PIZZA_ALLOWED_ORIGINS="app://pizza-bot,https://app.example.com" \
 node dist/backend/start.mjs
 ```
 
@@ -441,7 +441,7 @@ Use the server's actual DNS name or IP address in clients, never `0.0.0.0`.
 
 | Client | Origin to allow |
 | --- | --- |
-| Packaged Electron app | `null` |
+| Packaged Electron app | `app://pizza-bot` |
 | Root `npm run dev` | `http://localhost:5273` by default |
 | Standalone Vite UI | `http://localhost:5173` by default |
 | Deployed browser UI | Its exact `https://...` origin |
@@ -470,7 +470,7 @@ private network, or use an SSH tunnel. See [SECURITY.md](../SECURITY.md).
 | Symptom | What to check |
 | --- | --- |
 | `401 unauthorized` | The client bearer token must exactly match `PIZZA_API_TOKEN`. |
-| `403 origin_not_allowed` | Add the client's exact origin; packaged Electron uses `null`. |
+| `403 origin_not_allowed` | Add the client's exact origin; packaged Electron uses `app://pizza-bot`. |
 | API version mismatch | Update the client and backend from compatible Pizza Bot versions. |
 | Connection refused | Check the listener, firewall, container port, service, and proxy. |
 | Desktop rejects the URL | Use HTTPS outside loopback, or connect through a loopback SSH tunnel. |

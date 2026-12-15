@@ -169,10 +169,10 @@ prompt, not a sandbox. Only install sources you trust.
   not hardened for exposure to the public internet — there is no rate limiting,
   account model, or per-user authorization beyond the single shared bearer token.
   Put it behind a reverse proxy / VPN if you must reach it remotely.
-- **The packaged desktop renderer has a `null` origin.** A directly connected
-  remote backend must allow `null` in `PIZZA_ALLOWED_ORIGINS`. Because other
-  local-file pages can also have that origin, use this only for a backend on a
-  trusted private network and retain bearer authentication.
+- **Allowing `Origin: null` in `PIZZA_ALLOWED_ORIGINS`.** Arbitrary web pages can
+  send `Origin: null` from a sandboxed iframe or `data:` document, which weakens
+  origin isolation — especially alongside `PIZZA_WEB_DIR`. Allow `app://pizza-bot`
+  for the packaged desktop app instead.
 - **Sharing a token across users.** The bearer token is a single shared secret,
   not a per-user credential. Anyone holding it has full API access.
 - **Committing secrets.** Do not put API tokens or provider keys into `.env`
