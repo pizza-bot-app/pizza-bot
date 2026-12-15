@@ -63,8 +63,9 @@ export class RunMaintenance {
       const messages = await this.deps.getMessages(threadId);
       this.deps.search.reindexThread(threadId, messages);
       this.deps.threadStore.update(threadId, previewOf(messages));
-    } catch {
+    } catch (error) {
       // Search indexing is best-effort.
+      this.logFailure("reindex", threadId, error);
     }
   }
 
@@ -91,9 +92,15 @@ export class RunMaintenance {
       if (!fresh || !isDefaultTitle(fresh.title)) return;
       this.deps.threadStore.update(threadId, { title });
       this.deps.log?.(`✨ Generated title for thread ${threadId}: "${title}"`);
-    } catch {
+    } catch (error) {
       // Title generation is best-effort.
+      this.logFailure("title generation", threadId, error);
     }
+  }
+
+  private logFailure(step: string, threadId: string, error: unknown): void {
+    const detail = error instanceof Error ? error.message : String(error);
+    this.deps.log?.(`[maintenance] ${step} failed for thread ${threadId}: ${detail}`);
   }
 }
 

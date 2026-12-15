@@ -306,4 +306,31 @@ describe("TriggerStore: durable occurrences", () => {
     expect(s.listRecoverableOccurrences()).toHaveLength(0);
     s.close();
   });
+
+  it("deletes a trigger together with its own occurrences", () => {
+    const s = openTriggerStore(tmpDb());
+    for (const id of ["gone", "kept"]) {
+      s.create({ id, kind: "cron", enabled: true, cron: "0 * * * *" });
+      s.createOccurrence({
+        id: `occ_${id}`,
+        triggerId: id,
+        scheduledAt: "2026-07-05T10:00:00.000Z",
+        reason: "cron",
+        now: "2026-07-05T10:00:00.000Z",
+      });
+    }
+    expect(s.delete("gone")).toBe(true);
+    expect(s.occurrences("gone")).toEqual([]);
+    expect(s.listRecoverableOccurrences().map((o) => o.id)).toEqual(["occ_kept"]);
+    expect(s.delete("gone")).toBe(false);
+    s.close();
+  });
+
+  it("clears the webhook secret when patched with an empty one", () => {
+    const s = openTriggerStore(tmpDb());
+    s.create({ id: "t", kind: "webhook", enabled: true, webhookSecret: "synthetic-secret" });
+    expect(s.update("t", { webhookSecret: "" })?.hasWebhookSecret).toBeUndefined();
+    expect(s.verifyWebhookSecret("t", "synthetic-secret")).toBe(false);
+    s.close();
+  });
 });
