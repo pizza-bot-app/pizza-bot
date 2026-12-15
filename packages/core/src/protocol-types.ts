@@ -78,7 +78,8 @@ export interface ThreadStateValues {
   [channel: string]: unknown;
 }
 
-export type HitlDecision = "approve" | "edit" | "reject" | "respond";
+export const HITL_DECISIONS = ["approve", "edit", "reject", "respond"] as const;
+export type HitlDecision = (typeof HITL_DECISIONS)[number];
 
 export interface InterruptPayload {
   interruptId: string;

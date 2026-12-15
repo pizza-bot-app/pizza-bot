@@ -90,8 +90,9 @@ function toResumePayload(cmd: ResumeCommand): { decisions: unknown[] } {
         case "respond":
           return { type: "respond", message: d.message };
         case "approve":
-        default:
           return { type: "approve" };
+        default:
+          throw new Error(`Unknown approval decision ${JSON.stringify(d.decision)}.`);
       }
     }),
   };

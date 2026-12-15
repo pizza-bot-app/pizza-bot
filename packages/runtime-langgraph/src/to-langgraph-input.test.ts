@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import { Command } from "@langchain/langgraph";
 import { toLangGraphInput, withoutResentTurn } from "./stream-protocol.js";
-import { attachmentUrl, type RunInput } from "@pizza-bot/core";
+import { attachmentUrl, type ResumeCommand, type RunInput } from "@pizza-bot/core";
 
 describe("toLangGraphInput", () => {
   it("collapses a pure-text turn to a plain string", () => {
@@ -41,6 +41,13 @@ describe("toLangGraphInput", () => {
     const out = toLangGraphInput({ command: { interruptId: "i1", response: { ok: true } } });
     expect(out).toBeInstanceOf(Command);
     expect((out as Command).resume).toEqual({ i1: { ok: true } });
+  });
+
+  it("refuses a decision it does not recognize instead of approving it", () => {
+    for (const decision of ["deny", undefined]) {
+      const command = { interruptId: "i1", decisions: [{ decision }] } as unknown as ResumeCommand;
+      expect(() => toLangGraphInput({ command })).toThrow(/Unknown approval decision/);
+    }
   });
 });
 
