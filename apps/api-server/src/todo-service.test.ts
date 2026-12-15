@@ -111,7 +111,7 @@ describe("TodoService assignment", () => {
     const { service } = harness();
     const todo = service.create({ title: "a" });
     await expect(service.assign(todo.id, { owner: "ghost" })).rejects.toThrow(TodoRefusal);
-    await expect(service.assign(todo.id, { owner: "ghost" })).rejects.toThrow(/Available: researcher, booker, writer/);
+    await expect(service.assign(todo.id, { owner: "ghost" })).rejects.toThrow(/Available: researcher, booker, writer, .*graph:triage/);
     await expect(service.assign(todo.id, { owner: "broken" })).rejects.toThrow("Broken is unavailable (mail is not configured).");
     await expect(service.assign(todo.id, { owner: "graph:ghost" })).rejects.toThrow(/no workflow "ghost"\. Available: .*graph:triage/);
     await expect(service.assign(todo.id, { owner: "researcher", checkIn: "every day" })).rejects.toThrow(/not a valid check-in schedule/);
@@ -119,6 +119,14 @@ describe("TodoService assignment", () => {
     await expect(service.assign(todo.id, { snoozedUntil: "2027-11-01T00:00:00Z" })).rejects.toThrow(/at most 90 days/);
     await expect(service.assign(todo.id, { snoozedUntil: "2026-11-28T09:00:00" })).rejects.toThrow(/with an offset/);
     expect(service.get(todo.id)?.owner).toBeUndefined();
+  });
+
+  it("refuses an empty schedule and keeps the current one", async () => {
+    const { service } = harness();
+    const todo = service.create({ title: "a" });
+    await service.assign(todo.id, { owner: "researcher", checkIn: "0 8 * * *" });
+    await expect(service.assign(todo.id, { checkIn: "" })).rejects.toThrow(/not a valid check-in schedule/);
+    expect(service.get(todo.id)?.checkIn?.cron).toBe("0 8 * * *");
   });
 
   it("pauses the schedule while the Todo is complete", async () => {

@@ -145,7 +145,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const current = this.deps.todos.get(id);
     if (!current) return undefined;
     if (assignment.owner) await this.requireOwner(assignment.owner);
-    if (assignment.checkIn) this.requireCron(assignment.checkIn);
+    if (typeof assignment.checkIn === "string") this.requireCron(assignment.checkIn);
     const snoozedUntil = assignment.snoozedUntil ? this.requireSnooze(assignment.snoozedUntil) : assignment.snoozedUntil;
 
     if (assignment.owner !== undefined && assignment.owner !== ownerOf(current)) this.closeWorkThread(current);
@@ -662,7 +662,10 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
       return;
     }
     const status = this.deps.agentStatus(owner);
-    if (!status) throw new TodoRefusal(`There is no enabled agent "${owner}". ${this.assignableOwners()}`);
+    if (!status) {
+      await this.refreshGraphs();
+      throw new TodoRefusal(`There is no enabled agent "${owner}". ${this.assignableOwners()}`);
+    }
     if (!status.ready) {
       throw new TodoRefusal(`${status.name} is unavailable${status.detail ? ` (${status.detail})` : ""}.`);
     }
