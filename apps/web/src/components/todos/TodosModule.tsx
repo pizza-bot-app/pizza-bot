@@ -45,6 +45,8 @@ export interface TodosModuleProps {
   automationsEnabled?: boolean;
   /** Threads currently paused on the user; marks the Todos whose work thread is among them. */
   awaitingThreadIds?: ReadonlySet<string>;
+  /** Last activity per thread, to tell a todo's linked conversations apart. */
+  threadActivity?: ReadonlyMap<string, string>;
   /** Initially selected Todo; remount the module to focus another. */
   focusId?: string;
   today?: string;
@@ -90,6 +92,7 @@ export function TodosModule({
   graphs = NO_GRAPHS,
   automationsEnabled = true,
   awaitingThreadIds = NO_THREADS,
+  threadActivity,
   focusId,
   today: todayOverride,
   onCreate,
@@ -247,6 +250,8 @@ export function TodosModule({
               todo={selected}
               today={today}
               threadTitles={threadTitles}
+              awaitingThreadIds={awaitingThreadIds}
+              {...(threadActivity ? { threadActivity } : {})}
               agents={agents}
               graphs={graphs}
               todos={todos}

@@ -3,11 +3,12 @@ import type { Todo } from "@pizza-bot/core";
 import {
   dueDateCommit,
   dueLabel,
-  flaggedThreadIds,
+  flaggedThreadTodos,
   msUntilLocalMidnight,
   isOverdue,
   localToday,
   openTodoForThread,
+  todoForThread,
   stepProgress,
   todosInView,
   todoViewCounts,
@@ -120,9 +121,17 @@ describe("todo labels and links", () => {
       todo("a", { threadIds: ["t1", "t2"] }),
       todo("b", { threadIds: ["t3"], completed: true }),
     ];
-    expect([...flaggedThreadIds(todos)].sort()).toEqual(["t1", "t2"]);
+    expect([...flaggedThreadTodos(todos).keys()].sort()).toEqual(["t1", "t2"]);
+    expect(flaggedThreadTodos(todos).get("t1")?.id).toBe("a");
     expect(openTodoForThread(todos, "t2")?.id).toBe("a");
     expect(openTodoForThread(todos, "t3")).toBeUndefined();
+  });
+
+  it("finds the todo for a linked thread or its work thread", () => {
+    const todos = [todo("a", { threadIds: ["t1"] }), todo("b", { backgroundThreadId: "w1" })];
+    expect(todoForThread(todos, "t1")?.id).toBe("a");
+    expect(todoForThread(todos, "w1")?.id).toBe("b");
+    expect(todoForThread(todos, "other")).toBeUndefined();
   });
 });
 

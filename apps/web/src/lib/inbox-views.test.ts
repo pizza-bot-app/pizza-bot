@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inboxThreads, mergeThreadRows } from "./inbox-views.js";
+import { inboxThreads, mergeThreadRows, waitingReason } from "./inbox-views.js";
 import type { ThreadInfo } from "@/api-client";
 
 const rows = [
@@ -18,6 +18,15 @@ describe("inboxThreads", () => {
     expect(ids("unread")).toEqual(["chat"]);
     expect(ids("unfiled")).toEqual(["chat"]);
     expect(ids("folder:work")).toEqual(["filed"]);
+  });
+});
+
+describe("waitingReason", () => {
+  it("names what each kind of waiting thread needs", () => {
+    expect(waitingReason({ awaitingAction: false })).toBeUndefined();
+    expect(waitingReason({ awaitingAction: true, background: true })).toBe("Asked you a question");
+    expect(waitingReason({ awaitingAction: true, graphId: "g" })).toBe("Needs your decision");
+    expect(waitingReason({ awaitingAction: true })).toBe("Waiting for your answer");
   });
 });
 

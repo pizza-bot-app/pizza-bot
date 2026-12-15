@@ -17,7 +17,6 @@ import {
   Pencil,
   Check,
   SlidersHorizontal,
-  Flag,
   House,
   ListTodo,
 } from "lucide-react";
@@ -48,7 +47,7 @@ import { useAppToast } from "./AppToast.js";
 import { SwipeToDelete } from "./SwipeToDelete.js";
 import { FolderNameDialog } from "./FolderNameDialog.js";
 import { L } from "../lexicon.js";
-import { inboxThreads, mergeThreadRows, type InboxFilter } from "../lib/inbox-views.js";
+import { inboxThreads, mergeThreadRows, waitingReason, type InboxFilter } from "../lib/inbox-views.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -72,7 +71,8 @@ export interface SidebarProps {
   onMetadataChanged?: () => void;
   threadTitles?: ReadonlyMap<string, string>;
   /** Threads linked to an incomplete Todo. */
-  flaggedThreadIds?: ReadonlySet<string>;
+  /** The open Todo each linked thread belongs to, shown as a chip on its row. */
+  threadTodos?: ReadonlyMap<string, { title: string }>;
   /** Work threads known locally, including ones the server no longer lists. */
   backgroundThreadIds?: ReadonlySet<string>;
   listRef?: React.RefObject<HTMLDivElement | null>;
@@ -97,7 +97,7 @@ export function Sidebar({
   onThreadsLoaded,
   onMetadataChanged,
   threadTitles,
-  flaggedThreadIds,
+  threadTodos,
   backgroundThreadIds,
   listRef,
   onFocusComposer,
@@ -111,7 +111,7 @@ export function Sidebar({
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>("action");
   const [foldersVisible, setFoldersVisible] = useState(true);
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () => new Set<string>(["Last Week", "This Month", "Older"]),
@@ -336,6 +336,22 @@ export function Sidebar({
   );
 
   const visibleRows = inboxThreads(rows, filter, isUnread);
+
+  // Opening a thread the Action queue does not list (a todo's conversation, a new chat) would leave it
+  // unselected in the list, so switch to the view that has it. The first thread the app opens on load is
+  // not the user's choice and leaves the queue showing.
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const openedFirstThreadRef = useRef(false);
+  useEffect(() => {
+    if (!activeThreadId) return;
+    if (!openedFirstThreadRef.current) {
+      openedFirstThreadRef.current = true;
+      if (rowsRef.current.some((t) => !t.background)) return;
+    }
+    const row = rowsRef.current.find((t) => t.threadId === activeThreadId);
+    if (!row?.awaitingAction && !row?.background) setFilter((current) => (current === "action" ? "all" : current));
+  }, [activeThreadId]);
   const listedRows = useMemo(() => rows.filter((t) => !t.background), [rows]);
 
   const unreadCount = useMemo(() => listedRows.filter(isUnread).length, [listedRows, isUnread]);
@@ -517,10 +533,12 @@ export function Sidebar({
       <div className="sidebar-filter">
         <div className="segmented">
           <button
-            className={`segmented-btn${filter === "all" ? " active" : ""}`}
-            onClick={() => setFilter("all")}
+            className={`segmented-btn${filter === "action" ? " active" : ""}`}
+            title="Conversations, workflow decisions and todo questions waiting on you"
+            onClick={() => setFilter("action")}
           >
-            All
+            Waiting
+            {actionCount > 0 && <span className="segmented-count">{actionCount}</span>}
           </button>
           <button
             className={`segmented-btn${filter === "unread" ? " active" : ""}`}
@@ -530,11 +548,11 @@ export function Sidebar({
             {unreadCount > 0 && <span className="segmented-count">{unreadCount}</span>}
           </button>
           <button
-            className={`segmented-btn${filter === "action" ? " active" : ""}`}
-            onClick={() => setFilter("action")}
+            className={`segmented-btn${filter === "all" ? " active" : ""}`}
+            title="Every conversation, including ones that are not waiting on you"
+            onClick={() => setFilter("all")}
           >
-            Action
-            {actionCount > 0 && <span className="segmented-count">{actionCount}</span>}
+            All
           </button>
         </div>
         <button
@@ -657,10 +675,17 @@ export function Sidebar({
             </ul>
           )
         ) : visibleRows.length === 0 ? (
-          <div className="sidebar-empty">
-            <div className="sidebar-empty-title">No conversations yet</div>
-            <div className="sidebar-empty-sub">Create a new conversation to get started</div>
-          </div>
+          filter === "action" ? (
+            <div className="sidebar-empty">
+              <div className="sidebar-empty-title">Nothing is waiting on you</div>
+              <div className="sidebar-empty-sub">Questions from agents and workflow decisions show up here. See All for every conversation.</div>
+            </div>
+          ) : (
+            <div className="sidebar-empty">
+              <div className="sidebar-empty-title">No conversations yet</div>
+              <div className="sidebar-empty-sub">Create a new conversation to get started</div>
+            </div>
+          )
         ) : (
           <div
             className="thread-groups"
@@ -690,6 +715,8 @@ export function Sidebar({
                         const running = localRunning.includes(t.threadId);
                         const unread = isUnread(t);
                         const needsAction = t.awaitingAction;
+                        const reason = waitingReason(t);
+                        const todoLink = threadTodos?.get(t.threadId);
                         return (
                           <li
                             key={t.threadId}
@@ -718,25 +745,25 @@ export function Sidebar({
                                       <span className="thread-unread-dot" aria-label="Unread" />
                                     )}
                                     <span className="thread-title">{t.title}</span>
-                                    {flaggedThreadIds?.has(t.threadId) && (
-                                      <Flag
-                                        size={12}
-                                        className="thread-flag"
-                                        role="img"
-                                        aria-label={L.flaggedThread}
-                                      />
-                                    )}
                                     <span className="thread-time">
                                       {running ? "now" : relativeTime(t.lastActivityAt)}
                                     </span>
                                   </span>
-                                  {(t.agentId || t.lastMessage || t.background) && (
+                                  {(t.agentId || t.lastMessage || t.background || reason || todoLink) && (
                                     <span className="thread-line2">
-                                      {t.background && (
-                                        <span className="thread-todo-marker">
+                                      {reason && <span className="thread-reason">{reason}</span>}
+                                      {t.background ? (
+                                        <span className="thread-todo-marker" title={`${L.todoWorkThread}: ${t.title}`}>
                                           <ListTodo size={11} aria-hidden="true" />
                                           {L.todoWorkThread}
                                         </span>
+                                      ) : (
+                                        todoLink && (
+                                          <span className="thread-todo-marker" title={`${L.flaggedThread}: ${todoLink.title}`}>
+                                            <ListTodo size={11} aria-hidden="true" />
+                                            <span className="thread-todo-title">{todoLink.title}</span>
+                                          </span>
+                                        )
                                       )}
                                       {t.agentId && (
                                         <span
@@ -755,7 +782,7 @@ export function Sidebar({
                                     </span>
                                   )}
                                 </span>
-                                {needsAction && (
+                                {needsAction && filter !== "action" && (
                                   <span className="thread-action-pill" title="Awaiting your response">
                                     Action
                                   </span>

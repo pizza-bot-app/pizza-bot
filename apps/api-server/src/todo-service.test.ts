@@ -353,13 +353,14 @@ describe("TodoService ambient access", () => {
     expect(h.posted).toHaveLength(1);
   });
 
-  it("records a pause with its question and repeats the question in the home thread", async () => {
+  it("records a pause with its question and keeps a quiet, unread-free record in the home thread", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     await h.service.recordPause(threadId, "Window or aisle?");
     expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "asked", actor: "researcher", threadId, note: "Window or aisle?" });
-    expect(h.posted[0]![1]).toBe('I have a question about "Compare flights": Window or aisle?\n\nAnswer it in the Action view.');
+    expect(h.posted[0]![1]).toBe('I asked about "Compare flights": Window or aisle?\n\nAnswer it under Waiting in your Inbox.');
     expect(h.announced).toEqual([`quiet:${h.posted[0]![0]}`]);
+    expect(h.appDb.threadStore.get(h.posted[0]![0])?.unread).toBe(false);
   });
 
   it("records a failed check-in with its error", async () => {

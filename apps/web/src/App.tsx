@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiClient, type SearchHit, type ThreadInfo } from "@/api-client";
 import {
   Activity,
+  ArrowLeft,
   Inbox,
   MessageCircle,
 } from "lucide-react";
@@ -29,7 +30,7 @@ import { GraphRunPane } from "./components/graphs/GraphRunPane.js";
 import { TodosModule } from "./components/todos/TodosModule.js";
 import type { WorkThreadHint } from "./components/todos/TodoDetail.js";
 import { FlagThreadButton } from "./components/todos/FlagThreadButton.js";
-import { flaggedThreadIds, openTodoForThread } from "./lib/todo-views.js";
+import { flaggedThreadTodos, openTodoForThread, todoForThread } from "./lib/todo-views.js";
 import { knownWorkThreads } from "./lib/todo-ownership.js";
 import { recipientOptions, threadAgent } from "./lib/thread-agent.js";
 import { subscribeSidebarRefresh } from "./sidebar-refresh.js";
@@ -163,7 +164,7 @@ export function App() {
   const graphs = useGraphs(client, 5_000, visibleAdmin.graphs || view === "todos");
   const todos = useTodos(client);
   const refreshTodos = todos.refresh;
-  const flaggedThreads = useMemo(() => flaggedThreadIds(todos.todos), [todos.todos]);
+  const threadTodos = useMemo(() => flaggedThreadTodos(todos.todos), [todos.todos]);
   const [todoFocus, setTodoFocus] = useState<{ id: string; token: number } | null>(null);
   const openTodo = useCallback((todoId: string) => {
     setTodoFocus((prev) => ({ id: todoId, token: (prev?.token ?? 0) + 1 }));
@@ -173,6 +174,8 @@ export function App() {
   const { theme, persona, features, agent: agentSettings } = useSettings(client);
 
   const [threadTitles, setThreadTitles] = useState<Map<string, string>>(() => new Map());
+  const [threadActivity, setThreadActivity] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [returnThreadId, setReturnThreadId] = useState<string | null>(null);
   const [threadModels, setThreadModels] = useState<Map<string, string>>(() => new Map());
   // A thread's graph is fixed at creation, so entries are only ever added.
   const [threadGraphIds, setThreadGraphIds] = useState<Map<string, string>>(() => new Map());
@@ -217,13 +220,17 @@ export function App() {
   }, []);
 
   const seedThreadMetadata = useCallback((rows: ThreadInfo[]) => {
-    setThreadCount(rows.filter((row) => !row.background).length);
+    setThreadCount(rows.filter((row) => row.awaitingAction).length);
     noteGraphThreads(rows);
     noteAgentThreads(rows);
     noteBackgroundThreads(rows.filter((row) => row.background).map((row) => row.threadId));
     setAwaitingThreadIds((prev) => {
       const next = new Set(rows.filter((row) => row.awaitingAction).map((row) => row.threadId));
       return next.size === prev.size && [...next].every((threadId) => prev.has(threadId)) ? prev : next;
+    });
+    setThreadActivity((prev) => {
+      const next = new Map(rows.filter((row) => row.lastActivityAt).map((row) => [row.threadId, row.lastActivityAt]));
+      return next.size === prev.size && [...next].every(([id, at]) => prev.get(id) === at) ? prev : next;
     });
     setThreadTitles((prev) => {
       let changed = false;
@@ -251,7 +258,8 @@ export function App() {
     // overriding a thread the user already opened.
     if (!didAutoOpenRef.current && activeThreadIdRef.current === null) {
       didAutoOpenRef.current = true;
-      const threadId = initialThreadId(rows.filter((row) => !row.background));
+      const waiting = rows.filter((row) => row.awaitingAction);
+      const threadId = initialThreadId(waiting.length > 0 ? waiting : rows.filter((row) => !row.background));
       if (threadId) {
         setOpenedThreads((prev) =>
           prev.has(threadId) ? prev : new Set(prev).add(threadId),
@@ -333,6 +341,7 @@ export function App() {
         );
       }
       openNotifiedThread(threadId);
+      setReturnThreadId(threadId);
     },
     [noteAgentThreads, noteBackgroundThreads, noteGraphThreads, openNotifiedThread],
   );
@@ -594,6 +603,7 @@ export function App() {
                 graphs={graphs.listing.graphs}
                 automationsEnabled={features.enableAutomations}
                 awaitingThreadIds={awaitingThreadIds}
+                threadActivity={threadActivity}
                 onCreate={todos.create}
                 onUpdate={todos.update}
                 onDelete={todos.remove}
@@ -781,7 +791,7 @@ export function App() {
                   onThreadsLoaded={seedThreadMetadata}
                   onMetadataChanged={onMetadataChanged}
                   threadTitles={threadTitles}
-                  flaggedThreadIds={flaggedThreads}
+                  threadTodos={threadTodos}
                   backgroundThreadIds={backgroundThreadIds}
                   listRef={listRef}
                   onFocusComposer={focusComposer}
@@ -790,6 +800,25 @@ export function App() {
                 <main className="content">
                   <div className={panesClass(railVisible)}>
                     <section className="chat-pane">
+                      {activeThreadId && activeThreadId === returnThreadId && (
+                        <button
+                          type="button"
+                          className="thread-back-to-todo"
+                          onClick={() => {
+                            const todo = todoForThread(todos.todos, activeThreadId);
+                            setReturnThreadId(null);
+                            if (todo) openTodo(todo.id);
+                            else setView("todos");
+                          }}
+                        >
+                          <ArrowLeft size={13} aria-hidden="true" />
+                          Back to todo
+                          {(() => {
+                            const todo = todoForThread(todos.todos, activeThreadId);
+                            return todo ? `: ${todo.title}` : "";
+                          })()}
+                        </button>
+                      )}
                       <div className="pane-slot" style={{ display: "flex" }}>
                         {activeThreadId && activeGraphId ? (
                           <GraphRunPane

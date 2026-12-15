@@ -1,9 +1,17 @@
-/** Inbox filters: an agent's background work threads show only in the Action view. */
+/** Inbox views: Action is the queue of threads waiting on the user; an agent's work threads appear only there. */
 import type { ThreadInfo } from "@/api-client";
 
 export type InboxFilter = "all" | "unread" | "action" | "unfiled" | `folder:${string}`;
 
 type FilterableThread = Pick<ThreadInfo, "threadId" | "awaitingAction" | "folderId" | "background">;
+
+/** Why a thread is in the Action queue, or undefined when nothing is owed. */
+export function waitingReason(thread: Pick<ThreadInfo, "awaitingAction" | "background" | "graphId">): string | undefined {
+  if (!thread.awaitingAction) return undefined;
+  if (thread.background) return "Asked you a question";
+  if (thread.graphId) return "Needs your decision";
+  return "Waiting for your answer";
+}
 
 export function inboxThreads<T extends FilterableThread>(
   rows: readonly T[],
