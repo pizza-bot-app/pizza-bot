@@ -1,5 +1,5 @@
 import { toRunInput } from "./input.js";
-import type { RunOptions, ThreadState } from "@pizza-bot/core";
+import type { RunInput, RunOptions, ThreadState } from "@pizza-bot/core";
 import type { ProtocolRunManager } from "./protocol-run-manager.js";
 
 export interface ProtocolCommand {
@@ -94,14 +94,57 @@ export function runOptsFromCommand(params: Record<string, unknown> | undefined):
   return Object.keys(rest).length > 0 ? { configurable: rest } : {};
 }
 
-export function runStartInput(params: Record<string, unknown> | undefined) {
-  return toRunInput({ input: params?.input, ...params });
+/** Why a command cannot run on this thread, given the graph the thread runs (if any). */
+export function graphRefusal(
+  command: ProtocolCommand,
+  threadGraphId: string | undefined,
+): { error: string; message: string } | undefined {
+  if (command.method !== "run.start" && command.method !== "input.respond") return undefined;
+  const requested = runOptsFromCommand(command.params).configurable?.graph_id;
+  if (typeof requested === "string" && requested.length > 0 && requested !== threadGraphId) {
+    return {
+      error: "graph_mismatch",
+      message: `This thread does not run graph ${requested}; start a run with POST /graphs/:id/runs.`,
+    };
+  }
+  if (threadGraphId && command.method === "run.start" && "messages" in runStartInput(command.params)) {
+    return {
+      error: "graph_thread",
+      message: "This thread is a graph run and takes no chat messages; answer its pauses with input.respond.",
+    };
+  }
+  return undefined;
 }
 
-export function inputRespondInput(params: Record<string, unknown> | undefined) {
-  // SDK respond() places the resume command in response; bare commands remain supported.
-  const resume = (params?.response ?? params) as Record<string, unknown>;
-  return toRunInput({ command: resume });
+export function runStartInput(params: Record<string, unknown> | undefined): RunInput {
+  const input = toRunInput({ input: params?.input, ...params });
+  return "command" in input ? { command: resumeCommand(input.command, "run.start command") } : input;
+}
+
+export function inputRespondInput(params: Record<string, unknown> | undefined): RunInput {
+  // SDK respond() places the resume command in response; a bare approval command is also accepted.
+  const resume = params?.response === undefined ? params : params.response;
+  return { command: resumeCommand(resume, "input.respond params.response") };
+}
+
+type ResumeInput = Extract<RunInput, { command: unknown }>["command"];
+
+function resumeCommand(value: unknown, where: string): ResumeInput {
+  if (isRecord(value) && typeof value.interruptId === "string" && value.interruptId.length > 0) {
+    const valid =
+      value.decisions === undefined
+        ? "response" in value
+        : Array.isArray(value.decisions) && value.decisions.every(isRecord);
+    if (valid) return value as unknown as ResumeInput;
+  }
+  throw new ProtocolCommandError(
+    "invalid_argument",
+    `${where} must be { interruptId, response } to answer a question or { interruptId, decisions: [...] } to decide approvals`,
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function serializedMessageType(message: Record<string, unknown>): string | undefined {

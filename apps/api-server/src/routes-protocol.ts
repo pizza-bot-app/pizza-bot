@@ -5,6 +5,7 @@ import type { ProtocolFilter } from "./protocol-run-manager.js";
 import {
   type ProtocolCommand,
   dispatchProtocolCommand,
+  graphRefusal,
   ProtocolCommandError,
   toProtocolState,
 } from "./protocol-commands.js";
@@ -28,7 +29,8 @@ export function protocolRoutes(host: AgentHost): Hono {
     }
     const cmd = body as ProtocolCommand;
     // A Todo check-in thread is the agent's work log; the user talks to the agent in its home thread.
-    if (cmd.method === "run.start" && host.threadStore.get(threadId)?.background) {
+    const thread = host.threadStore.get(threadId);
+    if (cmd.method === "run.start" && thread?.background) {
       return c.json(
         {
           type: "error",
@@ -40,6 +42,8 @@ export function protocolRoutes(host: AgentHost): Hono {
       );
     }
     try {
+      const refusal = graphRefusal(cmd, thread?.graphId);
+      if (refusal) return c.json({ type: "error", id: cmd.id ?? null, ...refusal }, 409);
       const outcome = await dispatchProtocolCommand({
         runs,
         threadId,
