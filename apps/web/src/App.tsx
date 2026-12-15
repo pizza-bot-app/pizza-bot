@@ -88,6 +88,8 @@ export function App() {
   );
 
   const [view, setView] = useState<AppView>("inbox");
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [pluginFocus, setPluginFocus] = useState<string | undefined>(undefined);
   const openPlugin = (pluginName: string) => {
     setPluginFocus(pluginName);
@@ -226,6 +228,7 @@ export function App() {
     });
   }, []);
 
+  const mountedRef = useRef(true);
   const snoozeWakeRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const seedThreadMetadataRef = useRef<(rows: ThreadInfo[]) => void>(() => {});
   const seedThreadMetadata = useCallback((rows: ThreadInfo[]) => {
@@ -235,8 +238,22 @@ export function App() {
       ...rows.filter((row) => row.awaitingAction && activeSnooze(row.snoozedUntil)).map((row) => Date.parse(row.snoozedUntil!)),
     );
     if (Number.isFinite(wakeAt)) {
+      let retryDelay = 5_000;
+      const refreshOnWake = () => {
+        client
+          .listThreads()
+          .then((fresh) => {
+            if (mountedRef.current) seedThreadMetadataRef.current(fresh);
+          })
+          .catch((error: unknown) => {
+            console.error("snooze wake refresh failed", error);
+            if (!mountedRef.current) return;
+            snoozeWakeRef.current = setTimeout(refreshOnWake, retryDelay);
+            retryDelay = Math.min(retryDelay * 2, 30_000);
+          });
+      };
       snoozeWakeRef.current = setTimeout(
-        () => void client.listThreads().then(seedThreadMetadataRef.current),
+        refreshOnWake,
         Math.min(wakeAt - Date.now() + 500, 2 ** 31 - 1),
       );
     }
@@ -278,7 +295,7 @@ export function App() {
     // overriding a thread the user already opened.
     if (!didAutoOpenRef.current && activeThreadIdRef.current === null) {
       didAutoOpenRef.current = true;
-      const waiting = rows.filter((row) => row.awaitingAction);
+      const waiting = rows.filter((row) => isWaiting(row));
       const threadId = initialThreadId(waiting.length > 0 ? waiting : rows.filter((row) => !row.background));
       if (threadId) {
         setOpenedThreads((prev) =>
@@ -296,7 +313,13 @@ export function App() {
   // Outside the Inbox no Sidebar follows the stream, so the Todos view follows it itself.
   const viewingTodos = view === "todos";
   seedThreadMetadataRef.current = seedThreadMetadata;
-  useEffect(() => () => clearTimeout(snoozeWakeRef.current), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(snoozeWakeRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!viewingTodos) return;
@@ -319,6 +342,7 @@ export function App() {
   // hydrate on mount; a brand-new chat is the active thread but stays out until it persists.
   const [openedThreads, setOpenedThreads] = useState<Set<string>>(() => new Set());
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [revealToken, setRevealToken] = useState(0);
   const threadTitlesRef = useRef(threadTitles);
   threadTitlesRef.current = threadTitles;
   const activeThreadIdRef = useRef<string | null>(null);
@@ -350,6 +374,7 @@ export function App() {
   const openThread = useCallback((threadId: string, hydrate: boolean) => {
     if (hydrate) setOpenedThreads((prev) => (prev.has(threadId) ? prev : new Set(prev).add(threadId)));
     setActiveThreadId(threadId);
+    setRevealToken((n) => n + 1);
     setMobileListVisible(false);
   }, []);
 
@@ -371,7 +396,17 @@ export function App() {
         notify({
           title: `Snoozed until ${formatSnoozeTime(until)}`,
           tone: "success",
-          action: { label: "Undo", onSelect: () => void client.snoozeThread(threadId, null) },
+          action: {
+            label: "Undo",
+            onSelect: () =>
+              void client.snoozeThread(threadId, null).catch((error: unknown) => {
+                notify({
+                  title: "Could not undo snooze",
+                  description: error instanceof Error ? error.message : undefined,
+                  tone: "error",
+                });
+              }),
+          },
         });
       } catch (error) {
         notify({ title: "Could not snooze", description: error instanceof Error ? error.message : undefined, tone: "error" });
@@ -379,10 +414,14 @@ export function App() {
     },
     [client, notify],
   );
-  useHotkey("app.snoozeThread", () => {
-    const [later] = snoozePresets();
-    if (later && activeThreadIdRef.current && awaitingThreadIds.has(activeThreadIdRef.current)) void snoozeActive(later.until);
-  });
+  useHotkey(
+    "app.snoozeThread",
+    () => {
+      const [later] = snoozePresets();
+      if (later) void snoozeActive(later.until);
+    },
+    { enabled: view === "inbox" && activeThreadId !== null && awaitingThreadIds.has(activeThreadId) },
+  );
   const seenWaitingRef = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!threadsSeeded) return;
@@ -396,7 +435,7 @@ export function App() {
     for (const threadId of awaitingThreadIds) {
       if (seenWaitingRef.current.has(threadId)) continue;
       seenWaitingRef.current.add(threadId);
-      if (threadId === activeThreadIdRef.current) continue;
+      if (viewRef.current === "inbox" && threadId === activeThreadIdRef.current) continue;
       notify({
         title: `${threadTitles.get(threadId) ?? "A conversation"} is waiting on you`,
         tone: "warning",
@@ -428,6 +467,7 @@ export function App() {
   const onSelectThread = useCallback((threadId: string) => {
     setSearchTarget(null);
     setActiveThreadId(threadId);
+    setRevealToken((n) => n + 1);
     setMobileListVisible(false);
   }, []);
 
@@ -474,7 +514,18 @@ export function App() {
       !threadTitlesRef.current.has(current) &&
       !runningThreadIdsRef.current.includes(current)
     ) {
-      if (folderId) setThreadDrafts((prev) => new Map(prev).set(current, { ...prev.get(current), folderId }));
+      setThreadDrafts((prev) => {
+        const existing = prev.get(current);
+        if ((existing?.folderId ?? undefined) === folderId) return prev;
+        const next = new Map(prev);
+        const { folderId: _previousFolder, ...rest } = existing ?? {};
+        if (folderId) next.set(current, { ...rest, folderId });
+        else if (Object.keys(rest).length > 0) next.set(current, rest);
+        else next.delete(current);
+        return next;
+      });
+      setRevealToken((n) => n + 1);
+      setMobileListVisible(false);
       focusComposer();
       return;
     }
@@ -676,7 +727,10 @@ export function App() {
             view={view}
             enableAutomations={features.enableAutomations}
             enableMemories={features.enableMemories}
-            onViewChange={setView}
+            onViewChange={(nextView) => {
+              setRevealToken(0);
+              setView(nextView);
+            }}
           />
 
           {view === "todos" ? (
@@ -879,7 +933,9 @@ export function App() {
                   onMetadataChanged={onMetadataChanged}
                   threadTitles={threadTitles}
                   threadTodos={threadTodos}
+                  awaitingThreadIds={awaitingThreadIds}
                   backgroundThreadIds={backgroundThreadIds}
+                  revealToken={revealToken}
                   listRef={listRef}
                   onFocusComposer={focusComposer}
                 />
@@ -916,6 +972,11 @@ export function App() {
                             title={activeThreadTitle ?? activeGraphId}
                             onRename={(title) => onRename(activeThreadId, title)}
                             {...(isMobile ? { onBack: onBackToList } : {})}
+                            headerActions={
+                              awaitingThreadIds.has(activeThreadId) ? (
+                                <SnoozeMenu labeled={!isMobile} onSnooze={(until) => void snoozeActive(until)} />
+                              ) : undefined
+                            }
                           />
                         ) : activeThreadId ? (
                           <ChatPane

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inboxThreads, isWaiting, mergeThreadRows, waitingReason } from "./inbox-views.js";
+import { inboxThreads, isWaiting, mergeThreadRows, nextWaitingThread, waitingReason } from "./inbox-views.js";
 import type { ThreadInfo } from "@/api-client";
 
 const base = { createdAt: "2026-01-01T00:00:00Z", title: "Thread" };
@@ -84,5 +84,29 @@ describe("isWaiting", () => {
     expect(isWaiting({ awaitingAction: true, snoozedUntil: "2030-01-01T13:00:00Z" }, now)).toBe(false);
     expect(isWaiting({ awaitingAction: true, snoozedUntil: "2030-01-01T11:00:00Z" }, now)).toBe(true);
     expect(isWaiting({ awaitingAction: true }, now)).toBe(true);
+  });
+});
+
+describe("nextWaitingThread", () => {
+  const now = Date.parse("2030-01-01T12:00:00Z");
+  const queue = [
+    { threadId: "a", awaitingAction: true },
+    { threadId: "snoozed", awaitingAction: true, snoozedUntil: "2030-01-01T15:00:00Z" },
+    { threadId: "b", awaitingAction: true },
+    { threadId: "idle", awaitingAction: false },
+    { threadId: "c", awaitingAction: true },
+  ];
+
+  it("cycles circularly across three or more waiting threads", () => {
+    expect(nextWaitingThread(queue, null, now)?.threadId).toBe("a");
+    expect(nextWaitingThread(queue, "idle", now)?.threadId).toBe("a");
+    expect(nextWaitingThread(queue, "a", now)?.threadId).toBe("b");
+    expect(nextWaitingThread(queue, "b", now)?.threadId).toBe("c");
+    expect(nextWaitingThread(queue, "c", now)?.threadId).toBe("a");
+  });
+
+  it("returns undefined when no other thread is waiting", () => {
+    expect(nextWaitingThread([{ threadId: "only", awaitingAction: true }], "only", now)).toBeUndefined();
+    expect(nextWaitingThread([{ threadId: "idle", awaitingAction: false }], null, now)).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CircleStop, Loader2 } from "lucide-react";
 import type { GraphSpec } from "@pizza-bot/core";
 import {
@@ -44,6 +44,7 @@ export function GraphRunPane({
   title,
   onRename,
   onBack,
+  headerActions,
 }: {
   client: ApiClient;
   threadId: string;
@@ -51,6 +52,7 @@ export function GraphRunPane({
   title: string;
   onRename?: (title: string) => Promise<void>;
   onBack?: () => void;
+  headerActions?: ReactNode;
 }) {
   const [spec, setSpec] = useState<GraphSpec | null | undefined>(undefined);
   useEffect(() => {
@@ -93,6 +95,7 @@ export function GraphRunPane({
         {...(onBack ? { onBack } : {})}
         actions={
           <>
+            {headerActions}
             <span className={`graph-run-status phase-${phase}`}>
               {phase === "running" && <Loader2 size={13} className="spin" />}
               {PHASE_LABEL[phase]}

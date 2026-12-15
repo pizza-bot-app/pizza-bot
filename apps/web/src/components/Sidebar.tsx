@@ -54,7 +54,7 @@ import { FolderNameDialog } from "./FolderNameDialog.js";
 import { L } from "../lexicon.js";
 import { activeSnooze } from "../lib/todo-ownership.js";
 import { SnoozeMenu } from "./SnoozeMenu.js";
-import { formatSnoozeTime, inboxThreads, isListed, isWaiting, mergeThreadRows, waitingReason, type InboxFilter } from "../lib/inbox-views.js";
+import { formatSnoozeTime, inboxThreads, isListed, isWaiting, mergeThreadRows, nextWaitingThread, waitingReason, type InboxFilter } from "../lib/inbox-views.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -77,11 +77,14 @@ export interface SidebarProps {
   /** The server reported a metadata change (threads, folders, or Todos), not a routine reload. */
   onMetadataChanged?: () => void;
   threadTitles?: ReadonlyMap<string, string>;
-  /** Threads linked to an incomplete Todo. */
   /** The open Todo each linked thread belongs to, shown as a chip on its row. */
   threadTodos?: ReadonlyMap<string, { title: string }>;
+  /** Threads known to be waiting on the user, available before the sidebar finishes its first fetch. */
+  awaitingThreadIds?: ReadonlySet<string>;
   /** Work threads known locally, including ones the server no longer lists. */
   backgroundThreadIds?: ReadonlySet<string>;
+  /** Incremented on explicit thread opens (0 on initial auto-open or plain Inbox tab switches). */
+  revealToken?: number;
   listRef?: React.RefObject<HTMLDivElement | null>;
   onFocusComposer?: () => void;
 }
@@ -105,7 +108,9 @@ export function Sidebar({
   onMetadataChanged,
   threadTitles,
   threadTodos,
+  awaitingThreadIds,
   backgroundThreadIds,
+  revealToken = 0,
   listRef,
   onFocusComposer,
 }: SidebarProps) {
@@ -371,21 +376,19 @@ export function Sidebar({
 
   const visibleRows = inboxThreads(rows, filter, isUnread, activeThreadId, now);
 
-  // Opening a thread the Action queue does not list (a todo's conversation, a new chat) would leave it
-  // unselected in the list, so switch to the view that has it. The first thread the app opens on load is
-  // not the user's choice and leaves the queue showing.
+  // Opening a thread the Waiting queue does not list (a todo's conversation, a new chat) would leave it
+  // unselected in the list, so switch to All. Auto-open on load and plain Inbox navigation keep revealToken 0.
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
-  const openedFirstThreadRef = useRef(false);
+  const awaitingThreadIdsRef = useRef(awaitingThreadIds);
+  awaitingThreadIdsRef.current = awaitingThreadIds;
   useEffect(() => {
-    if (!activeThreadId) return;
-    if (!openedFirstThreadRef.current) {
-      openedFirstThreadRef.current = true;
-      if (rowsRef.current.some((t) => !t.background)) return;
-    }
+    if (!activeThreadId || revealToken === 0) return;
     const row = rowsRef.current.find((t) => t.threadId === activeThreadId);
-    if (!row?.awaitingAction && !row?.background) setFilter((current) => (current === "waiting" ? "all" : current));
-  }, [activeThreadId]);
+    if (!row?.awaitingAction && !awaitingThreadIdsRef.current?.has(activeThreadId) && !row?.background) {
+      setFilter((current) => (current === "waiting" ? "all" : current));
+    }
+  }, [activeThreadId, revealToken]);
   const listedRows = useMemo(
     () => rows.filter((t) => isListed(t, isUnread, activeThreadId)),
     [rows, isUnread, activeThreadId],
@@ -466,13 +469,16 @@ export function Sidebar({
     () => rows.filter((t) => isWaiting(t, now) && t.threadId !== activeThreadId),
     [rows, activeThreadId, now],
   );
+  const nextWaitingFocusTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(nextWaitingFocusTimerRef.current), []);
   const openNextWaiting = useCallback(() => {
-    const target = otherWaiting[0];
+    const target = nextWaitingThread(rows, activeThreadId, now);
     if (!target) return;
     openOrSelect(target);
     // The answer box mounts once the thread has rendered.
-    window.setTimeout(() => onFocusComposer?.(), 150);
-  }, [otherWaiting, openOrSelect, onFocusComposer]);
+    clearTimeout(nextWaitingFocusTimerRef.current);
+    nextWaitingFocusTimerRef.current = setTimeout(() => onFocusComposer?.(), 150);
+  }, [rows, activeThreadId, now, openOrSelect, onFocusComposer]);
   useHotkey("app.nextWaiting", openNextWaiting, { enabled: otherWaiting.length > 0 });
 
   const visibleOrder = useMemo<ThreadInfo[]>(() => {
@@ -844,7 +850,7 @@ export function Sidebar({
                                     </span>
                                   )}
                                 </span>
-                                {needsAction && filter !== "waiting" && (
+                                {needsAction && !snoozedUntil && filter !== "waiting" && (
                                   <span className="thread-action-pill" title="Waiting for your answer">
                                     Waiting
                                   </span>
@@ -933,7 +939,7 @@ export function Sidebar({
             })}
           </div>
         )}
-        {filter === "waiting" && snoozedRows.length > 0 && (
+        {!searchActive && filter === "waiting" && snoozedRows.length > 0 && (
           <details className="snoozed-section">
             <summary>Snoozed ({snoozedRows.length})</summary>
             <ul>
@@ -982,7 +988,7 @@ export function Sidebar({
       {confirmFolderDelete && (
         <ConfirmationDialog
           title="Delete folder?"
-          message={`Conversations in “${confirmFolderDelete.name}” will move to Inbox. No conversations will be deleted.`}
+          message={`Conversations in “${confirmFolderDelete.name}” will move to Unfiled. No conversations will be deleted.`}
           confirmLabel="Delete"
           destructive
           busy={folderBusy}

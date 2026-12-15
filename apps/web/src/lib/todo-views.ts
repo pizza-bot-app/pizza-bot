@@ -86,7 +86,6 @@ export function stepProgress(todo: Todo): { done: number; total: number } | unde
   return { done: todo.steps.filter((step) => step.completed).length, total: todo.steps.length };
 }
 
-/** Threads linked to at least one incomplete Todo: the Inbox's flag badge. */
 /** The open Todo each linked thread belongs to; the oldest wins when several link it. */
 export function flaggedThreadTodos(todos: readonly Todo[]): Map<string, Todo> {
   const flagged = new Map<string, Todo>();

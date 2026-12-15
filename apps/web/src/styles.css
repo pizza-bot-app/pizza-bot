@@ -2479,10 +2479,11 @@ select:focus-visible,
 .sidebar-next-waiting:hover { background: color-mix(in oklch, var(--brand) 18%, transparent); }
 .app-toast-action { flex: 0 0 auto; align-self: center; padding: 4px 10px; border-radius: 6px; border: 1px solid currentColor; background: transparent; color: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .work-prompt > summary { cursor: pointer; font-size: 12.5px; color: var(--dim); list-style: none; }
+.work-prompt > summary::-webkit-details-marker { display: none; }
 .work-prompt > summary::before { content: "▸ "; }
 .work-prompt[open] > summary::before { content: "▾ "; }
 .work-prompt[open] > summary { margin-bottom: 8px; }
-.thread-action-pill.snoozed { display: inline-flex; align-items: center; gap: 3px; color: var(--dim); background: transparent; border-color: var(--border); }
+.thread-action-pill.snoozed { display: inline-flex; align-items: center; gap: 3px; color: var(--dim); background: transparent; border: 1px solid var(--border); }
 .snoozed-section { margin: 8px 12px 12px; font-size: 12.5px; color: var(--dim); }
 .snoozed-section > summary { cursor: pointer; padding: 4px 0; }
 .snoozed-section ul { list-style: none; margin: 4px 0 0; padding: 0; }

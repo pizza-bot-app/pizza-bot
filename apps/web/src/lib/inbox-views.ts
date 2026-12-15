@@ -1,9 +1,8 @@
 /** Inbox views: Waiting is the queue of threads that need the user; an agent's work threads appear only there. */
 import type { ThreadInfo } from "@/api-client";
+import { activeSnooze } from "./todo-ownership.js";
 
 export type InboxFilter = "all" | "waiting" | "unfiled" | `folder:${string}`;
-
-import { activeSnooze } from "./todo-ownership.js";
 
 type FilterableThread = Pick<
   ThreadInfo,
@@ -35,12 +34,26 @@ export function isWaiting(thread: Pick<ThreadInfo, "awaitingAction" | "snoozedUn
   return thread.awaitingAction && !activeSnooze(thread.snoozedUntil, now);
 }
 
+/** Next waiting thread after the active one (wrapping around), or undefined when no other thread is waiting. */
+export function nextWaitingThread<T extends Pick<ThreadInfo, "threadId" | "awaitingAction" | "snoozedUntil">>(
+  rows: readonly T[],
+  activeThreadId: string | null | undefined,
+  now = Date.now(),
+): T | undefined {
+  const waiting = rows.filter((row) => isWaiting(row, now));
+  if (waiting.length === 0) return undefined;
+  const activeIndex = activeThreadId ? waiting.findIndex((row) => row.threadId === activeThreadId) : -1;
+  if (activeIndex === -1) return waiting[0];
+  if (waiting.length === 1) return undefined;
+  return waiting[(activeIndex + 1) % waiting.length];
+}
+
 /** When a snoozed thread returns, e.g. "Tue 9:00 AM". */
 export function formatSnoozeTime(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 }
 
-/** Why a thread is in the Action queue, or undefined when nothing is owed. */
+/** Why a thread is in the Waiting queue, or undefined when nothing is owed. */
 export function waitingReason(thread: Pick<ThreadInfo, "awaitingAction" | "background" | "graphId">): string | undefined {
   if (!thread.awaitingAction) return undefined;
   if (thread.background) return "Asked you a question";

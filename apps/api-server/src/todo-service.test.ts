@@ -363,6 +363,16 @@ describe("TodoService ambient access", () => {
     expect(h.appDb.threadStore.get(h.posted[0]![0])?.unread).toBe(false);
   });
 
+  it("preserves an existing unread flag on the home thread when recording a quiet pause", async () => {
+    const h = harness();
+    const { threadId } = await ownedTodo(h);
+    await h.service.notifyUser(threadId, "Fares dropped.");
+    const homeId = h.posted[0]![0];
+    expect(h.appDb.threadStore.get(homeId)?.unread).toBe(true);
+    await h.service.recordPause(threadId, "Window or aisle?");
+    expect(h.appDb.threadStore.get(homeId)?.unread).toBe(true);
+  });
+
   it("records a failed check-in with its error", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);

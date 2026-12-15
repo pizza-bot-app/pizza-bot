@@ -590,7 +590,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     }
     await this.deps.postToThread(home.threadId, text);
     this.deps.threads.update(home.threadId, {
-      unread: options.unread ?? true,
+      ...(options.unread !== false ? { unread: true } : {}),
       lastMessage: text.slice(0, 500),
       lastMessageRole: "assistant",
     });
