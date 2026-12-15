@@ -115,6 +115,8 @@ describe("compileGraphSpec", () => {
 
     await expect(h.run({ command: { interruptId: data.interrupt_id, decisions: [{ decision: "approve" }] } }))
       .rejects.toThrow("takes a response, not an approval decision");
+    const both = { interruptId: data.interrupt_id, response: "yes", decisions: [{ decision: "approve" as const }] };
+    await expect(h.run({ command: both })).rejects.toThrow("takes a response, not an approval decision");
     await expect(h.run({ command: { interruptId: "bogus", decisions: [{ decision: "approve" }] } }))
       .rejects.toThrow("No pending step has interrupt id bogus");
     await expect(h.run({ command: { interruptId: "bogus", response: "yes" } }))

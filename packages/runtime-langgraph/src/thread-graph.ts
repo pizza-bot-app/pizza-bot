@@ -129,7 +129,7 @@ export class LangGraphThreadGraph implements AgentHandle {
       // LangGraph reads a resume map keyed by anything but real interrupt ids as one
       // value for every pending interrupt, so each resume must name a pending one.
       if (!target) throw new Error(`No pending step has interrupt id ${input.command.interruptId}.`);
-      if (!("response" in input.command) && isHumanRequest(target.value)) {
+      if ("decisions" in input.command && isHumanRequest(target.value)) {
         // An approval decision is not an answer; the human node would store it as one.
         throw new Error("A graph human step takes a response, not an approval decision.");
       }
