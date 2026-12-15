@@ -280,6 +280,12 @@ export async function main(): Promise<void> {
       webDir,
     });
   }
+  if (network.allowedOrigins?.includes("null")) {
+    logger.warn(
+      'PIZZA_ALLOWED_ORIGINS includes "null", which arbitrary web content can send from a sandboxed iframe; allow app://pizza-bot for the packaged desktop app',
+      { event: "api.cors.null_origin_allowed" },
+    );
+  }
 
   // Listen while initialization continues; interactive runs await the model and
   // automations await the bounded initial MCP connection pass.

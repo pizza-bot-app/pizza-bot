@@ -15,6 +15,7 @@ import {
   type Sidecar,
   type SidecarChildExitReport,
 } from "./sidecar.js";
+import { DESKTOP_RENDERER_ORIGIN } from "./renderer-protocol.js";
 
 const shellRoot = path.resolve(__dirname, "..");
 const distServer = path.join(shellRoot, "dist-server");
@@ -94,13 +95,26 @@ describe("startSidecar (real api-server)", () => {
     expect(res.status).toBe(200);
     expect(["Healthy", "HealthyBusy"]).toContain((await res.json() as { status: string }).status);
     expect((await fetch(`${sidecar.baseUrl}/`)).status).toBe(401);
+    const desktopOriginRes = await fetch(`${sidecar.baseUrl}/`, {
+      headers: {
+        authorization: "Bearer sidecar-secret",
+        origin: DESKTOP_RENDERER_ORIGIN,
+      },
+    });
+    expect(desktopOriginRes.status).toBe(200);
+    expect(desktopOriginRes.headers.get("access-control-allow-origin")).toBe(
+      DESKTOP_RENDERER_ORIGIN,
+    );
     expect(
       (
         await fetch(`${sidecar.baseUrl}/`, {
-          headers: { authorization: "Bearer sidecar-secret" },
+          headers: {
+            authorization: "Bearer sidecar-secret",
+            origin: "null",
+          },
         })
       ).status,
-    ).toBe(200);
+    ).toBe(403);
     const originalEndpoint = sidecar.baseUrl;
     const originalPid = sidecar.handshake.pid;
     await sidecar.updateSecrets({

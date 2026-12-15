@@ -18,6 +18,7 @@ import {
   type HealthState,
   type ProbeOutcome,
 } from "./sidecar-health.js";
+import { DESKTOP_RENDERER_ORIGIN } from "./renderer-protocol.js";
 
 /**
  * Development native modules target system Node's ABI, not Electron's. Resolve a
@@ -61,7 +62,7 @@ export interface SidecarOptions {
   mcpNodePath?: string;
   dataRoot: string;
   apiToken?: string;
-  /** CORS allowlist for the child; dev sets the Vite origin, packaged pages are origin "null". */
+  /** CORS allowlist for the child; defaults to the desktop app origin plus Vite dev origins. */
   allowedOrigins?: string;
   /**
    * Decrypted secret values keyed by env-ref name. Fixed sidecar variables override
@@ -307,7 +308,8 @@ async function spawnOnce(
       PIZZA_HOST: "127.0.0.1",
       PIZZA_API_TOKEN: opts.apiToken ?? "",
       PIZZA_ALLOWED_ORIGINS:
-        opts.allowedOrigins ?? "null,http://localhost:5173,http://127.0.0.1:5173",
+        opts.allowedOrigins ??
+        `${DESKTOP_RENDERER_ORIGIN},http://localhost:5173,http://127.0.0.1:5173`,
       PIZZA_DATA_ROOT: opts.dataRoot,
       PIZZA_ALLOW_LOCAL_FOLDER_CONFIGURATION: "1",
     },

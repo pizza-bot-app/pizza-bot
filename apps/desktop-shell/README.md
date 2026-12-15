@@ -44,7 +44,7 @@ target until the renderer is ready.
 | | Server entry | Forked under | Renderer | Native modules |
 |---|---|---|---|---|
 | **dev** (`npm run dev`) | api-server **TS source** via `tsx` | **system Node** | Vite dev server `:5273` | system-Node ABI |
-| **packaged** (`npm run make`) | **esbuild bundle** (`dist-server/index.js`) | **Electron's own Node** (`ELECTRON_RUN_AS_NODE`) | built static files (`file://`) | N-API prebuild |
+| **packaged** (`npm run make`) | **esbuild bundle** (`dist-server/index.js`) | **Electron's own Node** (`ELECTRON_RUN_AS_NODE`) | built static files (`app://pizza-bot`) | N-API prebuild |
 
 The packaged **sidecar** is standalone: it is one bundle, so no external Node and
 no `node_modules` resolution. `better-sqlite3` (the only native dep) runs on
