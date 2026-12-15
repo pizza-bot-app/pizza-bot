@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import type { AgentHost } from "./agent-host.js";
+import { agentRoutes } from "./routes-agents.js";
 import { folderRoutes } from "./routes-folders.js";
+import { graphRoutes } from "./routes-graphs.js";
 import { langGraphRoutes } from "./routes-langgraph.js";
 import { mcpRoutes } from "./routes-mcp.js";
 import { memoryRoutes } from "./routes-memories.js";
@@ -13,6 +15,7 @@ import { threadRoutes } from "./routes-threads.js";
 
 const host = {
   whenReady: async () => {},
+  agentsDirectory: async () => "/agents",
   skillsDirectory: async () => "/skills",
   memoriesDirectory: async () => "/memories",
   mcpConfigFile: async () => "/mcp.json",
@@ -20,17 +23,20 @@ const host = {
   settings: { get: () => ({}), patch: () => ({}) },
   folderStore: { update: () => undefined },
   threadStore: { update: () => undefined },
-  agent: {
+  graphRegistry: { get: async () => ({ id: "g" }) },
+  threadGraph: async () => ({
     updateState: async (threadId: string) => ({ threadId, checkpointId: "c" }),
     async *getStateHistory() {},
-  },
-  protocolRuns: { async *observe() {} },
+  }),
+  protocolRuns: { start: () => ({ runId: "r" }), async *observe() {} },
 } as unknown as AgentHost;
 
 function send(method: string, path: string, body: string) {
   const app = new Hono();
   for (const routes of [
+    agentRoutes,
     folderRoutes,
+    graphRoutes,
     threadRoutes,
     protocolRoutes,
     langGraphRoutes,
@@ -59,6 +65,9 @@ describe("JSON request bodies", () => {
     ["POST", "/threads/t/state", 200],
     ["POST", "/threads/t/history", 200],
     ["POST", "/threads/t/stream/events", 200],
+    ["POST", "/agents/generate", 400],
+    ["PUT", "/agents/a/enabled", 400],
+    ["POST", "/graphs/g/runs", 201],
     ["POST", "/skills", 400],
     ["POST", "/skills/generate", 400],
     ["PUT", "/skills/s/enabled", 400],

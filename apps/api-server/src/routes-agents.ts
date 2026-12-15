@@ -14,6 +14,7 @@ import {
 import { AGENT_FILE_EXT, composeAgentMd } from "@pizza-bot/plugin-sdk";
 import { CapabilityDependencyError, type AgentHost } from "./agent-host.js";
 import { RESOURCE_ID_RE, fileResourceRoutes, type ParseResult } from "./resource-crud.js";
+import { readJsonObject } from "./request-body.js";
 
 interface AgentFields {
   name: string;
@@ -154,7 +155,7 @@ export function agentRoutes(host: AgentHost): Hono {
 
   app.post("/agents/generate", async (c) => {
     if (!(await host.agentsDirectory())) return c.json({ error: "agents_disabled" }, 409);
-    const body = (await c.req.json().catch(() => ({}))) as { prompt?: unknown };
+    const body = (await readJsonObject(c)) as { prompt?: unknown };
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (prompt.length === 0) return c.json({ error: "invalid", detail: "prompt is required" }, 400);
     try {
@@ -167,7 +168,7 @@ export function agentRoutes(host: AgentHost): Hono {
   });
 
   app.put("/agents/:id/enabled", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { enabled?: unknown };
+    const body = (await readJsonObject(c)) as { enabled?: unknown };
     if (typeof body.enabled !== "boolean") {
       return c.json({ error: "invalid", detail: "enabled must be a boolean" }, 400);
     }

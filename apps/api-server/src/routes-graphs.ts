@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { parseGraphSpec } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
+import { readJsonObject } from "./request-body.js";
 
 export function graphRoutes(host: AgentHost): Hono {
   const app = new Hono();
@@ -64,7 +65,7 @@ export function graphRoutes(host: AgentHost): Hono {
   app.post("/graphs/:id/runs", async (c) => {
     const id = c.req.param("id");
     if (!(await host.graphRegistry.get(id))) return c.json({ error: "not_found" }, 404);
-    const body = (await c.req.json().catch(() => ({}))) as { input?: unknown };
+    const body = (await readJsonObject(c)) as { input?: unknown };
     const input = body.input ?? {};
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return c.json({ error: "invalid", detail: ["input must be an object"] }, 400);
