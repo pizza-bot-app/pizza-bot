@@ -212,9 +212,11 @@ export class TriggerStore {
         cron: merged.cron ?? null,
         timezone: merged.timezone ?? null,
         webhook_secret:
-          patch.webhookSecret !== undefined
-            ? hashSecret(patch.webhookSecret)
-            : (currentSecret ?? null),
+          patch.webhookSecret === undefined
+            ? (currentSecret ?? null)
+            : patch.webhookSecret
+              ? hashSecret(patch.webhookSecret)
+              : null,
         last_run_at: merged.lastRunAt ?? null,
         last_thread_id: merged.lastThreadId ?? null,
       });
@@ -232,8 +234,10 @@ export class TriggerStore {
   }
 
   delete(id: string): boolean {
-    const info = this.db.prepare("DELETE FROM triggers WHERE id = ?").run(id);
-    return info.changes > 0;
+    return this.db.transaction(() => {
+      this.db.prepare("DELETE FROM trigger_occurrences WHERE trigger_id = ?").run(id);
+      return this.db.prepare("DELETE FROM triggers WHERE id = ?").run(id).changes > 0;
+    })();
   }
 
   createOccurrence(input: CreateTriggerOccurrence): {

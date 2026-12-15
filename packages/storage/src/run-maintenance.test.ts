@@ -129,4 +129,34 @@ describe("RunMaintenance", () => {
     await expect(rm.onRunEnd("t1")).resolves.toBeUndefined();
     expect(app.threadStore.get("t1")?.lastActivityAt).not.toBe(before.lastActivityAt);
   });
+
+  it("logs the failures it swallows", async () => {
+    app.threadStore.create({ threadId: "t1" });
+    const log: string[] = [];
+    const messages = [human("h1", "q"), ai("a1", "a")];
+    const deps = {
+      threadStore: app.threadStore,
+      search: app.search,
+      log: (message: string) => log.push(message),
+    };
+    await new RunMaintenance({
+      ...deps,
+      getMessages: async () => {
+        throw new Error("checkpoint read failed");
+      },
+      generateTitle: async () => "unused",
+    }).reindexThread("t1");
+    await new RunMaintenance({
+      ...deps,
+      getMessages: async () => messages,
+      generateTitle: async () => {
+        throw new Error("model offline");
+      },
+    }).maybeGenerateTitle("t1");
+
+    expect(log).toEqual([
+      expect.stringMatching(/t1.*checkpoint read failed/),
+      expect.stringMatching(/t1.*model offline/),
+    ]);
+  });
 });

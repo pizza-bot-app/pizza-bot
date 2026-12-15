@@ -161,9 +161,12 @@ function parseHighlights(
   return parts;
 }
 
-/** Quote user input so FTS5 punctuation cannot create malformed MATCH syntax. */
+/**
+ * Quote user input so FTS5 punctuation cannot create malformed MATCH syntax. The
+ * `text` filter keeps words like "ai" from matching the indexed role column.
+ */
 function sanitizeQuery(q: string): string {
   const terms = q.match(/[\p{L}\p{N}]+/gu);
-  if (!terms || terms.length === 0) return `"${q.replace(/"/g, '""')}"`;
-  return terms.map((t) => `"${t}"*`).join(" OR ");
+  if (!terms || terms.length === 0) return `text : "${q.replace(/"/g, '""')}"`;
+  return `text : (${terms.map((t) => `"${t}"*`).join(" OR ")})`;
 }
