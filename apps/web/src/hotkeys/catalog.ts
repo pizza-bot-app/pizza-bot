@@ -39,6 +39,13 @@ export const HOTKEY_CATALOG: HotkeyActionDef[] = [
     inMenu: true,
   },
   {
+    id: "app.nextWaiting",
+    label: "Open next waiting item",
+    category: "navigation",
+    defaultChord: "CmdOrCtrl+J",
+    scope: "global",
+  },
+  {
     id: "app.focusSearch",
     label: "Focus list search",
     category: "navigation",

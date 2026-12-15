@@ -418,8 +418,15 @@ export function InterruptConfirmation({
               className="hitl-response-editor"
               rows={3}
               aria-label={L.agentQuestionPlaceholder}
+              data-answer-field=""
               value={responseDraft}
               onChange={(e) => setResponseDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submitRespond();
+                }
+              }}
               placeholder={L.agentQuestionPlaceholder}
             />
           </div>

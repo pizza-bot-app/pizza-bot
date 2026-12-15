@@ -17,6 +17,7 @@ import {
   Pencil,
   Check,
   SlidersHorizontal,
+  ArrowRight,
   ListTodo,
   MessageSquare,
   Network,
@@ -423,6 +424,20 @@ export function Sidebar({
     [openedThreads, activeThreadId, onSelect, onOpenThread],
   );
 
+  const activeRow = rows.find((t) => t.threadId === activeThreadId);
+  const otherWaiting = useMemo(
+    () => rows.filter((t) => t.awaitingAction && t.threadId !== activeThreadId),
+    [rows, activeThreadId],
+  );
+  const openNextWaiting = useCallback(() => {
+    const target = otherWaiting[0];
+    if (!target) return;
+    openOrSelect(target);
+    // The answer box mounts once the thread has rendered.
+    window.setTimeout(() => onFocusComposer?.(), 150);
+  }, [otherWaiting, openOrSelect, onFocusComposer]);
+  useHotkey("app.nextWaiting", openNextWaiting, { enabled: otherWaiting.length > 0 });
+
   const visibleOrder = useMemo<ThreadInfo[]>(() => {
     const out: ThreadInfo[] = [];
     for (const g of groups) if (!collapsed.has(g.period)) out.push(...g.rows);
@@ -637,6 +652,13 @@ export function Sidebar({
             ))}
           </div>
         </div>
+      )}
+
+      {otherWaiting.length > 0 && !activeRow?.awaitingAction && (
+        <button type="button" className="sidebar-next-waiting" onClick={openNextWaiting}>
+          Next waiting ({otherWaiting.length})
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
       )}
 
       <div className="sidebar-scroll" ref={sidebarScrollRef}>
