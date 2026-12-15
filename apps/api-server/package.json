@@ -28,8 +28,8 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
-    "@langchain/core": "^1.5.1",
-    "@langchain/langgraph-sdk": "~1.17.0",
+    "@langchain/core": "^1.5.5",
+    "@langchain/langgraph-sdk": "~1.18.3",
     "@pizza-bot/core": "*",
     "@pizza-bot/logging": "*",
     "@pizza-bot/plugin-api": "*",
