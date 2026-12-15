@@ -200,9 +200,7 @@ export function providerRoutes(host: AgentHost): Hono {
   });
 
   app.delete("/providers/:id", async (c) => {
-    const id = c.req.param("id");
-    host.providerConfigs.removeConfig(id);
-    await host.clearProviderModelPreferences(id);
+    await host.removeProviderConfig(c.req.param("id"));
     return c.json({ ok: true });
   });
 

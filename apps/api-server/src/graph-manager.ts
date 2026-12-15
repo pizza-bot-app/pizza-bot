@@ -5,6 +5,7 @@ import {
   type AutomaticModelCatalog,
   type ModelCatalogStatus,
   type ModelAvailability,
+  type ModelProvider,
   type ModelRegistry,
   type ProviderInfo,
   type ResolvedProviderConfig,
@@ -242,6 +243,11 @@ export class GraphManager {
         await this.rebuild();
       }
     });
+  }
+
+  async replaceProvider(provider: ModelProvider): Promise<void> {
+    this.models.register(provider);
+    await this.enqueueUpdate(() => this.rebuild());
   }
 
   /** The live default served by `agentFor(undefined)` and reported by `/status`. */
