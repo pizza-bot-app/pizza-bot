@@ -143,7 +143,6 @@ export function protocolRoutes(host: AgentHost): Hono {
       ...(typeof body.since === "number" ? { since: body.since } : {}),
     };
 
-
     c.header("X-Accel-Buffering", "no");
     return streamSSE(c, async (stream) => {
       const signal = streamSignal(c.req.raw, stream);
