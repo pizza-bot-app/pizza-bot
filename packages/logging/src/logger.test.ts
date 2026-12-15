@@ -48,12 +48,16 @@ describe("structured logger", () => {
     configureLogging({ dataRoot: root, processName: "test", console: false });
     const restore = installConsoleCapture();
     try {
-      console.warn("reload failed:", new Error("disk offline"));
+      console.warn(
+        "reload failed:",
+        Object.assign(new Error("disk offline"), { request: { body: "private prompt" } }),
+      );
     } finally {
       restore();
     }
     const [record] = queryLogFiles(path.join(root, "logs")).records;
     expect(record).toMatchObject({ level: "warn" });
     expect(record?.message).toMatch(/^reload failed: Error: disk offline/);
+    expect(JSON.stringify(record)).not.toContain("private prompt");
   });
 });

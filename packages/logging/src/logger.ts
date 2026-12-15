@@ -221,10 +221,17 @@ function logConsole(logger: Logger, level: LogLevel, args: unknown[]): void {
   const error = level === "error" ? args.find((arg) => arg instanceof Error) : undefined;
   const message = args
     .filter((arg) => arg !== error)
-    .map((arg) => (typeof arg === "string" ? arg : inspect(arg, { depth: 5, breakLength: 160 })))
+    .map(renderConsoleArg)
     .join(" ");
   if (level === "error") logger.error(message || "Console error", error);
   else logger[level](message);
+}
+
+function renderConsoleArg(arg: unknown): string {
+  if (typeof arg === "string") return arg;
+  // Inspecting an Error prints its attached properties, which can hold request bodies.
+  if (arg instanceof Error) return arg.stack ?? String(arg);
+  return inspect(arg, { depth: 5, breakLength: 160 });
 }
 
 function isNonEmptyRecord(value: LogValue): value is Record<string, LogValue> {
