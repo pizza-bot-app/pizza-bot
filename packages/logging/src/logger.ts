@@ -217,7 +217,8 @@ class DeferredLogger implements Logger {
 }
 
 function logConsole(logger: Logger, level: LogLevel, args: unknown[]): void {
-  const error = args.find((arg) => arg instanceof Error);
+  // Only `error` records carry a structured error; other levels keep it in the message.
+  const error = level === "error" ? args.find((arg) => arg instanceof Error) : undefined;
   const message = args
     .filter((arg) => arg !== error)
     .map((arg) => (typeof arg === "string" ? arg : inspect(arg, { depth: 5, breakLength: 160 })))

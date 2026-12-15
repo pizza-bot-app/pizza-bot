@@ -116,6 +116,19 @@ describe("ModelRegistry.resolveModel (requested selection)", () => {
     expect(err.code).toBe("AUTH_EXPIRED");
     expect(err.message).toContain("unavailable");
   });
+
+  it("keeps MODEL_UNAVAILABLE when the build failure carries a non-taxonomy code", async () => {
+    const registry = new ModelRegistry();
+    registry.register(
+      stubProvider({
+        build: async () => {
+          throw Object.assign(new Error("connect failed"), { code: "ECONNREFUSED" });
+        },
+      }),
+    );
+    const err = await registry.resolveModel("stub:model-a").catch((e) => e);
+    expect(err.code).toBe("MODEL_UNAVAILABLE");
+  });
 });
 
 describe("ModelRegistry.listAll", () => {
@@ -219,6 +232,28 @@ describe("ModelRegistry.listAll", () => {
     expect(stale.models).toEqual([expect.objectContaining({ id: "model-a" })]);
     expect(stale.providers).toEqual([
       expect.objectContaining({ status: "error", stale: true, modelCount: 1 }),
+    ]);
+  });
+
+  it("drops the last good catalog when the provider is reconfigured", async () => {
+    let fail = false;
+    const provider = stubProvider({});
+    provider.listModels = async () => {
+      if (fail) throw new ModelCatalogError("authentication", "Rejected.", false);
+      return [{ id: "model-a", provider: "stub", displayName: "Model A" }];
+    };
+    provider.configure = () => {};
+    const registry = new ModelRegistry();
+    registry.register(provider);
+
+    await registry.listCatalog();
+    fail = true;
+    registry.configureProvider("stub", { method: "api-key", values: {} });
+
+    const snapshot = await registry.listCatalog();
+    expect(snapshot.models).toEqual([]);
+    expect(snapshot.providers).toEqual([
+      expect.objectContaining({ status: "error", stale: false, modelCount: 0 }),
     ]);
   });
 
