@@ -442,12 +442,19 @@ describe("Google Vertex AI Express model-not-found recovery", () => {
     vi.unstubAllEnvs();
   });
 
+  const replyResponse = (mode: "invoke" | "stream") =>
+    mode === "stream"
+      ? new Response(`data: ${JSON.stringify(reply)}\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        })
+      : Response.json(reply);
+
   it.each(["invoke", "stream"] as const)(
     "retries on the key's own project when Express cannot find the model (%s)",
     async (mode) => {
       const fetchFn = vi.fn()
         .mockResolvedValueOnce(Response.json(notFound("123456789012"), { status: 404 }))
-        .mockImplementation(async () => Response.json(reply));
+        .mockImplementation(async () => replyResponse(mode));
       vi.stubGlobal("fetch", fetchFn);
 
       await call(vertexProvider(), mode);

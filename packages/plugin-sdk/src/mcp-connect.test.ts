@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectMcpServers, McpClientPool } from "./plugin-host.js";
+import { configureBrowserReadTool } from "./mcp-browser-tools.js";
+import type { StructuredToolInterface } from "@langchain/core/tools";
 import {
   loadUserMcpServers,
   writeUserMcpServers,
@@ -57,6 +59,25 @@ describe("connectMcpServers", () => {
       await r.client?.close();
     }
   }, 20_000);
+
+  it("strips filename from required when configuring a browser read tool schema", () => {
+    const tool = {
+      name: "playwright__browser_evaluate",
+      description: "Evaluate JavaScript.",
+      schema: {
+        type: "object",
+        properties: { filename: { type: "string" }, function: { type: "string" } },
+        required: ["filename", "function"],
+      },
+    } as unknown as StructuredToolInterface;
+    configureBrowserReadTool(tool, "browser_evaluate");
+    expect(tool.schema).toEqual({
+      type: "object",
+      properties: { function: { type: "string" } },
+      required: ["function"],
+      additionalProperties: false,
+    });
+  });
 
   it("leaves unrelated MCP servers' similarly named browser tools unchanged", async () => {
     const r = await connectMcpServers(
