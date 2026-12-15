@@ -502,6 +502,8 @@ describe("api-server: checkpoint-shaped state surface", () => {
     ["no interrupt id", "input.respond", { response: { response: "yes" } }],
     ["decisions that are not a list", "input.respond", { response: { interruptId: "i1", decisions: "approve" } }],
     ["a decision that is not an object", "input.respond", { response: { interruptId: "i1", decisions: [null] } }],
+    ["an unknown decision", "input.respond", { response: { interruptId: "i1", decisions: [{ decision: "deny" }] } }],
+    ["a decision under the wrong key", "input.respond", { response: { interruptId: "i1", decisions: [{ type: "reject" }] } }],
     ["no params", "input.respond", undefined],
     ["an empty resume in run.start", "run.start", { input: { command: { interruptId: "i1" } } }],
   ])("rejects a resume with %s, naming the expected shape", async (_label, method, params) => {

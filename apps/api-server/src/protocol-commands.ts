@@ -1,5 +1,5 @@
 import { toRunInput } from "./input.js";
-import type { RunInput, RunOptions, ThreadState } from "@pizza-bot/core";
+import { HITL_DECISIONS, type RunInput, type RunOptions, type ThreadState } from "@pizza-bot/core";
 import type { ProtocolRunManager } from "./protocol-run-manager.js";
 
 export interface ProtocolCommand {
@@ -134,13 +134,17 @@ function resumeCommand(value: unknown, where: string): ResumeInput {
     const valid =
       value.decisions === undefined
         ? "response" in value
-        : Array.isArray(value.decisions) && value.decisions.every(isRecord);
+        : Array.isArray(value.decisions) && value.decisions.every(isDecision);
     if (valid) return value as unknown as ResumeInput;
   }
   throw new ProtocolCommandError(
     "invalid_argument",
-    `${where} must be { interruptId, response } to answer a question or { interruptId, decisions: [...] } to decide approvals`,
+    `${where} must be { interruptId, response } to answer a question or { interruptId, decisions: [{ decision }] } to decide approvals, where decision is ${HITL_DECISIONS.join(", ")}`,
   );
+}
+
+function isDecision(value: unknown): boolean {
+  return isRecord(value) && HITL_DECISIONS.some((decision) => decision === value.decision);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
