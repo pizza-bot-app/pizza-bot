@@ -3,7 +3,15 @@ import type { ThreadInfo } from "@/api-client";
 
 export type InboxFilter = "all" | "waiting" | "unfiled" | `folder:${string}`;
 
-type FilterableThread = Pick<ThreadInfo, "threadId" | "awaitingAction" | "folderId" | "background" | "agentHome">;
+type FilterableThread = Pick<
+  ThreadInfo,
+  "threadId" | "awaitingAction" | "folderId" | "background" | "agentHome" | "createdAt" | "title" | "lastMessage"
+>;
+
+/** A conversation the user opened with New and has not sent in: it exists only in this window. */
+export function isBlankDraft(thread: Pick<ThreadInfo, "createdAt" | "title" | "lastMessage">): boolean {
+  return thread.createdAt === "" && thread.title === "New conversation" && !thread.lastMessage;
+}
 
 /**
  * Whether a thread belongs in the browsable lists. A work thread never does, and an agent's home
@@ -15,6 +23,7 @@ export function isListed<T extends FilterableThread>(
   activeThreadId?: string | null,
 ): boolean {
   if (thread.background) return false;
+  if (isBlankDraft(thread)) return thread.threadId === activeThreadId;
   if (!thread.agentHome) return true;
   return thread.awaitingAction || isUnread(thread) || thread.threadId === activeThreadId;
 }

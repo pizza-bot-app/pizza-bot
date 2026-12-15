@@ -742,7 +742,10 @@ The inbox opens on **Waiting**, the queue of every thread that needs the user (a
 approval, a graph human step, an agent's question on a Todo); `All` is the archive,
 with unread threads in bold. Each row carries an icon for its kind (chat, workflow
 run, agent conversation, an agent's work on a Todo). An agent's home conversation is
-listed only while it is unread, waiting, or open.
+listed only while it is unread, waiting, or open. A thread that starts waiting while the
+user is elsewhere raises a toast and the tab title carries the waiting count; Enter on
+the list focuses a pending answer box, Enter sends it, and Cmd/Ctrl+J or the "Next
+waiting" button opens the next waiting thread.
 A new conversation has a **To:** picker (Pizza Bot or an enabled agent) until
 its first message; choosing an agent creates the thread with `metadata.agent_id`.
 Agent threads show the agent's name in the Inbox and welcome state, and the Agents

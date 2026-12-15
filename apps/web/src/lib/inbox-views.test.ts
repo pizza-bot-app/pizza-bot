@@ -2,13 +2,15 @@ import { describe, expect, it } from "vitest";
 import { inboxThreads, mergeThreadRows, waitingReason } from "./inbox-views.js";
 import type { ThreadInfo } from "@/api-client";
 
+const base = { createdAt: "2026-01-01T00:00:00Z", title: "Thread" };
 const rows = [
-  { threadId: "chat", awaitingAction: false, unread: true },
-  { threadId: "filed", awaitingAction: true, unread: false, folderId: "work" },
-  { threadId: "work-thread", awaitingAction: true, unread: true, background: true as const, folderId: "work" },
-  { threadId: "home-read", awaitingAction: false, unread: false, agentHome: true },
-  { threadId: "home-unread", awaitingAction: false, unread: true, agentHome: true },
-  { threadId: "home-waiting", awaitingAction: true, unread: false, agentHome: true },
+  { ...base, threadId: "chat", awaitingAction: false, unread: true },
+  { ...base, threadId: "filed", awaitingAction: true, unread: false, folderId: "work" },
+  { ...base, threadId: "work-thread", awaitingAction: true, unread: true, background: true as const, folderId: "work" },
+  { ...base, threadId: "home-read", awaitingAction: false, unread: false, agentHome: true },
+  { ...base, threadId: "home-unread", awaitingAction: false, unread: true, agentHome: true },
+  { ...base, threadId: "home-waiting", awaitingAction: true, unread: false, agentHome: true },
+  { ...base, threadId: "draft", awaitingAction: false, unread: false, createdAt: "", title: "New conversation" },
 ];
 const isUnread = (row: (typeof rows)[number]) => row.unread;
 const ids = (filter: Parameters<typeof inboxThreads>[1], active?: string) =>
@@ -28,6 +30,11 @@ describe("inboxThreads", () => {
   it("lists an agent's home conversation only while it is unread, waiting, or open", () => {
     expect(ids("all")).toEqual(["chat", "filed", "home-unread", "home-waiting"]);
     expect(ids("all", "home-read")).toContain("home-read");
+  });
+
+  it("lists an unsent draft only while it is open", () => {
+    expect(ids("all")).not.toContain("draft");
+    expect(ids("all", "draft")).toContain("draft");
   });
 });
 
@@ -49,7 +56,8 @@ describe("mergeThreadRows", () => {
     const merged = mergeThreadRows(listed, ["chat", "work", "draft"], new Map([["work", "Compare flights"]]), new Set(["work"]));
     expect(merged.find((row) => row.threadId === "work")).toMatchObject({ title: "Compare flights", background: true });
     expect(merged.find((row) => row.threadId === "draft")?.background).toBeUndefined();
-    expect(inboxThreads(merged, "all", () => false).map((row) => row.threadId)).toEqual(["chat", "draft"]);
+    expect(inboxThreads(merged, "all", () => false).map((row) => row.threadId)).toEqual(["chat"]);
+    expect(inboxThreads(merged, "all", () => false, "draft").map((row) => row.threadId)).toEqual(["chat", "draft"]);
     expect(inboxThreads(merged, "waiting", () => false)).toEqual([]);
   });
 

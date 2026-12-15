@@ -97,6 +97,10 @@ export function App() {
   const visibleAdmin = adminVisibility(view);
   const desktopConnection = useDesktopConnection();
   const runningThreadIds = useRunningThreadIds();
+  const runningThreadIdsRef = useRef(runningThreadIds);
+  runningThreadIdsRef.current = runningThreadIds;
+  /** Conversations the user opened with New and has not sent in; a second New reuses one instead of adding another. */
+  const blankDraftsRef = useRef(new Set<string>());
 
   const agent = useMemo(
     () => ({
@@ -298,6 +302,8 @@ export function App() {
   // hydrate on mount; a brand-new chat is the active thread but stays out until it persists.
   const [openedThreads, setOpenedThreads] = useState<Set<string>>(() => new Set());
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const threadTitlesRef = useRef(threadTitles);
+  threadTitlesRef.current = threadTitles;
   const activeThreadIdRef = useRef<string | null>(null);
   activeThreadIdRef.current = activeThreadId;
   const didAutoOpenRef = useRef(false);
@@ -420,10 +426,22 @@ export function App() {
     shouldFocusComposerRef.current = true;
     setSearchTarget(null);
     setView("inbox");
+    const current = activeThreadIdRef.current;
+    if (
+      current !== null &&
+      blankDraftsRef.current.has(current) &&
+      !threadTitlesRef.current.has(current) &&
+      !runningThreadIdsRef.current.includes(current)
+    ) {
+      if (folderId) setThreadDrafts((prev) => new Map(prev).set(current, { ...prev.get(current), folderId }));
+      focusComposer();
+      return;
+    }
     const threadId = freshThreadId();
+    blankDraftsRef.current.add(threadId);
     if (folderId) setThreadDrafts((prev) => new Map(prev).set(threadId, { folderId }));
     openThread(threadId, false);
-  }, [openThread]);
+  }, [openThread, focusComposer]);
 
   const setDraftRecipient = useCallback((threadId: string, agentId: string | undefined) => {
     setThreadDrafts((prev) => {
