@@ -131,6 +131,7 @@ export const L = {
   agentQuestion: "Question",
   agentQuestionPlaceholder: "Your answer",
   agentQuestionSend: "Send answer",
+  agentQuestionDismiss: "Dismiss",
 
   recipientLabel: "To",
   recipientPickerLabel: "Send this conversation to",

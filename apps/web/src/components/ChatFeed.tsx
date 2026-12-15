@@ -82,6 +82,9 @@ export interface ChatFeedProps {
   foldFirstUserMessage?: boolean;
 }
 
+/** What an agent receives when the user declines a question instead of answering it. */
+const DISMISSED_ANSWER = "The user dismissed this question without answering. Do not ask it again; proceed without an answer or stop if you cannot.";
+
 export function ChatFeed({
   messages,
   client,
@@ -445,6 +448,13 @@ export function InterruptConfirmation({
           <ConfirmationActions className="hitl-actions">
             <ConfirmationAction disabled={!responseDraft.trim()} onClick={submitRespond}>
               {L.agentQuestionSend}
+            </ConfirmationAction>
+            <ConfirmationAction
+              variant="outline"
+              title="Tell the agent you are not answering"
+              onClick={() => onDecision?.(part.toolCallId, "respond", undefined, undefined, DISMISSED_ANSWER)}
+            >
+              {L.agentQuestionDismiss}
             </ConfirmationAction>
           </ConfirmationActions>
         </ConfirmationRequest>

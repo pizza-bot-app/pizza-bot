@@ -745,7 +745,9 @@ run, agent conversation, an agent's work on a Todo). An agent's home conversatio
 listed only while it is unread, waiting, or open. A thread that starts waiting while the
 user is elsewhere raises a toast and the tab title carries the waiting count; Enter on
 the list focuses a pending answer box, Enter sends it, and Cmd/Ctrl+J or the "Next
-waiting" button opens the next waiting thread.
+waiting" button opens the next waiting thread. A waiting row can be snoozed (`snoozedUntil` on
+the thread record, cleared when it stops waiting) and returns to the queue, with a toast, when
+the time passes; a question card's Dismiss replies that the user declined to answer.
 A new conversation has a **To:** picker (Pizza Bot or an enabled agent) until
 its first message; choosing an agent creates the thread with `metadata.agent_id`.
 Agent threads show the agent's name in the Inbox and welcome state, and the Agents
