@@ -17,8 +17,11 @@ import {
   Pencil,
   Check,
   SlidersHorizontal,
-  House,
   ListTodo,
+  MessageSquare,
+  Network,
+  Bot,
+  type LucideIcon,
 } from "lucide-react";
 import { useAgentName } from "./agent-names.js";
 import type { ApiClient, FolderInfo, ThreadInfo, SearchHit } from "@/api-client";
@@ -740,11 +743,15 @@ export function Sidebar({
                               >
                                 <span className="thread-main">
                                   <span className="thread-line1">
-                                    {running && <Pen size={13} className="thread-running-icon" />}
+                                    {running ? (
+                                      <Pen size={13} className="thread-running-icon" />
+                                    ) : (
+                                      <ThreadKindIcon thread={t} />
+                                    )}
+                                    <span className="thread-title">{t.title}</span>
                                     {unread && !running && (
                                       <span className="thread-unread-dot" aria-label="Unread" />
                                     )}
-                                    <span className="thread-title">{t.title}</span>
                                     <span className="thread-time">
                                       {running ? "now" : relativeTime(t.lastActivityAt)}
                                     </span>
@@ -770,9 +777,6 @@ export function Sidebar({
                                           className="thread-agent"
                                           title={t.agentHome ? L.agentHomeThread : undefined}
                                         >
-                                          {t.agentHome && (
-                                            <House size={11} role="img" aria-label={L.agentHomeThread} />
-                                          )}
                                           {agentName(t.agentId)}
                                         </span>
                                       )}
@@ -910,4 +914,16 @@ export function Sidebar({
       )}
     </div>
   );
+}
+
+function kindOf(thread: Pick<ThreadInfo, "background" | "graphId" | "agentHome">): { Icon: LucideIcon; label: string } {
+  if (thread.background) return { Icon: ListTodo, label: "An agent's work on a todo" };
+  if (thread.graphId) return { Icon: Network, label: "Workflow run" };
+  if (thread.agentHome) return { Icon: Bot, label: "Agent conversation" };
+  return { Icon: MessageSquare, label: "Conversation" };
+}
+
+function ThreadKindIcon({ thread }: { thread: Pick<ThreadInfo, "background" | "graphId" | "agentHome"> }) {
+  const { Icon, label } = kindOf(thread);
+  return <Icon size={13} className="thread-kind-icon" role="img" aria-label={label} />;
 }

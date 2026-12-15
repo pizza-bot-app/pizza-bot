@@ -2474,3 +2474,5 @@ select:focus-visible,
 .todo-thread-meta.waiting { color: var(--warning, #f5a623); font-weight: 600; }
 .chat-pane > .thread-back-to-todo { position: relative; z-index: 1; flex: 0 0 auto; box-sizing: border-box; height: 31px; }
 .chat-pane > .thread-back-to-todo + .pane-slot { top: 31px; }
+.thread-kind-icon { flex: 0 0 auto; color: var(--dim); }
+.thread-row.unread .thread-kind-icon { color: var(--brand); }
