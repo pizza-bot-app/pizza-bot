@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentCatalogEntryInfo } from "@/api-client";
 import { AgentView } from "./AgentView.js";
+import type { AgentNotesSource } from "./AgentNotes.js";
 
 const agent: AgentCatalogEntryInfo = {
   id: "research",
@@ -16,7 +17,7 @@ const agent: AgentCatalogEntryInfo = {
   mcpDependencies: [],
 };
 
-function render(onMessage?: () => Promise<void>): string {
+function render(onMessage?: () => Promise<void>, memory?: AgentNotesSource): string {
   return renderToStaticMarkup(
     <AgentView
       agent={agent}
@@ -28,6 +29,7 @@ function render(onMessage?: () => Promise<void>): string {
       statusLabel="Ready"
       onEdit={vi.fn()}
       {...(onMessage ? { onMessage } : {})}
+      {...(memory ? { memory } : {})}
     />,
   );
 }
@@ -36,6 +38,12 @@ describe("AgentView", () => {
   it("offers to message the agent when the host can open its conversation", () => {
     expect(render(vi.fn(async () => {}))).toContain("Message");
     expect(render()).not.toContain("Message");
+  });
+
+  it("shows the agent's notes only when the host can load them", () => {
+    const memory = { load: vi.fn(), save: vi.fn() } as unknown as AgentNotesSource;
+    expect(render(undefined, memory)).toContain("Agent notes");
+    expect(render()).not.toContain("Agent notes");
   });
 
   it("names the delegation grant", () => {

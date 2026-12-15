@@ -47,6 +47,11 @@ export interface RuntimeDeps {
    */
   memoriesDir?: string;
   /**
+   * Root of per-agent memory; an agent's own `AGENTS.md` lives beneath `<root>/<agent id>/` and is
+   * mounted at `/agent-memory/` for that agent alone. Subject to the same `memoryEnabled` gate.
+   */
+  agentMemoryDir?: string;
+  /**
    * Live memory gate checked by every durable backend operation. This can turn
    * access off for already-compiled graphs after the setting changes.
    */

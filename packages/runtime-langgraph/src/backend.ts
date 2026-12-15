@@ -1,4 +1,5 @@
 /** Routes skills, durable memories, and approved local folders outside checkpoint state. */
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -30,6 +31,8 @@ import {
 export interface BuildBackendOptions {
   /** Global memory root; when set, `/memories/` is confined to this directory. */
   memoriesDir?: string;
+  /** One agent's private memory directory, mounted at `/agent-memory/`. */
+  agentMemoryDir?: string;
   /** Live settings gate. Defaults to enabled for backwards-compatible callers. */
   memoryEnabled?: () => boolean;
   /** Live grants mounted beneath `/local/<id>/`. */
@@ -672,10 +675,37 @@ export function buildBackend(opts: BuildBackendOptions): AnyBackendProtocol {
       opts.memoryEnabled ?? (() => true),
     );
   }
+  if (opts.agentMemoryDir) {
+    routes["/agent-memory/"] = gatedMemoryBackend(
+      new FilesystemBackend({ rootDir: opts.agentMemoryDir, virtualMode: true }),
+      opts.memoryEnabled ?? (() => true),
+    );
+  }
   if (opts.localFolders) {
     routes["/local/"] = new LocalFoldersBackend(opts.localFolders);
   }
   return Object.keys(routes).length > 0
     ? new CompositeBackend(base, routes)
     : base;
+}
+
+export const AGENT_MEMORY_FILE = "/agent-memory/AGENTS.md";
+/** Same shape as the API's resource ids, so the runtime and the notes editor agree on which agents have notes. */
+const SAFE_AGENT_DIR = /^[a-z0-9][a-z0-9_-]*$/i;
+
+/** An agent's private memory directory, or undefined when the id could escape the root. */
+export function agentMemoryPath(root: string, agentId: string): string | undefined {
+  return SAFE_AGENT_DIR.test(agentId) ? path.join(root, agentId) : undefined;
+}
+
+/** DeepAgents' memory tool edits an existing file, so the agent's notes file must exist before its first turn. */
+export function seedAgentMemory(dir: string, agentName: string): void {
+  const file = path.join(dir, "AGENTS.md");
+  if (existsSync(file)) return;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    file,
+    `# ${agentName} notes\n\nWhat I know about the user, my ongoing work, and lessons from past conversations.\n`,
+    { flag: "wx" },
+  );
 }

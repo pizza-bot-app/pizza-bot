@@ -35,7 +35,7 @@ import {
   modelCallLimitMiddleware,
   toolCallLimitMiddleware,
 } from "langchain";
-import { buildBackend } from "./backend.js";
+import { AGENT_MEMORY_FILE, agentMemoryPath, buildBackend, seedAgentMemory } from "./backend.js";
 import { toolErrorRecoveryMiddleware } from "./tool-error-middleware.js";
 import { outputTruncationMiddleware, blankTurnMiddleware } from "./output-truncation-middleware.js";
 import { subagentFinalizationMiddleware } from "./subagent-finalization-middleware.js";
@@ -484,8 +484,11 @@ export async function createAgentRootAgent(
   if (approvals && !deps.checkpointer) {
     throw new Error(`${who} declares interruptOn; a checkpointer is required for HITL but none was provided.`);
   }
+  const agentMemoryDir = deps.agentMemoryDir ? agentMemoryPath(deps.agentMemoryDir, agent.id) : undefined;
+  if (agentMemoryDir) seedAgentMemory(agentMemoryDir, agent.name);
   const backend = buildBackend({
     ...(deps.skills ? { skills: deps.skills } : {}),
+    ...(agentMemoryDir ? { agentMemoryDir } : {}),
     ...(deps.memoriesDir ? { memoriesDir: deps.memoriesDir } : {}),
     ...(deps.memoryEnabled ? { memoryEnabled: deps.memoryEnabled } : {}),
     ...(deps.localFolders ? { localFolders: deps.localFolders } : {}),
@@ -535,6 +538,7 @@ export async function createAgentRootAgent(
     ],
   };
   if (approvals) params.interruptOn = approvals;
+  if (agentMemoryDir) params.memory = [AGENT_MEMORY_FILE];
   if (deps.checkpointer) params.checkpointer = deps.checkpointer;
   if (deps.store) params.store = deps.store;
   const skills = collectSkillPaths(agent.skills, deps.skills);

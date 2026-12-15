@@ -355,6 +355,17 @@ export class ApiClient {
     return this.json("list agents", "/agents");
   }
 
+  async getAgentMemory(id: string): Promise<AgentMemory> {
+    return this.json("read agent notes", `/agents/${encodeURIComponent(id)}/memory`);
+  }
+
+  async setAgentMemory(id: string, content: string): Promise<AgentMemory> {
+    return this.json("save agent notes", `/agents/${encodeURIComponent(id)}/memory`, {
+      method: "PUT",
+      body: { content },
+    });
+  }
+
   async getAgent(id: string): Promise<AgentDefinition | undefined> {
     return this.optional("get agent", `/agents/${encodeURIComponent(id)}`);
   }
@@ -873,6 +884,14 @@ export interface ThreadInfo {
   todoId?: string;
   lastMessage?: string;
   lastMessageRole?: string;
+}
+
+/** An agent's own notes file; `enabled` mirrors the Memory setting, which gates the agent's access. */
+export interface AgentMemory {
+  content: string;
+  updatedAt?: string;
+  enabled: boolean;
+  available: boolean;
 }
 
 export interface GraphListing {

@@ -211,8 +211,10 @@ in `core/src/protocol-types.ts`:
   post-hoc). Checkpointer = short-term, thread-scoped; store = long-term,
   cross-thread.
 - **Filesystem backend** is a `CompositeBackend`: checkpoint-scoped files remain
-  in `StateBackend`, durable memory is routed to `/memories/`, and explicit
-  backend-host folder grants are routed beneath `/local/<id>/`. Grants default
+  in `StateBackend`, durable memory is routed to `/memories/`, an agent's own notes
+  (`agent-memory/<id>/AGENTS.md`, loaded through DeepAgents' `memory` option and
+  edited by the agent with `edit_file`) are routed to `/agent-memory/` for that agent
+  alone, and explicit backend-host folder grants are routed beneath `/local/<id>/`. Grants default
   to read-only and may explicitly allow writes. Overlapping grants are additive,
   so the API permits only a read-only ancestor with a writable descendant;
   same-access overlaps and read-only descendants beneath writable roots are

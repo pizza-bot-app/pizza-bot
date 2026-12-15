@@ -46,6 +46,13 @@ export function resolveMemoriesDir(dataRoot: string): string | false {
   return resolveLayout(dataRoot).memoriesDir;
 }
 
+export function resolveAgentMemoryDir(dataRoot: string): string | false {
+  const override = process.env.PIZZA_AGENT_MEMORY_DIR;
+  if (override && override.length > 0) return override;
+  if (dataRoot === ":memory:" || dataRoot.startsWith("file::memory:")) return false;
+  return resolveLayout(dataRoot).agentMemoryDir;
+}
+
 export function resolveMcpConfig(dataRoot: string): string | false {
   const override = process.env.PIZZA_MCP_CONFIG;
   if (override && override.length > 0) return override;
