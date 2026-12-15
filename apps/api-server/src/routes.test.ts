@@ -90,7 +90,12 @@ function fakeHost(
       },
     },
     threadStore: {
-      get: (threadId: string) => (threadId === "work-thread" ? { threadId, background: true } : undefined),
+      get: (threadId: string) =>
+        threadId === "work-thread"
+          ? { threadId, background: true }
+          : threadId === "graph-thread"
+            ? { threadId, graphId: "digest" }
+            : undefined,
       update: (threadId: string) => ({
         threadId,
         title: "t",
@@ -485,6 +490,73 @@ describe("api-server: checkpoint-shaped state surface", () => {
 
     expect(res.status).toBe(200);
     expect(clearThreadAwaitingAction).toHaveBeenCalledWith("t1");
+  });
+
+  const human = { interruptId: "i1", response: "yes" };
+  it.each([
+    ["the answer at the top level", "input.respond", human],
+    ["an object answer at the top level", "input.respond", { interruptId: "i1", response: { ok: true } }],
+    ["a null answer at the top level", "input.respond", { interruptId: "i1", response: null }],
+    ["neither response nor decisions", "input.respond", { response: { interruptId: "i1" } }],
+    ["a bare interrupt id", "input.respond", { interruptId: "i1" }],
+    ["no interrupt id", "input.respond", { response: { response: "yes" } }],
+    ["decisions that are not a list", "input.respond", { response: { interruptId: "i1", decisions: "approve" } }],
+    ["a decision that is not an object", "input.respond", { response: { interruptId: "i1", decisions: [null] } }],
+    ["no params", "input.respond", undefined],
+    ["an empty resume in run.start", "run.start", { input: { command: { interruptId: "i1" } } }],
+  ])("rejects a resume with %s, naming the expected shape", async (_label, method, params) => {
+    const starts: Array<{ threadId: string }> = [];
+    const res = await buildApp(fakeHost("ready", undefined, starts)).request("/threads/t1/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: 4, method, params }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      type: "error",
+      id: 4,
+      error: "invalid_argument",
+      message: expect.stringContaining("{ interruptId, response }"),
+    });
+    expect(starts).toEqual([]);
+  });
+
+  const graphConfig = (graph_id: string) => ({ config: { configurable: { graph_id } } });
+  it.each([
+    ["a chat message on a graph thread", "graph-thread", "run.start", { input: { messages: [] } }, "graph_thread"],
+    [
+      "a chat message naming the thread's own graph",
+      "graph-thread",
+      "run.start",
+      { input: { messages: [] }, ...graphConfig("digest") },
+      "graph_thread",
+    ],
+    ["a graph on a chat thread", "chat", "run.start", { input: {}, ...graphConfig("digest") }, "graph_mismatch"],
+    ["another graph on a graph thread", "graph-thread", "run.start", { ...graphConfig("other") }, "graph_mismatch"],
+    ["a resume naming another graph", "graph-thread", "input.respond", { response: human, ...graphConfig("other") }, "graph_mismatch"],
+  ])("refuses %s with 409 before starting a run", async (_label, threadId, method, params, error) => {
+    const starts: Array<{ threadId: string }> = [];
+    const res = await buildApp(fakeHost("ready", undefined, starts)).request(`/threads/${threadId}/commands`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: 5, method, params }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ type: "error", id: 5, error });
+    expect(starts).toEqual([]);
+  });
+
+  it("accepts an answer to a graph thread's pause", async () => {
+    const starts: Array<{ threadId: string }> = [];
+    const host = fakeHost("ready", undefined, starts);
+    host.clearThreadAwaitingAction = async () => {};
+    const res = await buildApp(host).request("/threads/graph-thread/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: 6, method: "input.respond", params: { response: human } }),
+    });
+    expect(res.status).toBe(200);
+    expect(starts).toHaveLength(1);
   });
 
   it("refuses an unrecognized command method with 422 and an unknown_command envelope", async () => {
