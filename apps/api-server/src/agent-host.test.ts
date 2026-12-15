@@ -128,6 +128,38 @@ describe("AgentHost lifecycle and identity", () => {
     expect(await host.skillsDirectory()).toBe(join(dataRoot, "skills"));
   });
 
+  it("gates agent memory by the Memory setting even without a memories directory", async () => {
+    const agentMemoryDir = mkdtempSync(join(tmpdir(), "agent-memory-only-"));
+    const prevMemories = process.env.PIZZA_MEMORIES_DIR;
+    const prevAgentMemory = process.env.PIZZA_AGENT_MEMORY_DIR;
+    delete process.env.PIZZA_MEMORIES_DIR;
+    process.env.PIZZA_AGENT_MEMORY_DIR = agentMemoryDir;
+    let memHost: AgentHost | undefined;
+    try {
+      memHost = await AgentHost.create({ dataRoot: ":memory:", pluginsDir: false });
+      await memHost.whenReady();
+      const deps = (
+        memHost as unknown as {
+          graphs?: { dependencies?: { memoriesDir?: string; agentMemoryDir?: string; memoryEnabled?: () => boolean } };
+        }
+      ).graphs?.dependencies;
+      expect(deps?.memoriesDir).toBeUndefined();
+      expect(deps?.agentMemoryDir).toBe(agentMemoryDir);
+      expect(deps?.memoryEnabled?.()).toBe(memHost.settings.get().enableMemories);
+      memHost.settings.patch({ enableMemories: false });
+      expect(deps?.memoryEnabled?.()).toBe(false);
+      memHost.settings.patch({ enableMemories: true });
+      expect(deps?.memoryEnabled?.()).toBe(true);
+    } finally {
+      await memHost?.close();
+      if (prevMemories === undefined) delete process.env.PIZZA_MEMORIES_DIR;
+      else process.env.PIZZA_MEMORIES_DIR = prevMemories;
+      if (prevAgentMemory === undefined) delete process.env.PIZZA_AGENT_MEMORY_DIR;
+      else process.env.PIZZA_AGENT_MEMORY_DIR = prevAgentMemory;
+      rmSync(agentMemoryDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
   it("rejects unsafe plugin management names", async () => {
     const outsideName = `${basename(dataRoot)}-outside`;
     const outside = join(dataRoot, "..", outsideName);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Brain } from "lucide-react";
 import type { AgentMemory } from "@/api-client";
 import { ResourceSection } from "../ResourceView.js";
@@ -13,21 +13,28 @@ export function AgentNotes({ agentId, source }: { agentId: string; source: Agent
   const [saved, setSaved] = useState<AgentMemory | undefined>();
   const [draft, setDraft] = useState("");
   const [state, setState] = useState<"loading" | "idle" | "saving" | "failed">("loading");
+  const activeRef = useRef({ current: false });
 
   useEffect(() => {
-    let current = true;
+    const active = { current: true };
+    activeRef.current = active;
+    setSaved(undefined);
+    setDraft("");
     setState("loading");
     source
       .load()
       .then((memory) => {
-        if (!current) return;
+        if (!active.current) return;
         setSaved(memory);
         setDraft(memory.content);
         setState("idle");
       })
-      .catch(() => current && setState("failed"));
+      .catch(() => {
+        if (!active.current) return;
+        setState("failed");
+      });
     return () => {
-      current = false;
+      active.current = false;
     };
     // The source closes over the agent, so the id is what identifies a different agent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -35,13 +42,16 @@ export function AgentNotes({ agentId, source }: { agentId: string; source: Agent
 
   const dirty = saved !== undefined && draft !== saved.content;
   const save = async () => {
+    const active = activeRef.current;
     setState("saving");
     try {
       const memory = await source.save(draft);
+      if (!active.current) return;
       setSaved(memory);
       setDraft(memory.content);
       setState("idle");
     } catch {
+      if (!active.current) return;
       setState("failed");
     }
   };
@@ -72,7 +82,7 @@ export function AgentNotes({ agentId, source }: { agentId: string; source: Agent
               {state === "saving" ? "Saving…" : "Save notes"}
             </button>
             {dirty && (
-              <button type="button" className="btn-secondary" onClick={() => setDraft(saved?.content ?? "")}>
+              <button type="button" className="btn-secondary" disabled={state === "saving"} onClick={() => setDraft(saved?.content ?? "")}>
                 Discard
               </button>
             )}

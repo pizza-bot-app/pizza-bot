@@ -2290,11 +2290,9 @@ export class AgentHost {
           debug: () => {},
         },
         ...(agentMemoryDir ? { agentMemoryDir } : {}),
-        ...(memoriesDir
-          ? {
-              memoriesDir,
-              memoryEnabled: () => host.settings.get().enableMemories,
-            }
+        ...(memoriesDir ? { memoriesDir } : {}),
+        ...(memoriesDir || agentMemoryDir
+          ? { memoryEnabled: () => host.settings.get().enableMemories }
           : {}),
         localFolders: () => host.localFolders.list(),
         todos: host.todoService,
