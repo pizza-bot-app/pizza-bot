@@ -78,6 +78,8 @@ export interface ChatFeedProps {
   searchTarget?: { messageId: string; token: number };
   onSearchTargetHandled?: (token: number) => void;
   onSurfacePointerDown?: PointerEventHandler<HTMLDivElement>;
+  /** An agent's work thread opens on its internal check-in prompt; fold it so the question is what shows. */
+  foldFirstUserMessage?: boolean;
 }
 
 export function ChatFeed({
@@ -89,6 +91,7 @@ export function ChatFeed({
   searchTarget,
   onSearchTargetHandled,
   onSurfacePointerDown,
+  foldFirstUserMessage = false,
 }: ChatFeedProps) {
   const assistantName = assistant?.name ?? "Pizza Bot";
   // An agent without an avatar shows its initials; only the default assistant is 🍕.
@@ -140,8 +143,21 @@ export function ChatFeed({
             description="Type a message below to start the conversation"
           />
         ) : (
-          messages.map((m) => {
+          messages.map((m, index) => {
             const rawIndex = rawIndexOf(m.id);
+            const partViews = m.parts.map((part, i) => (
+              <PartErrorBoundary key={i}>
+                <PartView
+                  part={part}
+                  literalHtml={m.role === "user"}
+                  client={client}
+                  onDecision={onDecision}
+                  searchTargetMessageId={searchTarget?.messageId}
+                  registerSearchTarget={registerSearchTarget}
+                />
+              </PartErrorBoundary>
+            ));
+            const folded = foldFirstUserMessage && index === 0 && m.role === "user";
             return (
               <Message
                 from={m.role}
@@ -159,18 +175,14 @@ export function ChatFeed({
                   </div>
                 )}
                 <MessageContent>
-                  {m.parts.map((part, i) => (
-                    <PartErrorBoundary key={i}>
-                      <PartView
-                        part={part}
-                        literalHtml={m.role === "user"}
-                        client={client}
-                        onDecision={onDecision}
-                        searchTargetMessageId={searchTarget?.messageId}
-                        registerSearchTarget={registerSearchTarget}
-                      />
-                    </PartErrorBoundary>
-                  ))}
+                  {folded ? (
+                    <details className="work-prompt">
+                      <summary>Check-in prompt</summary>
+                      {partViews}
+                    </details>
+                  ) : (
+                    partViews
+                  )}
                   {onFork && rawIndex !== null && isForkableTurn(m) && (
                     <button
                       type="button"

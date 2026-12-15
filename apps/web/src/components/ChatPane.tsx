@@ -133,6 +133,7 @@ export function ChatPane({
           searchTarget={searchTarget}
           onSearchTargetHandled={onSearchTargetHandled}
           onSurfacePointerDown={focusChatSurface}
+          foldFirstUserMessage={workThread !== undefined}
         />
       )}
       {status === "error" && errorText && (
