@@ -129,6 +129,21 @@ describe("ThreadStore: CRUD", () => {
     s.close();
   });
 
+  it("snoozes a waiting thread and drops the snooze once it stops waiting", () => {
+    const s = openThreadStore(tmpDb());
+    s.create({ threadId: "th1" });
+    s.update("th1", { awaitingAction: true });
+    const until = "2030-01-01T09:00:00.000Z";
+    expect(s.update("th1", { snoozedUntil: until })?.snoozedUntil).toBe(until);
+    expect(s.get("th1")?.snoozedUntil).toBe(until);
+    expect(s.list()[0]?.snoozedUntil).toBe(until);
+    expect(s.update("th1", { snoozedUntil: null })?.snoozedUntil).toBeUndefined();
+    s.update("th1", { snoozedUntil: until });
+    expect(s.update("th1", { awaitingAction: false })?.snoozedUntil).toBeUndefined();
+    expect(s.update("th1", { snoozedUntil: until })?.snoozedUntil).toBeUndefined();
+    s.close();
+  });
+
   it("pins and updates a conversation model", () => {
     const s = openThreadStore(tmpDb());
     s.create({ threadId: "th1", modelId: "bedrock:sonnet" });

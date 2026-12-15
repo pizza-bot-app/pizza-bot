@@ -7,6 +7,7 @@ import { streamSignal } from "./stream-signal.js";
 let forkCounter = 0;
 const newThreadId = () => `thread_${Date.now().toString(36)}_${forkCounter++}`;
 
+const MAX_SNOOZE_MS = 90 * 24 * 60 * 60 * 1000;
 const SEARCH_LIMIT_DEFAULT = 50;
 const SEARCH_LIMIT_MAX = 200;
 
@@ -252,16 +253,29 @@ export function threadRoutes(host: AgentHost): Hono {
       title?: string;
       unread?: boolean;
       folderId?: string | null;
+      snoozedUntil?: unknown;
     };
     const patch: {
       pinned?: boolean;
       title?: string;
       unread?: boolean;
       folderId?: string | null;
+      snoozedUntil?: string | null;
     } = {};
     if (typeof body.pinned === "boolean") patch.pinned = body.pinned;
     if (typeof body.title === "string") patch.title = body.title;
     if (typeof body.unread === "boolean") patch.unread = body.unread;
+    if ("snoozedUntil" in body) {
+      if (body.snoozedUntil === null) {
+        patch.snoozedUntil = null;
+      } else {
+        const until = typeof body.snoozedUntil === "string" ? Date.parse(body.snoozedUntil) : Number.NaN;
+        if (!Number.isFinite(until) || until <= Date.now() || until > Date.now() + MAX_SNOOZE_MS) {
+          return c.json({ error: "snoozedUntil must be a time within the next 90 days, or null" }, 400);
+        }
+        patch.snoozedUntil = new Date(until).toISOString();
+      }
+    }
     if ("folderId" in body) {
       if (body.folderId !== null && typeof body.folderId !== "string") {
         return c.json({ error: "folderId must be a string or null" }, 400);

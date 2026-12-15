@@ -570,6 +570,31 @@ describe("threadRoutes: patch (pin / rename)", () => {
     expect(host.threadStore.get("t1")?.unread).toBe(false);
   });
 
+  it("snoozes a waiting thread, rejects a bad time, and clears the snooze", async () => {
+    const { host } = fakeHost([]);
+    host.threadStore.create({ threadId: "t1", title: "First" });
+    host.threadStore.update("t1", { awaitingAction: true });
+    const patch = (body: unknown) =>
+      threadRoutes(host).request("/threads/t1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const ok = await patch({ snoozedUntil: until });
+    expect(ok.status).toBe(200);
+    expect(host.threadStore.get("t1")?.snoozedUntil).toBe(until);
+
+    expect((await patch({ snoozedUntil: "2000-01-01T00:00:00Z" })).status).toBe(400);
+    expect((await patch({ snoozedUntil: "soon" })).status).toBe(400);
+    expect((await patch({ snoozedUntil: new Date(Date.now() + 200 * 86_400_000).toISOString() })).status).toBe(400);
+    expect(host.threadStore.get("t1")?.snoozedUntil).toBe(until);
+
+    expect((await patch({ snoozedUntil: null })).status).toBe(200);
+    expect(host.threadStore.get("t1")?.snoozedUntil).toBeUndefined();
+  });
+
   it("moves a thread into a folder and back to unfiled", async () => {
     const { host } = fakeHost([]);
     host.folderStore.create({ folderId: "projects", name: "Projects" });
