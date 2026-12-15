@@ -171,11 +171,11 @@ class StructuredLogger implements Logger {
     }
     if (this.state.console) {
       const output = `[${record.timestamp}] [${level}] [${record.process}:${component}] ${record.message}`;
-      const args = record.error ?? record.context;
-      if (level === "error") originalConsole.error(output, args ?? "");
-      else if (level === "warn") originalConsole.warn(output, args ?? "");
-      else if (level === "debug") originalConsole.debug(output, args ?? "");
-      else originalConsole.log(output, args ?? "");
+      const details = [record.error, record.context].filter((detail) => detail !== undefined);
+      if (level === "error") originalConsole.error(output, ...details);
+      else if (level === "warn") originalConsole.warn(output, ...details);
+      else if (level === "debug") originalConsole.debug(output, ...details);
+      else originalConsole.log(output, ...details);
     }
   }
 }

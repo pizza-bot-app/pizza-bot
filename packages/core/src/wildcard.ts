@@ -25,11 +25,14 @@ export function expandToolPattern(ref: ToolReference, catalog: ToolCatalog): Too
   }
   const serverName = parts[1]!;
   const pattern = parts[2]!;
-  if (pattern !== "*" && !pattern.endsWith("*")) {
+  if (!serverName || isWildcard(serverName)) {
+    throw new InvalidWildcardError(ref, "expected one named server");
+  }
+  if (pattern.indexOf("*") !== pattern.length - 1) {
     throw new InvalidWildcardError(ref, "wildcard must be at the end");
   }
 
-  const prefix = pattern === "*" ? "" : pattern.slice(0, -1);
+  const prefix = pattern.slice(0, -1);
   const tools = catalog[serverName] ?? [];
   return tools
     .filter((t) => t.startsWith(prefix))

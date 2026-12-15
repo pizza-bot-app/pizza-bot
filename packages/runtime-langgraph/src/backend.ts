@@ -247,9 +247,10 @@ class LocalFoldersBackend implements BackendProtocolV2 {
     folder: LocalFolder,
     folderPath: string,
     allowMissing = false,
+    root?: string,
   ): Promise<boolean> {
     try {
-      const canonicalRoot = await this.canonicalRoot(folder);
+      const canonicalRoot = root ?? (await this.canonicalRoot(folder));
       if (!canonicalRoot) return false;
       const candidate = path.resolve(
         canonicalRoot,
@@ -429,8 +430,9 @@ class LocalFoldersBackend implements BackendProtocolV2 {
     const result = await resolved.backend.ls(resolved.folderPath);
     if (result.error) return result;
     const files: FileInfo[] = [];
+    const root = await this.canonicalRoot(resolved.folder).catch(() => undefined);
     for (const file of result.files ?? []) {
-      if (await this.contained(resolved.folder, file.path)) {
+      if (await this.contained(resolved.folder, file.path, false, root)) {
         files.push(this.prefix(resolved.folder, file));
       }
     }
@@ -470,8 +472,9 @@ class LocalFoldersBackend implements BackendProtocolV2 {
       );
       if (result.error) return result;
       const matches: NonNullable<GrepResult["matches"]> = [];
+      const root = await this.canonicalRoot(resolved.folder).catch(() => undefined);
       for (const match of result.matches ?? []) {
-        if (await this.contained(resolved.folder, match.path)) {
+        if (await this.contained(resolved.folder, match.path, false, root)) {
           matches.push(this.prefix(resolved.folder, match));
         }
       }
@@ -495,8 +498,9 @@ class LocalFoldersBackend implements BackendProtocolV2 {
       if (!(await this.contained(folder, "/"))) continue;
       const result = await this.backend(folder).grep(pattern, "/", glob, remaining);
       if (result.error) continue;
+      const root = await this.canonicalRoot(folder).catch(() => undefined);
       for (const match of result.matches ?? []) {
-        if (await this.contained(folder, match.path)) {
+        if (await this.contained(folder, match.path, false, root)) {
           matches.push(this.prefix(folder, match));
         }
       }
@@ -512,8 +516,9 @@ class LocalFoldersBackend implements BackendProtocolV2 {
       const result = await resolved.backend.glob(pattern, resolved.folderPath);
       if (result.error) return result;
       const files: FileInfo[] = [];
+      const root = await this.canonicalRoot(resolved.folder).catch(() => undefined);
       for (const file of result.files ?? []) {
-        if (await this.contained(resolved.folder, file.path)) {
+        if (await this.contained(resolved.folder, file.path, false, root)) {
           files.push(this.prefix(resolved.folder, file));
         }
       }
@@ -531,8 +536,9 @@ class LocalFoldersBackend implements BackendProtocolV2 {
       if (!(await this.contained(folder, "/"))) continue;
       const result = await this.backend(folder).glob(pattern, "/");
       if (result.error) continue;
+      const root = await this.canonicalRoot(folder).catch(() => undefined);
       for (const file of result.files ?? []) {
-        if (await this.contained(folder, file.path)) {
+        if (await this.contained(folder, file.path, false, root)) {
           files.push(this.prefix(folder, file));
         }
       }

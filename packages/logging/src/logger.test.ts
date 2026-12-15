@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { queryLogFiles } from "./file-store.js";
 import { configureLogging, getLogger, installConsoleCapture } from "./logger.js";
 
@@ -18,6 +18,20 @@ afterAll(() => {
 });
 
 describe("structured logger", () => {
+  it("prints an error's context beside it on the console", () => {
+    const print = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.resetModules();
+    return import("./logger.js").then((logger) => {
+      logger.configureLogging({ dataRoot: tempRoot("pizza-logger-context-"), processName: "test", console: true });
+      logger.getLogger("worker").error("failed", new Error("boom"), { threadId: "t1" });
+      expect(print).toHaveBeenCalledWith(
+        expect.stringContaining("failed"),
+        expect.objectContaining({ message: "boom" }),
+        expect.objectContaining({ threadId: "t1" }),
+      );
+    }).finally(() => print.mockRestore());
+  });
+
   it("adds child context, serializes errors, and redacts before persistence", () => {
     const root = tempRoot("pizza-logger-");
     configureLogging({
