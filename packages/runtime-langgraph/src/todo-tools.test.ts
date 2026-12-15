@@ -110,6 +110,9 @@ describe("todoTools", () => {
       owner: "researcher",
       checkIn: { cron: "0 * * * *" },
     });
+    for (const checkIn of ["", "  "]) {
+      await expect(tools.assign_todo.invoke({ id, owner: "researcher", checkIn })).rejects.toThrow(/checkIn/);
+    }
     await tools.assign_todo.invoke({ id, owner: "graph:triage" });
     expect(JSON.parse(await tools.list_todos.invoke({}))[0].owner).toBe("graph:triage");
     expect(JSON.parse(await tools.assign_todo.invoke({ id, owner: null })).owner).toBeUndefined();

@@ -456,7 +456,9 @@ export async function createPizzaBotAgent(
   return new LangGraphAgent(compiled as CompiledGraph, reloadsSkills);
 }
 
-export type AgentRootOptions = { ambient?: AmbientTodoAccess } | { ownedTodos?: OwnedTodoAccess };
+export type AgentRootOptions =
+  | { ambient?: AmbientTodoAccess; ownedTodos?: never }
+  | { ownedTodos?: OwnedTodoAccess; ambient?: never };
 
 /**
  * Compile one agent definition as the thread's top-level agent: its own prompt,
@@ -472,8 +474,7 @@ export async function createAgentRootAgent(
   options: AgentRootOptions = {},
 ): Promise<LangGraphAgent> {
   const who = `agent "${agent.id}"`;
-  const ambient = "ambient" in options ? options.ambient : undefined;
-  const ownedTodos = "ownedTodos" in options ? options.ownedTodos : undefined;
+  const { ambient, ownedTodos } = options;
   if (!deps.model) throw new Error(`${who}: no model resolved`);
   const interruptOn = {
     ...qualifyInterruptOn(agent.interruptOn, deps.catalog, who, deps.logger),

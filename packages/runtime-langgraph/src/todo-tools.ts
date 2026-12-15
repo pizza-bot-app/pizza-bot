@@ -2,6 +2,7 @@
 import { tool, type ToolRunnableConfig } from "@langchain/core/tools";
 import { z } from "zod";
 import {
+  todoAssignmentSchema,
   todoCreateSchema,
   todoPatchSchema,
   TODO_GRAPH_OWNER_PREFIX,
@@ -55,14 +56,10 @@ const assignSchema = z.object({
     .min(1)
     .nullable()
     .describe("An agent's id, graph:<id> for a workflow, or null to return the Todo to the user."),
-  checkIn: z
-    .string()
-    .nullable()
-    .optional()
-    .describe(
-      "Five-field cron in the user's local time for how often it checks in. Omit to keep the current " +
-        "schedule (9 am daily for a new assignment); null to check in only when the user asks.",
-    ),
+  checkIn: todoAssignmentSchema.shape.checkIn.describe(
+    "Five-field cron in the user's local time for how often it checks in. Omit to keep the current " +
+      "schedule (9 am daily for a new assignment); null to check in only when the user asks.",
+  ),
 });
 
 function threadIdOf(config: ToolRunnableConfig | undefined): string | undefined {
