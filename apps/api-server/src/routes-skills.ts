@@ -361,10 +361,23 @@ export function skillRoutes(host: AgentHost): Hono {
     const linkTarget = await skillLinkTarget(skillsDir, skill.id);
     if (linkTarget) return c.json(linkedConflict(linkTarget), 409);
 
-    await writeImportedSkill(skillsDir, skill);
-    // An exported Pizza Bot skill can still carry tool grants; they become an agent.
-    await host.adoptSkillToolGrants();
-    await host.reloadSkills();
+    try {
+      await writeImportedSkill(skillsDir, skill);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      return c.json(
+        { error: "already_exists", detail: `A custom skill named "${skill.id}" already exists.` },
+        409,
+      );
+    }
+    try {
+      // An exported Pizza Bot skill can still carry tool grants; they become an agent.
+      await host.adoptSkillToolGrants();
+      await host.reloadSkills();
+    } catch (error) {
+      await rm(join(skillsDir, skill.id), { recursive: true, force: true });
+      throw error;
+    }
     const entry = await host.skillFor(skill.id);
     return c.json(entry ? toWire(entry) : importedToWire(skill), 201);
   });

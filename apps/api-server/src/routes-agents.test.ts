@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -103,6 +103,14 @@ describe("agent routes", () => {
     const response = await app.request("/agents", json("POST", { id: "planner", ...body }));
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: "invalid", detail: expect.stringContaining(detail) });
+  }, 30_000);
+
+  it("leaves no file behind when a new agent cannot be loaded", async () => {
+    const reload = vi.spyOn(host, "reloadAgents").mockRejectedValueOnce(new Error("rebuild failed"));
+    expect((await app.request("/agents", json("POST", { id: "planner", ...planner }))).status).toBe(500);
+    expect(existsSync(join(dataRoot, "agents", "planner.md"))).toBe(false);
+    reload.mockRestore();
+    expect((await app.request("/agents", json("POST", { id: "planner", ...planner }))).status).toBe(201);
   }, 30_000);
 
   it("reserves the orchestrator id and shipped agent ids", async () => {

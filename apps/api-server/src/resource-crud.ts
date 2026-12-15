@@ -59,7 +59,12 @@ export function fileResourceRoutes<C, P extends object>(cfg: FileResourceConfig<
     if (conflict) return c.json(conflict, 409);
 
     await cfg.write(container, id, parsed);
-    await cfg.reload();
+    try {
+      await cfg.reload();
+    } catch (error) {
+      await cfg.remove(container, id);
+      throw error;
+    }
     return c.json(await cfg.present(id, parsed), 201);
   });
 
