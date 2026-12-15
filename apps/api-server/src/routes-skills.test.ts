@@ -43,7 +43,7 @@ async function fixture(
     adoptSkillToolGrants: async () => {},
     clearUserSkillPreference: () => {},
   } as unknown as AgentHost;
-  return { app: skillRoutes(host), skillsDir };
+  return { app: skillRoutes(host), skillsDir, host };
 }
 
 async function realPluginFixture() {
@@ -148,6 +148,34 @@ describe("skill routes", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: "already_exists" });
     expect(await readFile(join(dir, "SKILL.md"), "utf8")).toBe("original");
+  });
+
+  const reviewForm = () => {
+    const form = new FormData();
+    form.set("file", new File(["---\nname: review-change\ndescription: Reviews a change.\n---\n\n# Review\n"], "SKILL.md"));
+    return form;
+  };
+
+  it("answers 409 when the same skill lands during an import", async () => {
+    let dir = "";
+    const { app, skillsDir } = await fixture(async () => {
+      await mkdir(dir, { recursive: true });
+      return undefined;
+    });
+    dir = join(skillsDir, "review-change");
+    const response = await app.request("/skills/import", { method: "POST", body: reviewForm() });
+    expect(response.status).toBe(409);
+    expect(await readdir(skillsDir)).toEqual(["review-change"]);
+  });
+
+  it("leaves no files behind when an imported skill cannot be loaded", async () => {
+    const { app, skillsDir, host } = await fixture();
+    host.reloadSkills = async () => {
+      throw new Error("rebuild failed");
+    };
+    const response = await app.request("/skills/import", { method: "POST", body: reviewForm() });
+    expect(response.status).toBe(500);
+    expect(await readdir(skillsDir)).toEqual([]);
   });
 
   it.each([
