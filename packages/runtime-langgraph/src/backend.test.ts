@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CompositeBackend, StateBackend } from "deepagents";
-import { buildBackend } from "./backend.js";
+import { agentMemoryPath, buildBackend, seedAgentMemory } from "./backend.js";
 import {
   mkdtempSync,
   mkdirSync,
@@ -412,5 +412,47 @@ describe("buildBackend", () => {
     enabled = true;
     expect((await backend.read("/memories/preferences.md")).content).toContain("thin crust");
     removeDir(dir);
+  });
+});
+
+describe("agent memory", () => {
+  it("mounts one agent's directory at /agent-memory/ and gates it with the memory setting", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-memory-"));
+    seedAgentMemory(dir, "Planner");
+    let enabled = true;
+    const backend = buildBackend({ agentMemoryDir: dir, memoryEnabled: () => enabled }) as CompositeBackend;
+
+    expect(backend.routePrefixes).toEqual(["/agent-memory/"]);
+    expect((await backend.read("/agent-memory/AGENTS.md")).content).toContain("Planner notes");
+    expect((await backend.edit("/agent-memory/AGENTS.md", "Planner notes", "Planner notes v2")).error).toBeUndefined();
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toContain("v2");
+
+    enabled = false;
+    expect((await backend.read("/agent-memory/AGENTS.md")).error).toContain("disabled");
+    removeDir(dir);
+  });
+
+  it("keeps an agent's notes out of the shared /memories/ pool", async () => {
+    const shared = mkdtempSync(join(tmpdir(), "shared-memory-"));
+    const own = mkdtempSync(join(tmpdir(), "agent-memory-"));
+    writeFileSync(join(own, "AGENTS.md"), "private", "utf8");
+    const backend = buildBackend({ memoriesDir: shared, agentMemoryDir: own }) as CompositeBackend;
+    expect((await backend.read("/memories/AGENTS.md")).error).toBeTruthy();
+    removeDir(shared);
+    removeDir(own);
+  });
+
+  it("seeds the notes file once and never overwrites it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-memory-"));
+    seedAgentMemory(dir, "Planner");
+    writeFileSync(join(dir, "AGENTS.md"), "learned something", "utf8");
+    seedAgentMemory(dir, "Planner");
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toBe("learned something");
+    removeDir(dir);
+  });
+
+  it("refuses an agent id that could leave the memory root", () => {
+    expect(agentMemoryPath("/root", "planner")).toBe(join("/root", "planner"));
+    for (const id of ["..", "../x", "a/b", "", ".hidden", "a\\b"]) expect(agentMemoryPath("/root", id)).toBeUndefined();
   });
 });

@@ -105,6 +105,22 @@ describe("agent routes", () => {
     expect(await response.json()).toMatchObject({ error: "invalid", detail: expect.stringContaining(detail) });
   }, 30_000);
 
+  it("reads and edits an agent's own notes", async () => {
+    await app.request("/agents", json("POST", { id: "planner", ...planner }));
+    const empty = await app.request("/agents/planner/memory");
+    expect(await empty.json()).toMatchObject({ content: "", available: true });
+
+    const saved = await app.request("/agents/planner/memory", json("PUT", { content: "Prefers thin crust." }));
+    expect(saved.status).toBe(200);
+    expect(readFileSync(join(dataRoot, "agent-memory", "planner", "AGENTS.md"), "utf8")).toBe("Prefers thin crust.");
+    expect(await (await app.request("/agents/planner/memory")).json()).toMatchObject({ content: "Prefers thin crust." });
+
+    expect((await app.request("/agents/planner/memory", json("PUT", { content: 3 }))).status).toBe(400);
+    expect((await app.request("/agents/planner/memory", json("PUT", { content: "x".repeat(70 * 1024) }))).status).toBe(413);
+    expect((await app.request("/agents/nobody/memory")).status).toBe(404);
+    expect((await app.request("/agents/nobody/memory", json("PUT", { content: "x" }))).status).toBe(404);
+  });
+
   it("leaves no file behind when a new agent cannot be loaded", async () => {
     const reload = vi.spyOn(host, "reloadAgents").mockRejectedValueOnce(new Error("rebuild failed"));
     expect((await app.request("/agents", json("POST", { id: "planner", ...planner }))).status).toBe(500);

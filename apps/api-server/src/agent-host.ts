@@ -97,6 +97,7 @@ import {
   resolveSkillsDir,
   resolveAgentsDir,
   resolveMemoriesDir,
+  resolveAgentMemoryDir,
   resolveMcpConfig,
 } from "./plugins-dir.js";
 import { randomUUID } from "node:crypto";
@@ -441,6 +442,7 @@ export class AgentHost {
 
   private skillsDir?: string | false;
   private memoriesDir?: string | false;
+  private agentMemoryDir?: string | false;
   private builtinSkills?: SkillCatalog;
   private pluginSkills?: SkillCatalog;
   private skillInventory: SkillCatalog = new Map();
@@ -856,6 +858,13 @@ export class AgentHost {
   async skillsDirectory(): Promise<string | false> {
     await this.warmup;
     return this.skillsDir ?? false;
+  }
+
+  /** Where one agent's private notes live, whether or not Memory is on in Settings. */
+  async agentMemoryFile(agentId: string): Promise<string | undefined> {
+    await this.warmup;
+    if (!this.agentMemoryDir || !/^[a-z0-9][a-z0-9_-]*$/i.test(agentId)) return undefined;
+    return join(this.agentMemoryDir, agentId, "AGENTS.md");
   }
 
   async memoriesDirectory(): Promise<string | false> {
@@ -2151,6 +2160,7 @@ export class AgentHost {
       opts.pluginsDir === false || dataRootIsMemory ? false : resolveAgentsDir(opts.dataRoot);
 
     const memoriesDir = resolveMemoriesDir(opts.dataRoot);
+    const agentMemoryDir = resolveAgentMemoryDir(opts.dataRoot);
 
     const mcpConfigPath = resolveMcpConfig(opts.dataRoot);
     const pluginMaterializationsDir =
@@ -2244,6 +2254,7 @@ export class AgentHost {
 
       host.skillsDir = skillsDir;
       host.memoriesDir = memoriesDir;
+      host.agentMemoryDir = agentMemoryDir;
       host.mcpConfigPath = mcpConfigPath;
       host.builtinSkills = builtinSkills;
       host.pluginSkills = pluginSkills;
@@ -2278,6 +2289,7 @@ export class AgentHost {
           error: (m, ...a) => console.error(`[runtime] ${m}`, ...a),
           debug: () => {},
         },
+        ...(agentMemoryDir ? { agentMemoryDir } : {}),
         ...(memoriesDir
           ? {
               memoriesDir,

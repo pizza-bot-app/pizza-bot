@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { access, rm, writeFile, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { access, rm, writeFile, mkdir, readFile, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import {
   INHERIT_MODEL,
   PIZZA_BOT_AGENT,
@@ -25,6 +25,8 @@ interface AgentFields {
   skills: string[];
   interruptOn: InterruptOnPolicy;
 }
+
+const MAX_AGENT_MEMORY_BYTES = 64 * 1024;
 
 export type AgentDefinitionWire = Omit<AgentCatalogEntry, "model"> & { model?: string };
 
@@ -132,6 +134,35 @@ export function agentRoutes(host: AgentHost): Hono {
   app.get("/agents/:id", async (c) => {
     const entry = await host.agentDefinition(c.req.param("id"));
     return entry ? c.json(entry satisfies AgentDefinitionWire) : c.json({ error: "not_found" }, 404);
+  });
+
+  app.get("/agents/:id/memory", async (c) => {
+    const id = c.req.param("id");
+    if (!(await host.agentDefinition(id))) return c.json({ error: "not_found" }, 404);
+    const file = await host.agentMemoryFile(id);
+    const enabled = host.settings.get().enableMemories;
+    if (!file) return c.json({ content: "", enabled, available: false });
+    try {
+      const [content, info] = await Promise.all([readFile(file, "utf8"), stat(file)]);
+      return c.json({ content, updatedAt: info.mtime.toISOString(), enabled, available: true });
+    } catch {
+      return c.json({ content: "", enabled, available: true });
+    }
+  });
+
+  app.put("/agents/:id/memory", async (c) => {
+    const id = c.req.param("id");
+    if (!(await host.agentDefinition(id))) return c.json({ error: "not_found" }, 404);
+    const file = await host.agentMemoryFile(id);
+    if (!file) return c.json({ error: "agent memory is unavailable without a data directory" }, 409);
+    const body = await readJsonObject(c);
+    if (typeof body.content !== "string") return c.json({ error: "content must be a string" }, 400);
+    if (Buffer.byteLength(body.content, "utf8") > MAX_AGENT_MEMORY_BYTES) {
+      return c.json({ error: `notes are limited to ${MAX_AGENT_MEMORY_BYTES / 1024} KB` }, 413);
+    }
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, body.content, "utf8");
+    return c.json({ content: body.content, updatedAt: new Date().toISOString(), enabled: host.settings.get().enableMemories, available: true });
   });
 
   app.post("/agents/:id/home", async (c) => {
