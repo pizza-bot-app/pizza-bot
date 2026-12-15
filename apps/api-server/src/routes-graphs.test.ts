@@ -110,4 +110,28 @@ describe("graph routes", () => {
     expect((await app.request("/graphs/digest", { method: "DELETE" })).status).toBe(200);
     expect((await app.request("/graphs/digest")).status).toBe(404);
   });
+
+  it.each([
+    ["unparseable JSON", "broken", "{"],
+    ["an invalid spec", "half-done", '{"name":"Half done"}'],
+    ["a file name no graph id allows", "My Graph", "{}"],
+  ])("deletes a listed file holding %s", async (_label, id, content) => {
+    const { app, dir } = setup();
+    const file = path.join(dir, "graphs", `${id}.json`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+
+    expect((await app.request(`/graphs/${encodeURIComponent(id)}`, { method: "DELETE" })).status).toBe(200);
+    expect(fs.existsSync(file)).toBe(false);
+    expect((await app.request(`/graphs/${encodeURIComponent(id)}`, { method: "DELETE" })).status).toBe(404);
+  });
+
+  it("never deletes a file outside the graphs directory", async () => {
+    const { app, dir } = setup();
+    await app.request("/graphs/digest", put(spec));
+    const outside = path.join(dir, "escape.json");
+    fs.writeFileSync(outside, "{}");
+    expect((await app.request("/graphs/..%2Fescape", { method: "DELETE" })).status).toBe(404);
+    expect(fs.existsSync(outside)).toBe(true);
+  });
 });
