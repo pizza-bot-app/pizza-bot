@@ -134,4 +134,13 @@ describe("graph routes", () => {
     expect((await app.request("/graphs/..%2Fescape", { method: "DELETE" })).status).toBe(404);
     expect(fs.existsSync(outside)).toBe(true);
   });
+
+  it("serves the spec a thread's run uses, and 404 for a thread without one", async () => {
+    const { app, host } = setup();
+    Object.assign(host, {
+      threadGraphSpec: async (id: string) => (id === "run" ? { ...spec, id: "digest" } : undefined),
+    });
+    expect(await (await app.request("/threads/run/graph")).json()).toMatchObject({ id: "digest" });
+    expect((await app.request("/threads/chat/graph")).status).toBe(404);
+  });
 });

@@ -780,6 +780,19 @@ describe("ApiClient", () => {
     await expect(client.listTriggers()).rejects.toThrow("list triggers failed: 500");
   });
 
+  it("reads a run's graph from its thread, not from the graph's current spec", async () => {
+    const urls: string[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://pizza.test",
+      fetch: (async (url: string) => {
+        urls.push(url);
+        return Response.json({ id: "digest" });
+      }) as unknown as typeof fetch,
+    });
+    expect(await client.getThreadGraph("run 1")).toEqual({ id: "digest" });
+    expect(urls).toEqual(["http://pizza.test/threads/run%201/graph"]);
+  });
+
   it("optional GET resolves to undefined on 404 but rejects other failures", async () => {
     const absent = new ApiClient({
       baseUrl: "http://x",

@@ -57,13 +57,13 @@ export function GraphRunPane({
     let cancelled = false;
     setSpec(undefined);
     client
-      .getGraph(graphId)
+      .getThreadGraph(threadId)
       .then((loaded) => !cancelled && setSpec(loaded ?? null))
       .catch(() => !cancelled && setSpec(null));
     return () => {
       cancelled = true;
     };
-  }, [client, graphId]);
+  }, [client, threadId]);
 
   const run = useGraphRun(threadId);
   const phase = runPhase(run);

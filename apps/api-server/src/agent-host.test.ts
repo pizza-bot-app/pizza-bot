@@ -12,6 +12,7 @@ import type { ProtocolEvent } from "@langchain/langgraph";
 import {
   PIZZA_BOT_AGENT,
   parseGraphSpec,
+  type GraphSpec,
   type RunInput,
   type RunOptions,
   type ThreadState,
@@ -803,6 +804,168 @@ describe("AgentHost Todo check-in run ends", () => {
     });
     expect(host.todoService.get(todoId)?.completed).toBe(false);
     expect(activityFor(threadId)).toEqual([]);
+  });
+});
+
+describe("AgentHost graph run specs", () => {
+  let dataRoot: string;
+  let pluginsDir: string;
+  let host: AgentHost;
+
+  beforeEach(async () => {
+    dataRoot = mkdtempSync(join(tmpdir(), "graph-run-data-"));
+    pluginsDir = mkdtempSync(join(tmpdir(), "graph-run-plugins-"));
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+    await host.agentFor();
+    host.settings.patch({ enableAutomations: true });
+  });
+
+  afterEach(async () => {
+    await host.close();
+    for (const d of [dataRoot, pluginsDir]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  function specOf(raw: Record<string, unknown>): GraphSpec {
+    const parsed = parseGraphSpec(raw);
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    return parsed.spec;
+  }
+
+  /** Asks, then records which version of the graph handled the answer. */
+  function approval(version: string, askId = "ask"): GraphSpec {
+    return specOf({
+      id: "approval",
+      name: `Approval ${version}`,
+      todoOutcome: version === "v1" ? "answer" : "handledBy",
+      nodes: [
+        { id: askId, type: "human", prompt: "Approve?", output: "answer" },
+        { id: `finish_${version}`, type: "transform", set: { handledBy: version } },
+      ],
+      edges: [
+        { from: "start", to: askId },
+        { from: askId, to: `finish_${version}` },
+        { from: `finish_${version}`, to: "end" },
+      ],
+    });
+  }
+
+  function run(threadId: string, input: RunInput, graphId?: string) {
+    const ended = new Promise<{ status: string; error?: string }>((resolve) => {
+      const off = host.protocolRuns.onEnd((end) => {
+        if (end.threadId !== threadId) return;
+        off();
+        resolve(end);
+      });
+    });
+    host.protocolRuns.start(threadId, input, graphId ? { configurable: { graph_id: graphId } } : {});
+    return ended;
+  }
+
+  async function answer(threadId: string, response: string) {
+    const [pause] = (await (await host.threadGraph(threadId)).getState(threadId)).interrupts ?? [];
+    return run(threadId, { command: { interruptId: pause!.id, response } });
+  }
+
+  async function valuesOf(threadId: string) {
+    return (await (await host.threadGraph(threadId)).getState(threadId)).values;
+  }
+
+  it("resumes a paused run on the spec it started with, and starts new runs on the edited one", async () => {
+    await host.graphRegistry.put(approval("v1"));
+    expect(await run("old", { graphInput: {} }, "approval")).toMatchObject({ status: "interrupted" });
+
+    await host.graphRegistry.put(approval("v2", "confirm"));
+    expect(await run("new", { graphInput: {} }, "approval")).toMatchObject({ status: "interrupted" });
+    expect(await answer("old", "yes")).toMatchObject({ status: "success" });
+    expect(await answer("new", "yes")).toMatchObject({ status: "success" });
+
+    expect(await valuesOf("old")).toMatchObject({ answer: "yes", handledBy: "v1" });
+    expect(await valuesOf("new")).toMatchObject({ answer: "yes", handledBy: "v2" });
+    expect(await host.threadGraphSpec("old")).toEqual(approval("v1"));
+    expect(await host.threadGraphSpec("new")).toEqual(approval("v2", "confirm"));
+    expect(host.threadStore.get("old")?.title).toBe("Approval v1");
+  });
+
+  it("continues a crashed run on the spec it started with", async () => {
+    const failing = (tool: string) =>
+      specOf({
+        id: "sync",
+        name: "Sync",
+        nodes: [
+          { id: "prepare", type: "transform", set: { ready: true } },
+          { id: "call", type: "tool", tool, output: "out" },
+        ],
+        edges: [{ from: "start", to: "prepare" }, { from: "prepare", to: "call" }, { from: "call", to: "end" }],
+      });
+    await host.graphRegistry.put(failing("mcp:gone:first"));
+    expect(await run("crashed", { graphInput: {} }, "sync")).toMatchObject({ status: "error" });
+    await host.graphRegistry.put(failing("mcp:gone:second"));
+    expect(await run("crashed", { graphInput: {}, continueFromCheckpoint: true }, "sync")).toMatchObject({
+      status: "error",
+      error: "Tool mcp:gone:first is not connected.",
+    });
+  });
+
+  it("settles a Todo from the outcome key of the spec its check-in ran", async () => {
+    await host.graphRegistry.put(approval("v1"));
+    await host.todoService.refreshGraphs();
+    const todo = host.todoService.create({ title: "File the November expenses" });
+    await host.todoService.assign(todo.id, { owner: "graph:approval", checkIn: null });
+    const { threadId } = host.todoService.checkInNow(todo.id);
+    await vi.waitFor(() => expect(host.threadStore.get(threadId)?.awaitingAction).toBe(true), { timeout: 10_000 });
+
+    await host.graphRegistry.put(approval("v2"));
+    await answer(threadId, "done");
+    await vi.waitFor(() => expect(host.todoService.get(todo.id)?.completed).toBe(true), { timeout: 10_000 });
+  });
+
+  it("reads a run without a pinned spec through the current one", async () => {
+    await host.graphRegistry.put(approval("v1"));
+    host.threadStore.create({ threadId: "unpinned", graphId: "approval" });
+    expect(await host.threadGraphSpec("unpinned")).toEqual(approval("v1"));
+    await host.graphRegistry.put(approval("v2"));
+    expect(await host.threadGraphSpec("unpinned")).toEqual(approval("v2"));
+    await expect((await host.threadGraph("unpinned")).getState("unpinned")).resolves.toBeDefined();
+    host.threadStore.create({ threadId: "chat" });
+    expect(await host.threadGraphSpec("chat")).toBeUndefined();
+  });
+
+  it("keeps several versions of one graph compiled, up to a limit", async () => {
+    const pin = (threadId: string, version: string) => {
+      host.threadStore.create({ threadId, graphId: "approval" });
+      host.threadStore.pinGraphSpec(threadId, approval(version));
+    };
+    pin("a", "v1");
+    pin("b", "v2");
+    const first = await host.threadGraph("a");
+    expect(await host.threadGraph("b")).not.toBe(first);
+    expect(await host.threadGraph("a")).toBe(first);
+
+    for (let i = 0; i < 40; i++) {
+      pin(`t${i}`, `x${i}`);
+      await host.threadGraph(`t${i}`);
+    }
+    expect((host as unknown as { compiledGraphs: Map<string, unknown> }).compiledGraphs.size).toBeLessThanOrEqual(32);
+    await expect((await host.threadGraph("a")).getState("a")).resolves.toBeDefined();
+  });
+
+  it("keeps a run that failed before its spec loaded on its graph, so it can be recovered", async () => {
+    expect(await run("early", { graphInput: {} }, "greeter")).toMatchObject({ status: "error" });
+    await vi.waitFor(() => expect(host.threadStore.get("early")?.unread).toBe(true));
+    expect(host.threadStore.get("early")?.graphId).toBe("greeter");
+
+    await host.graphRegistry.put(
+      specOf({
+        id: "greeter",
+        name: "Greeter",
+        nodes: [{ id: "greet", type: "transform", set: { text: "hi" } }],
+        edges: [{ from: "start", to: "greet" }, { from: "greet", to: "end" }],
+      }),
+    );
+    expect(await run("early", { graphInput: {}, continueFromCheckpoint: true }, "greeter")).toMatchObject({
+      status: "success",
+    });
+    expect(await valuesOf("early")).toMatchObject({ text: "hi" });
   });
 });
 

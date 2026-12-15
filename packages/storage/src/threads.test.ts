@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseGraphSpec, type GraphSpec } from "@pizza-bot/core";
 import Database from "better-sqlite3";
 import { ThreadStore } from "./threads.js";
 
@@ -212,8 +213,42 @@ describe("ThreadStore: CRUD", () => {
     expect(store.get("legacy")?.graphId).toBeUndefined();
     expect(store.create({ threadId: "run", graphId: "triage" }).graphId).toBe("triage");
     expect(store.update("run", { title: "Triage run" })?.graphId).toBe("triage");
+    expect(store.graphSpec("run")).toBeUndefined();
+    store.pinGraphSpec("run", graphSpec("Triage"));
+    expect(store.graphSpec("run")?.name).toBe("Triage");
     expect(store.get("legacy")?.agentId).toBeUndefined();
     expect(store.create({ threadId: "agent", agentId: "researcher" }).agentId).toBe("researcher");
+  });
+});
+
+function graphSpec(name: string): GraphSpec {
+  const parsed = parseGraphSpec({
+    id: "triage",
+    name,
+    nodes: [{ id: "greet", type: "transform", set: { text: "hi" } }],
+    edges: [{ from: "start", to: "greet" }, { from: "greet", to: "end" }],
+  });
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return parsed.spec;
+}
+
+describe("ThreadStore: graph run specs", () => {
+  it("keeps the first spec pinned to a run, across updates and reopening", () => {
+    const file = tmpDb();
+    const first = openThreadStore(file);
+    first.create({ threadId: "run", graphId: "triage" });
+    first.pinGraphSpec("run", graphSpec("Original"));
+    first.pinGraphSpec("run", graphSpec("Edited"));
+    first.update("run", { title: "Renamed" });
+    expect(openThreadStore(file).graphSpec("run")).toEqual(graphSpec("Original"));
+  });
+
+  it("keeps the spec out of the thread records clients poll", () => {
+    const s = openThreadStore(tmpDb());
+    s.create({ threadId: "run", graphId: "triage" });
+    s.pinGraphSpec("run", graphSpec("Original"));
+    expect(Object.keys(s.get("run")!)).not.toContain("graphSpec");
+    expect(JSON.stringify(s.list())).not.toContain("Original");
   });
 });
 

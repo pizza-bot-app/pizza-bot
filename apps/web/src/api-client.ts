@@ -532,9 +532,9 @@ export class ApiClient {
     return this.json("list graphs", "/graphs");
   }
 
-  /** Returns undefined for a missing or unparsable graph. */
-  async getGraph(id: string): Promise<GraphSpec | undefined> {
-    return this.optional("get graph", `/graphs/${encodeURIComponent(id)}`);
+  /** The spec a run started with, which later edits to the graph do not change. */
+  async getThreadGraph(threadId: string): Promise<GraphSpec | undefined> {
+    return this.optional("get run graph", `/threads/${encodeURIComponent(threadId)}/graph`);
   }
 
   async listGraphRuns(id: string): Promise<ThreadInfo[]> {

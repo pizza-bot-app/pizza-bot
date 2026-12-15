@@ -590,10 +590,17 @@ with no expressions, so a graph without `llm`/`agent` nodes is deterministic.
 
 - **One graph per thread.** A graph run is a thread whose `graphId` is fixed at
   creation. `AgentHost.threadGraph` routes every state read and stream for that
-  thread to the compiled graph, never to the assistant. Chat messages and forks
-  are refused on graph threads. A spec that a trigger targets or any run still
-  uses can't be deleted (`409 in_use`), because its runs resolve their state
-  through it.
+  thread to the compiled graph, never to the assistant. `/commands` refuses a
+  chat message on a graph thread (`409 graph_thread`) and a `graph_id` the thread
+  does not run (`409 graph_mismatch`) before any run starts; forks are refused
+  too. A spec that a trigger targets, a Todo is owned by, or any run still uses
+  can't be deleted (`409 in_use`). A file that does not parse can be.
+- **A run keeps the spec it started with.** Starting a run pins the spec to its
+  thread (`threads.graph_spec`, written once), and every state read, resume,
+  crash recovery, and Todo settlement compiles from that copy, so editing a graph
+  affects only new runs. A thread without a pinned spec falls back to the
+  registry's current one. Compiled graphs are cached by spec contents in a small
+  LRU, since paused runs keep several versions of a graph in use.
 - **Input.** The run starts from `input` state: `{ trigger, prompt?, body? }`
   for a trigger (a webhook body is delivered as JSON, not mined for a prompt), or
   the caller's object for `POST /graphs/:id/runs`.
@@ -624,7 +631,8 @@ with no expressions, so a graph without `llm`/`agent` nodes is deterministic.
   (`apps/web/src/projection/graph-run.ts`) folds two sources by task id:
   checkpoint history, and the live root `tasks` channel. History is needed
   because the server evicts a run's frames shortly after the run ends. The
-  topology is drawn with React Flow from the spec, not from `getGraph()`.
+  topology is drawn with React Flow from the run's own spec
+  (`GET /threads/:id/graph`), not from `getGraph()`.
   Branch edges come from `cases`/`default`, and the edge a run took is the
   predecessor that finished last before the next node started. A `human` node
   is answered with `input.respond` `{ interruptId, response }`. An `agent`
