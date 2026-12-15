@@ -1,9 +1,23 @@
-/** Inbox views: Action is the queue of threads waiting on the user; an agent's work threads appear only there. */
+/** Inbox views: Waiting is the queue of threads that need the user; an agent's work threads appear only there. */
 import type { ThreadInfo } from "@/api-client";
 
-export type InboxFilter = "all" | "unread" | "action" | "unfiled" | `folder:${string}`;
+export type InboxFilter = "all" | "waiting" | "unfiled" | `folder:${string}`;
 
-type FilterableThread = Pick<ThreadInfo, "threadId" | "awaitingAction" | "folderId" | "background">;
+type FilterableThread = Pick<ThreadInfo, "threadId" | "awaitingAction" | "folderId" | "background" | "agentHome">;
+
+/**
+ * Whether a thread belongs in the browsable lists. A work thread never does, and an agent's home
+ * conversation does only while it holds something unread or is open; otherwise it is reached from Agents.
+ */
+export function isListed<T extends FilterableThread>(
+  thread: T,
+  isUnread: (thread: T) => boolean,
+  activeThreadId?: string | null,
+): boolean {
+  if (thread.background) return false;
+  if (!thread.agentHome) return true;
+  return thread.awaitingAction || isUnread(thread) || thread.threadId === activeThreadId;
+}
 
 /** Why a thread is in the Action queue, or undefined when nothing is owed. */
 export function waitingReason(thread: Pick<ThreadInfo, "awaitingAction" | "background" | "graphId">): string | undefined {
@@ -17,10 +31,10 @@ export function inboxThreads<T extends FilterableThread>(
   rows: readonly T[],
   filter: InboxFilter,
   isUnread: (thread: T) => boolean,
+  activeThreadId?: string | null,
 ): T[] {
-  if (filter === "action") return rows.filter((thread) => thread.awaitingAction);
-  const listed = rows.filter((thread) => !thread.background);
-  if (filter === "unread") return listed.filter(isUnread);
+  if (filter === "waiting") return rows.filter((thread) => thread.awaitingAction);
+  const listed = rows.filter((thread) => isListed(thread, isUnread, activeThreadId));
   if (filter === "unfiled") return listed.filter((thread) => !thread.folderId);
   if (filter.startsWith("folder:")) {
     const folderId = filter.slice("folder:".length);

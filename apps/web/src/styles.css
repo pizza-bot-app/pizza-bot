@@ -2312,7 +2312,6 @@ select:focus-visible,
 .graph-run-row-await { color: var(--warn); font-weight: 600; }
 .graph-run-row-id { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.thread-flag { flex: 0 0 auto; color: var(--warning, #f5a623); fill: currentColor; }
 
 .todo-list-header { display: flex; flex-direction: column; gap: 10px; }
 /* Five views outgrow the list column; wrapping keeps every view visible. */

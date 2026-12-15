@@ -6,18 +6,28 @@ const rows = [
   { threadId: "chat", awaitingAction: false, unread: true },
   { threadId: "filed", awaitingAction: true, unread: false, folderId: "work" },
   { threadId: "work-thread", awaitingAction: true, unread: true, background: true as const, folderId: "work" },
+  { threadId: "home-read", awaitingAction: false, unread: false, agentHome: true },
+  { threadId: "home-unread", awaitingAction: false, unread: true, agentHome: true },
+  { threadId: "home-waiting", awaitingAction: true, unread: false, agentHome: true },
 ];
 const isUnread = (row: (typeof rows)[number]) => row.unread;
-const ids = (filter: Parameters<typeof inboxThreads>[1]) =>
-  inboxThreads(rows, filter, isUnread).map((row) => row.threadId);
+const ids = (filter: Parameters<typeof inboxThreads>[1], active?: string) =>
+  inboxThreads(rows, filter, isUnread, active).map((row) => row.threadId);
 
 describe("inboxThreads", () => {
-  it("shows an agent's work thread only in the Action view", () => {
-    expect(ids("action")).toEqual(["filed", "work-thread"]);
-    expect(ids("all")).toEqual(["chat", "filed"]);
-    expect(ids("unread")).toEqual(["chat"]);
-    expect(ids("unfiled")).toEqual(["chat"]);
+  it("lists everything waiting on the user, work threads included, in the Waiting view", () => {
+    expect(ids("waiting")).toEqual(["filed", "work-thread", "home-waiting"]);
+  });
+
+  it("keeps work threads out of the browsable lists", () => {
+    expect(ids("all")).not.toContain("work-thread");
     expect(ids("folder:work")).toEqual(["filed"]);
+    expect(ids("unfiled")).not.toContain("filed");
+  });
+
+  it("lists an agent's home conversation only while it is unread, waiting, or open", () => {
+    expect(ids("all")).toEqual(["chat", "filed", "home-unread", "home-waiting"]);
+    expect(ids("all", "home-read")).toContain("home-read");
   });
 });
 
@@ -40,7 +50,7 @@ describe("mergeThreadRows", () => {
     expect(merged.find((row) => row.threadId === "work")).toMatchObject({ title: "Compare flights", background: true });
     expect(merged.find((row) => row.threadId === "draft")?.background).toBeUndefined();
     expect(inboxThreads(merged, "all", () => false).map((row) => row.threadId)).toEqual(["chat", "draft"]);
-    expect(inboxThreads(merged, "action", () => false)).toEqual([]);
+    expect(inboxThreads(merged, "waiting", () => false)).toEqual([]);
   });
 
   it("prefers a locally known title over the server's", () => {

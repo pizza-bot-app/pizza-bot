@@ -196,7 +196,7 @@ describe("agent-owned todos", () => {
     expect(html).toMatch(/<option value="researcher" selected="">Researcher<\/option>/);
     expect(html).toMatch(/<option value="0 9 \* \* 1-5" selected="">Weekday mornings<\/option>/);
     expect(html).toContain("Check in now");
-    expect(html).toContain("Open work thread");
+    expect(html).toContain("Open conversation");
     expect(html).not.toContain("Check-ins are paused");
   });
 
@@ -283,7 +283,7 @@ describe("todo refinements", () => {
     const html = detail(todo("Triage inbox", { ownerGraph: "triage", backgroundThreadId: "run-1" }));
     expect(html).toContain('<optgroup label="Workflows">');
     expect(html).toMatch(/<option value="graph:triage" selected="">Triage<\/option>/);
-    expect(html).toContain("Open work thread");
+    expect(html).toContain("Open conversation");
     expect(html).not.toContain("Each update");
   });
 
@@ -348,7 +348,7 @@ describe("FlagThreadButton", () => {
       <FlagThreadButton todo={undefined} onFlag={vi.fn()} onOpenTodo={vi.fn()} />,
     );
     expect(html).not.toContain("aria-pressed");
-    expect(html).toContain("Add to Todos</button>");
+    expect(html).toContain("Make a todo</button>");
   });
 
   it("points a flagged thread at its todo", () => {
@@ -356,8 +356,8 @@ describe("FlagThreadButton", () => {
       <FlagThreadButton todo={todo("Reply to Dana")} compact onFlag={vi.fn()} onOpenTodo={vi.fn()} />,
     );
     expect(html).not.toContain("aria-pressed");
-    expect(html).toContain('aria-label="In Todos: open “Reply to Dana”"');
-    expect(html).not.toContain("In Todos</button>");
+    expect(html).toContain('aria-label="Open todo: “Reply to Dana”"');
+    expect(html).not.toContain("Open todo</button>");
   });
 });
 

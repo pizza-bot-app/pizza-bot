@@ -50,7 +50,7 @@ import { useAppToast } from "./AppToast.js";
 import { SwipeToDelete } from "./SwipeToDelete.js";
 import { FolderNameDialog } from "./FolderNameDialog.js";
 import { L } from "../lexicon.js";
-import { inboxThreads, mergeThreadRows, waitingReason, type InboxFilter } from "../lib/inbox-views.js";
+import { inboxThreads, isListed, mergeThreadRows, waitingReason, type InboxFilter } from "../lib/inbox-views.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -114,7 +114,7 @@ export function Sidebar({
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
-  const [filter, setFilter] = useState<Filter>("action");
+  const [filter, setFilter] = useState<Filter>("waiting");
   const [foldersVisible, setFoldersVisible] = useState(true);
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () => new Set<string>(["Last Week", "This Month", "Older"]),
@@ -338,7 +338,7 @@ export function Sidebar({
     [activeThreadId],
   );
 
-  const visibleRows = inboxThreads(rows, filter, isUnread);
+  const visibleRows = inboxThreads(rows, filter, isUnread, activeThreadId);
 
   // Opening a thread the Action queue does not list (a todo's conversation, a new chat) would leave it
   // unselected in the list, so switch to the view that has it. The first thread the app opens on load is
@@ -353,11 +353,12 @@ export function Sidebar({
       if (rowsRef.current.some((t) => !t.background)) return;
     }
     const row = rowsRef.current.find((t) => t.threadId === activeThreadId);
-    if (!row?.awaitingAction && !row?.background) setFilter((current) => (current === "action" ? "all" : current));
+    if (!row?.awaitingAction && !row?.background) setFilter((current) => (current === "waiting" ? "all" : current));
   }, [activeThreadId]);
-  const listedRows = useMemo(() => rows.filter((t) => !t.background), [rows]);
-
-  const unreadCount = useMemo(() => listedRows.filter(isUnread).length, [listedRows, isUnread]);
+  const listedRows = useMemo(
+    () => rows.filter((t) => isListed(t, isUnread, activeThreadId)),
+    [rows, isUnread, activeThreadId],
+  );
   const actionCount = useMemo(
     () => rows.filter((t) => t.awaitingAction).length,
     [rows],
@@ -536,23 +537,16 @@ export function Sidebar({
       <div className="sidebar-filter">
         <div className="segmented">
           <button
-            className={`segmented-btn${filter === "action" ? " active" : ""}`}
+            className={`segmented-btn${filter === "waiting" ? " active" : ""}`}
             title="Conversations, workflow decisions and todo questions waiting on you"
-            onClick={() => setFilter("action")}
+            onClick={() => setFilter("waiting")}
           >
             Waiting
             {actionCount > 0 && <span className="segmented-count">{actionCount}</span>}
           </button>
           <button
-            className={`segmented-btn${filter === "unread" ? " active" : ""}`}
-            onClick={() => setFilter("unread")}
-          >
-            Unread
-            {unreadCount > 0 && <span className="segmented-count">{unreadCount}</span>}
-          </button>
-          <button
             className={`segmented-btn${filter === "all" ? " active" : ""}`}
-            title="Every conversation, including ones that are not waiting on you"
+            title="Every conversation, including ones that are not waiting on you; unread ones are bold"
             onClick={() => setFilter("all")}
           >
             All
@@ -591,7 +585,7 @@ export function Sidebar({
               onClick={() => setFilter("unfiled")}
             >
               <FolderOpen size={15} />
-              <span className="sidebar-folder-name">Inbox</span>
+              <span className="sidebar-folder-name">Unfiled</span>
               <span className="sidebar-folder-count">{unfiledCount}</span>
             </button>
             {folders.map((folder) => (
@@ -678,7 +672,7 @@ export function Sidebar({
             </ul>
           )
         ) : visibleRows.length === 0 ? (
-          filter === "action" ? (
+          filter === "waiting" ? (
             <div className="sidebar-empty">
               <div className="sidebar-empty-title">Nothing is waiting on you</div>
               <div className="sidebar-empty-sub">Questions from agents and workflow decisions show up here. See All for every conversation.</div>
@@ -766,7 +760,7 @@ export function Sidebar({
                                         </span>
                                       ) : (
                                         todoLink && (
-                                          <span className="thread-todo-marker" title={`${L.flaggedThread}: ${todoLink.title}`}>
+                                          <span className="thread-todo-marker" title={`Todo: ${todoLink.title}`}>
                                             <ListTodo size={11} aria-hidden="true" />
                                             <span className="thread-todo-title">{todoLink.title}</span>
                                           </span>
@@ -786,9 +780,9 @@ export function Sidebar({
                                     </span>
                                   )}
                                 </span>
-                                {needsAction && filter !== "action" && (
-                                  <span className="thread-action-pill" title="Awaiting your response">
-                                    Action
+                                {needsAction && filter !== "waiting" && (
+                                  <span className="thread-action-pill" title="Waiting for your answer">
+                                    Waiting
                                   </span>
                                 )}
                                 {t.source === "fork" && <span className="thread-badge">⑂</span>}
@@ -814,7 +808,7 @@ export function Sidebar({
                                         onSelect={() => void onMoveThread(t, null)}
                                       >
                                         {!t.folderId ? <Check /> : <FolderOpen />}
-                                        Inbox
+                                        Unfiled
                                       </DropdownMenuItem>
                                       {folders.length > 0 && <DropdownMenuSeparator />}
                                       {folders.map((folder) => (
