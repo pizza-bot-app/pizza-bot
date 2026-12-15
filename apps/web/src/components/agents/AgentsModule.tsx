@@ -5,6 +5,7 @@ import type {
   ModelsInfo,
   SkillCatalogInfo,
   ToolCatalogInfo,
+  AgentMemory,
 } from "@/api-client";
 import { useState } from "react";
 import { Bot } from "lucide-react";
@@ -37,6 +38,8 @@ export interface AgentsModuleProps {
   onOpenPlugin?: (pluginName: string) => void;
   /** Opens the agent's own conversation in the Inbox. */
   onMessage?: (id: string) => Promise<void>;
+  onGetMemory?: (id: string) => Promise<AgentMemory>;
+  onSaveMemory?: (id: string, content: string) => Promise<AgentMemory>;
 }
 
 type AgentEntry = AgentCatalogInfo["agents"][number];
@@ -125,6 +128,8 @@ function AgentDetail({
   onGenerate,
   onOpenPlugin,
   onMessage,
+  onGetMemory,
+  onSaveMemory,
 }: ResourceDetailArgs<AgentEntry> & AgentsModuleProps) {
   const [savedRevision, setSavedRevision] = useState(0);
   const definition = useKeyedDoc(
@@ -236,6 +241,9 @@ function AgentDetail({
       }
       onEdit={() => setSelection({ mode: "edit", id: selected.id })}
       {...(onMessage ? { onMessage: () => onMessage(selected.id) } : {})}
+      {...(onGetMemory && onSaveMemory
+        ? { memory: { load: () => onGetMemory(selected.id), save: (content: string) => onSaveMemory(selected.id, content) } }
+        : {})}
       onOpenPlugin={onOpenPlugin}
       onBack={backToList}
     />

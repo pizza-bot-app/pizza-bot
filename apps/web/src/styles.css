@@ -2493,3 +2493,6 @@ select:focus-visible,
 .snoozed-wake { background: none; border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; color: inherit; font-size: 12px; cursor: pointer; }
 .snooze-trigger { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--dim); font-size: 13px; cursor: pointer; }
 .snooze-trigger:hover { color: var(--text); background: var(--panel-2); }
+.agent-notes-editor { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+.agent-notes-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.agent-notes-warning { margin: 6px 0 0; font-size: 12.5px; color: var(--warn); }

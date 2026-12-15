@@ -7,6 +7,7 @@ import { EditAction, PluginLink, ResourceSection, ResourceView } from "../Resour
 import { SkeletonLines } from "../ResourceDetailSkeleton.js";
 import { L } from "../../lexicon.js";
 import { describeGrantedTool } from "../tools/tool-catalog.js";
+import { AgentNotes, type AgentNotesSource } from "./AgentNotes.js";
 import { ToolChip } from "../tools/ToolList.js";
 
 export function AgentView({
@@ -20,6 +21,7 @@ export function AgentView({
   enablement,
   onEdit,
   onMessage,
+  memory,
   onOpenPlugin,
   onBack,
 }: {
@@ -33,6 +35,7 @@ export function AgentView({
   enablement?: ReactNode;
   onEdit: () => void;
   onMessage?: () => Promise<void>;
+  memory?: AgentNotesSource;
   onOpenPlugin?: (pluginName: string) => void;
   onBack?: () => void;
 }) {
@@ -87,6 +90,7 @@ export function AgentView({
           <pre className="skill-card-body">{definition?.systemPrompt.trim() || "(no instructions)"}</pre>
         )}
       </ResourceSection>
+      {memory && <AgentNotes agentId={agent.id} source={memory} />}
       <ResourceSection title="Model" icon={<Cpu size={14} />}>
         <p className="resource-card-empty">{modelLabel}</p>
       </ResourceSection>

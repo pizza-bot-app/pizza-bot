@@ -806,6 +806,8 @@ export function App() {
                 onGenerate={agentsAdmin.generate}
                 onOpenPlugin={openPlugin}
                 onMessage={onMessageAgent}
+                onGetMemory={(id) => client.getAgentMemory(id)}
+                onSaveMemory={(id, content) => client.setAgentMemory(id, content)}
               />
             </div>
           ) : view === "skills" ? (
