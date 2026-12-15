@@ -355,6 +355,30 @@ describe("provider routes", () => {
       .toEqual({ mode: "all", selected: [] });
   });
 
+  it("DELETE stops the live provider using its removed credentials", async () => {
+    vi.stubEnv("PROBE_KEY", "sk-synthetic");
+    await put("anthropic", { method: "api-key", values: { apiKey: "${PROBE_KEY}" } });
+    await expect(host.agentFor("anthropic:claude-test")).resolves.toBeDefined();
+
+    expect((await app.request("/providers/anthropic", { method: "DELETE" })).status).toBe(200);
+
+    await expect(host.agentFor("anthropic:claude-test")).rejects.toThrow();
+    expect(host.providerConfigs.getConfig("anthropic")).toBeUndefined();
+  });
+
+  it("DELETE of the default model's provider leaves the host usable", async () => {
+    vi.stubEnv("PROBE_KEY", "sk-synthetic");
+    await put("anthropic", { method: "api-key", values: { apiKey: "${PROBE_KEY}" } });
+    const { graphs } = host as unknown as { graphs: { validateModel(id: string): Promise<unknown> } };
+    vi.spyOn(graphs, "validateModel").mockResolvedValue({ available: true });
+    await host.setDefaultModel("anthropic:claude-test");
+
+    expect((await app.request("/providers/anthropic", { method: "DELETE" })).status).toBe(200);
+
+    expect(host.providerConfigs.getDefaultModel()).toBe("anthropic:claude-test");
+    await expect(host.reloadSettings()).resolves.toBeUndefined();
+  });
+
   it("persists model preferences and applies them to the live catalog", async () => {
     vi.spyOn(host, "listModelCatalog").mockImplementation(async (includeDisabled = false) => {
       const models = [

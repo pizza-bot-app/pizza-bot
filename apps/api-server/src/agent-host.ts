@@ -31,7 +31,7 @@ import {
   type ThreadActivityOutcome,
   type GraphSpec,
 } from "@pizza-bot/core";
-import { registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
+import { createBuiltinProvider, registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
 import {
   compileGraphSpec,
   type AgentRootOptions,
@@ -1271,6 +1271,25 @@ export class AgentHost {
   async configureProvider(providerId: string, config: ResolvedProviderConfig): Promise<void> {
     await this.warmup;
     await this.graphs!.configureProvider(providerId, expandMcpEnvVars(config));
+    await this.syncProviderMcpEnv();
+  }
+
+  /** Forgets saved settings; environment credentials apply again, as after a restart. */
+  async removeProviderConfig(providerId: string): Promise<void> {
+    await this.warmup;
+    this.providerConfigs.removeConfig(providerId);
+    this.providerConfigs.removeModelPreferences(providerId);
+    this.graphs!.setEnabledModels(providerId, undefined);
+    const provider = createBuiltinProvider(providerId);
+    if (!provider) return;
+    await this.graphs!.replaceProvider(provider);
+    if (!this.explicitModelId && !this.providerConfigs.getDefaultModel()) {
+      await this.setDefaultModel(null);
+    }
+    await this.syncProviderMcpEnv();
+  }
+
+  private async syncProviderMcpEnv(): Promise<void> {
     const nextMcpEnv = this.graphs!.providerProcessEnv();
     if (!sameStringRecord(this.providerMcpEnv, nextMcpEnv)) {
       this.providerMcpEnv = nextMcpEnv;
@@ -1291,12 +1310,6 @@ export class AgentHost {
     if (!this.explicitModelId && !this.providerConfigs.getDefaultModel()) {
       await this.setDefaultModel(null);
     }
-  }
-
-  async clearProviderModelPreferences(providerId: string): Promise<void> {
-    await this.warmup;
-    this.graphs!.setEnabledModels(providerId, undefined);
-    this.providerConfigs.removeModelPreferences(providerId);
   }
 
   async contextWindow(): Promise<number | undefined> {

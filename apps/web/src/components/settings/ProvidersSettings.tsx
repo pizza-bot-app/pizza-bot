@@ -385,6 +385,7 @@ function ProviderRow({
     setError(null);
     try {
       await onRemove(provider.id);
+      await deleteStoredSecrets(provider);
       setValues(seedValues(method, undefined));
       setModelPreferences({ mode: "all", selected: [] });
       notify({ title: `${provider.label} removed`, tone: "success" });
@@ -716,6 +717,18 @@ async function materializeSecret(providerId: string, fieldKey: string, typed: st
   const name = envRefName(providerId, fieldKey);
   await bridge.set(name, typed);
   return `\${${name}}`;
+}
+
+/** Includes fields of every sign-in method, since a key saved under another one stays stored. */
+export async function deleteStoredSecrets(provider: Pick<ProviderView, "id" | "authSchema">): Promise<void> {
+  const bridge = typeof window !== "undefined" ? window.__PIZZA_SECRETS__ : undefined;
+  if (!bridge) return;
+  const names = (provider.authSchema ?? [])
+    .flatMap((method) => method.fields)
+    .filter((field) => field.type === "password")
+    .map((field) => envRefName(provider.id, field.key));
+  const stored = new Set(await bridge.list());
+  for (const name of new Set(names)) if (stored.has(name)) await bridge.delete(name);
 }
 
 function envRefName(providerId: string, fieldKey: string): string {
