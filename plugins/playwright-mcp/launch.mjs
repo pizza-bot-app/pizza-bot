@@ -52,7 +52,18 @@ async function reportStartupError(message) {
       } catch {
         return;
       }
-      if (request.method !== "initialize" || request.id === undefined) return;
+      if (!request || typeof request !== "object" || request.id === undefined) return;
+      // MCP v2 clients probe `server/discover` before `initialize`; reply Method
+      // Not Found so version negotiation falls back instead of hanging until timeout.
+      if (request.method !== "initialize") {
+        const notFound = {
+          jsonrpc: "2.0",
+          id: request.id,
+          error: { code: -32601, message: "Method not found" },
+        };
+        process.stdout.write(`${JSON.stringify(notFound)}\n`);
+        return;
+      }
       const response = {
         jsonrpc: "2.0",
         id: request.id,

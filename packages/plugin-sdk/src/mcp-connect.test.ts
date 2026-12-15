@@ -30,6 +30,44 @@ describe("connectMcpServers", () => {
     expect(manifest.mcpServers).toHaveProperty("playwright");
   });
 
+  it("surfaces the bundled Playwright launcher's missing-browser error without timing out", async () => {
+    const launcher = resolve(__dirname, "../../../plugins/playwright-mcp/launch.mjs");
+    const events: Array<{ server: string; status: string; detail?: string }> = [];
+    const r = await connectMcpServers(
+      {
+        playwright: {
+          command: "node",
+          args: [launcher],
+          env: { PIZZA_PLAYWRIGHT_BROWSER_PATH: "/browser/does/not/exist" },
+        },
+      },
+      process.execPath,
+      undefined,
+      "pipe",
+      undefined,
+      {
+        maxAttempts: 1,
+        retryDelayMs: 0,
+        connectionTimeoutMs: 5_000,
+        onStatus: (event) => events.push(event),
+      },
+    );
+    try {
+      expect(r.catalog.playwright).toBeUndefined();
+      expect(r.errors.playwright).toMatch(/browser_not_found/);
+      expect(r.errors.playwright).toMatch(/PIZZA_PLAYWRIGHT_BROWSER_PATH/);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          server: "playwright",
+          status: "error",
+          detail: expect.stringMatching(/browser_not_found/),
+        }),
+      );
+    } finally {
+      await r.client?.close().catch(() => {});
+    }
+  }, 10_000);
+
   it("keeps Playwright browser text reads inline without changing screenshot exports", async () => {
     const r = await connectMcpServers(
       { playwright: { command: "node", args: [BROWSER_READ_SERVER] } },

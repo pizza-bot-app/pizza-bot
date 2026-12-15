@@ -167,3 +167,58 @@ test("reports a missing configured browser through MCP initialization", { timeou
   assert.match(stderr, /browser_not_found/);
   assert.match(stderr, /PIZZA_PLAYWRIGHT_BROWSER_PATH/);
 });
+
+test("rejects server/discover probes before reporting the missing-browser startup error", { timeout: 10_000 }, async (t) => {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("./launch.mjs", import.meta.url))], {
+    env: {
+      ...process.env,
+      PIZZA_PLAYWRIGHT_BROWSER_PATH: "/browser/does/not/exist",
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  t.after(() => {
+    if (child.exitCode === null) child.kill("SIGKILL");
+  });
+
+  const lines = createInterface({ input: child.stdout });
+  const nextLine = () =>
+    new Promise((resolve) => {
+      lines.once("line", (line) => resolve(JSON.parse(line)));
+    });
+
+  const discoverReplyPromise = nextLine();
+  child.stdin.write(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: "server-discover-probe-1",
+      method: "server/discover",
+      params: {},
+    })}\n`,
+  );
+
+  const discoverReply = await discoverReplyPromise;
+  assert.equal(discoverReply.jsonrpc, "2.0");
+  assert.equal(discoverReply.id, "server-discover-probe-1");
+  assert.equal(discoverReply.error.code, -32601);
+
+  const initReplyPromise = nextLine();
+  child.stdin.write(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {},
+    })}\n`,
+  );
+
+  const initReply = await initReplyPromise;
+  assert.equal(initReply.jsonrpc, "2.0");
+  assert.equal(initReply.id, 1);
+  assert.equal(initReply.error.code, -32603);
+  assert.match(initReply.error.message, /browser_not_found/);
+  assert.match(initReply.error.message, /PIZZA_PLAYWRIGHT_BROWSER_PATH/);
+
+  child.stdin.end();
+  const [code] = await once(child, "exit");
+  assert.equal(code, 1);
+});
