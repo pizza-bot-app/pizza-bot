@@ -40,4 +40,16 @@ describe("evaluateCondition", () => {
   ] as const)("%j -> %s", (condition, expected) => {
     expect(evaluateCondition(condition, state)).toBe(expected);
   });
+
+  it("compares objects by content, whatever order their keys were written in", () => {
+    const nested = { reply: { kind: "order", items: [{ name: "olive", qty: 2 }] } };
+    const reordered = { items: [{ qty: 2, name: "olive" }], kind: "order" };
+    expect(evaluateCondition({ path: "reply", op: "eq", value: reordered }, nested)).toBe(true);
+    expect(evaluateCondition({ path: "reply", op: "neq", value: reordered }, nested)).toBe(false);
+    expect(
+      evaluateCondition({ path: "reply.items", op: "contains", value: { qty: 2, name: "olive" } }, nested),
+    ).toBe(true);
+    expect(evaluateCondition({ path: "reply", op: "eq", value: { ...reordered, extra: 1 } }, nested)).toBe(false);
+    expect(evaluateCondition({ path: "list", op: "eq", value: [2, 1] }, { list: [1, 2] })).toBe(false);
+  });
 });
