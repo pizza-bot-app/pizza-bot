@@ -95,6 +95,7 @@ export async function* convertGoogleChunksToEvents(
 ): AsyncGenerator<ChatModelStreamEvent> {
   const blocks = new Map<string, AccumulatedBlock>();
   let nextBlockIndex = 0;
+  let nextToolIndex = 0;
   let messageStarted = false;
   let usage: { input_tokens: number; output_tokens: number; total_tokens: number } | undefined;
   let finishReason: unknown;
@@ -145,10 +146,11 @@ export async function* convertGoogleChunksToEvents(
         : { type: "text", text: "" };
       const { block, isNew } = getBlock(key, initial);
       if (isNew) {
+        // The block keeps accumulating, and consumers retain emitted events for replay.
         yield {
           event: "content-block-start",
           index: block.index,
-          content: block.content,
+          content: { ...block.content },
         };
       }
       if (part.reasoning) {
@@ -168,21 +170,18 @@ export async function* convertGoogleChunksToEvents(
       }
     }
 
-    for (const [toolIndex, rawToolCall] of (aiMessage?.tool_calls ?? []).entries()) {
+    for (const rawToolCall of aiMessage?.tool_calls ?? []) {
       const toolCall = rawToolCall as GoogleToolCall;
-      const key = `tool:${toolIndex}`;
       const args = JSON.stringify(toolCall.args ?? {});
-      const existingId = blocks.get(key)?.content.id;
-      const id =
-        (typeof existingId === "string" && existingId) ||
-        toolCall.id ||
-        createId();
+      const id = toolCall.id || createId();
+      // Array positions restart in every chunk, so only the ID identifies a call.
+      const key = `tool:${id}`;
       const initial = {
         type: "tool_call_chunk",
         id,
         name: toolCall.name,
         args: "",
-        index: toolIndex,
+        index: nextToolIndex,
         ...(toolCall.thoughtSignature
           ? { thoughtSignature: toolCall.thoughtSignature }
           : {}),
@@ -190,14 +189,14 @@ export async function* convertGoogleChunksToEvents(
       const { block, isNew } = getBlock(key, initial);
       hasToolCalls = true;
       if (isNew) {
+        nextToolIndex += 1;
         yield {
           event: "content-block-start",
           index: block.index,
-          content: block.content,
+          content: { ...block.content },
         };
       }
       Object.assign(block.content, {
-        id: block.content.id ?? id,
         name: toolCall.name,
         args,
         ...(toolCall.thoughtSignature

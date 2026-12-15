@@ -165,16 +165,17 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
 
   configure(cfg: ResolvedProviderConfig): void {
     const requestOverrides = parseRequestOverrides(cfg.values.requestOverrides);
-    const key = cfg.values.apiKey?.trim();
-    if (key) this.apiKey = key;
-    this.baseUrl = cfg.values.baseUrl?.trim() || undefined;
+    const apiKey = cfg.values.apiKey?.trim() || this.apiKey;
+    const baseUrl = cfg.values.baseUrl?.trim() || undefined;
     // Only a custom endpoint may go keyless; api.openai.com without a key is a
     // config that could never run, so reject it while the user can still fix it.
-    if (!this.resolvedApiKey() && !this.resolvedBaseUrl()) {
+    if (!resolveApiKey(apiKey) && !resolveBaseUrl(baseUrl)) {
       throw new Error(
         "An API key is required unless you set a Base URL for an OpenAI-compatible endpoint.",
       );
     }
+    this.apiKey = apiKey;
+    this.baseUrl = baseUrl;
     this.requestOverrides = requestOverrides;
     this.maxTokens = positiveInteger(cfg.values.maxTokens) ?? DEFAULT_MAX_TOKENS;
     this.catalogProvider = cfg.values.catalogProvider?.trim() || undefined;
@@ -222,11 +223,11 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
   }
 
   private resolvedApiKey(): string | undefined {
-    return this.apiKey || process.env.OPENAI_API_KEY || undefined;
+    return resolveApiKey(this.apiKey);
   }
 
   private resolvedBaseUrl(): string | undefined {
-    return this.baseUrl || process.env.OPENAI_BASE_URL || undefined;
+    return resolveBaseUrl(this.baseUrl);
   }
 
   async buildModel(modelId: string): Promise<BaseChatModel> {
@@ -271,6 +272,14 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
       ...(this.requestOverrides ? { requestOverrides: this.requestOverrides } : {}),
     });
   }
+}
+
+function resolveApiKey(configured: string | undefined): string | undefined {
+  return configured || process.env.OPENAI_API_KEY || undefined;
+}
+
+function resolveBaseUrl(configured: string | undefined): string | undefined {
+  return configured || process.env.OPENAI_BASE_URL || undefined;
 }
 
 export interface OpenAiChatModelOptions {
@@ -377,8 +386,11 @@ export async function createOpenAiChatModel(
       return withContextWindow(super.profile, descriptor?.contextWindow);
     }
 
-    private outbound(messages: BaseMessage[]): BaseMessage[] {
-      return apiMode === "responses"
+    private outbound(
+      messages: BaseMessage[],
+      callOptions: this["ParsedCallOptions"],
+    ): BaseMessage[] {
+      return this._useResponsesApi(callOptions)
         ? projectImagesForResponses(messages)
         : messages;
     }
@@ -397,7 +409,7 @@ export async function createOpenAiChatModel(
       runManager?: CallbackManagerForLLMRun,
     ): Promise<ChatResult> {
       try {
-        return await super._generate(this.outbound(messages), callOptions, runManager);
+        return await super._generate(this.outbound(messages, callOptions), callOptions, runManager);
       } catch (error) {
         throw normalizeOpenAIModelError(error);
       }
@@ -410,7 +422,7 @@ export async function createOpenAiChatModel(
     ): AsyncGenerator<ChatGenerationChunk> {
       try {
         yield* super._streamResponseChunks(
-          this.outbound(messages),
+          this.outbound(messages, callOptions),
           callOptions,
           runManager,
         );
@@ -426,7 +438,7 @@ export async function createOpenAiChatModel(
     ) {
       try {
         yield* super._streamChatModelEvents(
-          this.outbound(messages),
+          this.outbound(messages, callOptions),
           callOptions,
           runManager,
         );

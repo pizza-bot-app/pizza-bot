@@ -6,6 +6,16 @@ import {
 } from "./google.js";
 
 describe("Google Gemini model discovery", () => {
+  it("reports an HTTP failure when Google AI Studio is chosen explicitly", async () => {
+    const provider = new GoogleLangChainModelProvider({
+      apiKey: "test-key",
+      platform: "gai",
+      fetch: vi.fn(async () => new Response(null, { status: 401 })),
+    });
+
+    await expect(provider.listModels()).rejects.toMatchObject({ code: "authentication" });
+  });
+
   it("paginates Google AI generateContent models and maps endpoint limits", async () => {
     const fetchFn = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({

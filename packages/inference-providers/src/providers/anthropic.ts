@@ -216,7 +216,10 @@ export class AnthropicLangChainModelProvider implements ModelProvider {
     return createAnthropicChatModel({
       modelId,
       apiKey,
-      maxTokens: this.maxTokens,
+      maxTokens: Math.min(
+        this.maxTokens,
+        descriptor?.maxOutputTokens ?? Number.POSITIVE_INFINITY,
+      ),
       baseUrl: this.resolvedBaseUrl(),
       authMode: this.authMode,
       fetch: this.fetchFn,
