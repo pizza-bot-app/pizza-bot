@@ -2477,3 +2477,4 @@ select:focus-visible,
 .thread-row.unread .thread-kind-icon { color: var(--brand); }
 .sidebar-next-waiting { display: flex; align-items: center; justify-content: space-between; margin: 0 12px 8px; padding: 7px 12px; border-radius: 8px; border: 1px solid color-mix(in oklch, var(--brand) 40%, transparent); background: color-mix(in oklch, var(--brand) 10%, transparent); color: var(--brand); font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .sidebar-next-waiting:hover { background: color-mix(in oklch, var(--brand) 18%, transparent); }
+.app-toast-action { flex: 0 0 auto; align-self: center; padding: 4px 10px; border-radius: 6px; border: 1px solid currentColor; background: transparent; color: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }

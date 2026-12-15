@@ -6,6 +6,7 @@ import {
   Inbox,
   MessageCircle,
 } from "lucide-react";
+import { useAppToast } from "@/components/AppToast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ChatPane } from "./components/ChatPane.js";
 import { Sidebar } from "./components/Sidebar.js";
@@ -221,6 +222,7 @@ export function App() {
 
   const seedThreadMetadata = useCallback((rows: ThreadInfo[]) => {
     setThreadCount(rows.filter((row) => row.awaitingAction).length);
+    setThreadsSeeded(true);
     noteGraphThreads(rows);
     noteAgentThreads(rows);
     noteBackgroundThreads(rows.filter((row) => row.background).map((row) => row.threadId));
@@ -306,6 +308,12 @@ export function App() {
   } | null>(null);
   const searchTargetToken = useRef(0);
   const [threadCount, setThreadCount] = useState(0);
+  const [threadsSeeded, setThreadsSeeded] = useState(false);
+  const baseTitleRef = useRef(document.title);
+  useEffect(() => {
+    document.title = threadCount > 0 ? `(${threadCount}) ${baseTitleRef.current}` : baseTitleRef.current;
+  }, [threadCount]);
+  const notify = useAppToast();
   const [showRail, setShowRail] = useState(false);
 
   const isMobile = useIsMobile();
@@ -330,6 +338,26 @@ export function App() {
     },
     [openThread],
   );
+  // A thread that starts waiting on the user while they are elsewhere is easy to miss in a count.
+  const seenWaitingRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!threadsSeeded) return;
+    if (seenWaitingRef.current === null) {
+      seenWaitingRef.current = new Set(awaitingThreadIds);
+      return;
+    }
+    for (const threadId of awaitingThreadIds) {
+      if (seenWaitingRef.current.has(threadId)) continue;
+      seenWaitingRef.current.add(threadId);
+      if (threadId === activeThreadIdRef.current) continue;
+      notify({
+        title: `${threadTitles.get(threadId) ?? "A conversation"} is waiting on you`,
+        tone: "warning",
+        action: { label: "Open", onSelect: () => openNotifiedThread(threadId) },
+      });
+    }
+  }, [awaitingThreadIds, threadsSeeded, threadTitles, notify, openNotifiedThread]);
+
   const openTodoThread = useCallback(
     (threadId: string, workThread?: WorkThreadHint) => {
       if (workThread) {
