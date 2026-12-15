@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inboxThreads, mergeThreadRows, waitingReason } from "./inbox-views.js";
+import { inboxThreads, isWaiting, mergeThreadRows, waitingReason } from "./inbox-views.js";
 import type { ThreadInfo } from "@/api-client";
 
 const base = { createdAt: "2026-01-01T00:00:00Z", title: "Thread" };
@@ -74,3 +74,15 @@ describe("mergeThreadRows", () => {
   });
 });
 
+
+describe("isWaiting", () => {
+  const now = Date.parse("2030-01-01T12:00:00Z");
+  it("is false for a thread that is not awaiting, even with a stale snooze", () => {
+    expect(isWaiting({ awaitingAction: false, snoozedUntil: "2031-01-01T00:00:00Z" }, now)).toBe(false);
+  });
+  it("is false while snoozed and true once the snooze has passed", () => {
+    expect(isWaiting({ awaitingAction: true, snoozedUntil: "2030-01-01T13:00:00Z" }, now)).toBe(false);
+    expect(isWaiting({ awaitingAction: true, snoozedUntil: "2030-01-01T11:00:00Z" }, now)).toBe(true);
+    expect(isWaiting({ awaitingAction: true }, now)).toBe(true);
+  });
+});
