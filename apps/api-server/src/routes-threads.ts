@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AgentHost } from "./agent-host.js";
+import { readJsonObject } from "./request-body.js";
+import { streamSignal } from "./stream-signal.js";
 
 let forkCounter = 0;
 const newThreadId = () => `thread_${Date.now().toString(36)}_${forkCounter++}`;
@@ -111,7 +113,6 @@ export function threadRoutes(host: AgentHost): Hono {
   app.get("/threads/list", (c) => c.json(host.threadStore.list()));
 
   app.get("/threads/activity/events", (c) => {
-    const signal = c.req.raw.signal;
     const rawSince = c.req.query("since");
     const parsedSince = rawSince === undefined ? undefined : Number(rawSince);
     const requestedSince =
@@ -120,7 +121,9 @@ export function threadRoutes(host: AgentHost): Hono {
       parsedSince >= 0
         ? parsedSince
         : undefined;
+    c.header("X-Accel-Buffering", "no");
     return streamSSE(c, async (stream) => {
+      const signal = streamSignal(c.req.raw, stream);
       let cursor = requestedSince ?? 0;
       let changeVersion = 0;
       let wake: (() => void) | undefined;
@@ -181,9 +184,9 @@ export function threadRoutes(host: AgentHost): Hono {
   });
 
   app.get("/threads/events", (c) => {
-    const signal = c.req.raw.signal;
     c.header("X-Accel-Buffering", "no");
     return streamSSE(c, async (stream) => {
+      const signal = streamSignal(c.req.raw, stream);
       let changed = false;
       let wake: (() => void) | undefined;
       const waitForChange = () =>
@@ -244,7 +247,7 @@ export function threadRoutes(host: AgentHost): Hono {
   });
 
   app.patch("/threads/:thread_id", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = (await readJsonObject(c)) as {
       pinned?: boolean;
       title?: string;
       unread?: boolean;
@@ -280,7 +283,7 @@ export function threadRoutes(host: AgentHost): Hono {
 
   app.post("/threads/:thread_id/fork", async (c) => {
     const sourceThreadId = c.req.param("thread_id");
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = (await readJsonObject(c)) as {
       messageId?: string;
       messageIndex?: number;
       title?: string;
@@ -288,6 +291,7 @@ export function threadRoutes(host: AgentHost): Hono {
     if (!body.messageId && typeof body.messageIndex !== "number") {
       return c.json({ error: "body.messageId or body.messageIndex is required" }, 400);
     }
+    await host.whenReady();
     // Forking an active thread could capture a partially-written model cycle.
     if (host.protocolRuns.isRunning(sourceThreadId)) {
       return c.json({ error: "cannot fork a thread while a run is active" }, 409);

@@ -9,8 +9,14 @@ import {
   ProtocolCommandError,
   toProtocolState,
 } from "./protocol-commands.js";
+import { readJsonObject } from "./request-body.js";
+import { streamSignal } from "./stream-signal.js";
 
 const STREAM_HEARTBEAT_MS = 10_000;
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
 
 export function protocolRoutes(host: AgentHost): Hono {
   const app = new Hono();
@@ -121,26 +127,33 @@ export function protocolRoutes(host: AgentHost): Hono {
     if (!runs) return c.json({ error: "protocol seam disabled" }, 501);
 
     const threadId = c.req.param("thread_id");
-    const body = (await c.req.json().catch(() => ({}))) as Partial<ProtocolFilter>;
+    const body = await readJsonObject(c);
+    const channels = body.channels ?? [];
+    const namespaces = body.namespaces ?? [];
+    if (!isStringArray(channels) || !Array.isArray(namespaces) || !namespaces.every(isStringArray)) {
+      return c.json(
+        { error: "invalid_argument", message: "channels must be string[] and namespaces string[][]" },
+        400,
+      );
+    }
     const filter: ProtocolFilter = {
-      channels: Array.isArray(body.channels) ? body.channels : [],
-      ...(Array.isArray(body.namespaces) ? { namespaces: body.namespaces } : {}),
+      channels,
+      ...(namespaces.length > 0 ? { namespaces } : {}),
       ...(typeof body.depth === "number" ? { depth: body.depth } : {}),
       ...(typeof body.since === "number" ? { since: body.since } : {}),
     };
 
-    const ac = new AbortController();
-    c.req.raw.signal.addEventListener("abort", () => ac.abort(), { once: true });
 
     c.header("X-Accel-Buffering", "no");
     return streamSSE(c, async (stream) => {
+      const signal = streamSignal(c.req.raw, stream);
       const heartbeat = setInterval(() => {
         void stream.write(": heartbeat\n\n");
       }, STREAM_HEARTBEAT_MS);
       heartbeat.unref?.();
       try {
-        for await (const ev of runs.observe(threadId, filter, ac.signal)) {
-          if (ac.signal.aborted) break;
+        for await (const ev of runs.observe(threadId, filter, signal)) {
+          if (signal.aborted) break;
           // Both cursors carry the manager sequence used for reconnect replay.
           await stream.writeSSE({
             ...(typeof ev.seq === "number" ? { id: String(ev.seq) } : {}),

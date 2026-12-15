@@ -112,6 +112,7 @@ export function triggerRoutes(
     const invalid =
       validateTrigger(def, defaultTimezone) ?? (await unknownGraph(def.graphId, graphExists));
     if (invalid) return c.json({ error: "invalid", detail: invalid }, 400);
+    if (store.get(def.id)) return c.json({ error: "already_exists" }, 409);
     const created = store.create(def);
     service?.reload?.();
     return c.json(created, 201);

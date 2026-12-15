@@ -47,6 +47,20 @@ function appWith(store: TriggerStore, service?: TriggerService): Hono {
 }
 
 describe("trigger routes: CRUD", () => {
+  it("refuses a duplicate trigger id without touching the original", async () => {
+    const store = memStore();
+    const app = appWith(store, fakeService(store).service);
+    const create = (prompt: string) =>
+      app.request("/triggers", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: "daily", kind: "cron", cron: "0 9 * * *", prompt }),
+      });
+    expect((await create("first")).status).toBe(201);
+    expect((await create("second")).status).toBe(409);
+    expect(store.get("daily")?.prompt).toBe("first");
+  });
+
   it("creates, lists, gets, patches, and deletes a trigger", async () => {
     const store = memStore();
     const app = appWith(store, fakeService(store).service);

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -115,6 +115,7 @@ function fakeHost(history: ForkMessage[], runningThreads: Set<string> = new Set(
   let updated: { threadId: string; values: unknown } | undefined;
   const purgedCheckpoints: string[] = [];
   const host = {
+    whenReady: async () => {},
     threadStore,
     folderStore,
     todoStore,
@@ -219,6 +220,27 @@ describe("threadRoutes: fork", () => {
 
     const hits = host.search.search("pizza");
     expect(hits.some((h) => h.threadId === rec.threadId)).toBe(true);
+  });
+
+  it("waits for the host to be ready before reading state", async () => {
+    const { host } = fakeHost([]);
+    const agent = host.agent;
+    let ready = false;
+    Object.defineProperty(host, "agent", {
+      get: () => {
+        if (!ready) throw new Error("accessed before warmup");
+        return agent;
+      },
+    });
+    host.whenReady = async () => {
+      ready = true;
+    };
+    const res = await threadRoutes(host).request("/threads/src/fork", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messageId: "m1" }),
+    });
+    expect(res.status).toBe(404);
   });
 
   it("400s without messageId or messageIndex", async () => {
@@ -406,6 +428,34 @@ describe("threadRoutes: events", () => {
     abort.abort();
     await reader.cancel();
   });
+
+  it.each(["/threads/events", "/threads/activity/events"])(
+    "releases %s subscriptions when only the response stream is cancelled",
+    async (path) => {
+      const { host } = fakeHost([]);
+      let active = 0;
+      for (const store of [host.threadStore, host.folderStore, host.threadActivity]) {
+        const subscribe = store.subscribe.bind(store) as (listener: () => void) => () => void;
+        vi.spyOn(store as { subscribe: typeof subscribe }, "subscribe").mockImplementation((listener) => {
+          const unsubscribe = subscribe(listener);
+          active += 1;
+          return () => {
+            active -= 1;
+            unsubscribe();
+          };
+        });
+      }
+      const res = await threadRoutes(host).request(path);
+      expect(res.headers.get("x-accel-buffering")).toBe("no");
+      const reader = res.body!.getReader();
+      await reader.read();
+      expect(active).toBeGreaterThan(0);
+
+      await reader.cancel();
+
+      await vi.waitFor(() => expect(active).toBe(0));
+    },
+  );
 
   it("baselines existing activity and streams only later terminal runs", async () => {
     const { host, threadActivity } = fakeHost([]);

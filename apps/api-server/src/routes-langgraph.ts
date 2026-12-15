@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { StateHistoryOptions } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
 import { toProtocolState } from "./protocol-commands.js";
+import { readJsonObject } from "./request-body.js";
 
 let threadCounter = 0;
 const newThreadId = () => `thread_${Date.now().toString(36)}_${threadCounter++}`;
@@ -10,7 +11,7 @@ export function langGraphRoutes(host: AgentHost): Hono {
   const app = new Hono();
 
   app.post("/threads", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = (await readJsonObject(c)) as {
       thread_id?: string;
       metadata?: { folder_id?: unknown; agent_id?: unknown };
     };
@@ -62,7 +63,7 @@ export function langGraphRoutes(host: AgentHost): Hono {
 
   app.post("/threads/:thread_id/state", async (c) => {
     await host.whenReady();
-    const body = await c.req.json().catch(() => ({}));
+    const body = await readJsonObject(c);
     const { values, as_node } = body as { values?: unknown; as_node?: string };
     const threadId = c.req.param("thread_id");
     const cp = await (await host.threadGraph(threadId)).updateState(threadId, values, as_node);
@@ -79,7 +80,7 @@ export function langGraphRoutes(host: AgentHost): Hono {
   // The LangGraph SDK uses POST for paginated history queries.
   app.post("/threads/:thread_id/history", async (c) => {
     await host.whenReady();
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = (await readJsonObject(c)) as {
       limit?: number;
       before?: { configurable?: { checkpoint_id?: string } } | string;
       checkpoint?: { checkpoint_ns?: string };

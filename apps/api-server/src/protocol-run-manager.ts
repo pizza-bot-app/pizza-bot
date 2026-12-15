@@ -213,6 +213,10 @@ export class ProtocolRunManager {
     this.closing = true;
     for (const state of this.activeRuns) state.abort.abort();
     await this.whenIdle();
+    // Observers between runs are parked on a run that can no longer start.
+    for (const parked of this.runWaiters.values()) {
+      for (const wake of parked) wake();
+    }
   }
 
   cancel(threadId: string, runId?: string): boolean {
@@ -280,7 +284,8 @@ export class ProtocolRunManager {
   }
 
   // The SDK keeps one event stream open across turns and HITL resumes. Replay
-  // buffered seq values, follow replacement runs, and end only on connection abort.
+  // buffered seq values, follow replacement runs, and end only on connection abort,
+  // thread deletion, or shutdown.
   async *observe(
     threadId: string,
     filter: ProtocolFilter,
@@ -288,7 +293,7 @@ export class ProtocolRunManager {
   ): AsyncIterable<ReplayableProtocolEvent> {
     let state = this.runs.get(threadId);
     while (!state) {
-      if (signal?.aborted || this.threadsBeingDeleted.has(threadId)) return;
+      if (signal?.aborted || this.closing || this.threadsBeingDeleted.has(threadId)) return;
       await this.waitForRun(threadId, signal);
       state = this.runs.get(threadId);
     }
@@ -319,6 +324,7 @@ export class ProtocolRunManager {
         await this.waitOn(state.waiters, signal);
         continue;
       }
+      if (this.closing) return;
       // Terminal frames pause the SDK subscription; they do not close its stream.
       await this.waitForRun(threadId, signal);
       if (signal?.aborted) return;

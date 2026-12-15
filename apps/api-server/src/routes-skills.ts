@@ -22,6 +22,7 @@ import {
   type ImportedSkill,
 } from "./skill-import.js";
 import { limitMultipartBody } from "./request-limits.js";
+import { readJsonObject } from "./request-body.js";
 
 // Bundle files may nest; each "/"-segment is validated and traversal is rejected.
 const PATH_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -300,7 +301,7 @@ export function skillRoutes(host: AgentHost): Hono {
 
   app.post("/skills/generate", async (c) => {
     if (!(await host.skillsDirectory())) return c.json({ error: "skills_disabled" }, 409);
-    const body = (await c.req.json().catch(() => ({}))) as { prompt?: unknown };
+    const body = (await readJsonObject(c)) as { prompt?: unknown };
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (prompt.length === 0) return c.json({ error: "invalid", detail: "prompt is required" }, 400);
     try {
@@ -313,7 +314,7 @@ export function skillRoutes(host: AgentHost): Hono {
   });
 
   app.put("/skills/:id/enabled", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { enabled?: unknown };
+    const body = (await readJsonObject(c)) as { enabled?: unknown };
     if (typeof body.enabled !== "boolean") {
       return c.json({ error: "invalid", detail: "enabled must be a boolean" }, 400);
     }
