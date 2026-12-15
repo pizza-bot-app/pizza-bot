@@ -774,7 +774,7 @@ export function Sidebar({
                                           {agentName(t.agentId)}
                                         </span>
                                       )}
-                                      {t.lastMessage && (
+                                      {t.lastMessage && !t.background && (
                                         <span className="thread-preview">{t.lastMessage}</span>
                                       )}
                                     </span>
