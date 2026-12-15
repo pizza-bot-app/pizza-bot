@@ -446,6 +446,26 @@ describe("provider routes", () => {
     expect(agent).toBe(await host.agentFor(undefined));
   });
 
+  it("keeps rebuilding graphs while the default model's provider has no credentials", async () => {
+    expect((await setDefault("anthropic:claude-opus-5")).status).toBe(200);
+
+    await expect(host.reloadSettings()).resolves.toBeUndefined();
+    expect((await put("ollama", { method: "local", values: {} })).status).toBe(200);
+  });
+
+  it("does not adopt a default whose graph fails to build", async () => {
+    const priorModel = host.modelId;
+    vi.spyOn(host.settings, "get").mockImplementation(() => {
+      throw new Error("settings unreadable");
+    });
+    const res = await setDefault("anthropic:claude-opus-5");
+    vi.mocked(host.settings.get).mockRestore();
+
+    expect(res.status).toBe(400);
+    expect(host.modelId).toBe(priorModel);
+    expect(host.providerConfigs.getDefaultModel()).toBeUndefined();
+  });
+
   it("rejects an unknown default and leaves the live default unchanged", async () => {
     const priorModel = host.modelId;
     const res = await setDefault("ghost:does-not-exist");

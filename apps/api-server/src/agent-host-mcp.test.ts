@@ -27,6 +27,15 @@ const DELAYED_SERVER = resolve(
   "../../../packages/plugin-sdk/src/__fixtures__/mcp-delayed-server.mjs",
 );
 
+interface HostInternals {
+  mcpClient?: { close(): Promise<void> };
+  graphs: { replaceCapabilities(replacement: unknown): Promise<void> };
+  handleMcpCrash(server: string): void;
+  scheduleMcpRecovery(server: string): void;
+}
+const internals = (host: AgentHost) => host as unknown as HostInternals;
+const mcpClientOf = (host: AgentHost) => internals(host).mcpClient;
+
 describe("AgentHost.reloadMcpServers", () => {
   let configFile: string;
   let dataRoot: string;
@@ -438,7 +447,7 @@ describe("AgentHost.reloadMcpServers", () => {
     await host.reloadMcpServers();
     expect(await host.toolCatalog()).toHaveProperty("echo");
 
-    const client = host.plugins!.client as {
+    const client = mcpClientOf(host) as unknown as {
       getClient(server: string): Promise<{ transport?: { pid?: number | null } } | undefined>;
     };
     const conn = await client.getClient("echo");
@@ -465,5 +474,79 @@ describe("AgentHost.reloadMcpServers", () => {
     const res = await app.request("/mcp-servers");
     const { servers } = (await res.json()) as { servers: Array<{ id: string; status: string }> };
     expect(servers.find((r) => r.id === "echo")?.status).toBe("crashed");
+  }, 30_000);
+
+  it("drops every server that crashes while another crash is being applied", async () => {
+    writeConfig({ echo: { command: "node", args: [STATUS_SERVER] } });
+    await host.reloadMcpServers();
+    vi.spyOn(internals(host), "scheduleMcpRecovery").mockImplementation(() => {});
+
+    internals(host).handleMcpCrash("echo");
+    internals(host).handleMcpCrash("mcp-status");
+    await host.reloadSkills();
+
+    expect(await host.toolCatalog()).toEqual({});
+  }, 30_000);
+
+  it("keeps a server crashed when it dies while a sibling reconnects", async () => {
+    writeConfig({ echo: { command: "node", args: [DELAYED_SERVER], env: { MCP_STARTUP_DELAY_MS: "300" } } });
+    await host.reloadMcpServers();
+    vi.spyOn(internals(host), "scheduleMcpRecovery").mockImplementation(() => {});
+
+    const reconnecting = host.reconnectMcpServer("echo");
+    await vi.waitFor(async () =>
+      expect((await host.listMcpServers()).find((row) => row.id === "echo")?.status).toBe("loading"),
+    );
+    internals(host).handleMcpCrash("mcp-status");
+    await expect(reconnecting).resolves.toMatchObject({ status: "connected" });
+
+    expect(Object.keys(await host.toolCatalog())).toEqual(["echo"]);
+  }, 30_000);
+
+  it("owns user MCP servers when plugins are disabled", async () => {
+    await host.close();
+    writeConfig({ echo: { command: "node", args: [STATUS_SERVER] } });
+    host = await AgentHost.create({ dataRoot, pluginsDir: false });
+    expect(await host.toolCatalog()).toHaveProperty("echo");
+    expect(host.mcpHealthSnapshot().echo?.status).toBe("connected");
+    await expect(host.reconnectMcpServer("echo")).resolves.toMatchObject({ status: "connected" });
+
+    const close = vi.spyOn(mcpClientOf(host)!, "close");
+    await host.close();
+    expect(close).toHaveBeenCalledOnce();
+
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+  }, 30_000);
+
+  it("does not start MCP servers when closed during warmup", async () => {
+    await host.close();
+    host = AgentHost.createPhased({ dataRoot, pluginsDir });
+    const reload = vi.spyOn(host, "reloadMcpServers");
+    await host.close();
+    expect(reload).not.toHaveBeenCalled();
+
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+  }, 30_000);
+
+  it("waits for a crash rebuild before closing persistence", async () => {
+    vi.spyOn(internals(host), "scheduleMcpRecovery").mockImplementation(() => {});
+    let release!: () => void;
+    vi.spyOn(internals(host).graphs, "replaceCapabilities").mockReturnValue(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const closePersistence = vi.spyOn(host.persistence, "close");
+
+    internals(host).handleMcpCrash("mcp-status");
+    const closing = host.close();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(closePersistence).not.toHaveBeenCalled();
+
+    release();
+    await closing;
+    expect(closePersistence).toHaveBeenCalledOnce();
+
+    host = await AgentHost.create({ dataRoot, pluginsDir });
   }, 30_000);
 });
