@@ -36,7 +36,7 @@ export function graphRoutes(host: AgentHost): Hono {
     if (owns.length > 0) {
       return c.json({ error: "in_use", detail: `this graph owns the Todo ${owns.join(", ")}; reassign it first` }, 409);
     }
-    // A graph thread resolves its state through its spec, so deleting the spec would strand its runs.
+    // A run that never pinned a spec resolves its state through this one.
     const runs = host.threadStore.listByGraph(id).length;
     if (runs > 0) {
       const detail = runs === 1
@@ -54,6 +54,11 @@ export function graphRoutes(host: AgentHost): Hono {
   app.get("/graphs/:id/runs", (c) => {
     const id = c.req.param("id");
     return c.json(host.threadStore.listByGraph(id));
+  });
+
+  app.get("/threads/:thread_id/graph", async (c) => {
+    const spec = await host.threadGraphSpec(c.req.param("thread_id"));
+    return spec ? c.json(spec) : c.json({ error: "not_found" }, 404);
   });
 
   app.post("/graphs/:id/runs", async (c) => {

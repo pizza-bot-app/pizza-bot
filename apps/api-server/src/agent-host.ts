@@ -125,6 +125,7 @@ import { getLogger, redactDiagnosticText } from "@pizza-bot/logging";
 
 const mcpLog = getLogger("mcp");
 const LAST_RESORT_MODEL = "bedrock:global.anthropic.claude-sonnet-5";
+const MAX_COMPILED_GRAPHS = 32;
 const PLUGIN_HOST_CONTRACT = createPluginHostContract(apiPackage.version);
 
 function stateAwaitsAction(state: ThreadState): boolean {
@@ -386,7 +387,8 @@ export class AgentHost {
   readonly triggers: TriggerStore;
   readonly triggerService: TriggerService;
   readonly graphRegistry: GraphRegistry;
-  private readonly compiledGraphs = new Map<string, { fingerprint: string; graph: LangGraphThreadGraph }>();
+  /** Keyed by spec contents, least recently used first: paused runs keep older versions of a graph alive. */
+  private readonly compiledGraphs = new Map<string, LangGraphThreadGraph>();
 
   readonly threadStore: ThreadStore;
   readonly folderStore: FolderStore;
@@ -948,9 +950,9 @@ export class AgentHost {
 
   /** A graph that owns a Todo settles it from the `todoOutcome` state key its spec names. */
   private async settleGraphCheckIn(threadId: string, graphId: string): Promise<void> {
-    const { spec, graph } = await this.compiledGraph(graphId);
+    const spec = await this.runSpec(threadId, graphId);
     if (!spec.todoOutcome) return;
-    const state = await graph.getState(threadId);
+    const state = await this.compiledGraph(spec).getState(threadId);
     this.todoService.recordGraphOutcome(threadId, (state.values as Record<string, unknown>)[spec.todoOutcome]);
   }
 
@@ -1005,24 +1007,29 @@ export class AgentHost {
     input: RunInput,
     opts: RunOptions,
   ): AsyncIterable<ProtocolEvent> {
-    await this.warmup;
-    if ("messages" in input) {
-      throw new Error("A graph run accepts graph input or a resume, not chat messages.");
-    }
     const thread = this.threadStore.get(opts.threadId);
     // A thread's checkpoints belong to one graph; another graph would misread them.
     if (thread && thread.graphId !== graphId) {
       throw new Error(`Thread ${opts.threadId} does not run graph ${graphId}.`);
     }
-    const { spec, graph } = await this.compiledGraph(graphId);
+    // Created before anything can fail: run-end maintenance would otherwise create a
+    // row without the graph, and recovery could never use the thread.
     if (!thread) {
       this.threadStore.create({
         threadId: opts.threadId,
         graphId,
-        title: spec.name,
+        title: graphId,
         source: opts.configurable?.source === "trigger" ? "trigger" : "user",
       });
     }
+    await this.warmup;
+    if ("messages" in input) {
+      throw new Error("A graph run accepts graph input or a resume, not chat messages.");
+    }
+    const spec = await this.runSpec(opts.threadId, graphId);
+    const graph = this.compiledGraph(spec);
+    if (!thread) this.threadStore.update(opts.threadId, { title: spec.name });
+    if ("graphInput" in input) this.threadStore.pinGraphSpec(opts.threadId, spec);
     const cleaned = { ...opts };
     if (opts.configurable) {
       const { graph_id: _graphId, model: _model, ...rest } = opts.configurable;
@@ -1035,26 +1042,41 @@ export class AgentHost {
   async threadGraph(threadId: string): Promise<LangGraphThreadGraph> {
     await this.warmup;
     const thread = this.threadStore.get(threadId);
-    if (thread?.graphId) return (await this.compiledGraph(thread.graphId)).graph;
+    if (thread?.graphId) return this.compiledGraph(await this.runSpec(threadId, thread.graphId));
     if (thread?.agentId) return this.agentThreadGraph(thread.agentId, thread.background === true, thread.modelId);
     return this.agent;
   }
 
-  private async compiledGraph(graphId: string): Promise<{ spec: GraphSpec; graph: LangGraphThreadGraph }> {
-    const spec = await this.graphRegistry.get(graphId);
+  /** The spec a graph thread runs; undefined for other threads and for a spec that is gone. */
+  async threadGraphSpec(threadId: string): Promise<GraphSpec | undefined> {
+    const graphId = this.threadStore.get(threadId)?.graphId;
+    if (!graphId) return undefined;
+    return this.threadStore.graphSpec(threadId) ?? (await this.graphRegistry.get(graphId));
+  }
+
+  private async runSpec(threadId: string, graphId: string): Promise<GraphSpec> {
+    const spec = await this.threadGraphSpec(threadId);
     if (!spec) throw new Error(`Graph ${graphId} does not exist or does not parse.`);
+    return spec;
+  }
+
+  private compiledGraph(spec: GraphSpec): LangGraphThreadGraph {
     const fingerprint = JSON.stringify(spec);
-    const cached = this.compiledGraphs.get(graphId);
-    if (cached?.fingerprint === fingerprint) return { spec, graph: cached.graph };
-    const graph = compileGraphSpec(spec, {
-      ...(this.persistence.checkpointer ? { checkpointer: this.persistence.checkpointer } : {}),
-      agentFor: async (modelId, agentId) =>
-        agentId ? (await this.graphs!.rootAgentFor(agentId, modelId ?? this.modelId)).agent : this.agentFor(modelId),
-      modelFor: (modelId) => this.graphs!.buildModel(modelId ?? this.modelId),
-      tool: (ref) => this.mcpTools[ref] as StructuredToolInterface | undefined,
-    });
-    this.compiledGraphs.set(graphId, { fingerprint, graph });
-    return { spec, graph };
+    const graph =
+      this.compiledGraphs.get(fingerprint) ??
+      compileGraphSpec(spec, {
+        ...(this.persistence.checkpointer ? { checkpointer: this.persistence.checkpointer } : {}),
+        agentFor: async (modelId, agentId) =>
+          agentId ? (await this.graphs!.rootAgentFor(agentId, modelId ?? this.modelId)).agent : this.agentFor(modelId),
+        modelFor: (modelId) => this.graphs!.buildModel(modelId ?? this.modelId),
+        tool: (ref) => this.mcpTools[ref] as StructuredToolInterface | undefined,
+      });
+    this.compiledGraphs.delete(fingerprint);
+    this.compiledGraphs.set(fingerprint, graph);
+    if (this.compiledGraphs.size > MAX_COMPILED_GRAPHS) {
+      this.compiledGraphs.delete(this.compiledGraphs.keys().next().value!);
+    }
+    return graph;
   }
 
   private async resolveTurn(

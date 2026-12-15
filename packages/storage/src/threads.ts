@@ -1,5 +1,6 @@
 /** Durable thread metadata; message content remains in the checkpointer. */
 import Database from "better-sqlite3";
+import type { GraphSpec } from "@pizza-bot/core";
 
 export type ThreadSource = "user" | "trigger" | "fork";
 
@@ -138,6 +139,9 @@ export class ThreadStore {
     if (!columns.some((column) => column.name === "todo_id")) {
       this.db.exec("ALTER TABLE threads ADD COLUMN todo_id TEXT");
     }
+    if (!columns.some((column) => column.name === "graph_spec")) {
+      this.db.exec("ALTER TABLE threads ADD COLUMN graph_spec TEXT");
+    }
     this.db.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS idx_threads_agent_home ON threads (agent_id) WHERE agent_home = 1",
     );
@@ -214,6 +218,21 @@ export class ThreadStore {
       .prepare<[string], ThreadRow>("SELECT * FROM threads WHERE graph_id = ? ORDER BY last_activity_at DESC")
       .all(graphId);
     return rows.map(toThread);
+  }
+
+  /** The spec pinned to a graph run; kept off `ThreadRecord`, which clients poll in lists. */
+  graphSpec(threadId: string): GraphSpec | undefined {
+    const row = this.db
+      .prepare<[string], { graph_spec: string | null }>("SELECT graph_spec FROM threads WHERE thread_id = ?")
+      .get(threadId);
+    return row?.graph_spec ? (JSON.parse(row.graph_spec) as GraphSpec) : undefined;
+  }
+
+  /** Only the first pin counts: the run's checkpoints belong to that spec. */
+  pinGraphSpec(threadId: string, spec: GraphSpec): void {
+    this.db
+      .prepare("UPDATE threads SET graph_spec = ? WHERE thread_id = ? AND graph_spec IS NULL")
+      .run(JSON.stringify(spec), threadId);
   }
 
   listByTodo(todoId: string): ThreadRecord[] {
