@@ -134,7 +134,10 @@ function resumeCommand(value: unknown, where: string): ResumeInput {
     const valid =
       value.decisions === undefined
         ? "response" in value
-        : Array.isArray(value.decisions) && value.decisions.every(isDecision);
+        : !("response" in value) &&
+          Array.isArray(value.decisions) &&
+          value.decisions.length > 0 &&
+          value.decisions.every(isDecision);
     if (valid) return value as unknown as ResumeInput;
   }
   throw new ProtocolCommandError(

@@ -484,7 +484,7 @@ describe("api-server: checkpoint-shaped state surface", () => {
       body: JSON.stringify({
         id: 1,
         method: "input.respond",
-        params: { response: { interruptId: "approval-1", decisions: [] } },
+        params: { response: { interruptId: "approval-1", decisions: [{ decision: "approve" }] } },
       }),
     });
 
@@ -503,6 +503,12 @@ describe("api-server: checkpoint-shaped state surface", () => {
     ["decisions that are not a list", "input.respond", { response: { interruptId: "i1", decisions: "approve" } }],
     ["a decision that is not an object", "input.respond", { response: { interruptId: "i1", decisions: [null] } }],
     ["an unknown decision", "input.respond", { response: { interruptId: "i1", decisions: [{ decision: "deny" }] } }],
+    ["no decisions in the list", "input.respond", { response: { interruptId: "i1", decisions: [] } }],
+    [
+      "both an answer and decisions",
+      "input.respond",
+      { response: { interruptId: "i1", response: "yes", decisions: [{ decision: "approve" }] } },
+    ],
     ["a decision under the wrong key", "input.respond", { response: { interruptId: "i1", decisions: [{ type: "reject" }] } }],
     ["no params", "input.respond", undefined],
     ["an empty resume in run.start", "run.start", { input: { command: { interruptId: "i1" } } }],
