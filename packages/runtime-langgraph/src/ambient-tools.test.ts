@@ -191,3 +191,24 @@ describe("updateStateAsFinished", () => {
     expect((state.values as { messages?: unknown[] }).messages).toHaveLength(1);
   });
 });
+
+describe("a run started from inside another run's tool", () => {
+  it("checkpoints at its own thread's root, not under the caller's tool call", async () => {
+    const checkpointer = new MemorySaver();
+    const nextOwner = await createAgentRootAgent(
+      { ...owner, id: "booker", name: "Booker" },
+      { model: new ScriptedModel([]), checkpointer },
+    );
+    let handedOff: Promise<void> | undefined;
+    const { access } = recordingAccess();
+    access.reassign = async (_threadId, toAgentId) => {
+      handedOff = drain(nextOwner.streamProtocol(checkIn, { threadId: "bg-next" }));
+      return { ...todo, owner: toAgentId };
+    };
+    const model = new ScriptedModel([[{ name: "reassign_todo", args: { toAgent: "booker", note: "Yours." } }]]);
+    const agent = await createAgentRootAgent(owner, { model, checkpointer }, { ambient: access });
+    await drain(agent.streamProtocol(checkIn, { threadId: "bg-first" }));
+    await handedOff;
+    expect((await nextOwner.getState("bg-next")).values.messages).toHaveLength(2);
+  });
+});
