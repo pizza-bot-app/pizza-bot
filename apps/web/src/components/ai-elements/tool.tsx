@@ -2,7 +2,8 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
-import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
+import { CodeBlock, CodeBlockContent, CodeBlockLine } from "@/components/ui/code-block";
+import { useHighlightedCode } from "@/hooks/use-highlighted-code";
 import {
   Trace,
   TraceCollapsible,
@@ -116,11 +117,37 @@ export const ToolContent = ({ className, ...props }: ToolContentProps) => (
   <TraceCollapsibleContent className={cn("space-y-3", className)} {...props} />
 );
 
-const ToolCodeBlock = ({ value, error }: { value: string; error?: boolean }) => (
-  <CodeBlock size="sm" variant={error ? "destructive" : "default"}>
-    <CodeBlockContent wrap>{value}</CodeBlockContent>
-  </CodeBlock>
-);
+function prettyJson(value: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === "object" && parsed !== null ? JSON.stringify(parsed, null, 2) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const HighlightedJson = ({ value }: { value: string }) => {
+  const lines = useHighlightedCode(value, "json");
+  return (
+    <CodeBlock size="sm">
+      <CodeBlockContent wrap>
+        {lines.map((line, i) => (
+          <CodeBlockLine key={i}>{line}</CodeBlockLine>
+        ))}
+      </CodeBlockContent>
+    </CodeBlock>
+  );
+};
+
+const ToolCodeBlock = ({ value, error }: { value: string; error?: boolean }) => {
+  const json = error ? undefined : prettyJson(value);
+  if (json !== undefined) return <HighlightedJson value={json} />;
+  return (
+    <CodeBlock size="sm" variant={error ? "destructive" : "default"}>
+      <CodeBlockContent wrap>{value}</CodeBlockContent>
+    </CodeBlock>
+  );
+};
 
 export type ToolInputProps = ComponentProps<"div"> & {
   input: ToolPart["input"];
