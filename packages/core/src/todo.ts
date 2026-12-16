@@ -20,11 +20,9 @@ export type TodoEventKind =
   | "asked"
   | "failed"
   | "snoozed"
-  | "subtask"
-  | "paused"
   | "comment";
 
-export type TodoCheckInReason = "cron" | "manual" | "handoff" | "subtask" | "comment" | "assigned" | "follow-up";
+export type TodoCheckInReason = "cron" | "manual" | "handoff" | "comment" | "assigned" | "follow-up";
 
 /** One timeline entry. `actor` is "user" or the acting agent's id; an agent-acted `assigned` is a handoff. */
 export interface TodoEvent {
@@ -32,10 +30,8 @@ export interface TodoEvent {
   at: string;
   kind: TodoEventKind;
   actor: "user" | string;
-  /** For `assigned`: the new owner. For `subtask`: the child's owner. */
+  /** For `assigned`: the new owner. */
   agentId?: string;
-  /** For `subtask`: the child Todo. */
-  todoId?: string;
   note?: string;
   threadId?: string;
   reason?: TodoCheckInReason;
@@ -67,14 +63,10 @@ export interface Todo {
   ownerGraph?: string;
   /** Where the current owner's check-ins run; hidden from the Inbox unless it awaits the user. */
   backgroundThreadId?: string;
-  /** Scheduled check-ins are skipped until then; asked-for check-ins and handoffs still run. */
+  /** The owner wakes then; scheduled check-ins are skipped until then. */
   snoozedUntil?: string;
   /** The owner sent an update the user has not opened yet. */
   unread?: boolean;
-  /** Check-ins allowed since the user last assigned it; `used` counts them. */
-  budget?: { maxCheckIns: number; used: number };
-  /** The Todo an agent split this one off from with `request_todo`. */
-  parentTodoId?: string;
   /** Oldest first. */
   history: TodoEvent[];
   createdAt: string;
@@ -137,10 +129,6 @@ export const TODO_MAX_HANDOFFS = 5;
 
 /** Updates one agent may send the user in a rolling day. */
 export const TODO_NOTIFY_LIMIT_PER_DAY = 5;
-export const TODO_MAX_OPEN_SUBTASKS = 10;
-/** Subtasks an agent may request since the user last assigned the Todo, so wake-request loops end. */
-export const TODO_MAX_SUBTASKS = 20;
-export const TODO_MAX_DEPTH = 3;
 export const TODO_GRAPH_OWNER_PREFIX = "graph:";
 
 /**
@@ -151,7 +139,6 @@ export const todoAssignmentSchema = z.object({
   owner: z.string().min(1).max(200).nullable().optional(),
   checkIn: z.string().trim().min(1).max(200).nullable().optional(),
   snoozedUntil: z.iso.datetime({ offset: true }).nullable().optional(),
-  maxCheckIns: z.number().int().min(1).max(1000).nullable().optional(),
 });
 
 export type TodoAssignment = z.infer<typeof todoAssignmentSchema>;
@@ -173,7 +160,6 @@ export interface AmbientTodoAccess {
   /** `toAgentId` may be `graph:<id>`: a graph is a final destination. */
   reassign(threadId: string, toAgentId: string, note: string): Promise<Todo>;
   snooze(threadId: string, until: string, note: string): Todo;
-  requestTodo(threadId: string, toAgentId: string, title: string, note: string): Promise<Todo>;
 }
 
 /** What an agent may do to the Todos it owns while the user talks to it; the host refuses any other Todo. */
@@ -189,6 +175,6 @@ export interface TodoAccess {
   create(input: TodoCreateInput): Todo;
   update(id: string, patch: TodoPatch): Todo | undefined;
   linkThread(id: string, threadId: string): Todo | undefined;
-  /** Acts as the user, so it restarts the Todo's handoff, subtask, and check-in limits. */
+  /** Acts as the user, so it restarts the Todo's handoff limit. */
   assign(id: string, assignment: TodoAssignment): Promise<Todo | undefined>;
 }

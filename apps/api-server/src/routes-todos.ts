@@ -31,11 +31,11 @@ export function todoRoutes(host: Pick<AgentHost, "todoService" | "todoStore" | "
     const id = c.req.param("todo_id");
     const parsed = patchSchema.safeParse(await c.req.json().catch(() => undefined));
     if (!parsed.success) return c.json({ error: "invalid", detail: describe(parsed.error) }, 400);
-    const { owner, checkIn, snoozedUntil, maxCheckIns, ...patch } = parsed.data;
+    const { owner, checkIn, snoozedUntil, ...patch } = parsed.data;
     if (!todos.get(id)) return c.json({ error: "not_found" }, 404);
     try {
       const assignment = Object.fromEntries(
-        Object.entries({ owner, checkIn, snoozedUntil, maxCheckIns }).filter(([, value]) => value !== undefined),
+        Object.entries({ owner, checkIn, snoozedUntil }).filter(([, value]) => value !== undefined),
       );
       if (Object.keys(assignment).length > 0) await todos.assign(id, assignment);
     } catch (error) {

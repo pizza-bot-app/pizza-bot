@@ -540,13 +540,11 @@ Refinements on top of check-ins:
   tool, at most 90 days out) sets the Todo aside: scheduled check-ins are skipped,
   and a host sweep every 30 seconds wakes the owner once it comes due, then clears
   it. A due snooze waits while Automations is off. Comments, asked-for check-ins,
-  handoffs, and subtask wakes still run during a snooze.
+  and handoffs still run during a snooze.
 - **Held wakes.** A wake that arrives while the Todo's last check-in runs or waits
   on the user is held and delivered when that run ends; one is held per Todo, and
-  an assignment outranks a handoff, a comment, a follow-up, then a subtask. The web
+  an assignment outranks a handoff, a comment, then a follow-up. The web
   marks a comment the owner has not picked up yet.
-- **Budget.** `maxCheckIns` caps check-ins since the user last assigned the Todo;
-  once used up, check-ins are skipped and one `paused` event is recorded.
 - **Notifications.** An agent may send at most `TODO_NOTIFY_LIMIT_PER_DAY`
   updates in a rolling day.
 - **Work threads stay work logs.** `run.start` on a background thread is refused
@@ -562,16 +560,6 @@ Refinements on top of check-ins:
   host's thread delete path (checkpoints, search, activity). Each new work thread
   prunes the Todo's older ones beyond the newest five, sparing any that run or wait
   on the user, so a workflow-owned Todo cannot accumulate a thread per check-in.
-- **Subtasks.** `request_todo` creates a child Todo (`parentTodoId`) owned by
-  another agent, on its parent's schedule, and wakes it; the parent keeps its Todo,
-  sees its children in each check-in prompt, and is woken with reason `subtask`
-  when one finishes. A wake that arrives while the Todo's last check-in is busy is
-  delivered when that run ends. Nesting is capped at `TODO_MAX_DEPTH`, open
-  children at `TODO_MAX_OPEN_SUBTASKS`, and requests since the user last assigned
-  the Todo at `TODO_MAX_SUBTASKS`. A child starts with its parent's check-in
-  limit. While any Todo above it is complete or unowned, only asked-for check-ins
-  run and it cannot request subtasks; deleting a parent returns its open children
-  to the user. A child the user has assigned themselves is exempt.
 - **Workflows own Todos.** An owner of `graph:<id>` (stored in the same owner
   column) is checked in on by running that graph with `input.todo`, each run in a
   new background graph thread. The spec's `todoOutcome` names the state key that

@@ -22,7 +22,7 @@ export interface TriggerDef {
   lastThreadId?: string;
 }
 
-export type TriggerOccurrenceReason = "cron" | "cron-recovery" | "manual" | "webhook" | "handoff" | "subtask" | "comment" | "assigned" | "follow-up";
+export type TriggerOccurrenceReason = "cron" | "cron-recovery" | "manual" | "webhook" | "handoff" | "comment" | "assigned" | "follow-up";
 
 export type TriggerOccurrenceStatus =
   | "pending"

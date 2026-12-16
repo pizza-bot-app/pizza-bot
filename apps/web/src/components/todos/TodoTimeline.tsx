@@ -3,8 +3,6 @@ import type { TodoEvent } from "@pizza-bot/core";
 import {
   AlarmClock,
   CircleAlert,
-  CirclePause,
-  ListTree,
   CircleCheck,
   Forward,
   History,
@@ -35,8 +33,6 @@ const ICONS: Record<TodoEvent["kind"], LucideIcon> = {
   asked: MessageCircleQuestion,
   failed: CircleAlert,
   snoozed: AlarmClock,
-  subtask: ListTree,
-  paused: CirclePause,
   comment: MessageSquareText,
 };
 
@@ -44,7 +40,6 @@ export function TodoTimeline({
   history,
   nameOf,
   onOpenThread,
-  onOpenTodo,
   liveThreadId,
   composer,
   heldFor,
@@ -54,7 +49,6 @@ export function TodoTimeline({
   liveThreadId?: string | undefined;
   nameOf: (agentId: string) => string;
   onOpenThread: (entry: TimelineEntry & { threadId: string }) => void;
-  onOpenTodo?: (todoId: string) => void;
   composer?: ReactNode;
   /** The owner's name when it acts on comments; comments since its last check-in wait for it. */
   heldFor?: string | undefined;
@@ -99,15 +93,7 @@ export function TodoTimeline({
             <li key={entry.id} className={`todo-timeline-entry kind-${entry.kind}`}>
               <Icon size={14} aria-hidden="true" className="todo-timeline-icon" />
               <span className="todo-timeline-text">
-                {entry.todoId && onOpenTodo ? (
-                  <button
-                    type="button"
-                    className="todo-timeline-link"
-                    onClick={() => onOpenTodo(entry.todoId!)}
-                  >
-                    {entry.text}
-                  </button>
-                ) : entry.threadId ? (
+                {entry.threadId ? (
                   <button
                     type="button"
                     className="todo-timeline-link"

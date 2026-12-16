@@ -6,20 +6,16 @@ import {
 } from "@pizza-bot/core";
 import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
 import {
-  Bot,
   CalendarDays,
   ChevronLeft,
   Circle,
   CircleCheck,
-  CornerLeftUp,
   ListChecks,
-  ListTree,
   MessageSquare,
   Plus,
   Star,
   StickyNote,
   Trash2,
-  Workflow,
   X,
 } from "lucide-react";
 import { ConfirmationDialog } from "../ConfirmationDialog.js";
@@ -51,8 +47,6 @@ export interface TodoDetailProps {
   threadActivity?: ReadonlyMap<string, string>;
   agents: readonly AgentCatalogEntryInfo[];
   graphs?: readonly TodoGraphOption[];
-  /** Every Todo, for this one's parent and subtasks. */
-  todos?: readonly Todo[];
   automationsEnabled: boolean;
   onUpdate: (patch: TodoPatch & TodoAssignmentPatch) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -60,7 +54,6 @@ export interface TodoDetailProps {
   onCheckIn: () => Promise<void>;
   onComment?: (text: string) => Promise<void>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
-  onSelectTodo?: (todoId: string) => void;
   onBack?: () => void;
 }
 
@@ -85,7 +78,6 @@ export function TodoDetail({
   threadActivity,
   agents,
   graphs = [],
-  todos = [],
   automationsEnabled,
   onUpdate,
   onDelete,
@@ -93,13 +85,10 @@ export function TodoDetail({
   onCheckIn,
   onComment,
   onOpenThread,
-  onSelectTodo,
   onBack,
 }: TodoDetailProps) {
   const nameOf = (id: string) => ownerDisplayName(id, agents, graphs);
   const owner = ownerValue(todo);
-  const parent = todo.parentTodoId ? todos.find((candidate) => candidate.id === todo.parentTodoId) : undefined;
-  const subtasks = todos.filter((candidate) => candidate.parentTodoId === todo.id);
   const [title, setTitle] = useState(todo.title);
   const [notes, setNotes] = useState(todo.notes);
   const [newStep, setNewStep] = useState("");
@@ -232,42 +221,6 @@ export function TodoDetail({
         }
       />
 
-      {parent && (
-        <p className="todo-parent-link">
-          <CornerLeftUp size={14} aria-hidden="true" /> {L.todoPartOf}{" "}
-          <button type="button" className="todo-timeline-link" onClick={() => onSelectTodo?.(parent.id)}>
-            {parent.title}
-          </button>
-        </p>
-      )}
-
-      {subtasks.length > 0 && (
-        <section className="todo-detail-section">
-          <h3 className="todo-detail-section-title">
-            <ListTree size={14} /> {L.todoSubtasks}
-          </h3>
-          <ul className="todo-subtasks">
-            {subtasks.map((child) => {
-              const childOwner = ownerValue(child);
-              return (
-                <li key={child.id} className={`todo-subtask${child.completed ? " completed" : ""}`}>
-                  {child.completed ? <CircleCheck size={14} aria-hidden="true" /> : <Circle size={14} aria-hidden="true" />}
-                  <button type="button" className="todo-thread-open" onClick={() => onSelectTodo?.(child.id)}>
-                    {child.title}
-                  </button>
-                  {childOwner && (
-                    <span className="todo-owner">
-                      {graphIdOf(childOwner) ? <Workflow size={11} aria-hidden="true" /> : <Bot size={11} aria-hidden="true" />}
-                      {nameOf(childOwner)}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
-
       <section className="todo-detail-section">
         <h3 className="todo-detail-section-title">
           <ListChecks size={14} /> Steps
@@ -399,7 +352,6 @@ export function TodoDetail({
             entry.workOwner ? { ...workOwnerOf(entry.workOwner), title: todo.title } : undefined,
           )
         }
-        {...(onSelectTodo ? { onOpenTodo: onSelectTodo } : {})}
       />
 
       <footer className="todo-detail-foot">

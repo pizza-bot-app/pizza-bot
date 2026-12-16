@@ -26,8 +26,6 @@ interface TodoRow {
   background_thread_id: string | null;
   snoozed_until: string | null;
   unread: number;
-  max_check_ins: number | null;
-  parent_todo_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -42,7 +40,6 @@ interface EventRow {
   note: string | null;
   thread_id: string | null;
   reason: string | null;
-  ref_todo_id: string | null;
 }
 
 export type NewTodoEvent = Omit<TodoEvent, "id" | "at">;
@@ -99,23 +96,16 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     if (!columns.some((column) => column.name === "owner")) {
       this.db.exec("ALTER TABLE todos ADD COLUMN owner TEXT");
     }
-    const eventColumns = this.db.prepare<[], { name: string }>("PRAGMA table_info(todo_events)").all();
-    if (!eventColumns.some((column) => column.name === "ref_todo_id")) {
-      this.db.exec("ALTER TABLE todo_events ADD COLUMN ref_todo_id TEXT");
-    }
     for (const [name, type] of [
       ["background_thread_id", "TEXT"],
       ["snoozed_until", "TEXT"],
       ["unread", "INTEGER NOT NULL DEFAULT 0"],
-      ["max_check_ins", "INTEGER"],
-      ["parent_todo_id", "TEXT"],
     ] as const) {
       if (!columns.some((column) => column.name === name)) {
         this.db.exec(`ALTER TABLE todos ADD COLUMN ${name} ${type}`);
       }
     }
     this.db.exec(`
-      CREATE INDEX IF NOT EXISTS idx_todos_parent ON todos (parent_todo_id);
       CREATE INDEX IF NOT EXISTS idx_todo_events_actor ON todo_events (kind, actor, at);
     `);
   }
@@ -148,7 +138,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     return row ? this.get(row.todo_id) : undefined;
   }
 
-  create(input: TodoCreateInput, options: { parentTodoId?: string } = {}): StoredTodo {
+  create(input: TodoCreateInput): StoredTodo {
     const now = this.now();
     const id = randomUUID();
     const row: TodoRow = {
@@ -164,8 +154,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       background_thread_id: null,
       snoozed_until: null,
       unread: 0,
-      max_check_ins: null,
-      parent_todo_id: options.parentTodoId ?? null,
       created_at: now,
       updated_at: now,
     };
@@ -173,9 +161,9 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       this.db
         .prepare(
           `INSERT INTO todos (todo_id, title, notes, due_date, importance, steps_json,
-             completed, completed_at, parent_todo_id, created_at, updated_at)
+             completed, completed_at, created_at, updated_at)
            VALUES (@todo_id, @title, @notes, @due_date, @importance, @steps_json,
-             @completed, @completed_at, @parent_todo_id, @created_at, @updated_at)`,
+             @completed, @completed_at, @created_at, @updated_at)`,
         )
         .run(row);
       for (const threadId of new Set(input.threadIds ?? [])) this.insertLink(id, threadId, now);
@@ -210,8 +198,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       background_thread_id: current.backgroundThreadId ?? null,
       snoozed_until: current.snoozedUntil ?? null,
       unread: current.unread ? 1 : 0,
-      max_check_ins: current.budget?.maxCheckIns ?? null,
-      parent_todo_id: current.parentTodoId ?? null,
       created_at: current.createdAt,
       updated_at: now,
     };
@@ -279,33 +265,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     return this.get(id);
   }
 
-  setPreferences(
-    id: string,
-    preferences: { maxCheckIns?: number | null },
-  ): StoredTodo | undefined {
-    const current = this.get(id);
-    if (!current) return undefined;
-    this.db
-      .prepare("UPDATE todos SET max_check_ins = ?, updated_at = ? WHERE todo_id = ?")
-      .run(
-        preferences.maxCheckIns === undefined ? (current.budget?.maxCheckIns ?? null) : preferences.maxCheckIns,
-        this.now(),
-        id,
-      );
-    this.emit();
-    return this.get(id);
-  }
-
-  children(id: string): StoredTodo[] {
-    return this.db
-      .prepare<[string], { todo_id: string }>(
-        "SELECT todo_id FROM todos WHERE parent_todo_id = ? ORDER BY created_at, todo_id",
-      )
-      .all(id)
-      .map((row) => this.get(row.todo_id)!)
-      .filter(Boolean);
-  }
-
   /** An agent's update the user has not opened yet; opening the Todo clears it. */
   setUnread(id: string, unread: boolean): void {
     this.db.prepare("UPDATE todos SET unread = ? WHERE todo_id = ?").run(unread ? 1 : 0, id);
@@ -350,7 +309,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     const deleted = this.db.transaction(() => {
       this.db.prepare("DELETE FROM todo_threads WHERE todo_id = ?").run(id);
       this.db.prepare("DELETE FROM todo_events WHERE todo_id = ?").run(id);
-      this.db.prepare("UPDATE todos SET parent_todo_id = NULL WHERE parent_todo_id = ?").run(id);
       return this.db.prepare("DELETE FROM todos WHERE todo_id = ?").run(id).changes > 0;
     })();
     if (deleted) this.emit();
@@ -411,8 +369,8 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     const created: TodoEvent = { id: randomUUID(), at: now, ...event };
     this.db
       .prepare(
-        `INSERT INTO todo_events (event_id, todo_id, at, kind, actor, agent_id, note, thread_id, reason, ref_todo_id)
-         VALUES (@event_id, @todo_id, @at, @kind, @actor, @agent_id, @note, @thread_id, @reason, @ref_todo_id)`,
+        `INSERT INTO todo_events (event_id, todo_id, at, kind, actor, agent_id, note, thread_id, reason)
+         VALUES (@event_id, @todo_id, @at, @kind, @actor, @agent_id, @note, @thread_id, @reason)`,
       )
       .run({
         event_id: created.id,
@@ -424,7 +382,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
         note: created.note ?? null,
         thread_id: created.threadId ?? null,
         reason: created.reason ?? null,
-        ref_todo_id: created.todoId ?? null,
       });
     return created;
   }
@@ -503,7 +460,6 @@ function toEvent(row: EventRow): TodoEvent {
     ...(row.note ? { note: row.note } : {}),
     ...(row.thread_id ? { threadId: row.thread_id } : {}),
     ...(row.reason ? { reason: row.reason as NonNullable<TodoEvent["reason"]> } : {}),
-    ...(row.ref_todo_id ? { todoId: row.ref_todo_id } : {}),
   };
 }
 
@@ -511,16 +467,6 @@ function toEvent(row: EventRow): TodoEvent {
 function ownerColumn(todo: StoredTodo): string | null {
   if (todo.ownerGraph) return `${TODO_GRAPH_OWNER_PREFIX}${todo.ownerGraph}`;
   return todo.owner ?? null;
-}
-
-/** Check-ins since the user last assigned the Todo. */
-function checkInsSinceAssigned(history: readonly TodoEvent[]): number {
-  let used = 0;
-  for (const event of [...history].reverse()) {
-    if (event.kind === "assigned" && event.actor === "user") break;
-    if (event.kind === "check-in") used++;
-  }
-  return used;
 }
 
 function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[]): StoredTodo {
@@ -542,10 +488,6 @@ function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[]): Stored
     ...(row.background_thread_id ? { backgroundThreadId: row.background_thread_id } : {}),
     ...(row.snoozed_until ? { snoozedUntil: row.snoozed_until } : {}),
     ...(row.unread === 1 ? { unread: true } : {}),
-    ...(row.max_check_ins !== null
-      ? { budget: { maxCheckIns: row.max_check_ins, used: checkInsSinceAssigned(history) } }
-      : {}),
-    ...(row.parent_todo_id ? { parentTodoId: row.parent_todo_id } : {}),
     history,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

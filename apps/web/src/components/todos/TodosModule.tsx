@@ -122,7 +122,6 @@ export function TodosModule({
   const selected = todos.find((todo) => todo.id === selectedId) ?? null;
   const waiting = useMemo(() => todosAwaitingUser(todos, awaitingThreadIds), [todos, awaitingThreadIds]);
   const ownerName = (id: string) => ownerDisplayName(id, agents, graphs);
-  const titleOf = (id: string) => todos.find((todo) => todo.id === id)?.title;
 
   const listNavigation = useSelectableListNavigation({
     itemIds: rows.map((todo) => todo.id),
@@ -222,7 +221,6 @@ export function TodosModule({
               >
                 {rows.map((todo) => {
                   const owner = ownerValue(todo);
-                  const parentTitle = todo.parentTodoId ? titleOf(todo.parentTodoId) : undefined;
                   return (
                   <li
                     key={todo.id}
@@ -235,7 +233,6 @@ export function TodosModule({
                       today={today}
                       active={todo.id === selectedId}
                       {...(owner ? { ownerName: ownerName(owner), ownerIsGraph: graphIdOf(owner) !== undefined } : {})}
-                      {...(parentTitle ? { parentTitle } : {})}
                       waiting={waiting.has(todo.id)}
                       onToggleComplete={() => void update(todo.id, { completed: !todo.completed })}
                       onToggleImportant={() =>
@@ -263,9 +260,7 @@ export function TodosModule({
               {...(threadActivity ? { threadActivity } : {})}
               agents={agents}
               graphs={graphs}
-              todos={todos}
               automationsEnabled={automationsEnabled}
-              onSelectTodo={setSelectedId}
               onUpdate={(patch) => update(selected.id, patch)}
               onCheckIn={async () => {
                 await onCheckIn?.(selected.id);
@@ -309,7 +304,6 @@ function TodoRow({
   active,
   ownerName,
   ownerIsGraph = false,
-  parentTitle,
   waiting,
   onSelect,
   onToggleComplete,
@@ -321,7 +315,6 @@ function TodoRow({
   active: boolean;
   ownerName?: string;
   ownerIsGraph?: boolean;
-  parentTitle?: string;
   waiting: boolean;
   onToggleComplete: () => void;
   onToggleImportant: () => void;
@@ -363,7 +356,6 @@ function TodoRow({
           {todo.unread && <span className="todo-unread-dot" role="img" aria-label={L.todoUnread} />}
           {todo.title}
         </span>
-        {parentTitle && <span className="todo-row-parent">↳ {parentTitle}</span>}
         {hasMeta && (
           <span className="todo-row-meta">
             {ownerName && (

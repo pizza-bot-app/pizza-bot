@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Todo, TodoAssignment as TodoAssignmentPatch } from "@pizza-bot/core";
 import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
-import { AlarmClock, Bot, CalendarClock, ExternalLink, Gauge, RefreshCw } from "lucide-react";
+import { AlarmClock, Bot, CalendarClock, ExternalLink, RefreshCw } from "lucide-react";
 import { recipientOptions, type RecipientOption } from "../../lib/thread-agent.js";
 import {
   CHECK_IN_ON_REQUEST_LABEL,
@@ -12,7 +12,6 @@ import {
   localDateTimeToIso,
   nextCheckInLabel,
   ownerValue,
-  parseCheckInLimit,
   snoozePresets,
   whenLabel,
 } from "../../lib/todo-ownership.js";
@@ -154,7 +153,6 @@ export function TodoAssignment({
             )}
           </div>
           <TodoSnooze todo={todo} onAssign={onAssign} />
-          <TodoBudget todo={todo} onAssign={onAssign} />
           <div className="todo-assign-row">
             <button
               type="button"
@@ -249,53 +247,6 @@ function TodoSnooze({
             {L.todoSnooze}
           </button>
         </>
-      )}
-    </div>
-  );
-}
-
-function TodoBudget({
-  todo,
-  onAssign,
-}: {
-  todo: Todo;
-  onAssign: (patch: TodoAssignmentPatch) => Promise<void>;
-}) {
-  const saved = todo.budget ? String(todo.budget.maxCheckIns) : "";
-  const [draft, setDraft] = useState(saved);
-  useEffect(() => setDraft(saved), [saved]);
-  const parsed = parseCheckInLimit(draft);
-
-  const commit = () => {
-    if (parsed === undefined) {
-      setDraft(saved);
-      return;
-    }
-    if (parsed !== (todo.budget?.maxCheckIns ?? null)) void onAssign({ maxCheckIns: parsed });
-  };
-
-  return (
-    <div className="todo-assign-row">
-      <Gauge size={14} aria-hidden="true" className="todo-assign-icon" />
-      <span className="todo-assign-label">{L.todoBudget}</span>
-      <input
-        className="field-input todo-budget-input"
-        inputMode="numeric"
-        aria-label={L.todoBudget}
-        placeholder={L.todoBudgetNone}
-        value={draft}
-        aria-invalid={parsed === undefined}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.currentTarget.blur();
-          else if (event.key === "Escape") setDraft(saved);
-        }}
-      />
-      {todo.budget && (
-        <span className="field-hint">
-          {todo.budget.used} of {todo.budget.maxCheckIns} used
-        </span>
       )}
     </div>
   );

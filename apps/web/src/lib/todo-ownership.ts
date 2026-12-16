@@ -51,15 +51,12 @@ export interface TimelineEntry {
   workOwner?: string;
   /** Why a check-in ran, as a short phrase. */
   checkInReason?: string;
-  /** A subtask entry's child Todo. */
-  todoId?: string;
 }
 
 const CHECK_IN_REASONS: Record<NonNullable<TodoEvent["reason"]>, string> = {
   cron: "scheduled",
   manual: "you asked",
   handoff: "handed off",
-  subtask: "a subtask finished",
   comment: "you commented",
   assigned: "you assigned it",
   "follow-up": "snooze ended",
@@ -88,14 +85,6 @@ function snoozeSentence(actor: string, note: string | undefined): string {
   if (!match) return `${actor} lifted the snooze`;
   const reason = match[2]?.trim();
   return `${actor} snoozed this until ${whenLabel(match[1]!)}${reason ? ` — ${reason}` : ""}`;
-}
-
-function subtaskSentence(actor: string, event: TodoEvent, nameOf: (id: string) => string): string {
-  const child = event.agentId ? nameOf(event.agentId) : "another agent";
-  const note = event.note?.trim() ?? "";
-  if (note.startsWith("finished:")) return `${child} finished: ${note.slice("finished:".length).trim()}`;
-  const title = note.startsWith("requested:") ? note.slice("requested:".length).trim() : note;
-  return title ? `${actor} asked ${child} to: ${title}` : `${actor} asked ${child} for help`;
 }
 
 function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string {
@@ -131,10 +120,6 @@ function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string
     }
     case "snoozed":
       return snoozeSentence(actor, note);
-    case "subtask":
-      return subtaskSentence(actor, event, nameOf);
-    case "paused":
-      return note ? `Check-ins paused: ${note}` : "Check-ins paused";
     case "comment":
       return `${event.actor === "user" ? "You" : actor} commented: ${note ?? ""}`;
   }
@@ -158,7 +143,6 @@ export function todoTimeline(
       ...(event.threadId && event.actor !== "user" && WORK_THREAD_KINDS.has(event.kind)
         ? { workOwner: event.actor }
         : {}),
-      ...(event.kind === "subtask" && event.todoId ? { todoId: event.todoId } : {}),
       ...(event.kind === "check-in" && event.reason ? { checkInReason: CHECK_IN_REASONS[event.reason] } : {}),
     }));
 }
@@ -223,15 +207,6 @@ export function localDateTimeToIso(value: string): string | undefined {
   if (!value) return undefined;
   const at = new Date(value);
   return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
-}
-
-/** A budget field's text as a limit: blank clears it; anything else must be 1-1000. */
-export function parseCheckInLimit(value: string): number | null | undefined {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (!/^\d+$/.test(trimmed)) return undefined;
-  const limit = Number(trimmed);
-  return limit >= 1 && limit <= 1000 ? limit : undefined;
 }
 
 export interface KnownWorkThreads {

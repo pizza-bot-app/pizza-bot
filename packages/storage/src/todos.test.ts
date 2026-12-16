@@ -221,29 +221,6 @@ describe("TodoStore", () => {
       expect(s.setOwner(todo.id, "booker", { actor: "researcher" })!.snoozedUntil).toBeUndefined();
     });
 
-    it("counts budgeted check-ins since the user last assigned it", () => {
-      const s = store(ticking());
-      const todo = s.create({ title: "a" });
-      s.setOwner(todo.id, "researcher", { actor: "user" });
-      s.setPreferences(todo.id, { maxCheckIns: 3 });
-      s.appendEvent(todo.id, { kind: "check-in", actor: "researcher", reason: "cron" });
-      s.appendEvent(todo.id, { kind: "check-in", actor: "researcher", reason: "cron" });
-      expect(s.get(todo.id)).toMatchObject({ budget: { maxCheckIns: 3, used: 2 } });
-      s.setOwner(todo.id, "booker", { actor: "user" });
-      expect(s.get(todo.id)!.budget).toEqual({ maxCheckIns: 3, used: 0 });
-      expect(s.setPreferences(todo.id, { maxCheckIns: null })!.budget).toBeUndefined();
-    });
-
-    it("lists children and orphans them when the parent is deleted", () => {
-      const s = store(ticking());
-      const parent = s.create({ title: "Plan trip" });
-      const child = s.create({ title: "Book hotel" }, { parentTodoId: parent.id });
-      expect(child.parentTodoId).toBe(parent.id);
-      expect(s.children(parent.id).map((todo) => todo.id)).toEqual([child.id]);
-      s.delete(parent.id);
-      expect(s.get(child.id)!.parentTodoId).toBeUndefined();
-    });
-
     it("marks a Todo unread until the user opens it", () => {
       const s = store(ticking());
       const a = s.create({ title: "a" });

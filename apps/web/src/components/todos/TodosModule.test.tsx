@@ -258,7 +258,7 @@ describe("todo refinements", () => {
   const graphs = [{ id: "triage", name: "Triage" }];
   const later = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
 
-  function detail(subject: Todo, todos: Todo[] = [subject]): string {
+  function detail(subject: Todo): string {
     return wrap(
       <TodoDetail
         todo={subject}
@@ -266,14 +266,12 @@ describe("todo refinements", () => {
         threadTitles={new Map()}
         agents={[researcher, booker]}
         graphs={graphs}
-        todos={todos}
         automationsEnabled
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
         onUnlinkThread={vi.fn()}
         onCheckIn={vi.fn()}
         onOpenThread={vi.fn()}
-        onSelectTodo={vi.fn()}
       />,
     );
   }
@@ -286,44 +284,23 @@ describe("todo refinements", () => {
     expect(html).not.toContain("Each update");
   });
 
-  it("shows the snooze and the budget for an agent owner", () => {
-    const html = detail(
-      todo("Compare flights", {
-        owner: "researcher",
-        snoozedUntil: later,
-        budget: { maxCheckIns: 5, used: 2 },
-      }),
-    );
+  it("shows the snooze for an agent owner", () => {
+    const html = detail(todo("Compare flights", { owner: "researcher", snoozedUntil: later }));
     expect(html).toContain("Snoozed until");
     expect(html).toContain("Unsnooze");
-    expect(html).toContain('value="5"');
-    expect(html).toContain("2 of 5 used");
   });
 
   it("offers snooze presets when not snoozed, and nothing for the user's own todo", () => {
     expect(detail(todo("Owned", { owner: "researcher" }))).toContain("Next Monday, 9 am");
     const mine = detail(todo("Mine"));
     expect(mine).not.toContain("Snooze");
-    expect(mine).not.toContain("Limit check-ins");
   });
 
-  it("links a subtask to its parent and lists a parent's subtasks", () => {
-    const parent = todo("Plan trip", { owner: "researcher" });
-    const child = todo("Book hotel", { owner: "booker", parentTodoId: parent.id, completed: true });
-    expect(detail(child, [parent, child])).toMatch(/Part of.*Plan trip/);
-    const html = detail(parent, [parent, child]);
-    expect(html).toContain("Subtasks");
-    expect(html).toContain('class="todo-subtask completed"');
-    expect(html).toMatch(/Book hotel.*Booker/);
-  });
-
-  it("marks rows with a workflow owner, a snooze, and a parent", () => {
-    const parent = todo("Plan trip", { owner: "researcher" });
+  it("marks rows with a workflow owner and a snooze", () => {
     const html = wrap(
       <TodosModule
         todos={[
-          parent,
-          todo("Book hotel", { owner: "booker", parentTodoId: parent.id, snoozedUntil: later }),
+          todo("Book hotel", { owner: "booker", snoozedUntil: later }),
           todo("Triage inbox", { ownerGraph: "triage" }),
         ]}
         threadTitles={new Map()}
@@ -333,7 +310,6 @@ describe("todo refinements", () => {
         {...handlers}
       />,
     );
-    expect(html).toContain("↳ Plan trip");
     expect(html).toContain('title="Assigned to Triage"');
     expect(html).toContain('class="todo-snoozed"');
   });

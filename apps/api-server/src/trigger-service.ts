@@ -154,7 +154,7 @@ export class TriggerService {
     return handle ? { handle } : undefined;
   }
 
-  runNow(triggerId: string, reason: "manual" | "handoff" | "subtask" | "comment" | "assigned" | "follow-up" = "manual"): { handle: RunHandle } | undefined {
+  runNow(triggerId: string, reason: "manual" | "handoff" | "comment" | "assigned" | "follow-up" = "manual"): { handle: RunHandle } | undefined {
     if (!this.isEnabled()) return undefined;
     const trigger = this.store.get(triggerId);
     if (!trigger || !trigger.enabled) return undefined;

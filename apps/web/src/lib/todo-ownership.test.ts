@@ -8,7 +8,6 @@ import {
   localDateTimeToIso,
   nextCheckInLabel,
   ownerValue,
-  parseCheckInLimit,
   snoozePresets,
   todoTimeline,
   todosAwaitingUser,
@@ -125,30 +124,23 @@ describe("owners", () => {
 });
 
 describe("refinement timeline sentences", () => {
-  it("describes snoozes, subtasks, pauses, and handoffs to a workflow", () => {
+  it("describes snoozes and handoffs to a workflow", () => {
     const until = "2026-12-01T09:00:00.000Z";
     const history: TodoEvent[] = [
       event({ id: "1", kind: "snoozed", note: `until ${until}: Fares update Monday` }),
       event({ id: "2", kind: "snoozed", actor: "user", note: "snooze lifted" }),
-      event({ id: "3", kind: "subtask", agentId: "booker", todoId: "child", note: "requested: Book hotel" }),
-      event({ id: "4", kind: "subtask", agentId: "booker", todoId: "child", note: "finished: Book hotel" }),
-      event({ id: "5", kind: "paused", actor: "user", note: "Check-in budget used up (10 of 10)." }),
       event({ id: "6", kind: "assigned", agentId: "graph:triage", note: "Routine" }),
       event({ id: "7", kind: "completed", actor: "graph:triage" }),
-      event({ id: "8", kind: "check-in", reason: "subtask", threadId: "bg" }),
+      event({ id: "8", kind: "check-in", reason: "follow-up", threadId: "bg" }),
     ];
     const entries = todoTimeline(history, nameOf);
     expect(entries.map((entry) => entry.text)).toEqual([
-      "Researcher checked in (a subtask finished)",
+      "Researcher checked in (snooze ended)",
       "Triage completed this",
       "Researcher handed this to the Triage workflow: Routine",
-      "Check-ins paused: Check-in budget used up (10 of 10).",
-      "Booker finished: Book hotel",
-      "Researcher asked Booker to: Book hotel",
       "You lifted the snooze",
       `Researcher snoozed this until ${whenLabel(until)} — Fares update Monday`,
     ]);
-    expect(entries.find((entry) => entry.id === "3")?.todoId).toBe("child");
   });
 
   it("marks a graph's work thread with its graph owner", () => {
@@ -183,17 +175,6 @@ describe("snooze helpers", () => {
     expect(localDateTimeToIso("2026-12-01T09:00")).toBe(new Date(2026, 11, 1, 9, 0).toISOString());
     expect(localDateTimeToIso("")).toBeUndefined();
     expect(localDateTimeToIso("not a date")).toBeUndefined();
-  });
-});
-
-describe("parseCheckInLimit", () => {
-  it("clears on blank, accepts 1-1000, and rejects anything else", () => {
-    expect(parseCheckInLimit("  ")).toBeNull();
-    expect(parseCheckInLimit("10")).toBe(10);
-    expect(parseCheckInLimit("0")).toBeUndefined();
-    expect(parseCheckInLimit("1001")).toBeUndefined();
-    expect(parseCheckInLimit("2.5")).toBeUndefined();
-    expect(parseCheckInLimit("ten")).toBeUndefined();
   });
 });
 

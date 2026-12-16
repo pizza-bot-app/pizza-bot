@@ -544,12 +544,12 @@ describe("ApiClient", () => {
     });
 
     await client.updateTodo("t1", { owner: "graph:triage" });
-    await client.updateTodo("t1", { snoozedUntil: "2026-12-01T09:00:00.000Z", maxCheckIns: 5 });
-    await client.updateTodo("t1", { snoozedUntil: null, maxCheckIns: null });
+    await client.updateTodo("t1", { snoozedUntil: "2026-12-01T09:00:00.000Z" });
+    await client.updateTodo("t1", { snoozedUntil: null });
     expect(bodies).toEqual([
       { owner: "graph:triage" },
-      { snoozedUntil: "2026-12-01T09:00:00.000Z", maxCheckIns: 5 },
-      { snoozedUntil: null, maxCheckIns: null },
+      { snoozedUntil: "2026-12-01T09:00:00.000Z" },
+      { snoozedUntil: null },
     ]);
   });
 
