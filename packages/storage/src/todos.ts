@@ -363,6 +363,12 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     );
   }
 
+  /** Ends a snooze that came due; the check-in it starts is the record. */
+  endSnooze(id: string): void {
+    this.db.prepare("UPDATE todos SET snoozed_until = NULL WHERE todo_id = ?").run(id);
+    this.emit();
+  }
+
   setBackgroundThread(id: string, threadId: string): void {
     this.db.prepare("UPDATE todos SET background_thread_id = ? WHERE todo_id = ?").run(threadId, id);
     this.emit();

@@ -146,7 +146,7 @@ describe("refinement timeline sentences", () => {
       "Booker finished: Book hotel",
       "Researcher asked Booker to: Book hotel",
       "You lifted the snooze",
-      `Researcher snoozed check-ins until ${whenLabel(until)} — Fares update Monday`,
+      `Researcher snoozed this until ${whenLabel(until)} — Fares update Monday`,
     ]);
     expect(entries.find((entry) => entry.id === "3")?.todoId).toBe("child");
   });

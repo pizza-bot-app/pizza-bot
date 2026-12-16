@@ -62,6 +62,7 @@ const CHECK_IN_REASONS: Record<NonNullable<TodoEvent["reason"]>, string> = {
   subtask: "a subtask finished",
   comment: "you commented",
   assigned: "you assigned it",
+  "follow-up": "snooze ended",
 };
 
 /** "Tue 9:00 AM" style, in the viewer's zone. */
@@ -86,7 +87,7 @@ function snoozeSentence(actor: string, note: string | undefined): string {
   const match = note ? SNOOZE_NOTE.exec(note) : null;
   if (!match) return `${actor} lifted the snooze`;
   const reason = match[2]?.trim();
-  return `${actor} snoozed check-ins until ${whenLabel(match[1]!)}${reason ? ` — ${reason}` : ""}`;
+  return `${actor} snoozed this until ${whenLabel(match[1]!)}${reason ? ` — ${reason}` : ""}`;
 }
 
 function subtaskSentence(actor: string, event: TodoEvent, nameOf: (id: string) => string): string {

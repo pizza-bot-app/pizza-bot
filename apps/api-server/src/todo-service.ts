@@ -1,7 +1,6 @@
 /** Owns Todo assignment: owners, check-in schedules, background threads, and the ambient tools' host side. */
 import { CronTime } from "cron";
 import {
-  TODO_DEFAULT_CHECK_IN,
   TODO_GRAPH_OWNER_PREFIX,
   TODO_MAX_DEPTH,
   TODO_MAX_HANDOFFS,
@@ -80,9 +79,9 @@ let threadCounter = 0;
 
 type AgentOwned = StoredTodo & { owner: string };
 
-type WakeReason = "assigned" | "handoff" | "comment" | "subtask";
+type WakeReason = "assigned" | "handoff" | "comment" | "follow-up" | "subtask";
 /** One wake is held per busy Todo; a higher rank replaces a lower one. */
-const WAKE_RANK: Record<WakeReason, number> = { subtask: 0, comment: 1, handoff: 2, assigned: 3 };
+const WAKE_RANK: Record<WakeReason, number> = { subtask: 0, "follow-up": 1, comment: 2, handoff: 3, assigned: 4 };
 
 export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAccess {
   private readonly newThreadId: () => string;
@@ -177,7 +176,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
         ? (assignment.checkIn ?? undefined)
         : existing
           ? existing.cron
-          : TODO_DEFAULT_CHECK_IN;
+          : undefined;
     this.saveSchedule(todo, cron);
     if (newOwner && !todo.completed) this.wake(id, "assigned");
     return this.withCheckIn(this.deps.todos.get(id)!);
@@ -219,6 +218,17 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     if (!this.deps.triggers.forTodo(id)) this.saveSchedule(todo, undefined);
     const wake = this.wake(id, "comment");
     return { todo: this.withCheckIn(this.deps.todos.get(id)!), wake };
+  }
+
+  /** Wakes the owner of each open Todo whose snooze has come due; a snooze that cannot wake yet stays due. */
+  sweepFollowUps(): void {
+    if (!this.deps.automationsEnabled()) return;
+    const now = this.now();
+    for (const todo of this.deps.todos.list({ includeCompleted: false })) {
+      if ((!todo.owner && !todo.ownerGraph) || !todo.snoozedUntil || Date.parse(todo.snoozedUntil) > now) continue;
+      if (!this.deps.triggers.forTodo(todo.id)) this.saveSchedule(todo, undefined);
+      if (this.wake(todo.id, "follow-up") !== "none") this.deps.todos.endSnooze(todo.id);
+    }
   }
 
   /** TriggerService hook: where a check-in runs and what it is told, or why it is skipped. */
@@ -479,7 +489,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     if (parent.budget) this.deps.todos.setPreferences(child.id, { maxCheckIns: parent.budget.maxCheckIns });
     // The child checks in on its parent's schedule, so work left after its first turn is picked up again.
     const parentSchedule = this.deps.triggers.forTodo(parent.id)?.cron;
-    this.saveSchedule(this.deps.todos.get(child.id)!, parentSchedule ?? TODO_DEFAULT_CHECK_IN);
+    this.saveSchedule(this.deps.todos.get(child.id)!, parentSchedule);
     this.deps.todos.appendEvent(parent.id, {
       kind: "subtask",
       actor: parent.owner,
@@ -786,7 +796,9 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const why =
       reason === "handoff"
         ? `${this.agentName(lastAssigned?.actor ?? "")} handed this Todo to you; their note is the latest assignment in the timeline.`
-        : reason === "assigned"
+        : reason === "follow-up"
+          ? "You snoozed this Todo until now; pick it back up."
+          : reason === "assigned"
           ? "The user just assigned this Todo to you; start on it."
           : reason === "comment"
           ? "The user commented on this Todo; act on their comment, the latest one in the timeline."
@@ -890,7 +902,7 @@ function pausedSinceLastCheckIn(history: readonly TodoEvent[]): boolean {
 }
 
 function checkInReason(reason: TriggerOccurrence["reason"]): TodoCheckInReason {
-  return reason === "manual" || reason === "handoff" || reason === "subtask" || reason === "comment" || reason === "assigned"
+  return reason === "manual" || reason === "handoff" || reason === "subtask" || reason === "comment" || reason === "assigned" || reason === "follow-up"
     ? reason
     : "cron";
 }
@@ -945,7 +957,7 @@ function describeEvent(event: TodoEvent, name: (id: string) => string): string {
     case "failed":
       return `${at} ${who}'s check-in failed: ${event.note ?? ""}`;
     case "snoozed":
-      return `${at} ${who} snoozed check-ins ${event.note ?? ""}`;
+      return `${at} ${who} snoozed it ${event.note ?? ""}`;
     case "subtask":
       return `${at} subtask ${event.note ?? ""} (${name(event.agentId ?? "user")})`;
     case "paused":

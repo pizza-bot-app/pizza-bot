@@ -88,12 +88,14 @@ function thread(launch: CheckInLaunch): string {
 }
 
 describe("TodoService assignment", () => {
-  it("assigns with the default morning check-in, changes it, and stops it", async () => {
+  it("assigns with no scheduled check-in, adds one, and stops it", async () => {
     const { service, appDb } = harness();
     const todo = service.create({ title: "Compare flights" });
     const assigned = (await service.assign(todo.id, { owner: "researcher" }))!;
     expect(assigned.owner).toBe("researcher");
-    expect(assigned.checkIn).toEqual({ cron: "0 9 * * *", timezone: "UTC", nextRunAt: "2026-12-01T09:00:00.000Z" });
+    expect(assigned.checkIn).toBeUndefined();
+    const morning = (await service.assign(todo.id, { checkIn: "0 9 * * *" }))!;
+    expect(morning.checkIn).toEqual({ cron: "0 9 * * *", timezone: "UTC", nextRunAt: "2026-12-01T09:00:00.000Z" });
 
     expect((await service.assign(todo.id, { checkIn: "0 * * * *" }))!.checkIn?.cron).toBe("0 * * * *");
     const manualOnly = (await service.assign(todo.id, { checkIn: null }))!;
@@ -519,6 +521,51 @@ describe("TodoService subtasks", () => {
 
     for (let i = 0; i < 9; i++) await h.service.requestTodo(threadId, "writer", `Part ${i}`, "n");
     await expect(h.service.requestTodo(threadId, "writer", "Too many", "n")).rejects.toThrow(/already has 10 open subtasks/);
+  });
+});
+
+describe("TodoService follow-ups", () => {
+  it("wakes the owner once its snooze comes due, and leaves the user's own Todo alone", async () => {
+    let now = NOW;
+    const h = harness({ now: () => now });
+    const { todo } = await ownedTodo(h);
+    await h.service.assign(todo.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
+    const mine = h.service.create({ title: "Mine" });
+    await h.service.assign(mine.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
+
+    h.service.sweepFollowUps();
+    expect(h.fired).toEqual([]);
+    now = Date.parse("2026-11-27T09:00:00.000Z");
+    h.service.sweepFollowUps();
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "follow-up"]]);
+    expect(h.service.get(todo.id)!.snoozedUntil).toBeUndefined();
+    expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "check-in", reason: "follow-up" });
+    expect(h.service.get(mine.id)!.snoozedUntil).toBe("2026-11-27T09:00:00.000Z");
+    h.service.sweepFollowUps();
+    expect(h.fired).toHaveLength(1);
+  });
+
+  it("keeps a due snooze while automations are off, and holds the wake while the owner is busy", async () => {
+    let now = NOW;
+    const h = harness({ now: () => now });
+    const off = harness({ now: () => now, automations: false });
+    const { todo: paused } = await ownedTodo(off);
+    await off.service.assign(paused.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
+    now = Date.parse("2026-11-28T00:00:00.000Z");
+    off.service.sweepFollowUps();
+    expect(off.service.get(paused.id)!.snoozedUntil).toBe("2026-11-27T09:00:00.000Z");
+
+    now = NOW;
+    const { todo, threadId } = await ownedTodo(h);
+    await h.service.assign(todo.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
+    h.running.add(threadId);
+    now = Date.parse("2026-11-28T00:00:00.000Z");
+    h.service.sweepFollowUps();
+    expect(h.fired).toEqual([]);
+    expect(h.service.get(todo.id)!.snoozedUntil).toBeUndefined();
+    h.running.delete(threadId);
+    h.service.runEnded(threadId);
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "follow-up"]]);
   });
 });
 

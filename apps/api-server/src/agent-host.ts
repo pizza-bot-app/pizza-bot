@@ -128,6 +128,7 @@ import { getLogger, redactDiagnosticText } from "@pizza-bot/logging";
 const mcpLog = getLogger("mcp");
 const LAST_RESORT_MODEL = "bedrock:global.anthropic.claude-sonnet-5";
 const MAX_COMPILED_GRAPHS = 32;
+const FOLLOW_UP_SWEEP_MS = 30_000;
 const PLUGIN_HOST_CONTRACT = createPluginHostContract(apiPackage.version);
 
 function stateAwaitsAction(state: ThreadState): boolean {
@@ -424,6 +425,7 @@ export class AgentHost {
   readonly todoStore: TodoStore;
   readonly todoService: TodoService;
   private digestJob: CronJob | undefined;
+  private followUpTimer: ReturnType<typeof setInterval> | undefined;
   readonly search: SearchStore;
   readonly settings: SettingsStore;
   readonly providerConfigs: ProviderConfigStore;
@@ -964,6 +966,11 @@ export class AgentHost {
     await this.todoService.refreshGraphs().catch((error: unknown) => console.warn("[todos] graph list failed:", error));
     if (this.closing) return;
     this.triggerService.start();
+    this.followUpTimer ??= setInterval(() => {
+      if (!this.closing) void this.isolated("wake snoozed Todos", () => this.todoService.sweepFollowUps());
+    }, FOLLOW_UP_SWEEP_MS);
+    this.followUpTimer.unref();
+    void this.isolated("wake snoozed Todos", () => this.todoService.sweepFollowUps());
     this.digestJob ??= CronJob.from({
       cronTime: TODO_DIGEST_CRON,
       onTick: () => {
@@ -2348,6 +2355,7 @@ export class AgentHost {
     for (const timer of this.mcpRecoveryTimers.values()) clearTimeout(timer);
     this.mcpRecoveryTimers.clear();
     this.triggerService.stop();
+    clearInterval(this.followUpTimer);
     void this.digestJob?.stop();
     // Warmup may still be opening persistence or spawning MCP children.
     await this.warmup.catch(() => {});

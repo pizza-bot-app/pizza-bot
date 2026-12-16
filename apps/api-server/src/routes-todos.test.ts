@@ -118,7 +118,7 @@ describe("todoRoutes", () => {
     const { routes, appDb } = testApp();
     const todo = appDb.todos.create({ title: "Compare flights" });
     const assigned = (await (
-      await routes.request(`/todos/${todo.id}`, json("PATCH", { owner: "researcher", importance: "high" }))
+      await routes.request(`/todos/${todo.id}`, json("PATCH", { owner: "researcher", importance: "high", checkIn: "0 9 * * *" }))
     ).json()) as Todo;
     expect(assigned).toMatchObject({ owner: "researcher", importance: "high", checkIn: { cron: "0 9 * * *" } });
     expect(assigned.history.map((event) => event.kind)).toEqual(["assigned"]);
