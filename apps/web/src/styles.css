@@ -2392,6 +2392,7 @@ select:focus-visible,
 }
 .todo-timeline-link:hover { text-decoration-color: var(--brand); }
 .todo-timeline-time { flex: 0 0 auto; font-size: 11.5px; color: var(--dim); }
+.work-session-summary { margin: 4px 0 0; color: var(--text); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .todo-owner {
   display: inline-flex; align-items: center; gap: 3px; max-width: 120px;
   padding: 0 6px; height: 16px; border-radius: 999px;

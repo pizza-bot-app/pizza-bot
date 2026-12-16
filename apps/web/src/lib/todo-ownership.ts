@@ -49,6 +49,8 @@ export interface TimelineEntry {
   threadId?: string;
   /** Set when `threadId` is this owner's work thread rather than a conversation. */
   workOwner?: string;
+  /** Why a check-in ran, as a short phrase. */
+  checkInReason?: string;
   /** A subtask entry's child Todo. */
   todoId?: string;
 }
@@ -152,6 +154,7 @@ export function todoTimeline(
         ? { workOwner: event.actor }
         : {}),
       ...(event.kind === "subtask" && event.todoId ? { todoId: event.todoId } : {}),
+      ...(event.kind === "check-in" && event.reason ? { checkInReason: CHECK_IN_REASONS[event.reason] } : {}),
     }));
 }
 

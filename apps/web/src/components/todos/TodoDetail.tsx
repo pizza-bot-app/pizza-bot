@@ -384,6 +384,7 @@ export function TodoDetail({
 
       <TodoTimeline
         history={todo.history ?? []}
+        liveThreadId={todo.backgroundThreadId}
         nameOf={nameOf}
         onOpenThread={(entry) =>
           onOpenThread(
