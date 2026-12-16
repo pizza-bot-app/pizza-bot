@@ -23,7 +23,7 @@ describe("ToolOutput", () => {
   it("keeps an empty-string result visible", () => {
     const html = renderOutput("");
     expect(html).toContain("Result");
-    expect(html).toContain("<code></code>");
+    expect(html).toMatch(/<code data-slot="code-block-code"[^>]*><\/code>/);
   });
 
   it("omits a result only when output and error are absent", () => {
