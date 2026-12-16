@@ -368,8 +368,9 @@ export function useTodos(client: ApiClient) {
     refresh,
   );
   const checkIn = refreshAfter((id: string) => client.checkInTodo(id), refresh);
+  const comment = refreshAfter((id: string, text: string) => client.commentOnTodo(id, text), refresh);
 
-  return { todos, loading, refresh, create, update, remove, linkThread, unlinkThread, checkIn };
+  return { todos, loading, refresh, create, update, remove, linkThread, unlinkThread, checkIn, comment };
 }
 
 export function useGraphs(client: ApiClient, intervalMs = 5_000, enabled = true) {

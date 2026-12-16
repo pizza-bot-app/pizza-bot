@@ -28,6 +28,7 @@ import { dueLabel, isOverdue } from "../../lib/todo-views.js";
 import { graphIdOf, ownerValue, workOwnerOf, type WorkOwner } from "../../lib/todo-ownership.js";
 import { L } from "../../lexicon.js";
 import { TodoAssignment, type TodoGraphOption } from "./TodoAssignment.js";
+import { TodoCommentBox } from "./TodoCommentBox.js";
 import { TodoTimeline } from "./TodoTimeline.js";
 import {
   applyStepEdit,
@@ -57,6 +58,7 @@ export interface TodoDetailProps {
   onDelete: () => Promise<void>;
   onUnlinkThread: (threadId: string) => Promise<void>;
   onCheckIn: () => Promise<void>;
+  onComment?: (text: string) => Promise<void>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
   onSelectTodo?: (todoId: string) => void;
   onBack?: () => void;
@@ -89,6 +91,7 @@ export function TodoDetail({
   onDelete,
   onUnlinkThread,
   onCheckIn,
+  onComment,
   onOpenThread,
   onSelectTodo,
   onBack,
@@ -385,7 +388,11 @@ export function TodoDetail({
       <TodoTimeline
         history={todo.history ?? []}
         liveThreadId={todo.backgroundThreadId}
+        heldFor={owner && !todo.completed && automationsEnabled ? nameOf(owner) : undefined}
         nameOf={nameOf}
+        {...(onComment
+          ? { composer: <TodoCommentBox ownerName={owner ? nameOf(owner) : undefined} onComment={onComment} /> }
+          : {})}
         onOpenThread={(entry) =>
           onOpenThread(
             entry.threadId,

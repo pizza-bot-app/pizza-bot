@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { TodoEvent } from "@pizza-bot/core";
 import {
   AlarmClock,
@@ -9,6 +10,7 @@ import {
   History,
   Mail,
   MessageCircleQuestion,
+  MessageSquareText,
   PenLine,
   RefreshCw,
   RotateCcw,
@@ -35,6 +37,7 @@ const ICONS: Record<TodoEvent["kind"], LucideIcon> = {
   snoozed: AlarmClock,
   subtask: ListTree,
   paused: CirclePause,
+  comment: MessageSquareText,
 };
 
 export function TodoTimeline({
@@ -43,6 +46,8 @@ export function TodoTimeline({
   onOpenThread,
   onOpenTodo,
   liveThreadId,
+  composer,
+  heldFor,
 }: {
   history: readonly TodoEvent[];
   /** The Todo's current work thread; its newest session shows live. */
@@ -50,15 +55,20 @@ export function TodoTimeline({
   nameOf: (agentId: string) => string;
   onOpenThread: (entry: TimelineEntry & { threadId: string }) => void;
   onOpenTodo?: (todoId: string) => void;
+  composer?: ReactNode;
+  /** The owner's name when it acts on comments; comments since its last check-in wait for it. */
+  heldFor?: string | undefined;
 }) {
-  if (history.length === 0) return null;
+  if (history.length === 0 && !composer) return null;
   const entries = todoTimeline(history, nameOf);
+  const held = heldFor ? commentsSinceLastCheckIn(history) : new Set<string>();
   const handoffs = new Set(history.filter((e) => e.kind === "assigned" && e.actor !== "user").map((e) => e.id));
   return (
     <section className="todo-detail-section">
       <h3 className="todo-detail-section-title">
         <History size={14} /> {L.todoTimeline}
       </h3>
+      {composer}
       <ol className="todo-timeline">
         {entries.map((entry) => {
           const Icon = handoffs.has(entry.id) ? Forward : ICONS[entry.kind];
@@ -75,6 +85,7 @@ export function TodoTimeline({
                     ownerName={nameOf(entry.workOwner)}
                     reason={entry.checkInReason}
                     live={newest && threadId === liveThreadId}
+                    startedAt={entry.at}
                     onOpenTranscript={() => onOpenThread(entry as TimelineEntry & { threadId: string })}
                   />
                 </span>
@@ -107,6 +118,7 @@ export function TodoTimeline({
                 ) : (
                   entry.text
                 )}
+                {held.has(entry.id) && <span className="todo-timeline-hint">{heldFor} sees this when it’s free</span>}
               </span>
               <time className="todo-timeline-time" dateTime={entry.at} title={entry.at}>
                 {relativeTime(entry.at)}
@@ -117,4 +129,14 @@ export function TodoTimeline({
       </ol>
     </section>
   );
+}
+
+function commentsSinceLastCheckIn(history: readonly TodoEvent[]): Set<string> {
+  const held = new Set<string>();
+  for (let index = history.length - 1; index >= 0; index--) {
+    const event = history[index]!;
+    if (event.kind === "check-in") break;
+    if (event.kind === "comment") held.add(event.id);
+  }
+  return held;
 }

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { z } from "zod";
-import { todoAssignmentSchema, todoCreateSchema, todoPatchSchema } from "@pizza-bot/core";
+import { todoAssignmentSchema, todoCommentSchema, todoCreateSchema, todoPatchSchema } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
 import { TodoRefusal } from "./todo-service.js";
 
@@ -55,6 +55,14 @@ export function todoRoutes(host: Pick<AgentHost, "todoService" | "todoStore" | "
       if (error instanceof TodoRefusal) return c.json({ error: "conflict", detail: error.message }, 409);
       throw error;
     }
+  });
+
+  app.post("/todos/:todo_id/comments", async (c) => {
+    const id = c.req.param("todo_id");
+    const parsed = todoCommentSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: "invalid", detail: describe(parsed.error) }, 400);
+    if (!todos.get(id)) return c.json({ error: "not_found" }, 404);
+    return c.json(todos.comment(id, parsed.data.text), 201);
   });
 
   app.delete("/todos/:todo_id", (c) => c.json({ deleted: todos.delete(c.req.param("todo_id")) }));

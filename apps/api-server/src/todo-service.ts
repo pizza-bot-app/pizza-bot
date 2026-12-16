@@ -80,12 +80,16 @@ let threadCounter = 0;
 
 type AgentOwned = StoredTodo & { owner: string };
 
+type WakeReason = "handoff" | "comment" | "subtask";
+/** One wake is held per busy Todo; a higher rank replaces a lower one. */
+const WAKE_RANK: Record<WakeReason, number> = { subtask: 0, comment: 1, handoff: 2 };
+
 export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAccess {
   private readonly newThreadId: () => string;
   private readonly now: () => number;
   private graphs: GraphSummary[] = [];
   /** Wakes that arrived while the Todo's last check-in was busy; delivered when that run ends. */
-  private readonly pendingWakes = new Map<string, "handoff" | "subtask">();
+  private readonly pendingWakes = new Map<string, WakeReason>();
   private readonly homeWrites = new Map<string, Promise<unknown>>();
   /** Immediate notifications in flight per agent; they count toward the limit before they are recorded. */
   private readonly sending = new Map<string, number>();
@@ -198,6 +202,23 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return { threadId: started.handle.threadId, runId: started.handle.runId };
   }
 
+  /**
+   * Records the user's comment and wakes the owner to act on it; a comment that arrives
+   * while the owner is working or waiting on the user wakes it once that run ends.
+   */
+  comment(id: string, text: string): { todo: Todo; wake: "started" | "queued" | "none" } {
+    const current = this.deps.todos.get(id);
+    if (!current) throw new TodoRefusal("That Todo no longer exists.");
+    this.deps.todos.appendEvent(id, { kind: "comment", actor: "user", note: text });
+    const todo = this.deps.todos.get(id) ?? current;
+    if ((!todo.owner && !todo.ownerGraph) || todo.completed || !this.deps.automationsEnabled()) {
+      return { todo: this.withCheckIn(todo), wake: "none" };
+    }
+    if (!this.deps.triggers.forTodo(id)) this.saveSchedule(todo, undefined);
+    const wake = this.wake(id, "comment");
+    return { todo: this.withCheckIn(this.deps.todos.get(id)!), wake };
+  }
+
   /** TriggerService hook: where a check-in runs and what it is told, or why it is skipped. */
   resolveCheckIn(trigger: TriggerDef, occurrence: TriggerOccurrence): CheckInLaunch {
     const todo = trigger.todoId ? this.deps.todos.get(trigger.todoId) : undefined;
@@ -210,7 +231,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     if (reason === "cron" && todo.snoozedUntil && Date.parse(todo.snoozedUntil) > this.now()) {
       return { skip: `the Todo is snoozed until ${todo.snoozedUntil}` };
     }
-    const ended = reason === "manual" ? undefined : this.endedAncestor(todo);
+    const ended = reason === "manual" || reason === "comment" ? undefined : this.endedAncestor(todo);
     if (ended) {
       this.notePaused(todo, `The Todo it is part of is ${ended}.`);
       return { skip: `the Todo it is part of is ${ended}` };
@@ -516,20 +537,21 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     this.deps.todos.appendEvent(todo.id, { kind: "paused", actor: "user", note });
   }
 
-  private wake(todoId: string, reason: "handoff" | "subtask"): void {
+  private wake(todoId: string, reason: WakeReason): "started" | "queued" | "none" {
     const todo = this.deps.todos.get(todoId);
     if (todo && this.busyReason(todo)) {
-      // A handoff wake outranks a subtask wake for the same Todo.
-      if (this.pendingWakes.get(todoId) !== "handoff") this.pendingWakes.set(todoId, reason);
-      return;
+      const pending = this.pendingWakes.get(todoId);
+      if (!pending || WAKE_RANK[reason] > WAKE_RANK[pending]) this.pendingWakes.set(todoId, reason);
+      return "queued";
     }
     const trigger = this.deps.triggers.forTodo(todoId);
-    if (!trigger || !this.deps.automationsEnabled()) return;
+    if (!trigger || !this.deps.automationsEnabled()) return "none";
     try {
-      this.deps.scheduler()?.runNow(trigger.id, reason);
+      return this.deps.scheduler()?.runNow(trigger.id, reason) ? "started" : "none";
     } catch (error) {
       // The schedule still covers the Todo; a failed wake must not fail the caller's tool call.
       console.warn(`[todos] wake for ${todoId} failed:`, error);
+      return "none";
     }
   }
 
@@ -762,7 +784,9 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const why =
       reason === "handoff"
         ? `${this.agentName(lastAssigned?.actor ?? "")} handed this Todo to you; their note is the latest assignment in the timeline.`
-        : reason === "subtask"
+        : reason === "comment"
+          ? "The user commented on this Todo; act on their comment, the latest one in the timeline."
+          : reason === "subtask"
           ? "A subtask you requested finished; it is the latest finished subtask in the timeline."
           : reason === "manual"
             ? "The user asked you to check in now."
@@ -862,7 +886,7 @@ function pausedSinceLastCheckIn(history: readonly TodoEvent[]): boolean {
 }
 
 function checkInReason(reason: TriggerOccurrence["reason"]): TodoCheckInReason {
-  return reason === "manual" || reason === "handoff" || reason === "subtask" ? reason : "cron";
+  return reason === "manual" || reason === "handoff" || reason === "subtask" || reason === "comment" ? reason : "cron";
 }
 
 function budgetUsedUp(todo: StoredTodo): boolean {
@@ -920,5 +944,7 @@ function describeEvent(event: TodoEvent, name: (id: string) => string): string {
       return `${at} subtask ${event.note ?? ""} (${name(event.agentId ?? "user")})`;
     case "paused":
       return `${at} check-ins paused: ${event.note ?? ""}`;
+    case "comment":
+      return `${at} ${who} commented: ${event.note ?? ""}`;
   }
 }

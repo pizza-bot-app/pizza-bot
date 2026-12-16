@@ -55,6 +55,7 @@ export interface TodosModuleProps {
   onDelete: (id: string) => Promise<boolean>;
   onUnlinkThread: (id: string, threadId: string) => Promise<Todo>;
   onCheckIn?: (id: string) => Promise<unknown>;
+  onComment?: (id: string, text: string) => Promise<unknown>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
 }
 
@@ -100,6 +101,7 @@ export function TodosModule({
   onDelete,
   onUnlinkThread,
   onCheckIn,
+  onComment,
   onOpenThread,
 }: TodosModuleProps) {
   const notify = useAppToast();
@@ -261,6 +263,13 @@ export function TodosModule({
               onCheckIn={async () => {
                 await onCheckIn?.(selected.id);
               }}
+              {...(onComment
+                ? {
+                    onComment: async (text: string) => {
+                      await onComment(selected.id, text);
+                    },
+                  }
+                : {})}
               onDelete={async () => {
                 await onDelete(selected.id);
                 setSelectedId(null);

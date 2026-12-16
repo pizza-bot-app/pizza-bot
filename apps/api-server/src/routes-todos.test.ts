@@ -148,6 +148,19 @@ describe("todoRoutes", () => {
     expect(await refused.json()).toMatchObject({ detail: expect.stringContaining("Assign this Todo") });
   });
 
+  it("records a comment, and refuses an empty one or a missing Todo", async () => {
+    const { routes, appDb } = testApp();
+    const todo = appDb.todos.create({ title: "a" });
+    const posted = await routes.request(`/todos/${todo.id}/comments`, json("POST", { text: " Use the blue folder. " }));
+    expect(posted.status).toBe(201);
+    expect(await posted.json()).toMatchObject({
+      wake: "none",
+      todo: { history: [expect.objectContaining({ kind: "comment", note: "Use the blue folder." })] },
+    });
+    expect((await routes.request(`/todos/${todo.id}/comments`, json("POST", { text: "  " }))).status).toBe(400);
+    expect((await routes.request("/todos/missing/comments", json("POST", { text: "hi" }))).status).toBe(404);
+  });
+
   it("answers a check-in on a missing Todo with 404", async () => {
     const { routes } = testApp();
     const missing = await routes.request("/todos/missing/check-in", { method: "POST" });

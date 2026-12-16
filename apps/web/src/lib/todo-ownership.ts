@@ -60,6 +60,7 @@ const CHECK_IN_REASONS: Record<NonNullable<TodoEvent["reason"]>, string> = {
   manual: "you asked",
   handoff: "handed off",
   subtask: "a subtask finished",
+  comment: "you commented",
 };
 
 /** "Tue 9:00 AM" style, in the viewer's zone. */
@@ -132,6 +133,8 @@ function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string
       return subtaskSentence(actor, event, nameOf);
     case "paused":
       return note ? `Check-ins paused: ${note}` : "Check-ins paused";
+    case "comment":
+      return `${event.actor === "user" ? "You" : actor} commented: ${note ?? ""}`;
   }
 }
 

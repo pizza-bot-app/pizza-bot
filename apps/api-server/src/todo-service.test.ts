@@ -517,6 +517,50 @@ describe("TodoService subtasks", () => {
   });
 });
 
+describe("TodoService comments", () => {
+  it("records the comment and wakes the owner with it in the check-in", async () => {
+    const h = harness();
+    const { todo } = await ownedTodo(h);
+    const result = h.service.comment(todo.id, "Pick Thai, not Italian.");
+    expect(result.wake).toBe("started");
+    expect(h.fired.at(-1)).toEqual([`todo_${todo.id}`, "comment"]);
+    expect(result.todo.history.at(-2)).toMatchObject({ kind: "comment", actor: "user", note: "Pick Thai, not Italian." });
+    expect(result.todo.history.at(-1)).toMatchObject({ kind: "check-in", reason: "comment" });
+    const launch = h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("comment"));
+    expect(prompt(launch)).toContain("The user commented on this Todo");
+    expect(prompt(launch)).toContain("The user commented: Pick Thai, not Italian.");
+  });
+
+  it("holds the wake while the owner is busy and delivers it when the run ends", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    h.running.add(threadId);
+    expect(h.service.comment(todo.id, "Also check parking.").wake).toBe("queued");
+    expect(h.fired).toHaveLength(0);
+    h.running.delete(threadId);
+    h.service.runEnded(threadId);
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "comment"]]);
+  });
+
+  it("only records the comment on the user's own, a completed, or a paused-automations Todo", async () => {
+    const own = harness();
+    const mine = own.service.create({ title: "Mine" });
+    expect(own.service.comment(mine.id, "note to self").wake).toBe("none");
+    expect(own.service.get(mine.id)!.history.at(-1)).toMatchObject({ kind: "comment" });
+
+    const done = harness();
+    const { todo } = await ownedTodo(done);
+    done.service.update(todo.id, { completed: true });
+    expect(done.service.comment(todo.id, "thanks").wake).toBe("none");
+
+    const off = harness({ automations: false });
+    const paused = off.service.create({ title: "Paused" });
+    await off.service.assign(paused.id, { owner: "researcher" });
+    expect(off.service.comment(paused.id, "go").wake).toBe("none");
+    expect(off.fired).toHaveLength(0);
+  });
+});
+
 describe("TodoService review fixes", () => {
   it("does not write past a decision waiting in the home thread", async () => {
     const h = harness();

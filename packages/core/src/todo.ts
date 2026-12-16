@@ -21,9 +21,10 @@ export type TodoEventKind =
   | "failed"
   | "snoozed"
   | "subtask"
-  | "paused";
+  | "paused"
+  | "comment";
 
-export type TodoCheckInReason = "cron" | "manual" | "handoff" | "subtask";
+export type TodoCheckInReason = "cron" | "manual" | "handoff" | "subtask" | "comment";
 
 /** One timeline entry. `actor` is "user" or the acting agent's id; an agent-acted `assigned` is a handoff. */
 export interface TodoEvent {
@@ -130,6 +131,8 @@ export const todoPatchSchema = z.object({
 
 export const TODO_DEFAULT_CHECK_IN = "0 9 * * *";
 export const TODO_NOTE_MAX = 2_000;
+
+export const todoCommentSchema = z.object({ text: z.string().trim().min(1).max(TODO_NOTES_MAX) });
 /** Agent-to-agent handoffs allowed since the user last assigned the Todo. */
 export const TODO_MAX_HANDOFFS = 5;
 

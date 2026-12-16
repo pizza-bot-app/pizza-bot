@@ -750,6 +750,7 @@ export function App() {
                 onDelete={todos.remove}
                 onUnlinkThread={todos.unlinkThread}
                 onCheckIn={todos.checkIn}
+                onComment={todos.comment}
                 onOpenThread={openTodoThread}
               />
             </div>
