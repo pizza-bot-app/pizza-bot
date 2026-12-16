@@ -753,15 +753,15 @@ describe("AgentHost Todo check-in run ends", () => {
     for (const d of [dataRoot, pluginsDir]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
-  /** A workflow-owned Todo checked in on now; no model is involved, so the run is deterministic. */
+  /** A workflow-owned Todo, which assigning starts; no model is involved, so the run is deterministic. */
   async function checkInWorkflow(spec: Record<string, unknown>) {
     const parsed = parseGraphSpec(spec);
     if (!parsed.ok) throw new Error(parsed.errors.join("; "));
     await host.graphRegistry.put(parsed.spec);
     await host.todoService.refreshGraphs();
     const todo = host.todoService.create({ title: "File the November expenses" });
-    await host.todoService.assign(todo.id, { owner: `graph:${parsed.spec.id}`, checkIn: null });
-    const { threadId } = host.todoService.checkInNow(todo.id);
+    const assigned = await host.todoService.assign(todo.id, { owner: `graph:${parsed.spec.id}`, checkIn: null });
+    const threadId = assigned!.backgroundThreadId!;
     return { todoId: todo.id, threadId };
   }
 
@@ -942,8 +942,7 @@ describe("AgentHost graph run specs", () => {
     await host.graphRegistry.put(approval("v1"));
     await host.todoService.refreshGraphs();
     const todo = host.todoService.create({ title: "File the November expenses" });
-    await host.todoService.assign(todo.id, { owner: "graph:approval", checkIn: null });
-    const { threadId } = host.todoService.checkInNow(todo.id);
+    const threadId = (await host.todoService.assign(todo.id, { owner: "graph:approval", checkIn: null }))!.backgroundThreadId!;
     await vi.waitFor(() => expect(host.threadStore.get(threadId)?.awaitingAction).toBe(true), { timeout: 10_000 });
 
     await host.graphRegistry.put(approval("v2"));

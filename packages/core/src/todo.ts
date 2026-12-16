@@ -24,7 +24,7 @@ export type TodoEventKind =
   | "paused"
   | "comment";
 
-export type TodoCheckInReason = "cron" | "manual" | "handoff" | "subtask" | "comment";
+export type TodoCheckInReason = "cron" | "manual" | "handoff" | "subtask" | "comment" | "assigned";
 
 /** One timeline entry. `actor` is "user" or the acting agent's id; an agent-acted `assigned` is a handoff. */
 export interface TodoEvent {

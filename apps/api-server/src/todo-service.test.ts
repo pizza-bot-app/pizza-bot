@@ -158,7 +158,7 @@ describe("TodoService assignment", () => {
     }))!;
     expect(set).toMatchObject({
       notify: "digest",
-      budget: { maxCheckIns: 3, used: 0 },
+      budget: { maxCheckIns: 3, used: 1 },
       snoozedUntil: "2026-11-28T09:00:00.000Z",
     });
     expect((await service.assign(todo.id, { snoozedUntil: null }))!.snoozedUntil).toBeUndefined();
@@ -187,7 +187,11 @@ describe("TodoService check-ins", () => {
       title: "Compare flights",
     });
     expect(thread(service.resolveCheckIn(trigger, occurrence("cron-recovery")))).toBe(threadId);
-    expect(service.get(todo.id)!.history.filter((e) => e.kind === "check-in").map((e) => e.reason)).toEqual(["cron", "cron"]);
+    expect(service.get(todo.id)!.history.filter((e) => e.kind === "check-in").map((e) => e.reason)).toEqual([
+      "assigned",
+      "cron",
+      "cron",
+    ]);
   });
 
   it("skips a check-in while the last one runs or waits, and once the Todo is done", async () => {
@@ -226,7 +230,7 @@ describe("TodoService check-ins", () => {
   it("stops checking in once the budget is used, and says so once", async () => {
     const { service, appDb } = harness();
     const todo = service.create({ title: "a" });
-    await service.assign(todo.id, { owner: "researcher", maxCheckIns: 1 });
+    await service.assign(todo.id, { owner: "researcher", maxCheckIns: 2 });
     const trigger = appDb.triggers.forTodo(todo.id)!;
     expect("prompt" in service.resolveCheckIn(trigger, occurrence("cron"))).toBe(true);
     expect(service.resolveCheckIn(trigger, occurrence("cron"))).toEqual({ skip: "the Todo's check-in budget is used up" });
@@ -240,7 +244,7 @@ describe("TodoService check-ins", () => {
     const todo = service.create({ title: "a" });
     expect(() => service.checkInNow(todo.id)).toThrow(/Assign this Todo/);
     await service.assign(todo.id, { owner: "researcher", checkIn: null });
-    expect(service.checkInNow(todo.id)).toMatchObject({ runId: "run-1" });
+    expect(service.checkInNow(todo.id)).toMatchObject({ runId: "run-2" });
     expect(service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "check-in", reason: "manual" });
 
     const paused = harness({ automations: false });
@@ -253,7 +257,8 @@ describe("TodoService check-ins", () => {
 async function ownedTodo(h: ReturnType<typeof harness>, owner = "researcher") {
   const todo = h.service.create({ title: "Compare flights" });
   await h.service.assign(todo.id, { owner });
-  const threadId = thread(h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("cron")));
+  const threadId = h.service.get(todo.id)!.backgroundThreadId!;
+  h.fired.length = 0;
   return { todo, threadId };
 }
 
@@ -517,6 +522,26 @@ describe("TodoService subtasks", () => {
   });
 });
 
+describe("TodoService assignment wakes", () => {
+  it("starts the new owner on the Todo, but not on a repeat or a completed Todo", async () => {
+    const h = harness();
+    const todo = h.service.create({ title: "Compare flights" });
+    const assigned = (await h.service.assign(todo.id, { owner: "researcher" }))!;
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "assigned"]]);
+    expect(assigned.history.at(-1)).toMatchObject({ kind: "check-in", reason: "assigned", actor: "researcher" });
+    const launch = h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("assigned"));
+    expect(prompt(launch)).toContain("The user just assigned this Todo to you");
+
+    await h.service.assign(todo.id, { owner: "researcher", checkIn: "0 * * * *" });
+    expect(h.fired).toHaveLength(1);
+
+    const done = h.service.create({ title: "Done already" });
+    h.service.update(done.id, { completed: true });
+    await h.service.assign(done.id, { owner: "booker" });
+    expect(h.fired).toHaveLength(1);
+  });
+});
+
 describe("TodoService comments", () => {
   it("records the comment and wakes the owner with it in the check-in", async () => {
     const h = harness();
@@ -763,7 +788,7 @@ describe("TodoService review fixes", () => {
 
     const next = thread(h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("cron")));
     h.service.runEnded(next);
-    expect(h.fired.filter(([id]) => id === `todo_${todo.id}`)).toEqual([]);
+    expect(h.fired.filter(([id]) => id === `todo_${todo.id}`)).toEqual([[`todo_${todo.id}`, "assigned"]]);
   });
 
   it("stores an agent's snooze normalized to UTC and refuses one without an offset", async () => {

@@ -23,6 +23,8 @@ interface WorkSessionCardProps {
   reason?: string | undefined;
   /** The Todo's current work thread, whose newest session may still be running. */
   live: boolean;
+  /** When the check-in started. */
+  startedAt: string;
   onOpenTranscript: () => void;
 }
 
@@ -47,6 +49,8 @@ function LoadedSessionCard({
   ordinal,
   ownerName,
   reason,
+  live,
+  startedAt,
   open,
   onOpenChange,
   onOpenTranscript,
@@ -54,8 +58,12 @@ function LoadedSessionCard({
   const slice = useThreadSlice(threadId, true);
   const sessions = workSessions(slice.messages);
   const session = sessions[ordinal];
-  const running = slice.status === "streaming" && ordinal === sessions.length - 1;
-  const failed = slice.status === "error" && ordinal === sessions.length - 1;
+  const newest = ordinal >= sessions.length - 1;
+  // A just-started check-in runs before its prompt reaches the transcript; the window keeps a
+  // session that never wrote a message from reading as running forever.
+  const starting = live && !session && slice.status !== "error" && Date.now() - Date.parse(startedAt) < STARTING_MS;
+  const running = (slice.status === "streaming" && newest) || starting;
+  const failed = slice.status === "error" && newest;
   return (
     <Trace>
       <TraceCollapsible open={open} onOpenChange={onOpenChange}>
@@ -116,6 +124,8 @@ function SessionLine({
     </TraceLine>
   );
 }
+
+const STARTING_MS = 60_000;
 
 const STEP_STATUS: Record<WorkStep["state"], "running" | "error" | "pending" | undefined> = {
   "input-streaming": "running",

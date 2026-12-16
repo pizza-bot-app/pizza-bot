@@ -80,9 +80,9 @@ let threadCounter = 0;
 
 type AgentOwned = StoredTodo & { owner: string };
 
-type WakeReason = "handoff" | "comment" | "subtask";
+type WakeReason = "assigned" | "handoff" | "comment" | "subtask";
 /** One wake is held per busy Todo; a higher rank replaces a lower one. */
-const WAKE_RANK: Record<WakeReason, number> = { subtask: 0, comment: 1, handoff: 2 };
+const WAKE_RANK: Record<WakeReason, number> = { subtask: 0, comment: 1, handoff: 2, assigned: 3 };
 
 export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAccess {
   private readonly newThreadId: () => string;
@@ -152,7 +152,8 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     if (typeof assignment.checkIn === "string") this.requireCron(assignment.checkIn);
     const snoozedUntil = assignment.snoozedUntil ? this.requireSnooze(assignment.snoozedUntil) : assignment.snoozedUntil;
 
-    if (assignment.owner !== undefined && assignment.owner !== ownerOf(current)) this.closeWorkThread(current);
+    const newOwner = assignment.owner !== undefined && assignment.owner !== ownerOf(current);
+    if (newOwner) this.closeWorkThread(current);
     let todo =
       assignment.owner !== undefined
         ? this.deps.todos.setOwner(id, assignment.owner, { actor: "user" })!
@@ -178,7 +179,8 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
           ? existing.cron
           : TODO_DEFAULT_CHECK_IN;
     this.saveSchedule(todo, cron);
-    return this.withCheckIn(todo);
+    if (newOwner && !todo.completed) this.wake(id, "assigned");
+    return this.withCheckIn(this.deps.todos.get(id)!);
   }
 
   checkInNow(id: string): { threadId: string; runId: string } {
@@ -231,7 +233,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     if (reason === "cron" && todo.snoozedUntil && Date.parse(todo.snoozedUntil) > this.now()) {
       return { skip: `the Todo is snoozed until ${todo.snoozedUntil}` };
     }
-    const ended = reason === "manual" || reason === "comment" ? undefined : this.endedAncestor(todo);
+    const ended = reason === "manual" || reason === "comment" || reason === "assigned" ? undefined : this.endedAncestor(todo);
     if (ended) {
       this.notePaused(todo, `The Todo it is part of is ${ended}.`);
       return { skip: `the Todo it is part of is ${ended}` };
@@ -784,7 +786,9 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const why =
       reason === "handoff"
         ? `${this.agentName(lastAssigned?.actor ?? "")} handed this Todo to you; their note is the latest assignment in the timeline.`
-        : reason === "comment"
+        : reason === "assigned"
+          ? "The user just assigned this Todo to you; start on it."
+          : reason === "comment"
           ? "The user commented on this Todo; act on their comment, the latest one in the timeline."
           : reason === "subtask"
           ? "A subtask you requested finished; it is the latest finished subtask in the timeline."
@@ -886,7 +890,9 @@ function pausedSinceLastCheckIn(history: readonly TodoEvent[]): boolean {
 }
 
 function checkInReason(reason: TriggerOccurrence["reason"]): TodoCheckInReason {
-  return reason === "manual" || reason === "handoff" || reason === "subtask" || reason === "comment" ? reason : "cron";
+  return reason === "manual" || reason === "handoff" || reason === "subtask" || reason === "comment" || reason === "assigned"
+    ? reason
+    : "cron";
 }
 
 function budgetUsedUp(todo: StoredTodo): boolean {

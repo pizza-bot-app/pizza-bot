@@ -61,6 +61,7 @@ const CHECK_IN_REASONS: Record<NonNullable<TodoEvent["reason"]>, string> = {
   handoff: "handed off",
   subtask: "a subtask finished",
   comment: "you commented",
+  assigned: "you assigned it",
 };
 
 /** "Tue 9:00 AM" style, in the viewer's zone. */
