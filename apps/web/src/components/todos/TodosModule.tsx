@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Todo, TodoAssignment, TodoCreateInput, TodoPatch } from "@pizza-bot/core";
 import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
 import {
@@ -141,6 +141,13 @@ export function TodosModule({
       report("Could not update todo", error);
     }
   };
+
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
+  const openedUnread = selected?.unread ? selected.id : undefined;
+  useEffect(() => {
+    if (openedUnread) onUpdateRef.current(openedUnread, { unread: false }).catch(() => undefined);
+  }, [openedUnread]);
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
@@ -330,7 +337,9 @@ function TodoRow({
     snoozed !== undefined ||
     waiting;
   return (
-    <div className={`resource-row todo-row${active ? " active" : ""}${todo.completed ? " completed" : ""}`}>
+    <div
+      className={`resource-row todo-row${active ? " active" : ""}${todo.completed ? " completed" : ""}${todo.unread ? " unread" : ""}`}
+    >
       <button
         type="button"
         role="checkbox"
@@ -350,7 +359,10 @@ function TodoRow({
         aria-current={active ? "true" : undefined}
         onClick={onSelect}
       >
-        <span className="resource-row-name todo-row-title">{todo.title}</span>
+        <span className="resource-row-name todo-row-title">
+          {todo.unread && <span className="todo-unread-dot" role="img" aria-label={L.todoUnread} />}
+          {todo.title}
+        </span>
         {parentTitle && <span className="todo-row-parent">↳ {parentTitle}</span>}
         {hasMeta && (
           <span className="todo-row-meta">

@@ -565,15 +565,16 @@ export function App() {
   );
 
   const onMessageAgent = useCallback(
-    async (agentId: string) => {
-      const home = await client.openAgentHome(agentId);
-      noteAgentThreads([home]);
-      setThreadTitles((prev) =>
-        prev.get(home.threadId) === home.title ? prev : new Map(prev).set(home.threadId, home.title),
-      );
-      openNotifiedThread(home.threadId);
+    (agentId: string) => {
+      shouldFocusComposerRef.current = true;
+      setSearchTarget(null);
+      setView("inbox");
+      const threadId = freshThreadId();
+      blankDraftsRef.current.add(threadId);
+      setThreadDrafts((prev) => new Map(prev).set(threadId, { agentId }));
+      openThread(threadId, false);
     },
-    [client, noteAgentThreads, openNotifiedThread],
+    [openThread],
   );
 
   const onOpenSearchHit = useCallback(
@@ -807,6 +808,18 @@ export function App() {
                 onGenerate={agentsAdmin.generate}
                 onOpenPlugin={openPlugin}
                 onMessage={onMessageAgent}
+                todosFor={(agentId) =>
+                  todos.todos
+                    .filter((todo) => todo.owner === agentId)
+                    .sort((a, b) => Number(a.completed) - Number(b.completed))
+                    .map((todo) => ({
+                      id: todo.id,
+                      title: todo.title,
+                      completed: todo.completed,
+                      waiting: todo.backgroundThreadId !== undefined && awaitingThreadIds.has(todo.backgroundThreadId),
+                    }))
+                }
+                onOpenTodo={openTodo}
                 onGetMemory={(id) => client.getAgentMemory(id)}
                 onSaveMemory={(id, content) => client.setAgentMemory(id, content)}
               />
@@ -1023,10 +1036,11 @@ export function App() {
                             {...(activeAgentId && backgroundThreadIds.has(activeThreadId)
                               ? {
                                   workThread: {
-                                    onOpenConversation: () => {
-                                      onMessageAgent(activeAgentId).catch((error: unknown) =>
-                                        console.error("open agent conversation failed", error),
-                                      );
+                                    onOpenTodo: () => {
+                                      const todo = todoForThread(todos.todos, activeThreadId);
+                                      setReturnThreadId(null);
+                                      if (todo) openTodo(todo.id);
+                                      else setView("todos");
                                     },
                                   },
                                 }

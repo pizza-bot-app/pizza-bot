@@ -122,7 +122,7 @@ function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string
     case "reopened":
       return `${actor} reopened this`;
     case "notified":
-      return `${actor} sent you an update`;
+      return note ? `${actor} posted an update: ${note}` : `${actor} posted an update`;
     case "asked":
       return `${actor} asked you a question`;
     case "failed": {

@@ -61,7 +61,6 @@ const todo: Todo = {
   threadIds: [],
   owner: "researcher",
   history: [],
-  notify: "immediate",
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
 };
@@ -74,9 +73,8 @@ function recordingAccess() {
       calls.push(["progress", threadId, update]);
       return { ...todo, completed: update.completed ?? false };
     },
-    notifyUser: async (threadId, message) => {
+    notifyUser: (threadId, message) => {
       calls.push(["notify", threadId, message]);
-      return "delivered";
     },
     reassign: async (threadId, toAgentId, note) => {
       calls.push(["reassign", threadId, { toAgentId, note }]);

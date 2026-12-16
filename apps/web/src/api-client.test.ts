@@ -276,25 +276,6 @@ describe("ApiClient", () => {
     ]);
   });
 
-  it("opens an agent's home thread", async () => {
-    const captured: { url?: string; method?: string } = {};
-    const client = new ApiClient({
-      baseUrl: "http://x",
-      fetch: (async (url: string, init?: RequestInit) => {
-        captured.url = url;
-        captured.method = init?.method;
-        return new Response(
-          JSON.stringify({ threadId: "home-1", title: "Research", agentId: "re/search", agentHome: true }),
-          { status: 201 },
-        );
-      }) as unknown as typeof fetch,
-    });
-
-    const home = await client.openAgentHome("re/search");
-    expect(captured).toEqual({ url: "http://x/agents/re%2Fsearch/home", method: "POST" });
-    expect(home).toMatchObject({ threadId: "home-1", agentId: "re/search", agentHome: true });
-  });
-
   it("moves a thread back to Unfiled with an explicit null folder", async () => {
     const captured: { url?: string; method?: string; body?: unknown } = {};
     const client = new ApiClient({
@@ -563,11 +544,11 @@ describe("ApiClient", () => {
     });
 
     await client.updateTodo("t1", { owner: "graph:triage" });
-    await client.updateTodo("t1", { snoozedUntil: "2026-12-01T09:00:00.000Z", notify: "digest", maxCheckIns: 5 });
+    await client.updateTodo("t1", { snoozedUntil: "2026-12-01T09:00:00.000Z", maxCheckIns: 5 });
     await client.updateTodo("t1", { snoozedUntil: null, maxCheckIns: null });
     expect(bodies).toEqual([
       { owner: "graph:triage" },
-      { snoozedUntil: "2026-12-01T09:00:00.000Z", notify: "digest", maxCheckIns: 5 },
+      { snoozedUntil: "2026-12-01T09:00:00.000Z", maxCheckIns: 5 },
       { snoozedUntil: null, maxCheckIns: null },
     ]);
   });

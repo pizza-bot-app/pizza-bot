@@ -2501,3 +2501,8 @@ select:focus-visible,
 .todo-comment-box textarea { resize: vertical; min-height: 44px; }
 .todo-comment-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .todo-timeline-hint { display: block; margin-top: 2px; color: var(--dim); font-size: 12px; }
+.agent-todos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.agent-todo { display: flex; align-items: center; gap: 8px; color: var(--dim); }
+.agent-todo.completed .todo-timeline-link { text-decoration: line-through; color: var(--dim); }
+.todo-row.unread .todo-row-title { font-weight: 700; }
+.todo-unread-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--brand); vertical-align: middle; }

@@ -21,7 +21,6 @@ import {
   ListTodo,
   MessageSquare,
   Network,
-  Bot,
   Clock,
   type LucideIcon,
 } from "lucide-react";
@@ -374,7 +373,7 @@ export function Sidebar({
     [client, notify, refresh],
   );
 
-  const visibleRows = inboxThreads(rows, filter, isUnread, activeThreadId, now);
+  const visibleRows = inboxThreads(rows, filter, activeThreadId, now);
 
   // Opening a thread the Waiting queue does not list (a todo's conversation, a new chat) would leave it
   // unselected in the list, so switch to All. Auto-open on load and plain Inbox navigation keep revealToken 0.
@@ -390,8 +389,8 @@ export function Sidebar({
     }
   }, [activeThreadId, revealToken]);
   const listedRows = useMemo(
-    () => rows.filter((t) => isListed(t, isUnread, activeThreadId)),
-    [rows, isUnread, activeThreadId],
+    () => rows.filter((t) => isListed(t, activeThreadId)),
+    [rows, activeThreadId],
   );
   const actionCount = useMemo(
     () => rows.filter((t) => isWaiting(t, now)).length,
@@ -837,12 +836,7 @@ export function Sidebar({
                                         )
                                       )}
                                       {t.agentId && (
-                                        <span
-                                          className="thread-agent"
-                                          title={t.agentHome ? L.agentHomeThread : undefined}
-                                        >
-                                          {agentName(t.agentId)}
-                                        </span>
+                                        <span className="thread-agent">{agentName(t.agentId)}</span>
                                       )}
                                       {t.lastMessage && !t.background && (
                                         <span className="thread-preview">{t.lastMessage}</span>
@@ -1004,14 +998,13 @@ export function Sidebar({
   );
 }
 
-function kindOf(thread: Pick<ThreadInfo, "background" | "graphId" | "agentHome">): { Icon: LucideIcon; label: string } {
+function kindOf(thread: Pick<ThreadInfo, "background" | "graphId">): { Icon: LucideIcon; label: string } {
   if (thread.background) return { Icon: ListTodo, label: "An agent's work on a todo" };
   if (thread.graphId) return { Icon: Network, label: "Workflow run" };
-  if (thread.agentHome) return { Icon: Bot, label: "Agent conversation" };
   return { Icon: MessageSquare, label: "Conversation" };
 }
 
-function ThreadKindIcon({ thread }: { thread: Pick<ThreadInfo, "background" | "graphId" | "agentHome"> }) {
+function ThreadKindIcon({ thread }: { thread: Pick<ThreadInfo, "background" | "graphId"> }) {
   const { Icon, label } = kindOf(thread);
   return <Icon size={13} className="thread-kind-icon" role="img" aria-label={label} />;
 }

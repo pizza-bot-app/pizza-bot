@@ -5,10 +5,10 @@ import { WorkThreadNotice } from "./ChatPane.js";
 import { pinnedModelLabel } from "./Composer.js";
 
 describe("WorkThreadNotice", () => {
-  it("points the user to the agent's own conversation", () => {
-    const html = renderToStaticMarkup(<WorkThreadNotice agentName="Researcher" onOpenConversation={vi.fn()} />);
-    expect(html).toContain("This is Researcher&#x27;s work on a Todo.");
-    expect(html).toContain("Message Researcher");
+  it("points the user back to the Todo to steer the agent", () => {
+    const html = renderToStaticMarkup(<WorkThreadNotice agentName="Researcher" onOpenTodo={vi.fn()} />);
+    expect(html).toContain("This is Researcher&#x27;s work on a Todo. Comment on the Todo to steer Researcher.");
+    expect(html).toContain("Open the Todo");
     expect(html).toContain('role="note"');
   });
 });

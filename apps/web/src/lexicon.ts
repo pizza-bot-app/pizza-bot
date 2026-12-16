@@ -116,9 +116,6 @@ export const L = {
   todoCheckInsPaused: "Check-ins are paused until Automations is turned on in Settings.",
   todoWorkThread: "Todo",
   todoWorkflows: "Workflows",
-  todoUpdates: "Updates",
-  todoUpdatesImmediate: "Each update",
-  todoUpdatesDigest: "Daily digest (5 pm)",
   todoSnooze: "Snooze",
   todoSnoozeChoose: "Snooze until…",
   todoSnoozeCustom: "Snooze until a date and time",
@@ -138,8 +135,9 @@ export const L = {
   agentUnavailable: "unavailable",
   workflowUnavailable: "workflow no longer exists",
   agentMissingDescription: "This agent is no longer in your catalog, so it can't reply.",
-  agentHomeThread: "Home conversation",
   messageAgent: "Message",
+  agentTodos: "Todos",
+  todoUnread: "New update",
 
   cronSchedule: "Scheduled",
   webhookSchedule: "Webhook",
@@ -166,10 +164,8 @@ export function scheduleKindLabel(kind: "cron" | "webhook"): string {
 }
 
 export function workThreadNotice(agentName: string): string {
-  return `This is ${agentName}'s work on a Todo. Message ${agentName} in your conversation with them.`;
+  return `This is ${agentName}'s work on a Todo. Comment on the Todo to steer ${agentName}.`;
 }
 
-export function messageAgentLabel(agentName: string): string {
-  return `Message ${agentName}`;
-}
+export const OPEN_TODO_LABEL = "Open the Todo";
 

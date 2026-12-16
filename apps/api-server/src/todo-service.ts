@@ -55,14 +55,10 @@ export interface TodoServiceDeps {
   readyAgents: () => Array<{ id: string } & AgentStatus>;
   /** Graph specs that parse; read when assigning and kept for the synchronous check-in hook. */
   listGraphs: () => Promise<GraphSummary[]>;
-  /** Appends an assistant message to a thread's checkpoint. */
-  postToThread: (threadId: string, text: string) => Promise<void>;
-  /** Indexes a posted message for search and, with `notify`, raises it as thread activity. */
-  announce: (threadId: string, options: { notify: boolean }) => Promise<void>;
+  /** Raises the thread as activity, which notifies the user. */
+  announce: (threadId: string) => void;
   /** Removes threads with their checkpoints and search entries, in the background. */
   deleteThreads: (threadIds: string[]) => void;
-  /** Whether the thread's checkpoint is paused on a pending interrupt. */
-  awaitsInput: (threadId: string) => Promise<boolean>;
   timezone: string;
   now?: () => number;
   newThreadId?: () => string;
@@ -89,9 +85,6 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   private graphs: GraphSummary[] = [];
   /** Wakes that arrived while the Todo's last check-in was busy; delivered when that run ends. */
   private readonly pendingWakes = new Map<string, WakeReason>();
-  private readonly homeWrites = new Map<string, Promise<unknown>>();
-  /** Immediate notifications in flight per agent; they count toward the limit before they are recorded. */
-  private readonly sending = new Map<string, number>();
 
   constructor(private readonly deps: TodoServiceDeps) {
     this.newThreadId =
@@ -118,7 +111,9 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
 
   update(id: string, patch: TodoPatch, actor = "user"): Todo | undefined {
     const before = this.deps.todos.get(id);
-    const todo = this.deps.todos.update(id, patch, actor);
+    const { unread, ...edits } = patch;
+    if (unread === false && before?.unread) this.deps.todos.setUnread(id, false);
+    const todo = Object.keys(edits).length > 0 ? this.deps.todos.update(id, edits, actor) : this.deps.todos.get(id);
     if (!todo) return undefined;
     if (patch.completed !== undefined) this.syncSchedule(todo);
     if (todo.completed && !before?.completed) this.subtaskFinished(todo, actor);
@@ -157,11 +152,8 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
       assignment.owner !== undefined
         ? this.deps.todos.setOwner(id, assignment.owner, { actor: "user" })!
         : current;
-    if (assignment.notify !== undefined || assignment.maxCheckIns !== undefined) {
-      todo = this.deps.todos.setPreferences(id, {
-        ...(assignment.notify !== undefined ? { notify: assignment.notify } : {}),
-        ...(assignment.maxCheckIns !== undefined ? { maxCheckIns: assignment.maxCheckIns } : {}),
-      })!;
+    if (assignment.maxCheckIns !== undefined) {
+      todo = this.deps.todos.setPreferences(id, { maxCheckIns: assignment.maxCheckIns })!;
     }
     if (snoozedUntil !== undefined) {
       todo = this.deps.todos.setSnooze(id, snoozedUntil, { actor: "user" })!;
@@ -282,20 +274,12 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   }
 
   /** A background run ended waiting on the user: an `ask_user` question or an approval. */
-  async recordPause(threadId: string, question?: string): Promise<void> {
+  recordPause(threadId: string, question?: string): void {
     const todo = this.deps.todos.forBackgroundThread(threadId);
     if (!todo) return;
     const actor = todo.owner ?? (todo.ownerGraph ? `${TODO_GRAPH_OWNER_PREFIX}${todo.ownerGraph}` : undefined);
     if (!actor) return;
     this.deps.todos.appendEvent(todo.id, { kind: "asked", actor, threadId, ...(question ? { note: question } : {}) });
-    if (todo.owner && question) {
-      // Best effort, and a record only: the paused work thread is the one place to answer and already
-      // raises the notification, so a second unread flag here would compete with the Waiting queue.
-      await this.postToHome(todo.owner, `I asked about "${todo.title}": ${question}\n\nAnswer it under Waiting in your Inbox.`, {
-        notify: false,
-        unread: false,
-      }).catch(() => undefined);
-    }
   }
 
   /** A background run ended; delivers a wake that arrived while it was busy. */
@@ -335,22 +319,6 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     }
   }
 
-  /** Posts each agent's queued notifications as one message in its home thread. */
-  async flushDigests(): Promise<void> {
-    for (const [agentId, entries] of this.deps.todos.pendingDigests()) {
-      const lines = entries.map((entry) => {
-        const title = this.deps.todos.get(entry.todoId)?.title ?? "A Todo";
-        return `- ${title}: ${entry.message}`;
-      });
-      try {
-        await this.postToHome(agentId, ["Here is today's digest:", "", ...lines].join("\n"));
-        this.deps.todos.deleteDigestEntries(entries.map((entry) => entry.id));
-      } catch {
-        // Undelivered entries stay queued for the next digest.
-      }
-    }
-  }
-
   todoForThread(threadId: string): Todo | undefined {
     const todo = this.deps.todos.forBackgroundThread(threadId);
     return todo ? this.withCheckIn(todo) : undefined;
@@ -386,33 +354,18 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return updated ?? this.get(todo.id)!;
   }
 
-  async notifyUser(threadId: string, message: string): Promise<"delivered" | "queued"> {
+  notifyUser(threadId: string, message: string): void {
     const todo = this.ownedBy(threadId);
-    if (todo.notify === "digest") {
-      this.deps.todos.enqueueDigest(todo.owner, todo.id, message);
-      this.deps.todos.appendEvent(todo.id, {
-        kind: "notified",
-        actor: todo.owner,
-        note: `Queued for the daily digest: ${message}`,
-      });
-      return "queued";
-    }
     const since = new Date(this.now() - DAY_MS).toISOString();
-    const inFlight = this.sending.get(todo.owner) ?? 0;
-    const sent = this.deps.todos.countEvents("notified", todo.owner, since, true) + inFlight;
+    const sent = this.deps.todos.countEvents("notified", todo.owner, since);
     if (sent >= TODO_NOTIFY_LIMIT_PER_DAY) {
       throw new TodoRefusal(
         `You have already sent the user ${sent} updates in the last day; record this with update_todo instead.`,
       );
     }
-    this.sending.set(todo.owner, inFlight + 1);
-    try {
-      const homeThreadId = await this.postToHome(todo.owner, message);
-      this.deps.todos.appendEvent(todo.id, { kind: "notified", actor: todo.owner, threadId: homeThreadId, note: message });
-    } finally {
-      this.sending.set(todo.owner, this.sending.get(todo.owner)! - 1);
-    }
-    return "delivered";
+    this.deps.todos.appendEvent(todo.id, { kind: "notified", actor: todo.owner, threadId, note: message });
+    this.deps.todos.setUnread(todo.id, true);
+    this.deps.announce(threadId);
   }
 
   async reassign(threadId: string, toAgentId: string, note: string): Promise<Todo> {
@@ -579,58 +532,6 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     if (!this.deps.threads.get(threadId)?.awaitingAction) return;
     this.deps.triggers.killWaitingOccurrencesForThread(threadId, "the Todo changed hands", new Date(this.now()).toISOString());
     this.deps.threads.update(threadId, { awaitingAction: false });
-  }
-
-  /** Writes to one home thread run one at a time: concurrent writes would branch the same checkpoint. */
-  private async postToHome(
-    agentId: string,
-    text: string,
-    options: { notify: boolean; unread?: boolean } = { notify: true },
-  ): Promise<string> {
-    const previous = this.homeWrites.get(agentId) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(() => this.writeToHome(agentId, text, options));
-    this.homeWrites.set(agentId, next);
-    try {
-      return await next;
-    } finally {
-      if (this.homeWrites.get(agentId) === next) this.homeWrites.delete(agentId);
-    }
-  }
-
-  private async writeToHome(
-    agentId: string,
-    text: string,
-    options: { notify: boolean; unread?: boolean },
-  ): Promise<string> {
-    const status = this.deps.agentStatus(agentId);
-    const home =
-      this.deps.threads.agentHome(agentId) ??
-      this.deps.threads.create({
-        threadId: this.newThreadId(),
-        title: status?.name ?? agentId,
-        agentId,
-        agentHome: true,
-        pinned: true,
-      });
-    if (this.deps.isRunning(home.threadId)) {
-      throw new TodoRefusal("The user is in a conversation with you right now; send this at your next check-in.");
-    }
-    if (home.awaitingAction || (await this.deps.awaitsInput(home.threadId))) {
-      // Writing past a pending approval would discard it.
-      throw new TodoRefusal("The user has a decision waiting in your conversation; send this at your next check-in.");
-    }
-    if (this.deps.isRunning(home.threadId)) {
-      throw new TodoRefusal("The user is in a conversation with you right now; send this at your next check-in.");
-    }
-    await this.deps.postToThread(home.threadId, text);
-    this.deps.threads.update(home.threadId, {
-      ...(options.unread !== false ? { unread: true } : {}),
-      lastMessage: text.slice(0, 500),
-      lastMessageRole: "assistant",
-    });
-    this.deps.threads.touch(home.threadId);
-    await this.deps.announce(home.threadId, { notify: options.notify });
-    return home.threadId;
   }
 
   private ownedBy(threadId: string): AgentOwned {
@@ -815,7 +716,6 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
       ...(todo.steps.length > 0 ? { steps: todo.steps } : {}),
       linkedConversations: todo.threadIds.length,
       ...(todo.budget ? { checkInBudget: `${todo.budget.used} of ${todo.budget.maxCheckIns} used` } : {}),
-      notifications: todo.notify === "digest" ? "batched into a daily digest" : "sent as they happen",
     };
     const parent = todo.parentTodoId ? this.deps.todos.get(todo.parentTodoId) : undefined;
     const children = this.deps.todos.children(todo.id);

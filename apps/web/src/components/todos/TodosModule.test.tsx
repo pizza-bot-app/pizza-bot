@@ -17,7 +17,6 @@ function todo(id: string, fields: Partial<Todo> = {}): Todo {
     title: id,
     notes: "",
     importance: "normal",
-    notify: "immediate",
     steps: [],
     completed: false,
     threadIds: [],
@@ -287,18 +286,16 @@ describe("todo refinements", () => {
     expect(html).not.toContain("Each update");
   });
 
-  it("shows the snooze, the updates mode, and the budget for an agent owner", () => {
+  it("shows the snooze and the budget for an agent owner", () => {
     const html = detail(
       todo("Compare flights", {
         owner: "researcher",
         snoozedUntil: later,
-        notify: "digest",
         budget: { maxCheckIns: 5, used: 2 },
       }),
     );
     expect(html).toContain("Snoozed until");
     expect(html).toContain("Unsnooze");
-    expect(html).toMatch(/<option value="digest" selected="">Daily digest \(5 pm\)<\/option>/);
     expect(html).toContain('value="5"');
     expect(html).toContain("2 of 5 used");
   });

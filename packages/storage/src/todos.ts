@@ -8,7 +8,6 @@ import type {
   TodoCreateInput,
   TodoEvent,
   TodoImportance,
-  TodoNotifyMode,
   TodoPatch,
   TodoStep,
   TodoStepInput,
@@ -26,7 +25,7 @@ interface TodoRow {
   owner: string | null;
   background_thread_id: string | null;
   snoozed_until: string | null;
-  notify_mode: string;
+  unread: number;
   max_check_ins: number | null;
   parent_todo_id: string | null;
   created_at: string;
@@ -47,13 +46,6 @@ interface EventRow {
 }
 
 export type NewTodoEvent = Omit<TodoEvent, "id" | "at">;
-
-export interface DigestEntry {
-  id: string;
-  todoId: string;
-  message: string;
-  at: string;
-}
 
 /** The Todo as stored; the host adds `checkIn` from its trigger. */
 export type StoredTodo = Omit<Todo, "checkIn">;
@@ -114,7 +106,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     for (const [name, type] of [
       ["background_thread_id", "TEXT"],
       ["snoozed_until", "TEXT"],
-      ["notify_mode", "TEXT NOT NULL DEFAULT 'immediate'"],
+      ["unread", "INTEGER NOT NULL DEFAULT 0"],
       ["max_check_ins", "INTEGER"],
       ["parent_todo_id", "TEXT"],
     ] as const) {
@@ -125,13 +117,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_todos_parent ON todos (parent_todo_id);
       CREATE INDEX IF NOT EXISTS idx_todo_events_actor ON todo_events (kind, actor, at);
-      CREATE TABLE IF NOT EXISTS todo_digest (
-        entry_id TEXT PRIMARY KEY,
-        agent_id TEXT NOT NULL,
-        todo_id  TEXT NOT NULL,
-        message  TEXT NOT NULL,
-        at       TEXT NOT NULL
-      );
     `);
   }
 
@@ -178,7 +163,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       owner: null,
       background_thread_id: null,
       snoozed_until: null,
-      notify_mode: "immediate",
+      unread: 0,
       max_check_ins: null,
       parent_todo_id: options.parentTodoId ?? null,
       created_at: now,
@@ -224,7 +209,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       owner: ownerColumn(current),
       background_thread_id: current.backgroundThreadId ?? null,
       snoozed_until: current.snoozedUntil ?? null,
-      notify_mode: current.notify,
+      unread: current.unread ? 1 : 0,
       max_check_ins: current.budget?.maxCheckIns ?? null,
       parent_todo_id: current.parentTodoId ?? null,
       created_at: current.createdAt,
@@ -296,14 +281,13 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
 
   setPreferences(
     id: string,
-    preferences: { notify?: TodoNotifyMode; maxCheckIns?: number | null },
+    preferences: { maxCheckIns?: number | null },
   ): StoredTodo | undefined {
     const current = this.get(id);
     if (!current) return undefined;
     this.db
-      .prepare("UPDATE todos SET notify_mode = ?, max_check_ins = ?, updated_at = ? WHERE todo_id = ?")
+      .prepare("UPDATE todos SET max_check_ins = ?, updated_at = ? WHERE todo_id = ?")
       .run(
-        preferences.notify ?? current.notify,
         preferences.maxCheckIns === undefined ? (current.budget?.maxCheckIns ?? null) : preferences.maxCheckIns,
         this.now(),
         id,
@@ -322,42 +306,18 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       .filter(Boolean);
   }
 
-  enqueueDigest(agentId: string, todoId: string, message: string): void {
-    this.db
-      .prepare("INSERT INTO todo_digest (entry_id, agent_id, todo_id, message, at) VALUES (?, ?, ?, ?, ?)")
-      .run(randomUUID(), agentId, todoId, message, this.now());
+  /** An agent's update the user has not opened yet; opening the Todo clears it. */
+  setUnread(id: string, unread: boolean): void {
+    this.db.prepare("UPDATE todos SET unread = ? WHERE todo_id = ?").run(unread ? 1 : 0, id);
+    this.emit();
   }
 
-  /** Queued digest entries grouped by agent, oldest first; delete them once delivered. */
-  pendingDigests(): Map<string, DigestEntry[]> {
-    const rows = this.db
-      .prepare<[], { entry_id: string; agent_id: string; todo_id: string; message: string; at: string }>(
-        "SELECT entry_id, agent_id, todo_id, message, at FROM todo_digest ORDER BY at, rowid",
-      )
-      .all();
-    const byAgent = new Map<string, DigestEntry[]>();
-    for (const row of rows) {
-      const entry = { id: row.entry_id, todoId: row.todo_id, message: row.message, at: row.at };
-      const list = byAgent.get(row.agent_id);
-      if (list) list.push(entry);
-      else byAgent.set(row.agent_id, [entry]);
-    }
-    return byAgent;
-  }
-
-  deleteDigestEntries(ids: readonly string[]): void {
-    const remove = this.db.prepare("DELETE FROM todo_digest WHERE entry_id = ?");
-    this.db.transaction(() => {
-      for (const id of ids) remove.run(id);
-    })();
-  }
-
-  /** Events of `kind` by `actor` at or after `since`, across all Todos; `withThread` counts only delivered ones. */
-  countEvents(kind: TodoEvent["kind"], actor: string, since: string, withThread = false): number {
+  /** Events of `kind` by `actor` at or after `since`, across all Todos. */
+  countEvents(kind: TodoEvent["kind"], actor: string, since: string): number {
     return (
       this.db
         .prepare<[string, string, string], { n: number }>(
-          `SELECT COUNT(*) AS n FROM todo_events WHERE kind = ? AND actor = ? AND at >= ?${withThread ? " AND thread_id IS NOT NULL" : ""}`,
+          "SELECT COUNT(*) AS n FROM todo_events WHERE kind = ? AND actor = ? AND at >= ?",
         )
         .get(kind, actor, since)?.n ?? 0
     );
@@ -390,7 +350,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     const deleted = this.db.transaction(() => {
       this.db.prepare("DELETE FROM todo_threads WHERE todo_id = ?").run(id);
       this.db.prepare("DELETE FROM todo_events WHERE todo_id = ?").run(id);
-      this.db.prepare("DELETE FROM todo_digest WHERE todo_id = ?").run(id);
       this.db.prepare("UPDATE todos SET parent_todo_id = NULL WHERE parent_todo_id = ?").run(id);
       return this.db.prepare("DELETE FROM todos WHERE todo_id = ?").run(id).changes > 0;
     })();
@@ -582,7 +541,7 @@ function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[]): Stored
         : {}),
     ...(row.background_thread_id ? { backgroundThreadId: row.background_thread_id } : {}),
     ...(row.snoozed_until ? { snoozedUntil: row.snoozed_until } : {}),
-    notify: row.notify_mode === "digest" ? "digest" : "immediate",
+    ...(row.unread === 1 ? { unread: true } : {}),
     ...(row.max_check_ins !== null
       ? { budget: { maxCheckIns: row.max_check_ins, used: checkInsSinceAssigned(history) } }
       : {}),

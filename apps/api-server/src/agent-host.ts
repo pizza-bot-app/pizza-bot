@@ -2,7 +2,6 @@ import {
   BUILTIN_EVAL_TOOL_DESCRIPTION,
   BUILTIN_EVAL_TOOL_REF,
   BUILTIN_TOOL_REFS,
-  TODO_DIGEST_CRON,
   ModelRegistry,
   ModelUnavailableError,
   projectAgentReadiness,
@@ -101,7 +100,6 @@ import {
   resolveMcpConfig,
 } from "./plugins-dir.js";
 import { randomUUID } from "node:crypto";
-import { CronJob } from "cron";
 import { lstat, mkdir, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { ProtocolRunManager } from "./protocol-run-manager.js";
@@ -424,7 +422,6 @@ export class AgentHost {
   readonly folderStore: FolderStore;
   readonly todoStore: TodoStore;
   readonly todoService: TodoService;
-  private digestJob: CronJob | undefined;
   private followUpTimer: ReturnType<typeof setInterval> | undefined;
   readonly search: SearchStore;
   readonly settings: SettingsStore;
@@ -530,16 +527,7 @@ export class AgentHost {
           ...(spec.description ? { description: spec.description } : {}),
           settlesTodos: spec.todoOutcome !== undefined,
         })),
-      awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
-      postToThread: async (threadId, text) => {
-        const graph = await this.threadGraph(threadId);
-        await graph.updateStateAsFinished(threadId, {
-          messages: [{ role: "assistant", content: text, id: `msg_notify_${randomUUID()}` }],
-        });
-      },
-      announce: async (threadId, { notify }) => {
-        await this.runMaintenance.reindexThread(threadId);
-        if (!notify) return;
+      announce: (threadId) => {
         const messageId = `msg_${randomUUID()}`;
         this.threadActivity.append({
           eventId: `${threadId}:${messageId}`,
@@ -594,7 +582,7 @@ export class AgentHost {
             if (this.threadStore.get(threadId)?.background) {
               await this.isolated("record a check-in pause", async () => {
                 const state = await (await this.threadGraph(threadId)).getState(threadId);
-                await this.todoService.recordPause(threadId, askUserQuestion(state.interrupts));
+                this.todoService.recordPause(threadId, askUserQuestion(state.interrupts));
               });
             }
             await this.runMaintenance.reindexThread(threadId);
@@ -971,16 +959,6 @@ export class AgentHost {
     }, FOLLOW_UP_SWEEP_MS);
     this.followUpTimer.unref();
     void this.isolated("wake snoozed Todos", () => this.todoService.sweepFollowUps());
-    this.digestJob ??= CronJob.from({
-      cronTime: TODO_DIGEST_CRON,
-      onTick: () => {
-        if (!this.closing && this.settings.get().enableAutomations) {
-          void this.isolated("post Todo digests", () => this.todoService.flushDigests());
-        }
-      },
-      start: true,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    });
   }
 
   /** Runs a Todo side step of run-end handling so its failure cannot skip the rest. */
@@ -2356,7 +2334,6 @@ export class AgentHost {
     this.mcpRecoveryTimers.clear();
     this.triggerService.stop();
     clearInterval(this.followUpTimer);
-    void this.digestJob?.stop();
     // Warmup may still be opening persistence or spawning MCP children.
     await this.warmup.catch(() => {});
     // Refuse new runs, abort in-flight ones, and drain them; run-end side effects

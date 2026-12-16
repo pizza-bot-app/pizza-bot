@@ -41,8 +41,6 @@ export interface TodoEvent {
   reason?: TodoCheckInReason;
 }
 
-export type TodoNotifyMode = "immediate" | "digest";
-
 export interface TodoCheckIn {
   cron: string;
   timezone: string;
@@ -71,8 +69,8 @@ export interface Todo {
   backgroundThreadId?: string;
   /** Scheduled check-ins are skipped until then; asked-for check-ins and handoffs still run. */
   snoozedUntil?: string;
-  /** `digest` batches the owner's notifications into one daily message. */
-  notify: TodoNotifyMode;
+  /** The owner sent an update the user has not opened yet. */
+  unread?: boolean;
   /** Check-ins allowed since the user last assigned it; `used` counts them. */
   budget?: { maxCheckIns: number; used: number };
   /** The Todo an agent split this one off from with `request_todo`. */
@@ -127,6 +125,8 @@ export const todoPatchSchema = z.object({
   importance: importance.optional(),
   completed: z.boolean().optional(),
   steps: steps.optional(),
+  /** `false` when the user opens the Todo. */
+  unread: z.literal(false).optional(),
 });
 
 export const TODO_NOTE_MAX = 2_000;
@@ -135,8 +135,7 @@ export const todoCommentSchema = z.object({ text: z.string().trim().min(1).max(T
 /** Agent-to-agent handoffs allowed since the user last assigned the Todo. */
 export const TODO_MAX_HANDOFFS = 5;
 
-export const TODO_DIGEST_CRON = "0 17 * * *";
-/** Immediate notifications one agent may send the user in a rolling day. */
+/** Updates one agent may send the user in a rolling day. */
 export const TODO_NOTIFY_LIMIT_PER_DAY = 5;
 export const TODO_MAX_OPEN_SUBTASKS = 10;
 /** Subtasks an agent may request since the user last assigned the Todo, so wake-request loops end. */
@@ -152,7 +151,6 @@ export const todoAssignmentSchema = z.object({
   owner: z.string().min(1).max(200).nullable().optional(),
   checkIn: z.string().trim().min(1).max(200).nullable().optional(),
   snoozedUntil: z.iso.datetime({ offset: true }).nullable().optional(),
-  notify: z.enum(["immediate", "digest"]).optional(),
   maxCheckIns: z.number().int().min(1).max(1000).nullable().optional(),
 });
 
@@ -170,8 +168,8 @@ export type TodoStepInput = z.infer<typeof stepInput>;
 export interface AmbientTodoAccess {
   todoForThread(threadId: string): Todo | undefined;
   recordProgress(threadId: string, update: { note: string } & Pick<TodoPatch, "completed" | "steps">): Todo;
-  /** `queued` when the Todo batches notifications into the daily digest. */
-  notifyUser(threadId: string, message: string): Promise<"delivered" | "queued">;
+  /** Posts the update on the Todo and marks it unread. */
+  notifyUser(threadId: string, message: string): void;
   /** `toAgentId` may be `graph:<id>`: a graph is a final destination. */
   reassign(threadId: string, toAgentId: string, note: string): Promise<Todo>;
   snooze(threadId: string, until: string, note: string): Todo;

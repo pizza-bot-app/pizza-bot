@@ -75,14 +75,14 @@ export function ambientTools(access: AmbientTodoAccess) {
   );
 
   const notifyUser = tool(
-    async (input: { message: string }, config?: ToolRunnableConfig) =>
-      (await access.notifyUser(callingThread(config), input.message)) === "queued"
-        ? "Queued for the user's daily digest."
-        : "Delivered to your conversation with the user.",
+    (input: { message: string }, config?: ToolRunnableConfig) => {
+      access.notifyUser(callingThread(config), input.message);
+      return "Posted on the Todo; the user is notified.";
+    },
     {
       name: "notify_user",
       description:
-        "Send the user a message in their conversation with you. Use sparingly: only news they " +
+        "Post an update on the Todo and notify the user. Use sparingly: only news they " +
         "would want now, written so it makes sense on its own.",
       schema: z.object({ message: note.describe("The message, in your own words to the user.") }),
     },

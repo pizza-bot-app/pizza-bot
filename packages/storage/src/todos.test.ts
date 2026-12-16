@@ -224,12 +224,11 @@ describe("TodoStore", () => {
     it("counts budgeted check-ins since the user last assigned it", () => {
       const s = store(ticking());
       const todo = s.create({ title: "a" });
-      expect(s.get(todo.id)!.notify).toBe("immediate");
       s.setOwner(todo.id, "researcher", { actor: "user" });
-      s.setPreferences(todo.id, { maxCheckIns: 3, notify: "digest" });
+      s.setPreferences(todo.id, { maxCheckIns: 3 });
       s.appendEvent(todo.id, { kind: "check-in", actor: "researcher", reason: "cron" });
       s.appendEvent(todo.id, { kind: "check-in", actor: "researcher", reason: "cron" });
-      expect(s.get(todo.id)).toMatchObject({ notify: "digest", budget: { maxCheckIns: 3, used: 2 } });
+      expect(s.get(todo.id)).toMatchObject({ budget: { maxCheckIns: 3, used: 2 } });
       s.setOwner(todo.id, "booker", { actor: "user" });
       expect(s.get(todo.id)!.budget).toEqual({ maxCheckIns: 3, used: 0 });
       expect(s.setPreferences(todo.id, { maxCheckIns: null })!.budget).toBeUndefined();
@@ -245,25 +244,24 @@ describe("TodoStore", () => {
       expect(s.get(child.id)!.parentTodoId).toBeUndefined();
     });
 
-    it("keeps digest entries until they are deleted as delivered", () => {
+    it("marks a Todo unread until the user opens it", () => {
       const s = store(ticking());
       const a = s.create({ title: "a" });
-      s.enqueueDigest("researcher", a.id, "first");
-      s.enqueueDigest("booker", a.id, "other");
-      s.enqueueDigest("researcher", a.id, "second");
-      const pending = s.pendingDigests();
-      expect(pending.get("researcher")!.map((entry) => entry.message)).toEqual(["first", "second"]);
-      s.deleteDigestEntries(pending.get("researcher")!.map((entry) => entry.id));
-      expect([...s.pendingDigests().keys()]).toEqual(["booker"]);
+      expect(s.get(a.id)!.unread).toBeUndefined();
+      s.setUnread(a.id, true);
+      expect(s.get(a.id)!.unread).toBe(true);
+      s.update(a.id, { title: "b" });
+      expect(s.get(a.id)!.unread).toBe(true);
+      s.setUnread(a.id, false);
+      expect(s.get(a.id)!.unread).toBeUndefined();
     });
 
-    it("counts delivered notifications by actor since a time", () => {
+    it("counts notifications by actor since a time", () => {
       const s = store(ticking());
       const a = s.create({ title: "a" });
-      s.appendEvent(a.id, { kind: "notified", actor: "researcher", threadId: "home" });
-      s.appendEvent(a.id, { kind: "notified", actor: "researcher", note: "queued" });
-      s.appendEvent(a.id, { kind: "notified", actor: "booker", threadId: "home" });
-      expect(s.countEvents("notified", "researcher", "2026-01-01T00:00:00.000Z", true)).toBe(1);
+      s.appendEvent(a.id, { kind: "notified", actor: "researcher", threadId: "work" });
+      s.appendEvent(a.id, { kind: "notified", actor: "researcher", threadId: "work" });
+      s.appendEvent(a.id, { kind: "notified", actor: "booker", threadId: "work" });
       expect(s.countEvents("notified", "researcher", "2026-01-01T00:00:00.000Z")).toBe(2);
       expect(s.countEvents("notified", "researcher", "2027-01-01T00:00:00.000Z")).toBe(0);
     });

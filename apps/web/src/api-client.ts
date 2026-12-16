@@ -184,13 +184,6 @@ export class ApiClient {
     });
   }
 
-  /** The agent's pinned home thread, created on first use. */
-  async openAgentHome(agentId: string): Promise<ThreadInfo> {
-    return this.json("open agent conversation", `/agents/${encodeURIComponent(agentId)}/home`, {
-      method: "POST",
-    });
-  }
-
   async listFolders(): Promise<FolderInfo[]> {
     return this.json("list folders", "/folders");
   }
@@ -884,8 +877,6 @@ export interface ThreadInfo {
   graphId?: string;
   /** The agent this thread talks to; absent means Pizza Bot. Fixed at creation. */
   agentId?: string;
-  /** The agent's pinned home thread. */
-  agentHome?: boolean;
   /** An agent's work thread for a Todo; listed only while it awaits the user. */
   background?: true;
   todoId?: string;

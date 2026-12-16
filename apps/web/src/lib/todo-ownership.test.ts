@@ -55,7 +55,7 @@ describe("todoTimeline", () => {
       "You reopened this",
       "Writer completed this",
       "Researcher handed this to Writer: Needs a letter",
-      "Researcher sent you an update",
+      "Researcher posted an update",
       "Researcher asked you a question",
       "Researcher noted: Found two offices",
       "Researcher checked in (scheduled)",

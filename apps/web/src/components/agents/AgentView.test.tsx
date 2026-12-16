@@ -17,7 +17,7 @@ const agent: AgentCatalogEntryInfo = {
   mcpDependencies: [],
 };
 
-function render(onMessage?: () => Promise<void>, memory?: AgentNotesSource): string {
+function render(onMessage?: () => void, memory?: AgentNotesSource): string {
   return renderToStaticMarkup(
     <AgentView
       agent={agent}
@@ -36,7 +36,7 @@ function render(onMessage?: () => Promise<void>, memory?: AgentNotesSource): str
 
 describe("AgentView", () => {
   it("offers to message the agent when the host can open its conversation", () => {
-    expect(render(vi.fn(async () => {}))).toContain("Message");
+    expect(render(vi.fn())).toContain("Message");
     expect(render()).not.toContain("Message");
   });
 

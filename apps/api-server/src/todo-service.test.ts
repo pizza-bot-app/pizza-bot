@@ -22,8 +22,6 @@ function harness(options: { automations?: boolean; now?: () => number } = {}) {
   const appDb = openAppDatabase(":memory:");
   open.push(appDb);
   const running = new Set<string>();
-  const awaiting = new Set<string>();
-  const posted: Array<[string, string]> = [];
   const fired: Array<[string, string]> = [];
   const cancelled: string[] = [];
   const announced: string[] = [];
@@ -56,13 +54,8 @@ function harness(options: { automations?: boolean; now?: () => number } = {}) {
       { id: "triage", name: "Triage", description: "Routes requests.", settlesTodos: true },
       { id: "notes", name: "Notes", settlesTodos: false },
     ],
-    postToThread: async (threadId, text) => {
-      await Promise.resolve();
-      posted.push([threadId, text]);
-    },
-    awaitsInput: async (threadId) => awaiting.has(threadId),
-    announce: async (threadId, { notify }) => {
-      announced.push(notify ? threadId : `quiet:${threadId}`);
+    announce: (threadId) => {
+      announced.push(threadId);
     },
     deleteThreads: (threadIds) => {
       removed.push(...threadIds);
@@ -72,7 +65,7 @@ function harness(options: { automations?: boolean; now?: () => number } = {}) {
     now: options.now ?? (() => NOW),
     newThreadId: () => `th-${threadCounter++}`,
   });
-  return { service, appDb, running, awaiting, posted, fired, cancelled, announced, removed };
+  return { service, appDb, running, fired, cancelled, announced, removed };
 }
 
 function occurrence(reason: TriggerOccurrence["reason"]): TriggerOccurrence {
@@ -149,17 +142,15 @@ describe("TodoService assignment", () => {
     expect(appDb.triggers.forTodo(todo.id)).toBeUndefined();
   });
 
-  it("sets notification mode, budget, and snooze from the same assignment", async () => {
+  it("sets the budget and snooze from the same assignment", async () => {
     const { service } = harness();
     const todo = service.create({ title: "a" });
     const set = (await service.assign(todo.id, {
       owner: "researcher",
-      notify: "digest",
       maxCheckIns: 3,
       snoozedUntil: "2026-11-28T09:00:00.000Z",
     }))!;
     expect(set).toMatchObject({
-      notify: "digest",
       budget: { maxCheckIns: 3, used: 1 },
       snoozedUntil: "2026-11-28T09:00:00.000Z",
     });
@@ -309,75 +300,29 @@ describe("TodoService ambient access", () => {
     expect(() => h.service.recordProgress("not-a-check-in", { note: "x" })).toThrow(/no longer owns a Todo/);
   });
 
-  it("notifies in the agent's home thread, creating it once, and waits out a live conversation", async () => {
+  it("posts an update on the Todo, marks it unread, and notifies from the work thread", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
-    await h.service.notifyUser(threadId, "Cheapest fare is Tuesday.");
-    const home = h.appDb.threadStore.agentHome("researcher")!;
-    expect(home).toMatchObject({ pinned: true, unread: true, lastMessage: "Cheapest fare is Tuesday.", title: "Researcher" });
-    expect(h.posted).toEqual([[home.threadId, "Cheapest fare is Tuesday."]]);
-    expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "notified", threadId: home.threadId });
-
-    h.running.add(home.threadId);
-    await expect(h.service.notifyUser(threadId, "Again")).rejects.toThrow(/in a conversation with you/);
-    expect(h.posted).toHaveLength(1);
+    h.service.notifyUser(threadId, "Cheapest fare is Tuesday.");
+    const after = h.service.get(todo.id)!;
+    expect(after.unread).toBe(true);
+    expect(after.history.at(-1)).toMatchObject({ kind: "notified", actor: "researcher", threadId, note: "Cheapest fare is Tuesday." });
+    expect(h.announced).toEqual([threadId]);
+    expect(h.service.update(todo.id, { unread: false })!.unread).toBeUndefined();
   });
 
-  it("limits immediate notifications per agent per day", async () => {
+  it("limits notifications per agent per day", async () => {
     const h = harness();
     const { threadId } = await ownedTodo(h);
-    for (let i = 0; i < 5; i++) await h.service.notifyUser(threadId, `update ${i}`);
-    await expect(h.service.notifyUser(threadId, "one more")).rejects.toThrow(/already sent the user 5 updates/);
+    for (let i = 0; i < 5; i++) h.service.notifyUser(threadId, `update ${i}`);
+    expect(() => h.service.notifyUser(threadId, "one more")).toThrow(/already sent the user 5 updates/);
   });
 
-  it("queues digest notifications and posts one message per agent", async () => {
+  it("records a pause with its question", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
-    await h.service.assign(todo.id, { notify: "digest" });
-    await h.service.notifyUser(threadId, "Fares are in.");
-    await h.service.notifyUser(threadId, "Hotel is booked.");
-    expect(h.posted).toEqual([]);
-    expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "notified", note: "Queued for the daily digest: Hotel is booked." });
-
-    await h.service.flushDigests();
-    expect(h.posted).toHaveLength(1);
-    expect(h.posted[0]![1]).toBe("Here is today's digest:\n\n- Compare flights: Fares are in.\n- Compare flights: Hotel is booked.");
-    await h.service.flushDigests();
-    expect(h.posted).toHaveLength(1);
-  });
-
-  it("keeps a digest queued while the user is talking to the agent", async () => {
-    const h = harness();
-    const { todo, threadId } = await ownedTodo(h);
-    await h.service.assign(todo.id, { notify: "digest" });
-    await h.service.notifyUser(threadId, "Fares are in.");
-    const home = h.appDb.threadStore.create({ threadId: "home", agentId: "researcher", agentHome: true });
-    h.running.add(home.threadId);
-    await h.service.flushDigests();
-    expect(h.posted).toEqual([]);
-    h.running.delete(home.threadId);
-    await h.service.flushDigests();
-    expect(h.posted).toHaveLength(1);
-  });
-
-  it("records a pause with its question and keeps a quiet, unread-free record in the home thread", async () => {
-    const h = harness();
-    const { todo, threadId } = await ownedTodo(h);
-    await h.service.recordPause(threadId, "Window or aisle?");
+    h.service.recordPause(threadId, "Window or aisle?");
     expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "asked", actor: "researcher", threadId, note: "Window or aisle?" });
-    expect(h.posted[0]![1]).toBe('I asked about "Compare flights": Window or aisle?\n\nAnswer it under Waiting in your Inbox.');
-    expect(h.announced).toEqual([`quiet:${h.posted[0]![0]}`]);
-    expect(h.appDb.threadStore.get(h.posted[0]![0])?.unread).toBe(false);
-  });
-
-  it("preserves an existing unread flag on the home thread when recording a quiet pause", async () => {
-    const h = harness();
-    const { threadId } = await ownedTodo(h);
-    await h.service.notifyUser(threadId, "Fares dropped.");
-    const homeId = h.posted[0]![0];
-    expect(h.appDb.threadStore.get(homeId)?.unread).toBe(true);
-    await h.service.recordPause(threadId, "Window or aisle?");
-    expect(h.appDb.threadStore.get(homeId)?.unread).toBe(true);
   });
 
   it("records a failed check-in with its error", async () => {
@@ -634,27 +579,6 @@ describe("TodoService comments", () => {
 });
 
 describe("TodoService review fixes", () => {
-  it("does not write past a decision waiting in the home thread", async () => {
-    const h = harness();
-    const { threadId } = await ownedTodo(h);
-    await h.service.notifyUser(threadId, "first");
-    const home = h.appDb.threadStore.agentHome("researcher")!;
-    h.awaiting.add(home.threadId);
-    await expect(h.service.notifyUser(threadId, "second")).rejects.toThrow(/decision waiting/);
-    h.awaiting.delete(home.threadId);
-    h.appDb.threadStore.update(home.threadId, { awaitingAction: true });
-    await expect(h.service.notifyUser(threadId, "third")).rejects.toThrow(/decision waiting/);
-    expect(h.posted).toHaveLength(1);
-  });
-
-  it("serializes concurrent writes to one home thread", async () => {
-    const h = harness();
-    const { threadId } = await ownedTodo(h);
-    await Promise.all([h.service.notifyUser(threadId, "one"), h.service.notifyUser(threadId, "two")]);
-    expect(h.posted.map(([, text]) => text).sort()).toEqual(["one", "two"]);
-    expect(h.announced).toEqual([h.posted[0]![0], h.posted[0]![0]]);
-  });
-
   it("delivers a wake that arrived while the last check-in was busy", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
@@ -855,38 +779,6 @@ describe("TodoService review fixes", () => {
     h.appDb.todos.appendEvent(todo.id, { kind: "subtask", actor: "booker", note: "finished: x" });
     h.service.resolveCheckIn(trigger, occurrence("cron"));
     expect(h.service.get(todo.id)!.history.filter((e) => e.kind === "paused")).toHaveLength(1);
-  });
-
-  it("reports a digest notification as queued", async () => {
-    const h = harness();
-    const { todo, threadId } = await ownedTodo(h);
-    expect(await h.service.notifyUser(threadId, "x")).toBe("delivered");
-    await h.service.assign(todo.id, { notify: "digest" });
-    expect(await h.service.notifyUser(threadId, "y")).toBe("queued");
-  });
-
-  it("holds the daily limit against parallel notifications", async () => {
-    const h = harness();
-    const { threadId } = await ownedTodo(h);
-    const results = await Promise.allSettled(
-      Array.from({ length: 12 }, (_, i) => h.service.notifyUser(threadId, `update ${i}`)),
-    );
-    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(5);
-    expect(h.posted).toHaveLength(5);
-    await expect(h.service.notifyUser(threadId, "later")).rejects.toThrow(/already sent the user 5 updates/);
-  });
-
-  it("does not count a notification that was not delivered against the limit", async () => {
-    const h = harness();
-    const { threadId } = await ownedTodo(h);
-    const home = h.appDb.threadStore.create({ threadId: "home", agentId: "researcher", agentHome: true });
-    h.running.add(home.threadId);
-    for (let i = 0; i < 6; i++) {
-      await expect(h.service.notifyUser(threadId, `refused ${i}`)).rejects.toThrow(/in a conversation with you/);
-    }
-    h.running.delete(home.threadId);
-    for (let i = 0; i < 5; i++) await h.service.notifyUser(threadId, `update ${i}`);
-    expect(h.posted).toHaveLength(5);
   });
 
   it("keeps a finished subtask's title inside the record", async () => {

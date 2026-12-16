@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Todo, TodoAssignment as TodoAssignmentPatch } from "@pizza-bot/core";
 import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
-import { AlarmClock, Bell, Bot, CalendarClock, ExternalLink, Gauge, RefreshCw } from "lucide-react";
+import { AlarmClock, Bot, CalendarClock, ExternalLink, Gauge, RefreshCw } from "lucide-react";
 import { recipientOptions, type RecipientOption } from "../../lib/thread-agent.js";
 import {
   CHECK_IN_ON_REQUEST_LABEL,
@@ -154,23 +154,6 @@ export function TodoAssignment({
             )}
           </div>
           <TodoSnooze todo={todo} onAssign={onAssign} />
-          {todo.owner && (
-            <div className="todo-assign-row">
-              <Bell size={14} aria-hidden="true" className="todo-assign-icon" />
-              <span className="todo-assign-label">{L.todoUpdates}</span>
-              <select
-                className="recipient-select"
-                aria-label={L.todoUpdates}
-                value={todo.notify}
-                onChange={(event) =>
-                  void onAssign({ notify: event.target.value === "digest" ? "digest" : "immediate" })
-                }
-              >
-                <option value="immediate">{L.todoUpdatesImmediate}</option>
-                <option value="digest">{L.todoUpdatesDigest}</option>
-              </select>
-            </div>
-          )}
           <TodoBudget todo={todo} onAssign={onAssign} />
           <div className="todo-assign-row">
             <button
