@@ -157,6 +157,8 @@ export const threadStateWireSchema = z.object({
   created_at: z.string(),
   /** Optional for compatibility with servers that predate durable HITL state. */
   awaiting_input: z.boolean().optional(),
+  /** Whether the server has a run in flight; a run cut short by a restart leaves `next` set without one. */
+  running: z.boolean().optional(),
 });
 export type ThreadStateWire = z.infer<typeof threadStateWireSchema>;
 

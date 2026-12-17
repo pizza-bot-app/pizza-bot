@@ -1267,5 +1267,6 @@ function fromWireState(s: ThreadStateWire): ThreadState {
     next: s.next,
     createdAt: s.created_at,
     ...(s.awaiting_input !== undefined ? { awaitingInput: s.awaiting_input } : {}),
+    ...(s.running !== undefined ? { running: s.running } : {}),
   };
 }

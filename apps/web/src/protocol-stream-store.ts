@@ -4,6 +4,7 @@ import {
   CUT_OFF_TOOL_CALLS_CHANNEL,
   type HitlDecision,
   type AttachmentMeta,
+  type ThreadState,
   type ThreadStateValues,
   BLANK_TURN_CHANNEL,
 } from "@pizza-bot/core";
@@ -102,6 +103,17 @@ interface QueuedSteer {
 
 const QUEUED_RETRY_LABEL = "Retry";
 
+export interface ThreadSnapshot {
+  messages: UIMessageLike[];
+  phase: "running" | "waiting" | "idle";
+}
+
+/** `next` alone misreads a run cut short by a server restart as still running. */
+export function snapshotPhase(state: Pick<ThreadState, "next" | "awaitingInput" | "running">): ThreadSnapshot["phase"] {
+  if (state.awaitingInput) return "waiting";
+  return (state.running ?? state.next.length > 0) ? "running" : "idle";
+}
+
 export class ProtocolStreamStore {
   private readonly entries = new Map<string, ThreadEntry>();
   private readonly slices = new Map<string, ProtocolThreadSlice>();
@@ -125,6 +137,15 @@ export class ProtocolStreamStore {
     private readonly maxInactiveControllers = 12,
     private readonly maxParallelRuns = MAX_PARALLEL_BROWSER_RUNS,
   ) {}
+
+  /** A thread's checkpointed messages and run phase, read without attaching a stream. */
+  async readSnapshot(threadId: string): Promise<ThreadSnapshot> {
+    const state = await this.apiClient.getState(threadId);
+    return {
+      messages: messagesToUI((state.values.messages ?? []) as unknown as RawMessage[], threadId),
+      phase: snapshotPhase(state),
+    };
+  }
 
   getSlice(threadId: string | null): ProtocolThreadSlice {
     return (threadId ? this.slices.get(threadId) : undefined) ?? EMPTY_PROTOCOL_SLICE;

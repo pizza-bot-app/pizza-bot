@@ -169,7 +169,7 @@ export function protocolRoutes(host: AgentHost): Hono {
     await host.whenReady();
     const threadId = c.req.param("thread_id");
     const state = await (await host.threadGraph(threadId)).getState(threadId);
-    return c.json(toProtocolState(state));
+    return c.json({ ...toProtocolState(state), running: host.protocolRuns.isRunning(threadId) });
   });
 
   return app;

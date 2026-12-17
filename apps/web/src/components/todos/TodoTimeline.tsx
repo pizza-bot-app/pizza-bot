@@ -80,6 +80,7 @@ export function TodoTimeline({
                     reason={entry.checkInReason}
                     live={newest && threadId === liveThreadId}
                     startedAt={entry.at}
+                    version={history.length}
                     onOpenTranscript={() => onOpenThread(entry as TimelineEntry & { threadId: string })}
                   />
                 </span>

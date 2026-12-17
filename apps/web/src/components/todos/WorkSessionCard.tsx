@@ -1,5 +1,5 @@
-/** One check-in session on a Todo's timeline, composed from Trace like the Chain of Thought pattern; loads its thread only when shown. */
-import { useState } from "react";
+/** One check-in session on a Todo's timeline, composed from Trace like the Chain of Thought pattern; reads checkpoints, never a stream. */
+import { useEffect, useState } from "react";
 import { Bot, WrenchIcon } from "lucide-react";
 import {
   Trace,
@@ -11,8 +11,9 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
-import { useThreadSlice } from "../../use-thread-slice.js";
-import { workSessions, type WorkStep } from "../../lib/work-sessions.js";
+import type { UIMessageLike } from "@/projection";
+import { protocolStreamStore as streamStore, type ThreadSnapshot } from "../../protocol-stream-store.js";
+import { workSessions, type WorkSession, type WorkStep } from "../../lib/work-sessions.js";
 
 interface WorkSessionCardProps {
   threadId: string;
@@ -25,58 +26,109 @@ interface WorkSessionCardProps {
   live: boolean;
   /** When the check-in started. */
   startedAt: string;
+  /** Changes whenever the Todo's history does, so a paused or finished session re-reads. */
+  version?: number;
   onOpenTranscript: () => void;
 }
 
 export function WorkSessionCard(props: WorkSessionCardProps) {
   const [open, setOpen] = useState(false);
-  if (!open && !props.live) {
-    return (
-      <Trace>
-        <TraceCollapsible open={false} onOpenChange={setOpen}>
-          <TraceCollapsibleTrigger>
-            <SessionLine ownerName={props.ownerName} reason={props.reason} />
-          </TraceCollapsibleTrigger>
-        </TraceCollapsible>
-      </Trace>
-    );
-  }
-  return <LoadedSessionCard {...props} open={open} onOpenChange={setOpen} />;
+  const snapshot = useSessionSnapshot(props.threadId, props.live || open, props.live, props.startedAt, props.version);
+  const session = snapshot.messages ? workSessions(snapshot.messages)[props.ordinal] : undefined;
+  const status = sessionStatus(snapshot, props.live, session !== undefined, props.startedAt);
+  return (
+    <SessionCard
+      {...props}
+      open={open}
+      onOpenChange={setOpen}
+      session={session}
+      loaded={snapshot.messages !== undefined || snapshot.failed}
+      status={status}
+    />
+  );
 }
 
-function LoadedSessionCard({
-  threadId,
-  ordinal,
+type CardProps = WorkSessionCardProps & { open: boolean; onOpenChange: (open: boolean) => void };
+
+interface SessionSnapshot {
+  messages?: UIMessageLike[];
+  phase?: ThreadSnapshot["phase"];
+  failed: boolean;
+}
+
+// Cards read the checkpoint instead of attaching a stream: each attached thread holds two of the
+// six connections a browser allows per host, and a timeline can list many sessions. The live one
+// re-reads while it runs.
+function useSessionSnapshot(
+  threadId: string,
+  enabled: boolean,
+  live: boolean,
+  startedAt: string,
+  version: number | undefined,
+): SessionSnapshot {
+  const [snapshot, setSnapshot] = useState<SessionSnapshot>({ failed: false });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    streamStore.readSnapshot(threadId).then(
+      (read) => {
+        if (cancelled) return;
+        setSnapshot({ messages: read.messages, phase: read.phase, failed: false });
+        if (live && (read.phase === "running" || startingWindow(startedAt))) {
+          timer = setTimeout(() => setTick((n) => n + 1), LIVE_REFRESH_MS);
+        }
+      },
+      () => !cancelled && setSnapshot((prev) => ({ ...prev, failed: true })),
+    );
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [threadId, enabled, live, startedAt, version, tick]);
+  return snapshot;
+}
+
+/** A session reads as working or waiting only while it is the Todo's live one. */
+export function sessionStatus(
+  snapshot: Pick<SessionSnapshot, "phase" | "failed">,
+  live: boolean,
+  hasSession: boolean,
+  startedAt: string,
+  now = Date.now(),
+): SessionStatus | undefined {
+  if (snapshot.failed) return "error";
+  if (!live) return undefined;
+  if (snapshot.phase === "waiting") return "waiting";
+  // A just-started check-in runs before its prompt reaches the checkpoint; the window keeps a
+  // session that never wrote one from reading as running forever.
+  if (snapshot.phase === "running" || (!hasSession && startingWindow(startedAt, now))) return "running";
+  return undefined;
+}
+
+function startingWindow(startedAt: string, now = Date.now()): boolean {
+  return now - Date.parse(startedAt) < STARTING_MS;
+}
+
+function SessionCard({
   ownerName,
   reason,
-  live,
-  startedAt,
   open,
   onOpenChange,
   onOpenTranscript,
-}: WorkSessionCardProps & { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const slice = useThreadSlice(threadId, true);
-  const sessions = workSessions(slice.messages);
-  const session = sessions[ordinal];
-  const newest = ordinal >= sessions.length - 1;
-  // A just-started check-in runs before its prompt reaches the transcript; the window keeps a
-  // session that never wrote a message from reading as running forever.
-  const starting = live && !session && slice.status !== "error" && Date.now() - Date.parse(startedAt) < STARTING_MS;
-  const running = (slice.status === "streaming" && newest) || starting;
-  const failed = slice.status === "error" && newest;
+  session,
+  loaded,
+  status,
+}: CardProps & { session: WorkSession | undefined; loaded: boolean; status: SessionStatus | undefined }) {
   return (
     <Trace>
       <TraceCollapsible open={open} onOpenChange={onOpenChange}>
         <TraceCollapsibleTrigger>
-          <SessionLine
-            ownerName={ownerName}
-            reason={reason}
-            steps={session?.steps.length}
-            status={running ? "running" : failed ? "error" : undefined}
-          />
+          <SessionLine ownerName={ownerName} reason={reason} steps={session?.steps.length} status={status} />
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent className="space-y-2">
-          {!slice.attached && !session ? (
+          {!loaded ? (
             <TraceLine status="pending">
               <TraceTitle>Loading…</TraceTitle>
             </TraceLine>
@@ -97,6 +149,20 @@ function LoadedSessionCard({
   );
 }
 
+export type SessionStatus = "running" | "waiting" | "error";
+
+const SESSION_VERB: Record<SessionStatus, string> = {
+  running: "is working",
+  waiting: "is waiting on you",
+  error: "stopped with an error",
+};
+
+const TRACE_STATUS: Record<SessionStatus, "running" | "pending" | "error"> = {
+  running: "running",
+  waiting: "pending",
+  error: "error",
+};
+
 function SessionLine({
   ownerName,
   reason,
@@ -106,14 +172,14 @@ function SessionLine({
   ownerName: string;
   reason?: string | undefined;
   steps?: number | undefined;
-  status?: "running" | "error" | undefined;
+  status?: SessionStatus | undefined;
 }) {
-  const verb = status === "running" ? "is working" : status === "error" ? "stopped with an error" : "worked";
+  const verb = status ? SESSION_VERB[status] : "worked";
   const detail = [reason, steps === undefined ? undefined : `${steps} ${steps === 1 ? "step" : "steps"}`]
     .filter(Boolean)
     .join(" · ");
   return (
-    <TraceLine status={status}>
+    <TraceLine status={status ? TRACE_STATUS[status] : undefined}>
       <TraceIcon>
         <Bot />
       </TraceIcon>
@@ -126,6 +192,7 @@ function SessionLine({
 }
 
 const STARTING_MS = 60_000;
+const LIVE_REFRESH_MS = 2_000;
 
 const STEP_STATUS: Record<WorkStep["state"], "running" | "error" | "pending" | undefined> = {
   "input-streaming": "running",

@@ -743,8 +743,11 @@ page lists the Todos it owns.
 
 A Todo's detail assigns it and shows its timeline, newest first, with a comment box
 above it. Each check-in is a collapsed work-session card (built on the vendored
-shadcn Trace) that loads the work thread only when expanded or still running, and
-lists the session's tool steps and closing summary. Background check-in threads
+shadcn Trace) that lists the session's tool steps and closing summary. Cards read
+the thread's checkpoint over REST, the live one every two seconds while it runs,
+and never attach a stream: the SDK holds two connections per watched thread and a
+browser allows six per host, so a timeline of streaming cards stalls every other
+request. Background check-in threads
 appear only in the Waiting view, and an `ask_user` pause renders as a question
 card that takes a typed answer.
 
