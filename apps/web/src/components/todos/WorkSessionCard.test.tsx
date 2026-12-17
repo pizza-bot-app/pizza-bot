@@ -16,9 +16,13 @@ describe("sessionStatus", () => {
     expect(sessionStatus({ phase: "running", failed: false }, false, true, started, at(5))).toBeUndefined();
   });
 
-  it("treats a live session with nothing checkpointed yet as starting, for a minute", () => {
-    expect(sessionStatus({ phase: "idle", failed: false }, true, false, started, at(5))).toBe("running");
-    expect(sessionStatus({ phase: "idle", failed: false }, true, false, started, at(61))).toBeUndefined();
+  it("treats a live session as starting until its first read, for a minute", () => {
+    expect(sessionStatus({ failed: false }, true, false, started, at(5))).toBe("running");
+    expect(sessionStatus({ failed: false }, true, false, started, at(61))).toBeUndefined();
+  });
+
+  it("trusts a read that finds nothing running, as for a workflow run that failed at once", () => {
+    expect(sessionStatus({ phase: "idle", failed: false }, true, false, started, at(5))).toBeUndefined();
   });
 
   it("reports a failed read", () => {

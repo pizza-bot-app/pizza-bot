@@ -112,10 +112,13 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const before = this.deps.todos.get(id);
     const { unread, ...edits } = patch;
     if (unread === false && before?.unread) this.deps.todos.setUnread(id, false);
+    // The user finishing a Todo ends its owner's work on it, so a running check-in can't undo that.
+    if (patch.completed === true && actor === "user" && before && !before.completed) {
+      this.closeWorkThread(before, "the user completed the Todo");
+    }
     const todo = Object.keys(edits).length > 0 ? this.deps.todos.update(id, edits, actor) : this.deps.todos.get(id);
     if (!todo) return undefined;
     if (patch.completed !== undefined) this.syncSchedule(todo);
-    if (patch.completed === true && actor === "user") this.pendingWakes.delete(id);
     return this.withCheckIn(todo);
   }
 
@@ -421,13 +424,13 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
    * Stops the check-in of a Todo the user takes back, hands elsewhere, or deletes: its
    * other tools would keep acting for the old owner, and a paused one would wait forever.
    */
-  private closeWorkThread(todo: StoredTodo): void {
+  private closeWorkThread(todo: StoredTodo, reason = "the Todo changed hands"): void {
     this.pendingWakes.delete(todo.id);
     const threadId = todo.backgroundThreadId;
     if (!threadId) return;
     if (this.deps.isRunning(threadId)) this.deps.cancelRun(threadId);
     if (!this.deps.threads.get(threadId)?.awaitingAction) return;
-    this.deps.triggers.killWaitingOccurrencesForThread(threadId, "the Todo changed hands", new Date(this.now()).toISOString());
+    this.deps.triggers.killWaitingOccurrencesForThread(threadId, reason, new Date(this.now()).toISOString());
     this.deps.threads.update(threadId, { awaitingAction: false });
   }
 

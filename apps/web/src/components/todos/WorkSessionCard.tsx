@@ -26,6 +26,8 @@ interface WorkSessionCardProps {
   live: boolean;
   /** When the check-in started. */
   startedAt: string;
+  /** The Todo recorded this check-in as failed. */
+  failed?: boolean;
   /** Changes whenever the Todo's history does, so a paused or finished session re-reads. */
   version?: number;
   onOpenTranscript: () => void;
@@ -35,7 +37,7 @@ export function WorkSessionCard(props: WorkSessionCardProps) {
   const [open, setOpen] = useState(false);
   const snapshot = useSessionSnapshot(props.threadId, props.live || open, props.live, props.startedAt, props.version);
   const session = snapshot.messages ? workSessions(snapshot.messages)[props.ordinal] : undefined;
-  const status = sessionStatus(snapshot, props.live, session !== undefined, props.startedAt);
+  const status = props.failed ? "error" : sessionStatus(snapshot, props.live, session !== undefined, props.startedAt);
   return (
     <SessionCard
       {...props}
@@ -101,9 +103,10 @@ export function sessionStatus(
   if (snapshot.failed) return "error";
   if (!live) return undefined;
   if (snapshot.phase === "waiting") return "waiting";
-  // A just-started check-in runs before its prompt reaches the checkpoint; the window keeps a
-  // session that never wrote one from reading as running forever.
-  if (snapshot.phase === "running" || (!hasSession && startingWindow(startedAt, now))) return "running";
+  if (snapshot.phase === "running") return "running";
+  // Before the first read, a just-started check-in has written nothing yet; the window keeps
+  // one whose state cannot be read from reading as running forever.
+  if (snapshot.phase === undefined && !hasSession && startingWindow(startedAt, now)) return "running";
   return undefined;
 }
 

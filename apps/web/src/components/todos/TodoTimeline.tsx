@@ -19,7 +19,7 @@ import {
 import { relativeTime } from "../../lib/conversation.js";
 import { todoTimeline, type TimelineEntry } from "../../lib/todo-ownership.js";
 import { L } from "../../lexicon.js";
-import { checkInOrdinal } from "../../lib/work-sessions.js";
+import { checkInFailed, checkInOrdinal } from "../../lib/work-sessions.js";
 import { WorkSessionCard } from "./WorkSessionCard.js";
 
 const ICONS: Record<TodoEvent["kind"], LucideIcon> = {
@@ -80,6 +80,7 @@ export function TodoTimeline({
                     reason={entry.checkInReason}
                     live={newest && threadId === liveThreadId}
                     startedAt={entry.at}
+                    failed={checkInFailed(history, entry.id)}
                     version={history.length}
                     onOpenTranscript={() => onOpenThread(entry as TimelineEntry & { threadId: string })}
                   />

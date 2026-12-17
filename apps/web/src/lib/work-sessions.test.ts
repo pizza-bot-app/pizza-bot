@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TodoEvent } from "@pizza-bot/core";
 import type { UIMessageLike } from "@/projection";
-import { checkInOrdinal, workSessions } from "./work-sessions.js";
+import { checkInFailed, checkInOrdinal, workSessions } from "./work-sessions.js";
 
 const user = (id: string): UIMessageLike => ({ id, role: "user", parts: [{ type: "text", text: "check in" }] });
 const assistant = (id: string, parts: UIMessageLike["parts"]): UIMessageLike => ({ id, role: "assistant", parts });
@@ -48,5 +48,20 @@ describe("checkInOrdinal", () => {
 
   it("ignores events that are not check-ins", () => {
     expect(checkInOrdinal(history, "e3")).toBeUndefined();
+  });
+});
+
+describe("checkInFailed", () => {
+  const event = (id: string, kind: TodoEvent["kind"], threadId?: string): TodoEvent =>
+    ({ id, at: "", kind, actor: "triage", ...(threadId ? { threadId } : {}) }) as TodoEvent;
+  it("finds a failure recorded before the thread's next check-in", () => {
+    const history = [
+      event("1", "check-in", "t"),
+      event("2", "failed", "t"),
+      event("3", "check-in", "t"),
+      event("4", "progress"),
+    ];
+    expect(checkInFailed(history, "1")).toBe(true);
+    expect(checkInFailed(history, "3")).toBe(false);
   });
 });

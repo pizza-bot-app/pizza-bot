@@ -53,3 +53,16 @@ export function checkInOrdinal(history: readonly TodoEvent[], eventId: string): 
   const sameThread = history.filter((e) => e.kind === "check-in" && e.threadId === event.threadId);
   return sameThread.findIndex((e) => e.id === eventId);
 }
+
+/** Whether the check-in ended in a recorded failure before its thread's next check-in. */
+export function checkInFailed(history: readonly TodoEvent[], eventId: string): boolean {
+  const start = history.findIndex((e) => e.id === eventId);
+  const threadId = history[start]?.threadId;
+  if (start < 0 || !threadId) return false;
+  for (const event of history.slice(start + 1)) {
+    if (event.threadId !== threadId) continue;
+    if (event.kind === "check-in") return false;
+    if (event.kind === "failed") return true;
+  }
+  return false;
+}

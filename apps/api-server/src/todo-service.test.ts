@@ -531,13 +531,13 @@ describe("TodoService comments", () => {
     expect(h.fired).toEqual([[`todo_${todo.id}`, "comment"]]);
   });
 
-  it("drops a held comment when the user completes the Todo themselves", async () => {
+  it("cancels the running check-in and drops a held comment when the user completes the Todo", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     h.running.add(threadId);
     expect(h.service.comment(todo.id, "Never mind.").wake).toBe("queued");
     h.service.update(todo.id, { completed: true });
-    h.running.delete(threadId);
+    expect(h.cancelled).toEqual([threadId]);
     h.service.runEnded(threadId);
     expect(h.service.get(todo.id)!.completed).toBe(true);
     expect(h.fired).toEqual([]);

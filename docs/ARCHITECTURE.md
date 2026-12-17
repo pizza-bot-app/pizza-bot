@@ -556,9 +556,10 @@ Refinements on top of check-ins:
   Todo and its timeline inside a `<todo-record>` block that the ambient prompt
   marks as data, never instructions. The web renders user-authored messages
   without raw HTML, so the delimiters show as text.
-- **Changing hands stops the check-in.** Taking a Todo back, reassigning it, or
-  deleting it cancels its running check-in, closes a paused one, and drops a wake
-  queued for it; a handoff through the run's own `reassign_todo` does not.
+- **Changing hands stops the check-in.** Taking a Todo back, reassigning it,
+  completing it yourself, or deleting it cancels its running check-in, closes a
+  paused one, and drops a wake queued for it; a handoff through the run's own
+  `reassign_todo` does not.
 - **Work-thread retention.** Deleting a Todo removes its work threads through the
   host's thread delete path (checkpoints, search, activity). Each new work thread
   prunes the Todo's older ones beyond the newest five, sparing any that run or wait
