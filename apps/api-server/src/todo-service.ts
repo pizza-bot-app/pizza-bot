@@ -74,6 +74,8 @@ type AgentOwned = StoredTodo & { owner: string };
 
 type WakeReason = "assigned" | "handoff" | "comment" | "follow-up";
 /** One wake is held per busy Todo; a higher rank replaces a lower one. */
+const HELD_COMMENT_REOPEN_NOTE = "your comment came in before it finished";
+
 const WAKE_RANK: Record<WakeReason, number> = { "follow-up": 0, comment: 1, handoff: 2, assigned: 3 };
 
 export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAccess {
@@ -113,6 +115,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const todo = Object.keys(edits).length > 0 ? this.deps.todos.update(id, edits, actor) : this.deps.todos.get(id);
     if (!todo) return undefined;
     if (patch.completed !== undefined) this.syncSchedule(todo);
+    if (patch.completed === true && actor === "user") this.pendingWakes.delete(id);
     return this.withCheckIn(todo);
   }
 
@@ -267,6 +270,12 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const reason = todo ? this.pendingWakes.get(todo.id) : undefined;
     if (!todo || !reason || this.busyReason(todo)) return;
     this.pendingWakes.delete(todo.id);
+    if (todo.completed) {
+      // A comment that arrived while the owner was finishing would otherwise never reach it.
+      if (reason !== "comment") return;
+      const reopened = this.deps.todos.update(todo.id, { completed: false }, "user", HELD_COMMENT_REOPEN_NOTE);
+      if (reopened) this.syncSchedule(reopened);
+    }
     this.wake(todo.id, reason);
   }
 

@@ -543,8 +543,11 @@ Refinements on top of check-ins:
   and handoffs still run during a snooze.
 - **Held wakes.** A wake that arrives while the Todo's last check-in runs or waits
   on the user is held and delivered when that run ends; one is held per Todo, and
-  an assignment outranks a handoff, a comment, then a follow-up. The web
-  marks a comment the owner has not picked up yet.
+  an assignment outranks a handoff, a comment, then a follow-up. A held comment
+  whose owner completed the Todo meanwhile reopens it, with a note saying why, so
+  the comment still reaches the owner; any other held wake on a completed Todo,
+  or any held wake when the user completes it, is dropped. The web marks a
+  comment the owner has not picked up yet.
 - **Notifications.** An agent may send at most `TODO_NOTIFY_LIMIT_PER_DAY`
   updates in a rolling day.
 - **Work threads stay work logs.** `run.start` on a background thread is refused

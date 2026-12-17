@@ -501,6 +501,35 @@ describe("TodoService comments", () => {
     expect(h.fired).toHaveLength(1);
   });
 
+  it("reopens a Todo the owner finished while a comment waited, and delivers the comment", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    h.running.add(threadId);
+    expect(h.service.comment(todo.id, "Mention it is walking distance.").wake).toBe("queued");
+    h.service.recordProgress(threadId, { note: "Sent the invite.", completed: true });
+    h.running.delete(threadId);
+    h.service.runEnded(threadId);
+    const after = h.service.get(todo.id)!;
+    expect(after.completed).toBe(false);
+    expect(after.history.find((event) => event.kind === "reopened")).toMatchObject({
+      actor: "user",
+      note: "your comment came in before it finished",
+    });
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "comment"]]);
+  });
+
+  it("drops a held comment when the user completes the Todo themselves", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    h.running.add(threadId);
+    expect(h.service.comment(todo.id, "Never mind.").wake).toBe("queued");
+    h.service.update(todo.id, { completed: true });
+    h.running.delete(threadId);
+    h.service.runEnded(threadId);
+    expect(h.service.get(todo.id)!.completed).toBe(true);
+    expect(h.fired).toEqual([]);
+  });
+
   it("only records the comment on the user's own, a completed, or a paused-automations Todo", async () => {
     const own = harness();
     const mine = own.service.create({ title: "Mine" });

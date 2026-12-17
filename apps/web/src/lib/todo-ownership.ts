@@ -109,7 +109,7 @@ function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string
     case "completed":
       return note ? `${actor} completed this: ${note}` : `${actor} completed this`;
     case "reopened":
-      return `${actor} reopened this`;
+      return note ? `Reopened — ${note}` : `${actor} reopened this`;
     case "notified":
       return note ? `${actor} posted an update: ${note}` : `${actor} posted an update`;
     case "asked":
