@@ -191,11 +191,11 @@ export class ThreadStore {
     return this.get(input.threadId) ?? this.create(input);
   }
 
-  /** The Inbox: background threads appear only while they await the user. */
+  /** The Inbox: background threads appear only while they await the user or carry unread news. */
   list(limit = 200): ThreadRecord[] {
     const rows = this.db
       .prepare<[number], ThreadRow>(
-        `SELECT * FROM threads WHERE background = 0 OR awaiting_action = 1
+        `SELECT * FROM threads WHERE background = 0 OR awaiting_action = 1 OR unread = 1
          ORDER BY pinned DESC, last_activity_at DESC LIMIT ?`,
       )
       .all(limit);
