@@ -43,8 +43,7 @@ export interface ChatPaneProps {
   headerActions?: ReactNode;
   searchTarget?: { messageId: string; token: number };
   onSearchTargetHandled?: (token: number) => void;
-  /** An agent's Todo work thread: read-only, with a way to the agent's own conversation. */
-  /** `owned` is false once the Todo has passed to someone else. */
+  /** An agent's Todo work thread: read-only, with a way to its Todo; `owned` is false once the Todo has passed to someone else. */
   workThread?: { owned: boolean; onOpenTodo: () => void };
 }
 
