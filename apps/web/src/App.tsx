@@ -385,6 +385,7 @@ export function App() {
     (threadId: string) => {
       setView("inbox");
       setSearchTarget(null);
+      setReturnThreadId((current) => (current === threadId ? current : null));
       openThread(threadId, true);
     },
     [openThread],
@@ -469,6 +470,8 @@ export function App() {
 
   const onSelectThread = useCallback((threadId: string) => {
     setSearchTarget(null);
+    // A work row opens its Todo again; only "Open full transcript" shows the transcript.
+    setReturnThreadId(null);
     setActiveThreadId(threadId);
     setRevealToken((n) => n + 1);
     setMobileListVisible(false);
