@@ -210,6 +210,8 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const now = this.now();
     for (const todo of this.deps.todos.list({ includeCompleted: false })) {
       if ((!todo.owner && !todo.ownerGraph) || !todo.snoozedUntil || Date.parse(todo.snoozedUntil) > now) continue;
+      // Each wake attempt records a skipped occurrence, so an unavailable owner would add one every sweep.
+      if (todo.owner && !this.deps.agentStatus(todo.owner)?.ready) continue;
       if (!this.deps.triggers.forTodo(todo.id)) this.saveSchedule(todo, undefined);
       if (this.wake(todo.id, "follow-up") !== "none") this.deps.todos.endSnooze(todo.id);
     }

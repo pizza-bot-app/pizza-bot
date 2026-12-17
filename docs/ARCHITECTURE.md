@@ -539,7 +539,7 @@ Refinements on top of check-ins:
 - **Snooze.** `snoozedUntil` (set by the user, or by the agent's `snooze_until`
   tool, at most 90 days out) sets the Todo aside: scheduled check-ins are skipped,
   and a host sweep every 30 seconds wakes the owner once it comes due, then clears
-  it. A due snooze waits while Automations is off. Comments, asked-for check-ins,
+  it. A due snooze waits while Automations is off or its owner agent is unavailable. Comments, asked-for check-ins,
   and handoffs still run during a snooze.
 - **Held wakes.** A wake that arrives while the Todo's last check-in runs or waits
   on the user is held and delivered when that run ends; one is held per Todo, and

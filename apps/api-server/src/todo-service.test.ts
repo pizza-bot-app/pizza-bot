@@ -452,6 +452,19 @@ describe("TodoService follow-ups", () => {
     h.service.runEnded(threadId);
     expect(h.fired).toEqual([[`todo_${todo.id}`, "follow-up"]]);
   });
+
+  it("leaves a due snooze alone while its owner is unavailable", async () => {
+    let now = NOW;
+    const h = harness({ now: () => now });
+    const todo = h.service.create({ title: "Send the mail" });
+    h.appDb.todos.setOwner(todo.id, "broken", { actor: "user" });
+    await h.service.assign(todo.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
+    now = Date.parse("2026-11-28T00:00:00.000Z");
+    h.service.sweepFollowUps();
+    h.service.sweepFollowUps();
+    expect(h.fired).toEqual([]);
+    expect(h.service.get(todo.id)!.snoozedUntil).toBe("2026-11-27T09:00:00.000Z");
+  });
 });
 
 describe("TodoService assignment wakes", () => {
