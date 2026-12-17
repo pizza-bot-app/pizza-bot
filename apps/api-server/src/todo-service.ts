@@ -80,9 +80,9 @@ let threadCounter = 0;
 type AgentOwned = StoredTodo & { owner: string };
 
 type WakeReason = "assigned" | "handoff" | "comment" | "follow-up";
-/** One wake is held per busy Todo; a higher rank replaces a lower one. */
 const HELD_COMMENT_REOPEN_NOTE = "your comment came in before it finished";
 
+/** One wake is held per busy Todo; a higher rank replaces a lower one. */
 const WAKE_RANK: Record<WakeReason, number> = { "follow-up": 0, comment: 1, handoff: 2, assigned: 3 };
 
 export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAccess {
