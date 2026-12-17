@@ -159,6 +159,9 @@ export const threadStateWireSchema = z.object({
   awaiting_input: z.boolean().optional(),
   /** Whether the server has a run in flight; a run cut short by a restart leaves `next` set without one. */
   running: z.boolean().optional(),
+  tasks: z
+    .array(z.object({ interrupts: z.array(z.object({ id: z.string(), value: z.unknown() })).optional() }))
+    .optional(),
 });
 export type ThreadStateWire = z.infer<typeof threadStateWireSchema>;
 

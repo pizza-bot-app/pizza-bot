@@ -140,6 +140,7 @@ describe("Todo flows through the host", () => {
     );
     expect(events.find((e) => e.kind === "reopened")?.note).toBe("your comment came in before it finished");
     expect(host.todoService.get(todo.id)!.unread).toBe(true);
+    expect(host.threadStore.get(thread)?.unread).toBe(true);
   });
 
   it("cancels a running check-in when the user takes the Todo back", async () => {

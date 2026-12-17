@@ -78,6 +78,8 @@ export interface SidebarProps {
   threadTitles?: ReadonlyMap<string, string>;
   /** The open Todo each linked thread belongs to, shown as a chip on its row. */
   threadTodos?: ReadonlyMap<string, { title: string }>;
+  /** A work thread's Todo and what it brought to the user, which its row shows instead of the thread. */
+  workTodos?: ReadonlyMap<string, { title: string; need?: string }>;
   /** Threads known to be waiting on the user, available before the sidebar finishes its first fetch. */
   awaitingThreadIds?: ReadonlySet<string>;
   /** Work threads known locally, including ones the server no longer lists. */
@@ -107,6 +109,7 @@ export function Sidebar({
   onMetadataChanged,
   threadTitles,
   threadTodos,
+  workTodos,
   awaitingThreadIds,
   backgroundThreadIds,
   revealToken = 0,
@@ -783,6 +786,8 @@ export function Sidebar({
                         const needsAction = t.awaitingAction;
                         const reason = waitingReason(t);
                         const todoLink = threadTodos?.get(t.threadId);
+                        const work = t.background ? workTodos?.get(t.threadId) : undefined;
+                        const line2Reason = work?.need ?? reason;
                         return (
                           <li
                             key={t.threadId}
@@ -811,7 +816,7 @@ export function Sidebar({
                                     ) : (
                                       <ThreadKindIcon thread={t} />
                                     )}
-                                    <span className="thread-title">{t.title}</span>
+                                    <span className="thread-title">{work?.title ?? t.title}</span>
                                     {unread && !running && (
                                       <span className="thread-unread-dot" aria-label="Unread" />
                                     )}
@@ -819,10 +824,10 @@ export function Sidebar({
                                       {running ? "now" : relativeTime(t.lastActivityAt)}
                                     </span>
                                   </span>
-                                  {(t.agentId || t.lastMessage || t.background || reason || todoLink) && (
+                                  {(t.agentId || t.lastMessage || t.background || line2Reason || todoLink) && (
                                     <span className="thread-line2">
-                                      {reason && <span className="thread-reason">{reason}</span>}
-                                      {t.background ? (
+                                      {line2Reason && <span className="thread-reason">{line2Reason}</span>}
+                                      {work ? null : t.background ? (
                                         <span className="thread-todo-marker" title={`${L.todoWorkThread}: ${t.title}`}>
                                           <ListTodo size={11} aria-hidden="true" />
                                           {L.todoWorkThread}
@@ -835,7 +840,7 @@ export function Sidebar({
                                           </span>
                                         )
                                       )}
-                                      {t.agentId && (
+                                      {t.agentId && !work && (
                                         <span className="thread-agent">{agentName(t.agentId)}</span>
                                       )}
                                       {t.lastMessage && !t.background && (

@@ -107,7 +107,7 @@ import { GraphRegistry } from "./graph-registry.js";
 import type { ImportedPlugin } from "./plugin-import.js";
 import { protocolRunLauncher } from "./protocol-run-launcher.js";
 import { TriggerService } from "./trigger-service.js";
-import { TodoService, type AgentStatus } from "./todo-service.js";
+import { TodoService, type AgentStatus, type CheckInPause } from "./todo-service.js";
 import { SystemMessage, HumanMessage, type AIMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { GraphManager } from "./graph-manager.js";
@@ -148,13 +148,19 @@ function interruptIdsOf(state: ThreadState): string[] {
 }
 
 /** The question an `ask_user` pause carries, wherever the approval payload nests it. */
-function askUserQuestion(interrupts: ReadonlyArray<{ value: unknown }> | undefined): string | undefined {
+/** What a paused run waits on: an `ask_user` question, or the gated tools awaiting approval. */
+function pauseOf(interrupts: ReadonlyArray<{ value: unknown }> | undefined): CheckInPause {
+  const tools: string[] = [];
   for (const pending of interrupts ?? []) {
     const value = pending.value as { actionRequests?: Array<{ name?: string; args?: { question?: unknown } }> };
-    const request = value?.actionRequests?.find((candidate) => candidate.name === "ask_user");
-    if (typeof request?.args?.question === "string") return request.args.question;
+    for (const request of value?.actionRequests ?? []) {
+      if (request.name === "ask_user") {
+        return typeof request.args?.question === "string" ? { question: request.args.question } : {};
+      }
+      if (request.name) tools.push(request.name);
+    }
   }
-  return undefined;
+  return tools.length > 0 ? { approval: tools } : {};
 }
 
 function terminalActivityOutcome(
@@ -582,7 +588,7 @@ export class AgentHost {
             if (this.threadStore.get(threadId)?.background) {
               await this.isolated("record a check-in pause", async () => {
                 const state = await (await this.threadGraph(threadId)).getState(threadId);
-                this.todoService.recordPause(threadId, askUserQuestion(state.interrupts));
+                this.todoService.recordPause(threadId, pauseOf(state.interrupts));
               });
             }
             await this.runMaintenance.reindexThread(threadId);
@@ -606,8 +612,9 @@ export class AgentHost {
             inputType === "resume",
           );
           // Maintenance creates a missing thread row; unread marking must follow it.
-          // Cancelled runs produce no result worth marking unread.
-          if (status === "success" || status === "error") {
+          // Cancelled runs produce no result worth marking unread, and a check-in that
+          // finished on its own is not news: its updates come through notify_user.
+          if (status === "error" || (status === "success" && !ended?.background)) {
             this.threadStore.update(threadId, { unread: true, awaitingAction });
           } else {
             this.threadStore.update(threadId, { awaitingAction });

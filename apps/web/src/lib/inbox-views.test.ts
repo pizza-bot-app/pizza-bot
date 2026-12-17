@@ -7,6 +7,7 @@ const rows = [
   { ...base, threadId: "chat", awaitingAction: false, unread: true },
   { ...base, threadId: "filed", awaitingAction: true, unread: false, folderId: "work" },
   { ...base, threadId: "work-thread", awaitingAction: true, unread: true, background: true as const, folderId: "work" },
+  { ...base, threadId: "quiet-work", awaitingAction: false, unread: false, background: true as const },
   { ...base, threadId: "draft", awaitingAction: false, unread: false, createdAt: "", title: "New conversation" },
 ];
 const ids = (filter: Parameters<typeof inboxThreads>[1], active?: string) =>
@@ -17,9 +18,11 @@ describe("inboxThreads", () => {
     expect(ids("waiting")).toEqual(["filed", "work-thread"]);
   });
 
-  it("keeps work threads out of the browsable lists", () => {
-    expect(ids("all")).not.toContain("work-thread");
-    expect(ids("folder:work")).toEqual(["filed"]);
+  it("lists a work thread only while it needs the user or is open", () => {
+    expect(ids("all")).toContain("work-thread");
+    expect(ids("all")).not.toContain("quiet-work");
+    expect(ids("all", "quiet-work")).toContain("quiet-work");
+    expect(ids("folder:work")).toEqual(["filed", "work-thread"]);
     expect(ids("unfiled")).not.toContain("filed");
   });
 

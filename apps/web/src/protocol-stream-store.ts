@@ -15,6 +15,8 @@ import {
   usageFromMessages,
   overlayInterrupt,
   parseInterruptActions,
+  interruptCard,
+  type UIPartLike,
   type ThreadSlice,
   type StreamStatus,
   type RawMessage,
@@ -106,12 +108,27 @@ const QUEUED_RETRY_LABEL = "Retry";
 export interface ThreadSnapshot {
   messages: UIMessageLike[];
   phase: "running" | "waiting" | "idle";
+  /** The pending question or approval as the chat's card, when an agent's tool call is paused. */
+  pending?: { card: Extract<UIPartLike, { type: `tool-${string}` }>; count: number };
+}
+
+/** A graph's human-node pause has no tool call to show, so only agent interrupts yield a card. */
+export function pendingCard(interrupts: ThreadState["interrupts"]): ThreadSnapshot["pending"] {
+  const first = interrupts?.find((pending) => Array.isArray((pending.value as { actionRequests?: unknown })?.actionRequests));
+  if (!first) return undefined;
+  const { actions, allowedDecisions } = parseInterruptActions(first.value);
+  if (actions.length === 0) return undefined;
+  return { card: interruptCard(first.id, actions, allowedDecisions), count: actions.length };
 }
 
 /** `next` alone misreads a run cut short by a server restart as still running. */
 export function snapshotPhase(state: Pick<ThreadState, "next" | "awaitingInput" | "running">): ThreadSnapshot["phase"] {
   if (state.awaitingInput) return "waiting";
   return (state.running ?? state.next.length > 0) ? "running" : "idle";
+}
+
+function withPending(pending: ThreadSnapshot["pending"]): Pick<ThreadSnapshot, "pending"> {
+  return pending ? { pending } : {};
 }
 
 export class ProtocolStreamStore {
@@ -144,7 +161,21 @@ export class ProtocolStreamStore {
     return {
       messages: messagesToUI((state.values.messages ?? []) as unknown as RawMessage[], threadId),
       phase: snapshotPhase(state),
+      ...(state.awaitingInput ? withPending(pendingCard(state.interrupts)) : {}),
     };
+  }
+
+  /** Answers a paused thread read through `readSnapshot`, without attaching a stream. */
+  async answerSnapshot(
+    threadId: string,
+    pending: NonNullable<ThreadSnapshot["pending"]>,
+    decision: HitlDecision,
+    editedArgs?: unknown,
+    editedName?: string,
+    message?: string,
+  ): Promise<void> {
+    const command = buildBatchResumeCommand(pending.card.toolCallId, decision, pending.count, editedArgs, editedName, message);
+    await this.apiClient.respond(threadId, command);
   }
 
   getSlice(threadId: string | null): ProtocolThreadSlice {

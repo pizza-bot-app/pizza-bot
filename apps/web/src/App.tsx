@@ -33,6 +33,9 @@ import type { WorkThreadHint } from "./components/todos/TodoDetail.js";
 import { SnoozeMenu } from "./components/SnoozeMenu.js";
 import { FlagThreadButton } from "./components/todos/FlagThreadButton.js";
 import { flaggedThreadTodos, openTodoForThread, todoForThread } from "./lib/todo-views.js";
+import { InboxTodoPane } from "./components/todos/InboxTodoPane.js";
+import { ownerDisplayName } from "./components/todos/TodoDetail.js";
+import { workThreadTodos } from "./lib/todo-ownership.js";
 import { activeSnooze, knownWorkThreads, snoozePresets } from "./lib/todo-ownership.js";
 import { formatSnoozeTime, isWaiting } from "./lib/inbox-views.js";
 import { recipientOptions, threadAgent } from "./lib/thread-agent.js";
@@ -473,6 +476,12 @@ export function App() {
 
   const onBackToList = useCallback(() => setMobileListVisible(true), []);
 
+  // A Todo's work row opens the Todo; its transcript shows only when asked for.
+  const inboxTodo =
+    activeThreadId && backgroundThreadIds.has(activeThreadId) && activeThreadId !== returnThreadId
+      ? todoForThread(todos.todos, activeThreadId)
+      : undefined;
+
   const showMobileList = mobileListVisible || activeThreadId === null;
 
   // The mobile rail is a per-conversation drawer: close it on entering mobile and
@@ -702,6 +711,10 @@ export function App() {
     ? (threadAgentIds.get(activeThreadId) ?? activeDraft?.agentId)
     : undefined;
   const catalogAgents = agentsAdmin.agents.agents;
+  const workTodos = useMemo(
+    () => workThreadTodos(todos.todos, (id) => ownerDisplayName(id, catalogAgents, graphs.listing.graphs)),
+    [todos.todos, catalogAgents, graphs.listing.graphs],
+  );
   const activeAgent = useMemo(
     () => threadAgent(activeAgentId, catalogAgents, agent),
     [activeAgentId, agent, catalogAgents],
@@ -949,6 +962,7 @@ export function App() {
                   onMetadataChanged={onMetadataChanged}
                   threadTitles={threadTitles}
                   threadTodos={threadTodos}
+                  workTodos={workTodos}
                   awaitingThreadIds={awaitingThreadIds}
                   backgroundThreadIds={backgroundThreadIds}
                   revealToken={revealToken}
@@ -979,7 +993,25 @@ export function App() {
                         </button>
                       )}
                       <div className="pane-slot" style={{ display: "flex" }}>
-                        {activeThreadId && activeGraphId ? (
+                        {inboxTodo ? (
+                          <InboxTodoPane
+                            key={inboxTodo.id}
+                            todo={inboxTodo}
+                            threadTitles={threadTitles}
+                            agents={catalogAgents}
+                            graphs={graphs.listing.graphs}
+                            automationsEnabled={features.enableAutomations}
+                            awaitingThreadIds={awaitingThreadIds}
+                            threadActivity={threadActivity}
+                            onUpdate={todos.update}
+                            onDelete={todos.remove}
+                            onUnlinkThread={todos.unlinkThread}
+                            onCheckIn={todos.checkIn}
+                            onComment={todos.comment}
+                            onOpenThread={openTodoThread}
+                            {...(isMobile ? { onBack: onBackToList } : {})}
+                          />
+                        ) : activeThreadId && activeGraphId ? (
                           <GraphRunPane
                             key={activeThreadId}
                             client={client}

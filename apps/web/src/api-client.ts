@@ -21,7 +21,7 @@ import type {
   TodoCreateInput,
   TodoPatch,
 } from "@pizza-bot/core";
-import type { ThreadStateValues } from "@pizza-bot/core";
+import type { ResumeCommand, ThreadStateValues } from "@pizza-bot/core";
 import {
   threadStateWireSchema,
   updateStateWireSchema,
@@ -139,6 +139,14 @@ export class ApiClient {
     const q = checkpointId ? `?checkpoint_id=${encodeURIComponent(checkpointId)}` : "";
     const res = await this.send("get state", `/threads/${encodeURIComponent(threadId)}/state${q}`);
     return fromWireState(decode(threadStateWireSchema, await res.json(), "getState"));
+  }
+
+  /** Resumes a paused thread without attaching a stream; the run's frames still reach any observer. */
+  async respond(threadId: string, response: ResumeCommand): Promise<void> {
+    await this.send("answer", `/threads/${encodeURIComponent(threadId)}/commands`, {
+      method: "POST",
+      body: { id: Date.now(), method: "input.respond", params: { response } },
+    });
   }
 
   async stopRun(threadId: string): Promise<void> {
@@ -1268,5 +1276,6 @@ function fromWireState(s: ThreadStateWire): ThreadState {
     createdAt: s.created_at,
     ...(s.awaiting_input !== undefined ? { awaitingInput: s.awaiting_input } : {}),
     ...(s.running !== undefined ? { running: s.running } : {}),
+    ...(s.tasks ? { interrupts: s.tasks.flatMap((task) => task.interrupts ?? []) } : {}),
   };
 }

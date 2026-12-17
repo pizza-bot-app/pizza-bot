@@ -302,8 +302,21 @@ describe("TodoService ambient access", () => {
   it("records a pause with its question", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
-    h.service.recordPause(threadId, "Window or aisle?");
+    h.service.recordPause(threadId, { question: "Window or aisle?" });
     expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "asked", actor: "researcher", threadId, note: "Window or aisle?" });
+    h.service.recordPause(threadId, { approval: ["send_email", "book_flight"] });
+    expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "approval", threadId, note: "send_email, book_flight" });
+  });
+
+  it("marks the work thread unread on an update, and reading the Todo reads its work", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    h.service.notifyUser(threadId, "Booked the room.");
+    expect(h.appDb.threadStore.get(threadId)?.unread).toBe(true);
+    expect(h.service.get(todo.id)?.unread).toBe(true);
+    h.service.update(todo.id, { unread: false });
+    expect(h.appDb.threadStore.get(threadId)?.unread).toBe(false);
+    expect(h.service.get(todo.id)?.unread).toBeFalsy();
   });
 
   it("records a failed check-in with its error", async () => {

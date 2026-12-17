@@ -34,6 +34,11 @@ export interface GraphSummary {
   settlesTodos: boolean;
 }
 
+export interface CheckInPause {
+  question?: string;
+  approval?: string[];
+}
+
 export type CheckInLaunch =
   | { threadId: string; prompt: string }
   | { threadId: string; graphId: string; input: Record<string, unknown> }
@@ -111,7 +116,13 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   update(id: string, patch: TodoPatch, actor = "user"): Todo | undefined {
     const before = this.deps.todos.get(id);
     const { unread, ...edits } = patch;
-    if (unread === false && before?.unread) this.deps.todos.setUnread(id, false);
+    if (unread === false) {
+      if (before?.unread) this.deps.todos.setUnread(id, false);
+      // The Inbox lists a work thread while it is unread; reading the Todo reads its work.
+      for (const thread of this.deps.threads.listByTodo(id)) {
+        if (thread.unread) this.deps.threads.update(thread.threadId, { unread: false });
+      }
+    }
     // The user finishing a Todo ends its owner's work on it, so a running check-in can't undo that.
     if (patch.completed === true && actor === "user" && before && !before.completed) {
       this.closeWorkThread(before, "the user completed the Todo");
@@ -261,12 +272,16 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   }
 
   /** A background run ended waiting on the user: an `ask_user` question or an approval. */
-  recordPause(threadId: string, question?: string): void {
+  recordPause(threadId: string, pause: CheckInPause = {}): void {
     const todo = this.deps.todos.forBackgroundThread(threadId);
     if (!todo) return;
     const actor = todo.owner ?? (todo.ownerGraph ? `${TODO_GRAPH_OWNER_PREFIX}${todo.ownerGraph}` : undefined);
     if (!actor) return;
-    this.deps.todos.appendEvent(todo.id, { kind: "asked", actor, threadId, ...(question ? { note: question } : {}) });
+    if (pause.approval) {
+      this.deps.todos.appendEvent(todo.id, { kind: "approval", actor, threadId, note: pause.approval.join(", ") });
+      return;
+    }
+    this.deps.todos.appendEvent(todo.id, { kind: "asked", actor, threadId, ...(pause.question ? { note: pause.question } : {}) });
   }
 
   /** A background run ended; delivers a wake that arrived while it was busy. */
@@ -358,6 +373,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     }
     this.deps.todos.appendEvent(todo.id, { kind: "notified", actor: todo.owner, threadId, note: message });
     this.deps.todos.setUnread(todo.id, true);
+    this.deps.threads.update(threadId, { unread: true });
     this.deps.announce(threadId);
   }
 
@@ -706,6 +722,8 @@ function describeEvent(event: TodoEvent, name: (id: string) => string): string {
       return `${at} ${who} told the user: ${event.note ?? ""}`;
     case "asked":
       return `${at} ${who} asked the user${event.note ? `: ${event.note}` : " a question"}`;
+    case "approval":
+      return `${at} ${who} asked the user to approve ${event.note ?? "a tool call"}`;
     case "failed":
       return `${at} ${who}'s check-in failed: ${event.note ?? ""}`;
     case "snoozed":

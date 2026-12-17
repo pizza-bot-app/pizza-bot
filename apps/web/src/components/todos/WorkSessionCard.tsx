@@ -1,5 +1,6 @@
 /** One check-in session on a Todo's timeline, composed from Trace like the Chain of Thought pattern; reads checkpoints, never a stream. */
 import { useEffect, useState } from "react";
+import type { HitlDecision } from "@pizza-bot/core";
 import { Bot, WrenchIcon } from "lucide-react";
 import {
   Trace,
@@ -14,6 +15,9 @@ import {
 import type { UIMessageLike } from "@/projection";
 import { protocolStreamStore as streamStore, type ThreadSnapshot } from "../../protocol-stream-store.js";
 import { workSessions, type WorkSession, type WorkStep } from "../../lib/work-sessions.js";
+import { InterruptConfirmation } from "../ChatFeed.js";
+import { useAppToast } from "../AppToast.js";
+import { errorMessage } from "@/api-client";
 
 interface WorkSessionCardProps {
   threadId: string;
@@ -34,19 +38,52 @@ interface WorkSessionCardProps {
 }
 
 export function WorkSessionCard(props: WorkSessionCardProps) {
+  const notify = useAppToast();
   const [open, setOpen] = useState(false);
-  const snapshot = useSessionSnapshot(props.threadId, props.live || open, props.live, props.startedAt, props.version);
+  // An answer resumes the run; re-reading from then on picks it up running.
+  const [answered, setAnswered] = useState<{ at: string; interruptId: string } | undefined>();
+  const answeredAt = answered?.at;
+  const snapshot = useSessionSnapshot(
+    props.threadId,
+    props.live || open,
+    props.live,
+    answeredAt ?? props.startedAt,
+    `${props.version ?? ""}:${answeredAt ?? ""}`,
+  );
   const session = snapshot.messages ? workSessions(snapshot.messages)[props.ordinal] : undefined;
   const status = props.failed ? "error" : sessionStatus(snapshot, props.live, session !== undefined, props.startedAt);
+  const pending =
+    status === "waiting" && snapshot.pending?.card.toolCallId !== answered?.interruptId ? snapshot.pending : undefined;
+  const answer = (decision: HitlDecision, editedArgs?: unknown, editedName?: string, message?: string) => {
+    if (!pending) return;
+    setAnswered({ at: new Date().toISOString(), interruptId: pending.card.toolCallId });
+    streamStore.answerSnapshot(props.threadId, pending, decision, editedArgs, editedName, message).catch((error: unknown) => {
+      setAnswered(undefined);
+      notify({ title: "Could not send your answer", description: errorMessage(error), tone: "error" });
+    });
+  };
   return (
-    <SessionCard
-      {...props}
-      open={open}
-      onOpenChange={setOpen}
-      session={session}
-      loaded={snapshot.messages !== undefined || snapshot.failed}
-      status={status}
-    />
+    <>
+      <SessionCard
+        {...props}
+        open={open}
+        onOpenChange={setOpen}
+        session={session}
+        loaded={snapshot.messages !== undefined || snapshot.failed}
+        status={status}
+      />
+      {pending && (
+        <div className="work-session-pending">
+          <InterruptConfirmation
+            key={pending.card.toolCallId}
+            part={pending.card}
+            onDecision={(_interruptId, decision, editedArgs, editedName, message) =>
+              answer(decision, editedArgs, editedName, message)
+            }
+          />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -55,6 +92,7 @@ type CardProps = WorkSessionCardProps & { open: boolean; onOpenChange: (open: bo
 interface SessionSnapshot {
   messages?: UIMessageLike[];
   phase?: ThreadSnapshot["phase"];
+  pending?: ThreadSnapshot["pending"];
   failed: boolean;
 }
 
@@ -66,7 +104,7 @@ function useSessionSnapshot(
   enabled: boolean,
   live: boolean,
   startedAt: string,
-  version: number | undefined,
+  version: number | string | undefined,
 ): SessionSnapshot {
   const [snapshot, setSnapshot] = useState<SessionSnapshot>({ failed: false });
   const [tick, setTick] = useState(0);
@@ -77,7 +115,7 @@ function useSessionSnapshot(
     streamStore.readSnapshot(threadId).then(
       (read) => {
         if (cancelled) return;
-        setSnapshot({ messages: read.messages, phase: read.phase, failed: false });
+        setSnapshot({ messages: read.messages, phase: read.phase, ...(read.pending ? { pending: read.pending } : {}), failed: false });
         if (live && (read.phase === "running" || startingWindow(startedAt))) {
           timer = setTimeout(() => setTick((n) => n + 1), LIVE_REFRESH_MS);
         }

@@ -1,4 +1,4 @@
-/** Inbox views: Waiting is the queue of threads that need the user; an agent's work threads appear only there. */
+/** Inbox views: Waiting is the queue of threads that need the user; a Todo's work thread is listed only while it needs the user. */
 import type { ThreadInfo } from "@/api-client";
 import { activeSnooze } from "./todo-ownership.js";
 
@@ -6,7 +6,15 @@ export type InboxFilter = "all" | "waiting" | "unfiled" | `folder:${string}`;
 
 type FilterableThread = Pick<
   ThreadInfo,
-  "threadId" | "awaitingAction" | "snoozedUntil" | "folderId" | "background" | "createdAt" | "title" | "lastMessage"
+  | "threadId"
+  | "awaitingAction"
+  | "snoozedUntil"
+  | "folderId"
+  | "background"
+  | "createdAt"
+  | "title"
+  | "lastMessage"
+  | "unread"
 >;
 
 /** A conversation the user opened with New and has not sent in: it exists only in this window. */
@@ -14,9 +22,9 @@ export function isBlankDraft(thread: Pick<ThreadInfo, "createdAt" | "title" | "l
   return thread.createdAt === "" && thread.title === "New conversation" && !thread.lastMessage;
 }
 
-/** Whether a thread belongs in the browsable lists; a work thread never does. */
-export function isListed(thread: FilterableThread, activeThreadId?: string | null): boolean {
-  if (thread.background) return false;
+/** Whether a thread belongs in the browsable lists; a work thread does while it is unread or waiting. */
+export function isListed(thread: FilterableThread, activeThreadId?: string | null, now = Date.now()): boolean {
+  if (thread.background) return thread.unread || isWaiting(thread, now) || thread.threadId === activeThreadId;
   if (isBlankDraft(thread)) return thread.threadId === activeThreadId;
   return true;
 }
@@ -60,7 +68,7 @@ export function inboxThreads<T extends FilterableThread>(
   now = Date.now(),
 ): T[] {
   if (filter === "waiting") return rows.filter((thread) => isWaiting(thread, now));
-  const listed = rows.filter((thread) => isListed(thread, activeThreadId));
+  const listed = rows.filter((thread) => isListed(thread, activeThreadId, now));
   if (filter === "unfiled") return listed.filter((thread) => !thread.folderId);
   if (filter.startsWith("folder:")) {
     const folderId = filter.slice("folder:".length);

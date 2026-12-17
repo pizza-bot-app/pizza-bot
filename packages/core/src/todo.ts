@@ -18,6 +18,7 @@ export type TodoEventKind =
   | "reopened"
   | "notified"
   | "asked"
+  | "approval"
   | "failed"
   | "snoozed"
   | "comment";

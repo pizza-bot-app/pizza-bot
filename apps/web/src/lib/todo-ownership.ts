@@ -1,5 +1,6 @@
 /** Owned Todos: check-in and snooze presets, timeline sentences, and threads waiting on the user. */
 import { TODO_GRAPH_OWNER_PREFIX, type Todo, type TodoEvent } from "@pizza-bot/core";
+import { formatArgumentLabel } from "./utils.js";
 
 export interface CheckInPreset {
   cron: string;
@@ -113,7 +114,11 @@ function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string
     case "notified":
       return note ? `${actor} posted an update: ${note}` : `${actor} posted an update`;
     case "asked":
-      return `${actor} asked you a question`;
+      return note ? `${actor} asked: ${note}` : `${actor} asked you a question`;
+    case "approval":
+      return note
+        ? `${actor} needs your approval to run ${note.split(", ").map(formatArgumentLabel).join(", ")}`
+        : `${actor} needs your approval`;
     case "failed": {
       const whose = event.actor === "user" ? "The" : `${actor}'s`;
       return note ? `${whose} check-in failed: ${note}` : `${whose} check-in failed`;
@@ -125,7 +130,7 @@ function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string
   }
 }
 
-const WORK_THREAD_KINDS = new Set<TodoEvent["kind"]>(["check-in", "asked", "failed"]);
+const WORK_THREAD_KINDS = new Set<TodoEvent["kind"]>(["check-in", "asked", "approval", "failed"]);
 
 /** The Todo's history as display sentences, newest first. */
 export function todoTimeline(
@@ -145,6 +150,25 @@ export function todoTimeline(
         : {}),
       ...(event.kind === "check-in" && event.reason ? { checkInReason: CHECK_IN_REASONS[event.reason] } : {}),
     }));
+}
+
+const NEEDS_KINDS = new Set<TodoEvent["kind"]>(["asked", "approval", "notified", "failed"]);
+
+/** Each work thread's Todo and the latest thing it brought to the user, for its Inbox row. */
+export function workThreadTodos(
+  todos: readonly Todo[],
+  nameOf: (agentId: string) => string,
+): Map<string, { todoId: string; title: string; need?: string }> {
+  const rows = new Map<string, { todoId: string; title: string; need?: string }>();
+  for (const todo of todos) {
+    const threads = new Set<string>(todo.backgroundThreadId ? [todo.backgroundThreadId] : []);
+    for (const event of todo.history) if (event.threadId && WORK_EVENT_KINDS.has(event.kind)) threads.add(event.threadId);
+    for (const threadId of threads) {
+      const latest = todo.history.findLast((event) => event.threadId === threadId && NEEDS_KINDS.has(event.kind));
+      rows.set(threadId, { todoId: todo.id, title: todo.title, ...(latest ? { need: sentence(latest, nameOf) } : {}) });
+    }
+  }
+  return rows;
 }
 
 /** Todos whose owner's work thread is paused on the user. */
@@ -214,7 +238,7 @@ export interface KnownWorkThreads {
   graphs: Array<{ threadId: string; graphId: string }>;
 }
 
-const WORK_EVENT_KINDS = new Set<TodoEvent["kind"]>(["check-in", "asked", "failed"]);
+const WORK_EVENT_KINDS = new Set<TodoEvent["kind"]>(["check-in", "asked", "approval", "failed"]);
 
 /**
  * Every work thread the Todos name, current or from an earlier check-in, so one

@@ -342,6 +342,23 @@ export function usageFromMessages(raw: RawMessage[]): UsageInfo | undefined {
 }
 
 type ToolUIPart = Extract<UIPartLike, { type: `tool-${string}` }>;
+/** The approval card for one pending interrupt; `toolCallId` carries the interrupt id. */
+export function interruptCard(
+  interruptId: string,
+  actions: InterruptAction[],
+  allowedDecisions: HitlDecision[],
+): ToolUIPart {
+  const first = actions[0]!;
+  return {
+    type: `tool-${first.toolName}`,
+    toolCallId: interruptId,
+    state: "approval-requested",
+    input: first.args,
+    allowedDecisions,
+    ...(actions.length > 1 ? { batch: actions.map((a) => ({ toolName: a.toolName, args: a.args })) } : {}),
+  };
+}
+
 const isToolPart = (p: UIPartLike): p is ToolUIPart => p.type.startsWith("tool-") && "toolCallId" in p;
 
 /**
@@ -355,16 +372,7 @@ export function overlayInterrupt(
   allowedDecisions: HitlDecision[],
 ): UIMessageLike[] {
   if (actions.length === 0) return messages;
-  const isBatch = actions.length > 1;
-  const first = actions[0]!;
-  const card: UIPartLike = {
-    type: `tool-${first.toolName}`,
-    toolCallId: interruptId,
-    state: "approval-requested",
-    input: first.args,
-    allowedDecisions,
-    ...(isBatch ? { batch: actions.map((a) => ({ toolName: a.toolName, args: a.args })) } : {}),
-  };
+  const card = interruptCard(interruptId, actions, allowedDecisions);
 
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;

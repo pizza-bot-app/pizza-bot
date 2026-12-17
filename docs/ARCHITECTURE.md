@@ -522,8 +522,8 @@ agents it can hand off to; a check-in is skipped while the last one runs or wait
 on the user, and once the Todo is complete. The background thread has the owner's
 `agentId` and `background: true`, and runs the agent with the ambient tools
 (`runtime-langgraph/src/ambient-tools.ts`): `update_todo` writes the timeline,
-`notify_user` posts the update on the Todo's timeline, marks the Todo unread until
-the user opens it, and appends a `message` thread activity for the work thread (a
+`notify_user` posts the update on the Todo's timeline, marks the Todo and its work
+thread unread until the user opens the Todo, and appends a `message` thread activity for the work thread (a
 desktop notification), `ask_user` pauses through `HumanInTheLoopMiddleware` with only `respond` allowed,
 and `reassign_todo` hands the Todo on. A handoff needs a note, refuses an agent
 that already handed this Todo on, is capped at `TODO_MAX_HANDOFFS` since the user
@@ -751,9 +751,15 @@ shadcn Trace) that lists the session's tool steps and closing summary. Cards rea
 the thread's checkpoint over REST, the live one every two seconds while it runs,
 and never attach a stream: the SDK holds two connections per watched thread and a
 browser allows six per host, so a timeline of streaming cards stalls every other
-request. Background check-in threads
-appear only in the Waiting view, and an `ask_user` pause renders as a question
-card that takes a typed answer.
+request. When the live session waits on the user, its card shows the chat's
+question or approval card and answers it with `input.respond`, still without a
+stream; a workflow's human step is answered from its run view.
+
+A Todo's work thread is listed in the Inbox only while it needs the user: waiting
+on an answer or approval, failed, or carrying an unread `notify_user` update (a
+check-in that finishes on its own does not mark it unread). Its row shows the
+Todo's title and the latest of those, and selecting it shows the Todo in the
+reading pane; the transcript opens from the Todo's "Open conversation".
 
 **Todos** sit beside the Inbox with their own smart views (Today, Planned,
 Important, All, Completed). "Make a todo" in a conversation's header creates a Todo linked to it, and the
