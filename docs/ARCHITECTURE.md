@@ -542,18 +542,18 @@ Refinements on top of check-ins:
 
 - **Snooze.** `snoozedUntil` (set by the user, or by the agent's `snooze_until`
   tool, at most 90 days out) sets the Todo aside: scheduled check-ins are skipped,
-  and a host sweep every 30 seconds wakes the owner once it comes due, then clears
-  it. A due snooze waits while Automations is off or its owner agent is unavailable. Comments, asked-for check-ins,
-  and handoffs still run during a snooze.
-- **Held wakes.** A wake that arrives while the Todo's last check-in runs or waits
-  on the user is held and delivered when that run ends; one is held per Todo, and
-  an assignment outranks a handoff, a comment, then a follow-up. Any run that
-  starts clears it, since that run reads the whole timeline, and a held follow-up
-  is dropped if the run it waited on snoozed the Todo again. A held comment
-  whose owner completed the Todo meanwhile reopens it, with a note saying why, so
-  the comment still reaches the owner; any other held wake on a completed Todo,
-  or any held wake when the user completes it, is dropped. The web marks a
-  comment the owner has not picked up yet.
+  and once it comes due the next check-in to start clears it. Comments, asked-for
+  check-ins, and handoffs still run during a snooze.
+- **The timeline is the wake queue.** A wake is pending while the owner has not
+  seen it: an assignment or a user comment after the latest check-in (whose
+  prompt carries the whole timeline), or a due snooze. One that arrives while the
+  check-in runs or waits on the user stays pending; it is delivered when that run
+  ends and by a host sweep every 30 seconds, which also covers a restart and
+  Automations being turned back on. Nothing is held in memory. A pending wake
+  waits while its owner agent is unavailable. A comment the owner never saw
+  because it completed the Todo first reopens it, with a note saying why; a Todo
+  the user completed stays complete. The web marks a comment the owner has not
+  picked up yet.
 - **Notifications.** An agent may send at most `TODO_NOTIFY_LIMIT_PER_DAY`
   updates in a rolling day.
 - **Work threads stay work logs.** `run.start` on a background thread is refused

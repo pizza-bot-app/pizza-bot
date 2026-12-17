@@ -387,7 +387,7 @@ describe("TodoService handoffs", () => {
     expect(() => h.service.recordProgress(threadId, { note: "late" })).toThrow(/no longer owns a Todo/);
   });
 
-  it("drops a comment held for the old owner once the new owner starts, so it can't reopen the Todo", async () => {
+  it("treats a comment as seen once the new owner starts, so it can't reopen the Todo", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     h.running.add(threadId);
@@ -470,14 +470,14 @@ describe("TodoService handoffs", () => {
 });
 
 describe("TodoService follow-ups", () => {
-  it("drops a held follow-up when the run it waited on snoozed the Todo again", async () => {
+  it("does not follow up when the run it waited on snoozed the Todo again", async () => {
     let now = NOW;
     const h = harness({ now: () => now });
     const { todo, threadId } = await ownedTodo(h);
     await h.service.assign(todo.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
     h.running.add(threadId);
     now = Date.parse("2026-11-27T09:00:00.000Z");
-    h.service.sweepFollowUps();
+    h.service.sweepPendingWakes();
     h.service.snooze(threadId, "2026-11-30T09:00:00.000Z", "Waiting on the venue.");
     h.running.delete(threadId);
     h.service.runEnded(threadId);
@@ -492,26 +492,26 @@ describe("TodoService follow-ups", () => {
     const mine = h.service.create({ title: "Mine" });
     await h.service.assign(mine.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
 
-    h.service.sweepFollowUps();
+    h.service.sweepPendingWakes();
     expect(h.fired).toEqual([]);
     now = Date.parse("2026-11-27T09:00:00.000Z");
-    h.service.sweepFollowUps();
+    h.service.sweepPendingWakes();
     expect(h.fired).toEqual([[`todo_${todo.id}`, "follow-up"]]);
     expect(h.service.get(todo.id)!.snoozedUntil).toBeUndefined();
     expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "check-in", reason: "follow-up" });
     expect(h.service.get(mine.id)!.snoozedUntil).toBe("2026-11-27T09:00:00.000Z");
-    h.service.sweepFollowUps();
+    h.service.sweepPendingWakes();
     expect(h.fired).toHaveLength(1);
   });
 
-  it("keeps a due snooze while automations are off, and holds the wake while the owner is busy", async () => {
+  it("keeps a due snooze while automations are off or the owner is busy", async () => {
     let now = NOW;
     const h = harness({ now: () => now });
     const off = harness({ now: () => now, automations: false });
     const { todo: paused } = await ownedTodo(off);
     await off.service.assign(paused.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
     now = Date.parse("2026-11-28T00:00:00.000Z");
-    off.service.sweepFollowUps();
+    off.service.sweepPendingWakes();
     expect(off.service.get(paused.id)!.snoozedUntil).toBe("2026-11-27T09:00:00.000Z");
 
     now = NOW;
@@ -519,12 +519,13 @@ describe("TodoService follow-ups", () => {
     await h.service.assign(todo.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
     h.running.add(threadId);
     now = Date.parse("2026-11-28T00:00:00.000Z");
-    h.service.sweepFollowUps();
+    h.service.sweepPendingWakes();
     expect(h.fired).toEqual([]);
-    expect(h.service.get(todo.id)!.snoozedUntil).toBeUndefined();
+    expect(h.service.get(todo.id)!.snoozedUntil).toBe("2026-11-27T09:00:00.000Z");
     h.running.delete(threadId);
     h.service.runEnded(threadId);
     expect(h.fired).toEqual([[`todo_${todo.id}`, "follow-up"]]);
+    expect(h.service.get(todo.id)!.snoozedUntil).toBeUndefined();
   });
 
   it("leaves a due snooze alone while its owner is unavailable", async () => {
@@ -534,8 +535,8 @@ describe("TodoService follow-ups", () => {
     h.appDb.todos.setOwner(todo.id, "broken", { actor: "user" });
     await h.service.assign(todo.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
     now = Date.parse("2026-11-28T00:00:00.000Z");
-    h.service.sweepFollowUps();
-    h.service.sweepFollowUps();
+    h.service.sweepPendingWakes();
+    h.service.sweepPendingWakes();
     expect(h.fired).toEqual([]);
     expect(h.service.get(todo.id)!.snoozedUntil).toBe("2026-11-27T09:00:00.000Z");
   });
@@ -575,7 +576,7 @@ describe("TodoService comments", () => {
     expect(prompt(launch)).toContain("The user commented: Pick Thai, not Italian.");
   });
 
-  it("holds the wake while the owner is busy and delivers it when the run ends", async () => {
+  it("wakes the owner for a comment left while it was busy, once that run ends", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     h.running.add(threadId);
@@ -605,7 +606,35 @@ describe("TodoService comments", () => {
     expect(h.fired).toEqual([[`todo_${todo.id}`, "comment"]]);
   });
 
-  it("cancels the running check-in and drops a held comment when the user completes the Todo", async () => {
+  it("delivers a comment left during a run that a restart cut off", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    h.running.add(threadId);
+    expect(h.service.comment(todo.id, "Also check parking.").wake).toBe("queued");
+    // A restart ends the run without runEnded; the startup sweep finds the comment on the timeline.
+    h.running.delete(threadId);
+    h.service.sweepPendingWakes();
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "comment"]]);
+    h.service.sweepPendingWakes();
+    expect(h.fired).toHaveLength(1);
+  });
+
+  it("delivers an assignment and a comment made while automations were off once they are on", async () => {
+    const options = { automations: false };
+    const h = harness(options);
+    const todo = h.service.create({ title: "Paused" });
+    await h.service.assign(todo.id, { owner: "researcher" });
+    h.service.comment(todo.id, "go");
+    h.service.sweepPendingWakes();
+    expect(h.fired).toEqual([]);
+    options.automations = true;
+    h.service.sweepPendingWakes();
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "assigned"]]);
+    h.service.sweepPendingWakes();
+    expect(h.fired).toHaveLength(1);
+  });
+
+  it("cancels the running check-in and drops a pending comment when the user completes the Todo", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     h.running.add(threadId);

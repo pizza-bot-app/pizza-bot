@@ -80,17 +80,12 @@ let threadCounter = 0;
 type AgentOwned = StoredTodo & { owner: string };
 
 type WakeReason = "assigned" | "handoff" | "comment" | "follow-up";
-const HELD_COMMENT_REOPEN_NOTE = "your comment came in before it finished";
-
-/** One wake is held per busy Todo; a higher rank replaces a lower one. */
-const WAKE_RANK: Record<WakeReason, number> = { "follow-up": 0, comment: 1, handoff: 2, assigned: 3 };
+const UNSEEN_COMMENT_REOPEN_NOTE = "your comment came in before it finished";
 
 export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAccess {
   private readonly newThreadId: () => string;
   private readonly now: () => number;
   private graphs: GraphSummary[] = [];
-  /** Wakes that arrived while the Todo's last check-in was busy; delivered when that run ends. */
-  private readonly pendingWakes = new Map<string, WakeReason>();
 
   constructor(private readonly deps: TodoServiceDeps) {
     this.newThreadId =
@@ -206,7 +201,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
 
   /**
    * Records the user's comment and wakes the owner to act on it; a comment that arrives
-   * while the owner is working or waiting on the user wakes it once that run ends.
+   * while the owner is working or waiting on the user stays unseen until that run ends.
    */
   comment(id: string, text: string): { todo: Todo; wake: "started" | "queued" | "none" } {
     const current = this.deps.todos.get(id);
@@ -221,17 +216,14 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return { todo: this.withCheckIn(this.deps.todos.get(id)!), wake };
   }
 
-  /** Wakes the owner of each open Todo whose snooze has come due; a snooze that cannot wake yet stays due. */
-  sweepFollowUps(): void {
+  /**
+   * Wakes the owner of each open, idle Todo with something it has not seen: an
+   * assignment or comment since its last check-in, or a due snooze. The timeline is
+   * the queue, so nothing waits in memory and a restart loses nothing.
+   */
+  sweepPendingWakes(): void {
     if (!this.deps.automationsEnabled()) return;
-    const now = this.now();
-    for (const todo of this.deps.todos.list({ includeCompleted: false })) {
-      if ((!todo.owner && !todo.ownerGraph) || !todo.snoozedUntil || Date.parse(todo.snoozedUntil) > now) continue;
-      // An unavailable owner would refuse every sweep; the snooze stays due until it is ready.
-      if (todo.owner && !this.deps.agentStatus(todo.owner)?.ready) continue;
-      if (!this.deps.triggers.forTodo(todo.id)) this.saveSchedule(todo, undefined);
-      if (this.wake(todo.id, "follow-up") !== "none") this.deps.todos.endSnooze(todo.id);
-    }
+    for (const todo of this.deps.todos.list({ includeCompleted: false })) this.deliverPendingWake(todo);
   }
 
   /** TriggerService hook: where a check-in runs and what it is told, or why it is skipped. */
@@ -250,6 +242,8 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
       const status = this.deps.agentStatus(todo.owner);
       if (!status?.ready) return { skip: `${status?.name ?? todo.owner} is unavailable` };
     }
+    // Whatever woke the owner, this check-in picks the Todo back up.
+    if (todo.snoozedUntil && Date.parse(todo.snoozedUntil) <= this.now()) this.deps.todos.endSnooze(todo.id);
 
     if (todo.ownerGraph) {
       const threadId = this.newThreadId();
@@ -294,20 +288,28 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     this.deps.todos.appendEvent(todo.id, { kind: "answered", actor: "user", threadId, note: answerNote(answer).slice(0, TODO_NOTE_MAX) });
   }
 
-  /** A background run ended; delivers a wake that arrived while it was busy. */
+  /** A background run ended; wakes the owner for anything that arrived while it was busy. */
   runEnded(threadId: string): void {
     const todo = this.deps.todos.forBackgroundThread(threadId);
-    const reason = todo ? this.pendingWakes.get(todo.id) : undefined;
-    if (!todo || !reason || this.busyReason(todo)) return;
-    this.pendingWakes.delete(todo.id);
-    // The run that just ended may have snoozed the Todo again.
-    if (reason === "follow-up" && todo.snoozedUntil && Date.parse(todo.snoozedUntil) > this.now()) return;
+    if (!todo || this.busyReason(todo) || !this.deps.automationsEnabled()) return;
     if (todo.completed) {
       // A comment that arrived while the owner was finishing would otherwise never reach it.
-      if (reason !== "comment") return;
-      const reopened = this.deps.todos.update(todo.id, { completed: false }, "user", HELD_COMMENT_REOPEN_NOTE);
-      if (reopened) this.syncSchedule(reopened);
+      if (!completedOverUnseenComment(todo)) return;
+      const reopened = this.deps.todos.update(todo.id, { completed: false }, "user", UNSEEN_COMMENT_REOPEN_NOTE);
+      if (!reopened) return;
+      this.syncSchedule(reopened);
+      this.deliverPendingWake(reopened);
+      return;
     }
+    this.deliverPendingWake(todo);
+  }
+
+  private deliverPendingWake(todo: StoredTodo): void {
+    const reason = pendingWake(todo, this.now());
+    if (!reason || this.busyReason(todo)) return;
+    // An unavailable owner would refuse on every sweep; the wake stays pending until it is ready.
+    if (todo.owner && !this.deps.agentStatus(todo.owner)?.ready) return;
+    if (!this.deps.triggers.forTodo(todo.id)) this.saveSchedule(todo, undefined);
     this.wake(todo.id, reason);
   }
 
@@ -430,20 +432,14 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return this.withCheckIn(this.deps.todos.setSnooze(todo.id, at, { actor: todo.owner, note })!);
   }
 
+  /** "queued" means the owner is busy; the wake stays pending on the timeline until that run ends. */
   private wake(todoId: string, reason: WakeReason): "started" | "queued" | "none" {
     const todo = this.deps.todos.get(todoId);
-    if (todo && this.busyReason(todo)) {
-      const pending = this.pendingWakes.get(todoId);
-      if (!pending || WAKE_RANK[reason] > WAKE_RANK[pending]) this.pendingWakes.set(todoId, reason);
-      return "queued";
-    }
+    if (todo && this.busyReason(todo)) return "queued";
     const trigger = this.deps.triggers.forTodo(todoId);
     if (!trigger || !this.deps.automationsEnabled()) return "none";
     try {
-      if (!this.deps.scheduler()?.runNow(trigger.id, reason)) return "none";
-      // The run reads the whole timeline, so a wake held for an earlier run is already covered.
-      this.pendingWakes.delete(todoId);
-      return "started";
+      return this.deps.scheduler()?.runNow(trigger.id, reason) ? "started" : "none";
     } catch (error) {
       // The schedule still covers the Todo; a failed wake must not fail the caller's tool call.
       console.warn(`[todos] wake for ${todoId} failed:`, error);
@@ -456,7 +452,6 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
    * other tools would keep acting for the old owner, and a paused one would wait forever.
    */
   private closeWorkThread(todo: StoredTodo, reason = "the Todo changed hands"): void {
-    this.pendingWakes.delete(todo.id);
     const threadId = todo.backgroundThreadId;
     if (!threadId) return;
     if (this.deps.isRunning(threadId)) this.deps.cancelRun(threadId);
@@ -714,6 +709,38 @@ function graphTodoInput(todo: StoredTodo): Record<string, unknown> {
 }
 
 /** Agent-acted assignments since the user last assigned the Todo. */
+/**
+ * What the owner has not seen: an assignment or user comment after its latest check-in
+ * (each check-in's prompt carries the whole timeline), else a snooze that has come due.
+ */
+function pendingWake(todo: StoredTodo, now: number): WakeReason | undefined {
+  const owner = ownerOf(todo);
+  if (!owner) return undefined;
+  let reason: WakeReason | undefined;
+  for (const event of [...todo.history].reverse()) {
+    if (event.kind === "check-in") break;
+    if (event.kind === "assigned" && event.agentId === owner) return event.actor === "user" ? "assigned" : "handoff";
+    if (event.kind === "comment" && event.actor === "user") reason = "comment";
+  }
+  if (reason) return reason;
+  return todo.snoozedUntil && Date.parse(todo.snoozedUntil) <= now ? "follow-up" : undefined;
+}
+
+/** The owner completed the Todo without seeing a comment the user left during that check-in. */
+function completedOverUnseenComment(todo: StoredTodo): boolean {
+  let completedByOwner = false;
+  for (const event of [...todo.history].reverse()) {
+    if (event.kind === "check-in") return false;
+    if (event.kind === "completed") {
+      if (event.actor === "user") return false;
+      completedByOwner = true;
+    } else if (completedByOwner && event.kind === "comment" && event.actor === "user") {
+      return true;
+    }
+  }
+  return false;
+}
+
 function handoffsSinceUserAssigned(history: readonly TodoEvent[]): TodoEvent[] {
   const handoffs: TodoEvent[] = [];
   for (const event of [...history].reverse()) {

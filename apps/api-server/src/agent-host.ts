@@ -963,10 +963,10 @@ export class AgentHost {
     if (this.closing) return;
     this.triggerService.start();
     this.followUpTimer ??= setInterval(() => {
-      if (!this.closing) void this.isolated("wake snoozed Todos", () => this.todoService.sweepFollowUps());
+      if (!this.closing) void this.isolated("wake Todos with pending work", () => this.todoService.sweepPendingWakes());
     }, FOLLOW_UP_SWEEP_MS);
     this.followUpTimer.unref();
-    void this.isolated("wake snoozed Todos", () => this.todoService.sweepFollowUps());
+    void this.isolated("wake Todos with pending work", () => this.todoService.sweepPendingWakes());
   }
 
   /** Runs a Todo side step of run-end handling so its failure cannot skip the rest. */
