@@ -18,6 +18,7 @@ import { workSessions, type WorkSession, type WorkStep } from "../../lib/work-se
 import { InterruptConfirmation } from "../ChatFeed.js";
 import { useAppToast } from "../AppToast.js";
 import { errorMessage } from "@/api-client";
+import { formatArgumentLabel } from "../../lib/utils.js";
 
 interface WorkSessionCardProps {
   threadId: string;
@@ -251,7 +252,7 @@ function StepLine({ step }: { step: WorkStep }) {
       <TraceIcon>
         <WrenchIcon />
       </TraceIcon>
-      <TraceTitle>{step.name}</TraceTitle>
+      <TraceTitle title={step.name}>{formatArgumentLabel(step.name)}</TraceTitle>
       {step.state === "approval-requested" && <TraceDescription>waiting on you</TraceDescription>}
     </TraceLine>
   );

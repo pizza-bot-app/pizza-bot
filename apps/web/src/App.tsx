@@ -1068,6 +1068,7 @@ export function App() {
                             {...(activeAgentId && backgroundThreadIds.has(activeThreadId)
                               ? {
                                   workThread: {
+                                    owned: todoForThread(todos.todos, activeThreadId)?.owner === activeAgentId,
                                     onOpenTodo: () => {
                                       const todo = todoForThread(todos.todos, activeThreadId);
                                       setReturnThreadId(null);

@@ -63,6 +63,17 @@ describe("todoTimeline", () => {
     ]);
   });
 
+  it("names the tools an approval is for and what the user decided", () => {
+    const history: TodoEvent[] = [
+      event({ id: "1", kind: "approval", threadId: "bg", note: "mcp-status__get_mcp_status, send_email" }),
+      event({ id: "2", kind: "answered", actor: "user", threadId: "bg", note: "approved it" }),
+    ];
+    expect(todoTimeline(history, nameOf).map((entry) => entry.text)).toEqual([
+      "You approved it",
+      "Researcher needs your approval to run MCP status get MCP status, Send email",
+    ]);
+  });
+
   it("describes a failed check-in and links its work thread", () => {
     const [entry] = todoTimeline(
       [event({ id: "1", kind: "failed", threadId: "bg", note: "The model is unavailable." })],

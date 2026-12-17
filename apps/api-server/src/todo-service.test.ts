@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { openAppDatabase, type AppDatabase } from "@pizza-bot/storage";
 import type { RunHandle, TriggerOccurrence } from "@pizza-bot/core";
-import { TodoRefusal, TodoService, type AgentStatus, type CheckInLaunch } from "./todo-service.js";
+import { TodoRefusal, TodoService, answerNote, type AgentStatus, type CheckInLaunch } from "./todo-service.js";
 
 const open: AppDatabase[] = [];
 
@@ -306,6 +306,38 @@ describe("TodoService ambient access", () => {
     expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "asked", actor: "researcher", threadId, note: "Window or aisle?" });
     h.service.recordPause(threadId, { approval: ["send_email", "book_flight"] });
     expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "approval", threadId, note: "send_email, book_flight" });
+  });
+
+  it("reports whether the owner's work is running or waiting, and refuses a check-in in words the user can act on", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    expect(h.service.get(todo.id)?.work).toBeUndefined();
+    h.running.add(threadId);
+    expect(h.service.get(todo.id)?.work).toBe("running");
+    expect(() => h.service.checkInNow(todo.id)).toThrow("A check-in is already running.");
+    h.running.delete(threadId);
+    h.appDb.threadStore.update(threadId, { awaitingAction: true });
+    expect(h.service.list().find((t) => t.id === todo.id)?.work).toBe("waiting");
+    expect(() => h.service.checkInNow(todo.id)).toThrow("The last check-in is waiting for your answer; reply to it first.");
+  });
+
+  it("records the user's answer to a check-in on the Todo", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    h.service.recordAnswer(threadId, { interruptId: "i1", decisions: [{ decision: "approve" }] });
+    expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "answered", actor: "user", threadId, note: "approved it" });
+    h.service.recordAnswer("not-a-work-thread", { interruptId: "i2", decisions: [{ decision: "approve" }] });
+    expect(h.service.get(todo.id)!.history.filter((e) => e.kind === "answered")).toHaveLength(1);
+  });
+
+  it("phrases each kind of answer", () => {
+    expect(answerNote({ decisions: [{ decision: "respond", message: " Teams of 4. " }] })).toBe("answered: Teams of 4.");
+    expect(answerNote({ decisions: [{ decision: "reject", message: "Not that venue" }] })).toBe("declined: Not that venue");
+    expect(answerNote({ decisions: [{ decision: "reject" }] })).toBe("declined it");
+    expect(answerNote({ decisions: [{ decision: "edit" }, { decision: "approve" }] })).toBe("approved it with changes; approved it");
+    expect(answerNote({ decisions: [{ decision: "approve" }, { decision: "approve" }] })).toBe("approved it");
+    expect(answerNote({ interruptId: "h", response: "Ship it" })).toBe("answered: Ship it");
+    expect(answerNote({ interruptId: "h", response: { pick: 2 } })).toBe("answered");
   });
 
   it("marks the work thread unread on an update, and reading the Todo reads its work", async () => {

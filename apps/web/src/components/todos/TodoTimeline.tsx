@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { TodoEvent } from "@pizza-bot/core";
 import {
   AlarmClock,
@@ -12,6 +12,7 @@ import {
   MessageSquareText,
   PenLine,
   RefreshCw,
+  Reply,
   RotateCcw,
   UserMinus,
   UserPlus,
@@ -33,6 +34,7 @@ const ICONS: Record<TodoEvent["kind"], LucideIcon> = {
   notified: Mail,
   asked: MessageCircleQuestion,
   approval: ShieldQuestion,
+  answered: Reply,
   failed: CircleAlert,
   snoozed: AlarmClock,
   comment: MessageSquareText,
@@ -97,17 +99,12 @@ export function TodoTimeline({
             <li key={entry.id} className={`todo-timeline-entry kind-${entry.kind}`}>
               <Icon size={14} aria-hidden="true" className="todo-timeline-icon" />
               <span className="todo-timeline-text">
-                {entry.threadId ? (
-                  <button
-                    type="button"
-                    className="todo-timeline-link"
-                    onClick={() => onOpenThread(entry as TimelineEntry & { threadId: string })}
-                  >
-                    {entry.text}
-                  </button>
-                ) : (
-                  entry.text
-                )}
+                <EntryText
+                  text={entry.text}
+                  {...(entry.threadId
+                    ? { onOpen: () => onOpenThread(entry as TimelineEntry & { threadId: string }) }
+                    : {})}
+                />
                 {held.has(entry.id) && <span className="todo-timeline-hint">{heldFor} sees this when it’s free</span>}
               </span>
               <time className="todo-timeline-time" dateTime={entry.at} title={entry.at}>
@@ -118,6 +115,30 @@ export function TodoTimeline({
         })}
       </ol>
     </section>
+  );
+}
+
+const LONG_ENTRY = 280;
+
+function EntryText({ text, onOpen }: { text: string; onOpen?: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const long = text.length > LONG_ENTRY;
+  const shown = long && !expanded ? `${text.slice(0, LONG_ENTRY).trimEnd()}…` : text;
+  return (
+    <>
+      {onOpen ? (
+        <button type="button" className="todo-timeline-link" onClick={onOpen}>
+          {shown}
+        </button>
+      ) : (
+        shown
+      )}
+      {long && (
+        <button type="button" className="todo-timeline-more" onClick={() => setExpanded((value) => !value)}>
+          {expanded ? "Show less" : "Show more"}
+        </button>
+      )}
+    </>
   );
 }
 

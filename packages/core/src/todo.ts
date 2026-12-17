@@ -19,6 +19,7 @@ export type TodoEventKind =
   | "notified"
   | "asked"
   | "approval"
+  | "answered"
   | "failed"
   | "snoozed"
   | "comment";
@@ -44,6 +45,8 @@ export interface TodoCheckIn {
   nextRunAt?: string;
 }
 
+export type TodoWorkState = "running" | "waiting";
+
 export interface Todo {
   id: string;
   title: string;
@@ -62,8 +65,10 @@ export interface Todo {
   checkIn?: TodoCheckIn;
   /** A graph that owns it instead of an agent; each check-in is a run of that graph. */
   ownerGraph?: string;
-  /** Where the current owner's check-ins run; hidden from the Inbox unless it awaits the user. */
+  /** Where the current owner's check-ins run; listed in the Inbox only while it needs the user. */
   backgroundThreadId?: string;
+  /** The owner's latest check-in is still running, or paused waiting on the user. */
+  work?: TodoWorkState;
   /** The owner wakes then; scheduled check-ins are skipped until then. */
   snoozedUntil?: string;
   /** The owner sent an update the user has not opened yet. */

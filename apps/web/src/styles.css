@@ -2392,6 +2392,7 @@ select:focus-visible,
   cursor: pointer; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 2px;
 }
 .todo-timeline-link:hover { text-decoration-color: var(--brand); }
+.todo-timeline-more { margin-left: 6px; padding: 0; border: 0; background: none; color: var(--brand); font: inherit; font-size: 12px; cursor: pointer; }
 .todo-timeline-time { flex: 0 0 auto; font-size: 11.5px; color: var(--dim); }
 .work-session-summary { margin: 4px 0 0; color: var(--text); white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .work-session-pending { margin-top: 8px; }

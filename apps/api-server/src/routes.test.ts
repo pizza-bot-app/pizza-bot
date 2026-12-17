@@ -512,7 +512,7 @@ describe("api-server: checkpoint-shaped state surface", () => {
     });
 
     expect(res.status).toBe(200);
-    expect(clearThreadAwaitingAction).toHaveBeenCalledWith("t1");
+    expect(clearThreadAwaitingAction).toHaveBeenCalledWith("t1", { interruptId: "approval-1", decisions: [{ decision: "approve" }] });
   });
 
   const human = { interruptId: "i1", response: "yes" };

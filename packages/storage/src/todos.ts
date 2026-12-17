@@ -45,7 +45,7 @@ interface EventRow {
 export type NewTodoEvent = Omit<TodoEvent, "id" | "at">;
 
 /** The Todo as stored; the host adds `checkIn` from its trigger. */
-export type StoredTodo = Omit<Todo, "checkIn">;
+export type StoredTodo = Omit<Todo, "checkIn" | "work">;
 
 /** Inputs are expected to have passed `todoCreateSchema` / `todoPatchSchema`. */
 export class TodoStore implements Omit<TodoAccess, "assign"> {

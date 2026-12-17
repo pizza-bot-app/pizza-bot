@@ -519,7 +519,11 @@ for a check-in (`POST /todos/:id/check-in`), when its snooze comes due
 Each firing resolves, through the `todoCheckIn` hook, to the owner's background
 thread for that Todo and a prompt describing the Todo, its timeline, and the
 agents it can hand off to; a check-in is skipped while the last one runs or waits
-on the user, and once the Todo is complete. The background thread has the owner's
+on the user, and once the Todo is complete. A skipped firing deletes its
+occurrence, so a Todo waiting on its owner does not add a row per cron tick. The
+Todo's `work` field (`running` or `waiting`) reports its current check-in, which
+the web shows in place of the next check-in time and uses to hold back "Check in
+now". The background thread has the owner's
 `agentId` and `background: true`, and runs the agent with the ambient tools
 (`runtime-langgraph/src/ambient-tools.ts`): `update_todo` writes the timeline,
 `notify_user` posts the update on the Todo's timeline, marks the Todo and its work
@@ -528,8 +532,8 @@ desktop notification), `ask_user` pauses through `HumanInTheLoopMiddleware` with
 and `reassign_todo` hands the Todo on. A handoff needs a note, refuses an agent
 that already handed this Todo on, is capped at `TODO_MAX_HANDOFFS` since the user
 last assigned it, and wakes the new owner at once with occurrence reason
-`handoff` in a new background thread. Background threads stay out of the Inbox
-list and the activity stream unless they wait on the user; a check-in that ends in
+`handoff` in a new background thread. Background threads stay out of the activity
+stream unless they wait on the user; a check-in that ends in
 an error is recorded on the Todo as a `failed` event with the error's message.
 Forks write state with `updateStateAsFinished`, which writes as the graph's
 terminal node so the thread has no pending step.
@@ -555,7 +559,8 @@ Refinements on top of check-ins:
   search leaves work threads out; the check-in prompt carries the
   Todo and its timeline inside a `<todo-record>` block that the ambient prompt
   marks as data, never instructions. The web renders user-authored messages
-  without raw HTML, so the delimiters show as text.
+  without raw HTML, so the delimiters show as text, and folds every check-in
+  prompt in a work thread.
 - **Changing hands stops the check-in.** Taking a Todo back, reassigning it,
   completing it yourself, or deleting it cancels its running check-in, closes a
   paused one, and drops a wake queued for it; a handoff through the run's own
@@ -753,7 +758,8 @@ and never attach a stream: the SDK holds two connections per watched thread and 
 browser allows six per host, so a timeline of streaming cards stalls every other
 request. When the live session waits on the user, its card shows the chat's
 question or approval card and answers it with `input.respond`, still without a
-stream; a workflow's human step is answered from its run view.
+stream; a workflow's human step is answered from its run view. Either way the
+answer is recorded on the Todo as an `answered` event.
 
 A Todo's work thread is listed in the Inbox only while it needs the user: waiting
 on an answer or approval, failed, or carrying an unread `notify_user` update (a

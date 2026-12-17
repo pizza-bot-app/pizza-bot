@@ -62,7 +62,7 @@ export function protocolRoutes(host: AgentHost): Hono {
       });
       if (outcome.kind === "success") {
         if (cmd.method === "input.respond") {
-          await host.clearThreadAwaitingAction(threadId);
+          await host.clearThreadAwaitingAction(threadId, cmd.params?.response ?? cmd.params);
         }
         // The SDK waits for this acknowledgement before opening its event stream.
         return c.json({ type: "success", id: outcome.id, result: outcome.result });

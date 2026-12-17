@@ -707,7 +707,7 @@ describe("TriggerService: Todo check-ins", () => {
     svc.stop();
   });
 
-  it("closes a skipped check-in with the reason and launches nothing", () => {
+  it("drops a skipped check-in without a trace and launches nothing", () => {
     const store = memStore();
     store.create({ id: "todo_t1", kind: "cron", enabled: true, todoId: "t1" });
     const m = mockLauncher();
@@ -717,7 +717,7 @@ describe("TriggerService: Todo check-ins", () => {
     });
     expect(svc.runNow("todo_t1")).toBeUndefined();
     expect(m.starts).toHaveLength(0);
-    expect(store.occurrences("todo_t1")[0]).toMatchObject({ status: "dead", lastError: "the Todo is complete" });
+    expect(store.occurrences("todo_t1")).toHaveLength(0);
   });
 
   it("arms ordinary schedules beside a Todo checked in on only when asked", () => {

@@ -3,6 +3,7 @@ import { CronTime } from "cron";
 import {
   TODO_GRAPH_OWNER_PREFIX,
   TODO_MAX_HANDOFFS,
+  TODO_NOTE_MAX,
   TODO_NOTIFY_LIMIT_PER_DAY,
   type AmbientTodoAccess,
   type OwnedTodoAccess,
@@ -10,6 +11,7 @@ import {
   type TodoAccess,
   type TodoAssignment,
   type TodoCheckInReason,
+  type TodoWorkState,
   type TodoCreateInput,
   type TodoEvent,
   type TodoPatch,
@@ -193,8 +195,9 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     if (!this.deps.automationsEnabled()) {
       throw new TodoRefusal("Check-ins are paused because Automations is turned off in Settings.");
     }
-    const busy = this.busyReason(todo);
-    if (busy) throw new TodoRefusal(busy);
+    const work = this.workState(todo);
+    if (work === "running") throw new TodoRefusal("A check-in is already running.");
+    if (work === "waiting") throw new TodoRefusal("The last check-in is waiting for your answer; reply to it first.");
     const trigger = this.deps.triggers.forTodo(id) ?? this.saveSchedule(todo, undefined);
     const started = this.deps.scheduler()?.runNow(trigger.id, "manual");
     if (!started) throw new TodoRefusal("The check-in could not start; try again in a moment.");
@@ -282,6 +285,13 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
       return;
     }
     this.deps.todos.appendEvent(todo.id, { kind: "asked", actor, threadId, ...(pause.question ? { note: pause.question } : {}) });
+  }
+
+  /** The user answered a check-in's question or approval from the Todo or its work thread. */
+  recordAnswer(threadId: string, answer: unknown): void {
+    const todo = this.deps.todos.forBackgroundThread(threadId);
+    if (!todo) return;
+    this.deps.todos.appendEvent(todo.id, { kind: "answered", actor: "user", threadId, note: answerNote(answer).slice(0, TODO_NOTE_MAX) });
   }
 
   /** A background run ended; delivers a wake that arrived while it was busy. */
@@ -471,12 +481,17 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return targets.length > 0 ? `You can hand off to: ${targets.join(", ")}.` : "No other agent is available.";
   }
 
-  private busyReason(todo: StoredTodo): string | undefined {
+  private workState(todo: StoredTodo): TodoWorkState | undefined {
     if (!todo.backgroundThreadId) return undefined;
-    if (this.deps.isRunning(todo.backgroundThreadId)) return "the previous check-in is still running";
-    if (this.deps.threads.get(todo.backgroundThreadId)?.awaitingAction) {
-      return "the previous check-in is waiting for your answer";
-    }
+    if (this.deps.isRunning(todo.backgroundThreadId)) return "running";
+    if (this.deps.threads.get(todo.backgroundThreadId)?.awaitingAction) return "waiting";
+    return undefined;
+  }
+
+  private busyReason(todo: StoredTodo): string | undefined {
+    const work = this.workState(todo);
+    if (work === "running") return "the previous check-in is still running";
+    if (work === "waiting") return "the previous check-in is waiting for your answer";
     return undefined;
   }
 
@@ -584,7 +599,9 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     this.deps.scheduler()?.reload();
   }
 
-  private withCheckIn(todo: StoredTodo): Todo {
+  private withCheckIn(stored: StoredTodo): Todo {
+    const work = this.workState(stored);
+    const todo: Todo = work ? { ...stored, work } : stored;
     const trigger = todo.owner || todo.ownerGraph ? this.deps.triggers.forTodo(todo.id) : undefined;
     if (!trigger?.cron) return todo;
     const nextRunAt = trigger.enabled ? this.deps.scheduler()?.nextRunAt(trigger.id) : undefined;
@@ -724,6 +741,8 @@ function describeEvent(event: TodoEvent, name: (id: string) => string): string {
       return `${at} ${who} asked the user${event.note ? `: ${event.note}` : " a question"}`;
     case "approval":
       return `${at} ${who} asked the user to approve ${event.note ?? "a tool call"}`;
+    case "answered":
+      return `${at} ${who} ${event.note ?? "answered"}`;
     case "failed":
       return `${at} ${who}'s check-in failed: ${event.note ?? ""}`;
     case "snoozed":
@@ -731,4 +750,20 @@ function describeEvent(event: TodoEvent, name: (id: string) => string): string {
     case "comment":
       return `${at} ${who} commented: ${event.note ?? ""}`;
   }
+}
+
+/** What the user decided, as a phrase after "You" / "The user": "approved it", "answered: …". */
+export function answerNote(answer: unknown): string {
+  const record = typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>) : {};
+  if (!Array.isArray(record.decisions)) {
+    return typeof record.response === "string" && record.response.trim() ? `answered: ${record.response.trim()}` : "answered";
+  }
+  const phrases = (record.decisions as Array<{ decision?: string; message?: string }>).map(({ decision, message }) => {
+    const said = message?.trim();
+    if (decision === "respond") return said ? `answered: ${said}` : "answered";
+    if (decision === "reject") return said ? `declined: ${said}` : "declined it";
+    if (decision === "edit") return "approved it with changes";
+    return "approved it";
+  });
+  return [...new Set(phrases)].join("; ");
 }

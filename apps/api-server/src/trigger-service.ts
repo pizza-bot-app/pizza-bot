@@ -377,7 +377,8 @@ export class TriggerService {
       }
       const resolved = this.todoCheckIn?.(trigger, begun) ?? { skip: "Todo check-ins are not available" };
       if ("skip" in resolved) {
-        this.store.killOccurrence(begun.id, resolved.skip, this.nowIso());
+        // A Todo waiting on its owner skips every tick; keeping each would grow the table without bound.
+        this.store.deleteOccurrence(begun.id);
         this.log(`skipped ${trigger.id} (${begun.reason}): ${resolved.skip}`);
         return undefined;
       }

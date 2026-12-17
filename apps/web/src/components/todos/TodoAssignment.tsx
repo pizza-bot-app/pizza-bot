@@ -87,6 +87,14 @@ export function TodoAssignment({
   const workflows = workflowOptions(graphs, owner);
   const choice = checkInChoice(todo.checkIn?.cron);
   const next = nextCheckInLabel(todo.checkIn?.nextRunAt);
+  const ownerUnavailable = options.find((option) => option.id === owner)?.disabledReason;
+  const blocked = !automationsEnabled
+    ? L.todoCheckInsPaused
+    : todo.work === "running"
+      ? L.todoCheckInBusy
+      : todo.work === "waiting"
+        ? L.todoCheckInWaiting
+        : undefined;
 
   const checkInNow = async () => {
     setCheckingIn(true);
@@ -146,10 +154,14 @@ export function TodoAssignment({
               )}
               <option value="">{CHECK_IN_ON_REQUEST_LABEL}</option>
             </select>
-            {next && (
-              <span className="field-hint" title={todo.checkIn?.nextRunAt}>
-                {L.todoNextCheckIn} {next}
-              </span>
+            {todo.work ? (
+              <span className="field-hint">{todo.work === "waiting" ? L.todoWaitingOnYou : L.todoWorking}</span>
+            ) : (
+              next && (
+                <span className="field-hint" title={todo.checkIn?.nextRunAt}>
+                  {L.todoNextCheckIn} {next}
+                </span>
+              )
             )}
           </div>
           <TodoSnooze todo={todo} onAssign={onAssign} />
@@ -157,7 +169,8 @@ export function TodoAssignment({
             <button
               type="button"
               className="btn-secondary"
-              disabled={checkingIn || todo.completed || !automationsEnabled}
+              disabled={checkingIn || todo.completed || blocked !== undefined || ownerUnavailable !== undefined}
+              title={blocked}
               onClick={() => void checkInNow()}
             >
               <RefreshCw size={14} /> {L.todoCheckInNow}

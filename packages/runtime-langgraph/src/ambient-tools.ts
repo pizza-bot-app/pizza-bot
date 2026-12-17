@@ -66,7 +66,9 @@ export function ambientTools(access: AmbientTodoAccess) {
         "Record progress on the Todo you own: a short note for its timeline, and optionally mark it " +
         "complete or replace its checklist. The user sees this on the Todo, not as a message.",
       schema: z.object({
-        note: note.describe("What you did or learned since the last check-in."),
+        note: note.describe(
+          "What you did or learned since the last check-in, in one to three sentences. The user skims it in a timeline; leave out detail they did not ask for.",
+        ),
         completed: z.boolean().optional(),
         steps: todoStepsInput.optional(),
       }),

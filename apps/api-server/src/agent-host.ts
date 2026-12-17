@@ -731,9 +731,10 @@ export class AgentHost {
     ]);
   }
 
-  async clearThreadAwaitingAction(threadId: string): Promise<void> {
+  async clearThreadAwaitingAction(threadId: string, answer?: unknown): Promise<void> {
     await this.queueThreadMaintenance(threadId, async () => {
       this.threadStore.update(threadId, { awaitingAction: false });
+      if (answer !== undefined) this.todoService.recordAnswer(threadId, answer);
     });
   }
 

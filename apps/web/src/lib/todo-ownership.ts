@@ -119,6 +119,8 @@ function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string
       return note
         ? `${actor} needs your approval to run ${note.split(", ").map(formatArgumentLabel).join(", ")}`
         : `${actor} needs your approval`;
+    case "answered":
+      return `You ${note ?? "answered"}`;
     case "failed": {
       const whose = event.actor === "user" ? "The" : `${actor}'s`;
       return note ? `${whose} check-in failed: ${note}` : `${whose} check-in failed`;

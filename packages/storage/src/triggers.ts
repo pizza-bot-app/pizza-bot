@@ -474,6 +474,10 @@ export class TriggerStore {
       .run(error, now, threadId);
   }
 
+  deleteOccurrence(id: string): void {
+    this.db.prepare("DELETE FROM trigger_occurrences WHERE id = ?").run(id);
+  }
+
   killOccurrence(id: string, error: string, now: string): void {
     this.db
       .prepare(

@@ -110,6 +110,10 @@ export const L = {
   todoCheckIn: "Check in",
   todoCheckInNow: "Check in now",
   todoNextCheckIn: "Next check-in",
+  todoWorking: "Working on it now",
+  todoWaitingOnYou: "Waiting on you",
+  todoCheckInBusy: "A check-in is already running.",
+  todoCheckInWaiting: "Answer the waiting question first.",
   todoOpenWorkThread: "Open conversation",
   todoTimeline: "Timeline",
   todoWaitingForYou: "Waiting for you",
@@ -159,8 +163,10 @@ export function scheduleKindLabel(kind: "cron" | "webhook"): string {
   return kind === "cron" ? L.cronSchedule : L.webhookSchedule;
 }
 
-export function workThreadNotice(agentName: string): string {
-  return `This is ${agentName}'s work on a Todo. Comment on the Todo to steer ${agentName}.`;
+export function workThreadNotice(agentName: string, owned: boolean): string {
+  return owned
+    ? `This is ${agentName}'s work on a Todo. Comment on the Todo to steer ${agentName}.`
+    : `This is ${agentName}'s earlier work on a Todo it no longer owns.`;
 }
 
 export const OPEN_TODO_LABEL = "Open the Todo";
