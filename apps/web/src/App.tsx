@@ -1004,7 +1004,15 @@ export function App() {
                             awaitingThreadIds={awaitingThreadIds}
                             threadActivity={threadActivity}
                             onUpdate={todos.update}
-                            onDelete={todos.remove}
+                            onDelete={async (id) => {
+                              const workThread = activeThreadId;
+                              const deleted = await todos.remove(id);
+                              // The server deletes the Todo's work threads with it.
+                              if (deleted && workThread) {
+                                setActiveThreadId((active) => activeSelectionAfterDelete(active, workThread));
+                              }
+                              return deleted;
+                            }}
                             onUnlinkThread={todos.unlinkThread}
                             onCheckIn={todos.checkIn}
                             onComment={todos.comment}

@@ -387,6 +387,21 @@ describe("TodoService handoffs", () => {
     expect(() => h.service.recordProgress(threadId, { note: "late" })).toThrow(/no longer owns a Todo/);
   });
 
+  it("drops a comment held for the old owner once the new owner starts, so it can't reopen the Todo", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    h.running.add(threadId);
+    expect(h.service.comment(todo.id, "Prefer the morning flight.").wake).toBe("queued");
+    await h.service.reassign(threadId, "booker", "Book it.");
+    const bookerThread = h.service.get(todo.id)!.backgroundThreadId!;
+    h.service.update(todo.id, { completed: true }, "booker");
+    h.service.runEnded(bookerThread);
+    const after = h.service.get(todo.id)!;
+    expect(after.completed).toBe(true);
+    expect(after.history.some((e) => e.kind === "reopened")).toBe(false);
+    expect(h.fired.map(([, reason]) => reason)).toEqual(["handoff"]);
+  });
+
   it("puts the handoff note in the new owner's check-in", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
@@ -455,6 +470,20 @@ describe("TodoService handoffs", () => {
 });
 
 describe("TodoService follow-ups", () => {
+  it("drops a held follow-up when the run it waited on snoozed the Todo again", async () => {
+    let now = NOW;
+    const h = harness({ now: () => now });
+    const { todo, threadId } = await ownedTodo(h);
+    await h.service.assign(todo.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
+    h.running.add(threadId);
+    now = Date.parse("2026-11-27T09:00:00.000Z");
+    h.service.sweepFollowUps();
+    h.service.snooze(threadId, "2026-11-30T09:00:00.000Z", "Waiting on the venue.");
+    h.running.delete(threadId);
+    h.service.runEnded(threadId);
+    expect(h.fired).toEqual([]);
+  });
+
   it("wakes the owner once its snooze comes due, and leaves the user's own Todo alone", async () => {
     let now = NOW;
     const h = harness({ now: () => now });

@@ -547,7 +547,9 @@ Refinements on top of check-ins:
   and handoffs still run during a snooze.
 - **Held wakes.** A wake that arrives while the Todo's last check-in runs or waits
   on the user is held and delivered when that run ends; one is held per Todo, and
-  an assignment outranks a handoff, a comment, then a follow-up. A held comment
+  an assignment outranks a handoff, a comment, then a follow-up. Any run that
+  starts clears it, since that run reads the whole timeline, and a held follow-up
+  is dropped if the run it waited on snoozed the Todo again. A held comment
   whose owner completed the Todo meanwhile reopens it, with a note saying why, so
   the comment still reaches the owner; any other held wake on a completed Todo,
   or any held wake when the user completes it, is dropped. The web marks a

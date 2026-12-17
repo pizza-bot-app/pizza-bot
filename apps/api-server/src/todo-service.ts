@@ -300,6 +300,8 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const reason = todo ? this.pendingWakes.get(todo.id) : undefined;
     if (!todo || !reason || this.busyReason(todo)) return;
     this.pendingWakes.delete(todo.id);
+    // The run that just ended may have snoozed the Todo again.
+    if (reason === "follow-up" && todo.snoozedUntil && Date.parse(todo.snoozedUntil) > this.now()) return;
     if (todo.completed) {
       // A comment that arrived while the owner was finishing would otherwise never reach it.
       if (reason !== "comment") return;
@@ -438,7 +440,10 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const trigger = this.deps.triggers.forTodo(todoId);
     if (!trigger || !this.deps.automationsEnabled()) return "none";
     try {
-      return this.deps.scheduler()?.runNow(trigger.id, reason) ? "started" : "none";
+      if (!this.deps.scheduler()?.runNow(trigger.id, reason)) return "none";
+      // The run reads the whole timeline, so a wake held for an earlier run is already covered.
+      this.pendingWakes.delete(todoId);
+      return "started";
     } catch (error) {
       // The schedule still covers the Todo; a failed wake must not fail the caller's tool call.
       console.warn(`[todos] wake for ${todoId} failed:`, error);
