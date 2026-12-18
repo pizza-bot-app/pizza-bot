@@ -3,6 +3,7 @@ import { parseGraphSpec, type GraphSpec } from "@pizza-bot/core";
 import {
   agentNodeNamespace,
   foldGraphRun,
+  graphEdgePath,
   graphEdges,
   graphLayout,
   graphRequests,
@@ -231,6 +232,184 @@ describe("graph topology", () => {
     if (!parsed.ok) throw new Error(parsed.errors.join("; "));
     const x = Object.fromEntries(graphLayout(parsed.spec).nodes.map((n) => [n.id, n.x]));
     expect(x.a).toBeLessThan(x.check!);
+  });
+});
+
+describe("graph edge routing", () => {
+  const parse = (raw: unknown) => {
+    const parsed = parseGraphSpec(raw);
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    return parsed.spec;
+  };
+  const transform = (id: string, label?: string) => ({
+    id,
+    type: "transform",
+    set: { [`k_${id}`]: 1 },
+    ...(label ? { label } : {}),
+  });
+  const fanOut = parse({
+    id: "fan",
+    name: "Fan",
+    nodes: [
+      transform("classify"),
+      {
+        id: "route",
+        type: "branch",
+        cases: [
+          {
+            when: { path: "k_classify.severity", op: "eq", value: "critical" },
+            to: "page",
+          },
+          {
+            when: { path: "k_classify.severity", op: "eq", value: "high" },
+            to: "ticket",
+          },
+          {
+            when: {
+              path: "k_classify",
+              op: "eq",
+              value: "none, nothing, no, nope, never, not today",
+            },
+            to: "end",
+          },
+        ],
+        default: "archive",
+      },
+      transform("page", "Escalate the deadline items to the owner right away"),
+      transform("ticket"),
+      transform("archive"),
+    ],
+    edges: [
+      { from: "start", to: "classify" },
+      { from: "classify", to: "route" },
+      { from: "page", to: "end" },
+      { from: "ticket", to: "end" },
+      { from: "archive", to: "end" },
+    ],
+  });
+  const loop = parse({
+    id: "loop",
+    name: "Loop",
+    nodes: [
+      transform("draft"),
+      transform("review"),
+      {
+        id: "check",
+        type: "branch",
+        cases: [{ when: { path: "k_review", op: "lt", value: 7 }, to: "draft" }],
+        default: "send",
+      },
+      transform("send"),
+    ],
+    edges: [
+      { from: "start", to: "draft" },
+      { from: "draft", to: "review" },
+      { from: "review", to: "check" },
+      { from: "send", to: "end" },
+    ],
+  });
+
+  type Box = { left: number; right: number; top: number; bottom: number };
+  const nodeBoxes = (layout: ReturnType<typeof graphLayout>) =>
+    new Map(
+      layout.nodes.map((n) => [
+        n.id,
+        {
+          left: n.x - 95,
+          right: n.x + 95,
+          top: n.y - 19,
+          bottom: n.y + 19,
+        } as Box,
+      ]),
+    );
+  const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+  for (const direction of ["right", "down"] as const) {
+    for (const [name, graph] of [
+      ["a fan-out with a skip", fanOut],
+      ["a loop", loop],
+    ] as const) {
+      it(`keeps every label clear of every node in ${name}, flowing ${direction}`, () => {
+        const layout = graphLayout(graph, direction);
+        const boxes = [...nodeBoxes(layout).values()];
+        const labels = layout.edges.flatMap((e) => (e.labelBox ? [e.labelBox] : []));
+        expect(labels).toHaveLength(layout.edges.filter((e) => e.label).length);
+        for (const l of labels) {
+          const box = {
+            left: l.x - l.width / 2,
+            right: l.x + l.width / 2,
+            top: l.y - l.height / 2,
+            bottom: l.y + l.height / 2,
+          };
+          for (const node of boxes) expect(overlaps(box, node)).toBe(false);
+          for (const other of labels)
+            if (other !== l)
+              expect(
+                overlaps(box, {
+                  left: other.x - other.width / 2,
+                  right: other.x + other.width / 2,
+                  top: other.y - other.height / 2,
+                  bottom: other.y + other.height / 2,
+                }),
+              ).toBe(false);
+        }
+      });
+
+      it(`routes every edge around the nodes it does not join in ${name}, flowing ${direction}`, () => {
+        const layout = graphLayout(graph, direction);
+        const boxes = nodeBoxes(layout);
+        for (const edge of layout.edges) {
+          for (let i = 1; i < edge.points.length; i++) {
+            const [a, b] = [edge.points[i - 1]!, edge.points[i]!];
+            expect(a.x === b.x || a.y === b.y).toBe(true);
+            const segment = {
+              left: Math.min(a.x, b.x),
+              right: Math.max(a.x, b.x),
+              top: Math.min(a.y, b.y),
+              bottom: Math.max(a.y, b.y),
+            };
+            for (const [id, box] of boxes) {
+              if (id === edge.from || id === edge.to) continue;
+              expect(
+                overlaps(
+                  {
+                    ...segment,
+                    right: segment.right + 0.5,
+                    bottom: segment.bottom + 0.5,
+                  },
+                  box,
+                ),
+              ).toBe(false);
+            }
+          }
+        }
+      });
+    }
+  }
+
+  it("runs a loop back to an earlier node in a lane outside the column", () => {
+    const layout = graphLayout(loop, "down");
+    const back = layout.edges.find((e) => e.id === "check->draft")!;
+    const outermost = Math.max(...layout.nodes.map((n) => n.x + 95));
+    expect(Math.max(...back.points.map((p) => p.x))).toBeGreaterThan(outermost);
+    expect(back.labelBox!.x - back.labelBox!.width / 2).toBeGreaterThan(outermost);
+  });
+
+  it("rounds each bend of a route", () => {
+    expect(
+      graphEdgePath([
+        { x: 0, y: 0 },
+        { x: 0, y: 20 },
+        { x: 30, y: 20 },
+      ]),
+    ).toBe("M 0 0 L 0 12 Q 0 20 8 20 L 30 20");
+    expect(
+      graphEdgePath([
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+        { x: 0, y: 10 },
+      ]),
+    ).toBe("M 0 0 L 0 10");
   });
 });
 

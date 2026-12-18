@@ -217,6 +217,11 @@ export interface GraphLayoutNode {
   y: number;
 }
 
+export interface GraphPoint {
+  x: number;
+  y: number;
+}
+
 export interface GraphLayoutEdge {
   id: string;
   from: string;
@@ -224,23 +229,45 @@ export interface GraphLayoutEdge {
   label?: string;
 }
 
+/** An edge routed through free space, with its label's box clear of every node. */
+export interface GraphRoutedEdge extends GraphLayoutEdge {
+  points: GraphPoint[];
+  labelBox?: GraphPoint & { width: number; height: number };
+}
+
 export interface GraphLayout {
   direction: GraphDirection;
   nodes: GraphLayoutNode[];
-  edges: GraphLayoutEdge[];
+  edges: GraphRoutedEdge[];
 }
 
 export type GraphDirection = "right" | "down";
 
-// Spacing between ranks and between nodes within a rank, per flow direction.
-const SPACING: Record<GraphDirection, { rank: number; sibling: number }> = {
-  right: { rank: 230, sibling: 110 },
-  down: { rank: 100, sibling: 230 },
-};
+// Node box sizes match `.graph-node`'s max width and height in styles.css.
+const NODE_WIDTH = 190;
+const NODE_HEIGHT = 38;
+const LABEL_HEIGHT = 18;
+/** Matches `.graph-edge-label`'s max-width; longer labels are cut with an ellipsis. */
+export const GRAPH_LABEL_MAX_WIDTH = 200;
+// The bend sits this far past the source; the gap also leaves room for the arrowhead.
+const TURN = 16;
+const ARROW_ROOM = 22;
+const BASE_GAP = 56;
+const LANE_GAP = 28;
+
+const SIBLING_GAP: Record<GraphDirection, number> = { right: 110, down: 230 };
+
+/** Text width estimate for an 11px label, capped at the CSS max-width. */
+export function graphLabelWidth(label: string): number {
+  return Math.min(GRAPH_LABEL_MAX_WIDTH, Math.ceil(label.length * 6.4) + 14);
+}
 
 /**
  * Layers by longest path from start so every forward edge points down the
  * flow; edges that close a loop are ignored for ranking. `end` takes the last rank.
+ * Edges are routed orthogonally: a rank-skipping edge runs through a slot it
+ * reserves in each rank it crosses, a loop runs in a lane outside every node,
+ * and the gap after a rank widens to hold the labels of edges leaving it.
  */
 export function graphLayout(spec: GraphSpec, direction: GraphDirection = "right"): GraphLayout {
   const edges = graphEdges(spec);
@@ -271,33 +298,107 @@ export function graphLayout(spec: GraphSpec, direction: GraphDirection = "right"
   const lastRank =
     Math.max(0, ...[...rank].filter(([id]) => id !== GRAPH_END).map(([, value]) => value)) + 1;
   rank.set(GRAPH_END, lastRank);
+  const rankOf = (id: string) => rank.get(id) ?? lastRank;
 
   const ids = [GRAPH_START, ...spec.nodes.map((node) => node.id), GRAPH_END];
   const ranks = new Map<number, string[]>();
-  for (const id of ids) {
-    const r = rank.get(id) ?? lastRank;
-    ranks.set(r, [...(ranks.get(r) ?? []), id]);
-  }
+  for (const id of ids) ranks.set(rankOf(id), [...(ranks.get(rankOf(id)) ?? []), id]);
+  const isForward = (edge: GraphLayoutEdge) => rankOf(edge.to) > rankOf(edge.from);
   // An edge that skips ranks reserves a slot in each rank it crosses, so it
   // does not run through the nodes there.
-  for (const [from, targets] of forward) {
-    for (const to of targets) {
-      for (let r = rank.get(from)! + 1; r < rank.get(to)!; r++) {
-        ranks.get(r)?.push(`${from}->${to}@${r}`);
-      }
-    }
+  const slot = (edge: GraphLayoutEdge, r: number) => `${edge.id}@${r}`;
+  for (const edge of edges) {
+    if (!isForward(edge)) continue;
+    for (let r = rankOf(edge.from) + 1; r < rankOf(edge.to); r++) ranks.get(r)?.push(slot(edge, r));
   }
+
+  const down = direction === "down";
+  const nodeAlong = down ? NODE_HEIGHT : NODE_WIDTH;
+  const nodeAcross = down ? NODE_WIDTH : NODE_HEIGHT;
+  const labelAlong = (label: string) => (down ? LABEL_HEIGHT : graphLabelWidth(label));
+  const labelAcross = (label: string) => (down ? graphLabelWidth(label) : LABEL_HEIGHT);
+
+  // A forward edge's label sits in the gap after its source's rank.
+  const gapAfter = new Map<number, number>();
+  for (const edge of edges) {
+    if (!edge.label || !isForward(edge)) continue;
+    const r = rankOf(edge.from);
+    gapAfter.set(r, Math.max(gapAfter.get(r) ?? BASE_GAP, TURN + labelAlong(edge.label) + ARROW_ROOM));
+  }
+  const alongOf = new Map<number, number>([[0, 0]]);
+  for (let r = 1; r <= lastRank; r++) {
+    alongOf.set(r, alongOf.get(r - 1)! + nodeAlong + (gapAfter.get(r - 1) ?? BASE_GAP));
+  }
+
+  const siblingGap = SIBLING_GAP[direction];
   const widest = Math.max(...[...ranks.values()].map((members) => members.length));
-  const { rank: rankGap, sibling: siblingGap } = SPACING[direction];
-  const position = new Map<string, { x: number; y: number }>();
-  for (const [r, members] of ranks) {
+  const acrossOf = new Map<string, number>();
+  for (const members of ranks.values()) {
     const offset = ((widest - members.length) * siblingGap) / 2;
-    members.forEach((id, i) => {
-      const along = r * rankGap;
-      const across = offset + i * siblingGap;
-      position.set(id, direction === "right" ? { x: along, y: across } : { x: across, y: along });
-    });
+    members.forEach((id, i) => acrossOf.set(id, offset + i * siblingGap));
   }
+  const point = (along: number, across: number): GraphPoint =>
+    down ? { x: across, y: along } : { x: along, y: across };
+  const box = (along: number, across: number, alongSize: number, acrossSize: number) => ({
+    ...point(along, across),
+    width: down ? acrossSize : alongSize,
+    height: down ? alongSize : acrossSize,
+  });
+
+  let lane = (widest - 1) * siblingGap + nodeAcross / 2;
+  const routed = edges.map((edge): GraphRoutedEdge => {
+    const from = rankOf(edge.from);
+    const to = rankOf(edge.to);
+    const sourceAcross = acrossOf.get(edge.from)!;
+    const targetAcross = acrossOf.get(edge.to)!;
+    const exit = alongOf.get(from)! + nodeAlong / 2;
+    const entry = alongOf.get(to)! - nodeAlong / 2;
+    if (!isForward(edge)) {
+      const half = edge.label ? labelAcross(edge.label) / 2 : 0;
+      const laneAt = lane + LANE_GAP + half;
+      lane = laneAt + half;
+      const turnBack = entry - TURN;
+      return {
+        ...edge,
+        points: [
+          point(exit, sourceAcross),
+          point(exit + TURN, sourceAcross),
+          point(exit + TURN, laneAt),
+          point(turnBack, laneAt),
+          point(turnBack, targetAcross),
+          point(entry, targetAcross),
+        ],
+        ...(edge.label
+          ? {
+              labelBox: box((exit + TURN + turnBack) / 2, laneAt, labelAlong(edge.label), labelAcross(edge.label)),
+            }
+          : {}),
+      };
+    }
+    // Each hop crosses one gap: out along the flow, a bend across, then in.
+    const lanes = [sourceAcross];
+    for (let r = from + 1; r < to; r++) lanes.push(acrossOf.get(slot(edge, r))!);
+    lanes.push(targetAcross);
+    const points: GraphPoint[] = [point(exit, sourceAcross)];
+    for (let r = from; r < to; r++) {
+      const hopOut = alongOf.get(r)! + nodeAlong / 2;
+      const hopIn = alongOf.get(r + 1)! - nodeAlong / 2;
+      const [a, b] = [lanes[r - from]!, lanes[r - from + 1]!];
+      if (a !== b) points.push(point(hopOut + TURN, a), point(hopOut + TURN, b));
+      points.push(point(r + 1 === to ? entry : hopIn + nodeAlong, b));
+    }
+    // Centered between the bend and the arrowhead room before the next rank.
+    const labelCenter = (exit + TURN + alongOf.get(from + 1)! - nodeAlong / 2 - ARROW_ROOM) / 2;
+    return {
+      ...edge,
+      points,
+      ...(edge.label
+        ? {
+            labelBox: box(labelCenter, lanes[1]!, labelAlong(edge.label), labelAcross(edge.label)),
+          }
+        : {}),
+    };
+  });
 
   const specNodes = new Map(spec.nodes.map((node) => [node.id, node]));
   return {
@@ -308,11 +409,33 @@ export function graphLayout(spec: GraphSpec, direction: GraphDirection = "right"
         id,
         type: node ? node.type : id === GRAPH_START ? "start" : "end",
         label: node ? (node.label ?? node.id) : id === GRAPH_START ? "Start" : "End",
-        ...position.get(id)!,
+        ...point(alongOf.get(rankOf(id))!, acrossOf.get(id)!),
       };
     }),
-    edges,
+    edges: routed,
   };
+}
+
+/** SVG path through orthogonal points, with each bend rounded. */
+export function graphEdgePath(points: readonly GraphPoint[], radius = 8): string {
+  const pts = points.filter((p, i) => i === 0 || p.x !== points[i - 1]!.x || p.y !== points[i - 1]!.y);
+  const toward = (from: GraphPoint, to: GraphPoint, by: number): GraphPoint => {
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    return {
+      x: from.x + ((to.x - from.x) * by) / length,
+      y: from.y + ((to.y - from.y) * by) / length,
+    };
+  };
+  let d = `M ${pts[0]!.x} ${pts[0]!.y}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [a, b, c] = [pts[i - 1]!, pts[i]!, pts[i + 1]!];
+    const r = Math.min(radius, Math.hypot(b.x - a.x, b.y - a.y) / 2, Math.hypot(c.x - b.x, c.y - b.y) / 2);
+    const enter = toward(b, a, r);
+    const leave = toward(b, c, r);
+    d += ` L ${enter.x} ${enter.y} Q ${b.x} ${b.y} ${leave.x} ${leave.y}`;
+  }
+  const last = pts[pts.length - 1]!;
+  return `${d} L ${last.x} ${last.y}`;
 }
 
 /** Plain edges plus each branch's cases and default, labeled by condition. */

@@ -1,16 +1,26 @@
 import { memo, useMemo } from "react";
 import {
   Background,
+  BaseEdge,
+  EdgeLabelRenderer,
   Handle,
   MarkerType,
   Position,
   ReactFlow,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import type { GraphLayout, GraphNodeRuns, GraphNodeStatus } from "@/projection";
+import {
+  GRAPH_LABEL_MAX_WIDTH,
+  graphEdgePath,
+  type GraphLayout,
+  type GraphNodeRuns,
+  type GraphNodeStatus,
+  type GraphRoutedEdge,
+} from "@/projection";
 import { GRAPH_NODE_ICON, GRAPH_NODE_TYPE_LABEL, GRAPH_STATUS_LABEL } from "./graph-labels.js";
 
 interface GraphNodeData extends Record<string, unknown> {
@@ -43,7 +53,48 @@ const GraphNodeCard = memo(function GraphNodeCard({ data, selected }: NodeProps<
   );
 });
 
+interface GraphEdgeData extends Record<string, unknown> {
+  route: GraphRoutedEdge;
+}
+
+type GraphFlowEdge = Edge<GraphEdgeData, "graph">;
+
+const GraphEdgeRoute = memo(function GraphEdgeRoute({
+  id,
+  data,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  markerEnd,
+}: EdgeProps<GraphFlowEdge>) {
+  if (!data) return null;
+  const { points, label, labelBox } = data.route;
+  // The layout sizes every node at its max width; the measured handles meet the real box.
+  const path = graphEdgePath([{ x: sourceX, y: sourceY }, ...points.slice(1, -1), { x: targetX, y: targetY }]);
+  return (
+    <>
+      <BaseEdge id={id} path={path} {...(markerEnd ? { markerEnd } : {})} />
+      {label && labelBox && (
+        <EdgeLabelRenderer>
+          <div
+            className="graph-edge-label"
+            title={label}
+            style={{
+              maxWidth: GRAPH_LABEL_MAX_WIDTH,
+              transform: `translate(-50%, -50%) translate(${labelBox.x}px, ${labelBox.y}px)`,
+            }}
+          >
+            {label}
+          </div>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  );
+});
+
 const nodeTypes = { graph: GraphNodeCard };
+const edgeTypes = { graph: GraphEdgeRoute };
 
 export function GraphCanvas({
   layout,
@@ -92,15 +143,16 @@ export function GraphCanvas({
       }),
     [layout, runs, finished, selectedId],
   );
-  const edges = useMemo<Edge[]>(
+  const edges = useMemo<GraphFlowEdge[]>(
     () =>
       layout.edges.map((edge) => {
         const active = traversed?.has(edge.id) ?? false;
         return {
           id: edge.id,
+          type: "graph",
           source: edge.from,
           target: edge.to,
-          ...(edge.label ? { label: edge.label } : {}),
+          data: { route: edge },
           className: active ? "graph-edge traversed" : "graph-edge",
           markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
           animated: active && runs[edge.to]?.status === "running",
@@ -115,6 +167,7 @@ export function GraphCanvas({
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         fitView
         fitViewOptions={{ padding: 0.2 }}
         nodeOrigin={[0.5, 0.5]}

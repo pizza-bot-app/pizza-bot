@@ -2244,7 +2244,10 @@ select:focus-visible,
 }
 .graph-canvas .react-flow__attribution a { color: var(--dim); }
 .graph-canvas .react-flow__edge.graph-edge.traversed .react-flow__edge-path { stroke: var(--brand); stroke-width: 2; }
-.graph-canvas .react-flow__edge-text { font-size: 11px; }
+.graph-edge-label {
+  position: absolute; padding: 1px 6px; border-radius: 6px; background: var(--bg); color: var(--dim);
+  font-size: 11px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: all;
+}
 .graph-canvas .react-flow__handle { opacity: 0; pointer-events: none; }
 
 .graph-node {
