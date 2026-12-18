@@ -35,7 +35,8 @@ import { FlagThreadButton } from "./components/todos/FlagThreadButton.js";
 import { flaggedThreadTodos, openTodoForThread, todoForThread } from "./lib/todo-views.js";
 import { InboxTodoPane } from "./components/todos/InboxTodoPane.js";
 import { ownerDisplayName } from "./components/todos/TodoDetail.js";
-import { workThreadTodos } from "./lib/todo-ownership.js";
+import { inboxTodoItems } from "./lib/todo-ownership.js";
+import { todoRowId } from "./lib/inbox-views.js";
 import { activeSnooze, knownWorkThreads, snoozePresets } from "./lib/todo-ownership.js";
 import { formatSnoozeTime, isWaiting } from "./lib/inbox-views.js";
 import { recipientOptions, threadAgent } from "./lib/thread-agent.js";
@@ -187,7 +188,8 @@ export function App() {
 
   const [threadTitles, setThreadTitles] = useState<Map<string, string>>(() => new Map());
   const [threadActivity, setThreadActivity] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [returnThreadId, setReturnThreadId] = useState<string | null>(null);
+  // The Inbox's selected Todo row; with an active thread too, that thread is its transcript.
+  const [activeTodoId, setActiveTodoId] = useState<string | null>(null);
   const [threadModels, setThreadModels] = useState<Map<string, string>>(() => new Map());
   // A thread's graph is fixed at creation, so entries are only ever added.
   const [threadGraphIds, setThreadGraphIds] = useState<Map<string, string>>(() => new Map());
@@ -298,7 +300,7 @@ export function App() {
     // overriding a thread the user already opened.
     if (!didAutoOpenRef.current && activeThreadIdRef.current === null) {
       didAutoOpenRef.current = true;
-      const waiting = rows.filter((row) => isWaiting(row));
+      const waiting = rows.filter((row) => isWaiting(row) && !row.background);
       const threadId = initialThreadId(waiting.length > 0 ? waiting : rows.filter((row) => !row.background));
       if (threadId) {
         setOpenedThreads((prev) =>
@@ -375,20 +377,35 @@ export function App() {
   const { cycler: history } = usePromptHistory();
 
   const openThread = useCallback((threadId: string, hydrate: boolean) => {
+    setActiveTodoId(null);
     if (hydrate) setOpenedThreads((prev) => (prev.has(threadId) ? prev : new Set(prev).add(threadId)));
     setActiveThreadId(threadId);
     setRevealToken((n) => n + 1);
     setMobileListVisible(false);
   }, []);
 
+  const loadEarlierTodoHistory = useCallback(
+    (todoId: string, beforeEventId: string) => client.todoHistory(todoId, beforeEventId),
+    [client],
+  );
+  const todosRef = useRef(todos.todos);
+  todosRef.current = todos.todos;
+  const onSelectTodo = useCallback((todoId: string) => {
+    setSearchTarget(null);
+    setActiveTodoId(todoId);
+    setActiveThreadId(null);
+    setRevealToken((n) => n + 1);
+    setMobileListVisible(false);
+  }, []);
   const openNotifiedThread = useCallback(
     (threadId: string) => {
       setView("inbox");
       setSearchTarget(null);
-      setReturnThreadId((current) => (current === threadId ? current : null));
-      openThread(threadId, true);
+      const todo = backgroundThreadIds.has(threadId) ? todoForThread(todosRef.current, threadId) : undefined;
+      if (todo) onSelectTodo(todo.id);
+      else openThread(threadId, true);
     },
-    [openThread],
+    [openThread, onSelectTodo, backgroundThreadIds],
   );
   // A thread that starts waiting on the user while they are elsewhere is easy to miss in a count.
   const snoozeActive = useCallback(
@@ -458,10 +475,13 @@ export function App() {
           prev.has(threadId) ? prev : new Map(prev).set(threadId, workThread.title),
         );
       }
-      openNotifiedThread(threadId);
-      setReturnThreadId(threadId);
+      const todo = todoForThread(todosRef.current, threadId);
+      setView("inbox");
+      setSearchTarget(null);
+      openThread(threadId, true);
+      if (todo) setActiveTodoId(todo.id);
     },
-    [noteAgentThreads, noteBackgroundThreads, noteGraphThreads, openNotifiedThread],
+    [noteAgentThreads, noteBackgroundThreads, noteGraphThreads, openThread],
   );
   const desktopNotifications = useDesktopNotifications(
     openNotifiedThread,
@@ -470,8 +490,7 @@ export function App() {
 
   const onSelectThread = useCallback((threadId: string) => {
     setSearchTarget(null);
-    // A work row opens its Todo again; only "Open full transcript" shows the transcript.
-    setReturnThreadId(null);
+    setActiveTodoId(null);
     setActiveThreadId(threadId);
     setRevealToken((n) => n + 1);
     setMobileListVisible(false);
@@ -479,13 +498,10 @@ export function App() {
 
   const onBackToList = useCallback(() => setMobileListVisible(true), []);
 
-  // A Todo's work row opens the Todo; its transcript shows only when asked for.
-  const inboxTodo =
-    activeThreadId && backgroundThreadIds.has(activeThreadId) && activeThreadId !== returnThreadId
-      ? todoForThread(todos.todos, activeThreadId)
-      : undefined;
+  const activeTodo = activeTodoId ? todos.todos.find((todo) => todo.id === activeTodoId) : undefined;
+  const inboxTodo = activeThreadId ? undefined : activeTodo;
 
-  const showMobileList = mobileListVisible || activeThreadId === null;
+  const showMobileList = mobileListVisible || (activeThreadId === null && activeTodo === undefined);
 
   // The mobile rail is a per-conversation drawer: close it on entering mobile and
   // whenever the list shows, so it never reopens over the next thread unasked.
@@ -714,9 +730,14 @@ export function App() {
     ? (threadAgentIds.get(activeThreadId) ?? activeDraft?.agentId)
     : undefined;
   const catalogAgents = agentsAdmin.agents.agents;
-  const workTodos = useMemo(
-    () => workThreadTodos(todos.todos, (id) => ownerDisplayName(id, catalogAgents, graphs.listing.graphs)),
-    [todos.todos, catalogAgents, graphs.listing.graphs],
+  const todoItems = useMemo(
+    () =>
+      inboxTodoItems(
+        todos.todos,
+        (id) => ownerDisplayName(id, catalogAgents, graphs.listing.graphs),
+        activeTodoId ?? undefined,
+      ),
+    [todos.todos, catalogAgents, graphs.listing.graphs, activeTodoId],
   );
   const activeAgent = useMemo(
     () => threadAgent(activeAgentId, catalogAgents, agent),
@@ -767,6 +788,7 @@ export function App() {
                 onDelete={todos.remove}
                 onUnlinkThread={todos.unlinkThread}
                 onComment={todos.comment}
+                onLoadEarlier={loadEarlierTodoHistory}
                 onOpenThread={openTodoThread}
               />
             </div>
@@ -954,8 +976,9 @@ export function App() {
                 <Sidebar
                   client={client}
                   openedThreads={openedThreads}
-                  activeThreadId={activeThreadId}
+                  activeThreadId={activeTodo ? todoRowId(activeTodo.id) : activeThreadId}
                   onSelect={onSelectThread}
+                  onSelectTodo={onSelectTodo}
                   onNewChat={onNewChat}
                   onOpenThread={(threadId) => openThread(threadId, true)}
                   onOpenSearchHit={onOpenSearchHit}
@@ -964,7 +987,7 @@ export function App() {
                   onMetadataChanged={onMetadataChanged}
                   threadTitles={threadTitles}
                   threadTodos={threadTodos}
-                  workTodos={workTodos}
+                  todoItems={todoItems}
                   awaitingThreadIds={awaitingThreadIds}
                   backgroundThreadIds={backgroundThreadIds}
                   revealToken={revealToken}
@@ -975,23 +998,14 @@ export function App() {
                 <main className="content">
                   <div className={panesClass(railVisible)}>
                     <section className="chat-pane">
-                      {activeThreadId && activeThreadId === returnThreadId && (
+                      {activeThreadId && activeTodo && (
                         <button
                           type="button"
                           className="thread-back-to-todo"
-                          onClick={() => {
-                            const todo = todoForThread(todos.todos, activeThreadId);
-                            setReturnThreadId(null);
-                            if (todo) openTodo(todo.id);
-                            else setView("todos");
-                          }}
+                          onClick={() => onSelectTodo(activeTodo.id)}
                         >
                           <ArrowLeft size={13} aria-hidden="true" />
-                          Back to todo
-                          {(() => {
-                            const todo = todoForThread(todos.todos, activeThreadId);
-                            return todo ? `: ${todo.title}` : "";
-                          })()}
+                          Back to todo: {activeTodo.title}
                         </button>
                       )}
                       <div className="pane-slot" style={{ display: "flex" }}>
@@ -1007,16 +1021,13 @@ export function App() {
                             threadActivity={threadActivity}
                             onUpdate={todos.update}
                             onDelete={async (id) => {
-                              const workThread = activeThreadId;
                               const deleted = await todos.remove(id);
-                              // The server deletes the Todo's work threads with it.
-                              if (deleted && workThread) {
-                                setActiveThreadId((active) => activeSelectionAfterDelete(active, workThread));
-                              }
+                              if (deleted) setActiveTodoId((active) => (active === id ? null : active));
                               return deleted;
                             }}
                             onUnlinkThread={todos.unlinkThread}
                             onComment={todos.comment}
+                onLoadEarlier={loadEarlierTodoHistory}
                             onOpenThread={openTodoThread}
                             {...(isMobile ? { onBack: onBackToList } : {})}
                           />
@@ -1080,8 +1091,7 @@ export function App() {
                                     owned: todoForThread(todos.todos, activeThreadId)?.owner === activeAgentId,
                                     onOpenTodo: () => {
                                       const todo = todoForThread(todos.todos, activeThreadId);
-                                      setReturnThreadId(null);
-                                      if (todo) openTodo(todo.id);
+                                      if (todo) onSelectTodo(todo.id);
                                       else setView("todos");
                                     },
                                   },

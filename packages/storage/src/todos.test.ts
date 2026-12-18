@@ -20,6 +20,41 @@ afterEach(() => {
 });
 
 describe("TodoStore", () => {
+  it("carries the newest events in a window and pages the older ones", () => {
+    const todos = store(ticking());
+    const todo = todos.create({ title: "Long-running" });
+    const other = todos.create({ title: "Short" });
+    for (let i = 0; i < 130; i++) todos.appendEvent(todo.id, { kind: "progress", actor: "researcher", note: `${i}` });
+    todos.appendEvent(other.id, { kind: "comment", actor: "user", note: "hi" });
+    const listed = todos.list().find((t) => t.id === todo.id)!;
+    expect(listed.history).toHaveLength(100);
+    expect(listed.history[0]!.note).toBe("30");
+    expect(listed.history.at(-1)!.note).toBe("129");
+    expect(listed.earlierHistory).toBe(true);
+    expect(todos.get(todo.id)!.history.map((e) => e.note)).toEqual(listed.history.map((e) => e.note));
+    expect(todos.list().find((t) => t.id === other.id)).not.toHaveProperty("earlierHistory");
+
+    const page = todos.historyBefore(todo.id, listed.history[0]!.id, 25)!;
+    expect(page.events.map((e) => e.note)).toEqual(Array.from({ length: 25 }, (_, i) => `${i + 5}`));
+    expect(page.more).toBe(true);
+    const last = todos.historyBefore(todo.id, page.events[0]!.id, 25)!;
+    expect(last.events.map((e) => e.note)).toEqual(["0", "1", "2", "3", "4"]);
+    expect(last.more).toBe(false);
+    expect(todos.historyBefore(todo.id, "missing", 25)).toBeUndefined();
+  });
+
+  it("counts handoffs since the user last assigned the Todo, past the history window", () => {
+    const todos = store(ticking());
+    const todo = todos.create({ title: "Handed around" });
+    todos.setOwner(todo.id, "a1", { actor: "user" });
+    todos.setOwner(todo.id, "a2", { actor: "a1", note: "next" });
+    for (let i = 0; i < 120; i++) todos.appendEvent(todo.id, { kind: "progress", actor: "a2", note: `${i}` });
+    todos.setOwner(todo.id, "a3", { actor: "a2", note: "next" });
+    expect(todos.handoffsSinceUserAssigned(todo.id).map((e) => e.actor)).toEqual(["a1", "a2"]);
+    todos.setOwner(todo.id, "a1", { actor: "user" });
+    expect(todos.handoffsSinceUserAssigned(todo.id)).toEqual([]);
+  });
+
   it("creates a plain to-do with defaults", () => {
     const todo = store().create({ title: "Buy flour" });
     expect(todo).toMatchObject({

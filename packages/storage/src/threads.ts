@@ -143,6 +143,7 @@ export class ThreadStore {
       this.db.exec("ALTER TABLE threads ADD COLUMN graph_spec TEXT");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_threads_folder ON threads (folder_id)");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_threads_todo ON threads (todo_id)");
   }
 
   /** The shared database handle is owned by `openAppDatabase`. */
@@ -191,11 +192,11 @@ export class ThreadStore {
     return this.get(input.threadId) ?? this.create(input);
   }
 
-  /** The Inbox: background threads appear only while they await the user or carry unread news. */
+  /** Conversations, plus Todo work threads while they await the user (the Inbox lists those by their Todo). */
   list(limit = 200): ThreadRecord[] {
     const rows = this.db
       .prepare<[number], ThreadRow>(
-        `SELECT * FROM threads WHERE background = 0 OR awaiting_action = 1 OR unread = 1
+        `SELECT * FROM threads WHERE background = 0 OR awaiting_action = 1
          ORDER BY pinned DESC, last_activity_at DESC LIMIT ?`,
       )
       .all(limit);

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   type Todo,
   type TodoAssignment as TodoAssignmentPatch,
+  type TodoEvent,
   type TodoPatch,
 } from "@pizza-bot/core";
-import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
+import { errorMessage, type AgentCatalogEntryInfo, type TodoHistoryPage } from "@/api-client";
 import {
   CalendarDays,
   ChevronLeft,
@@ -23,7 +24,7 @@ import { relativeTime } from "../../lib/conversation.js";
 import { dueLabel, isOverdue } from "../../lib/todo-views.js";
 import { graphIdOf, ownerValue, workOwnerOf, type WorkOwner } from "../../lib/todo-ownership.js";
 import { L } from "../../lexicon.js";
-import { TodoAssignment, type TodoGraphOption } from "./TodoAssignment.js";
+import { TodoAssignment, ownerOptions, workflowOptions, type TodoGraphOption } from "./TodoAssignment.js";
 import { TodoCommentBox } from "./TodoCommentBox.js";
 import { TodoTimeline } from "./TodoTimeline.js";
 import {
@@ -52,6 +53,7 @@ export interface TodoDetailProps {
   onDelete: () => Promise<void>;
   onUnlinkThread: (threadId: string) => Promise<void>;
   onComment?: (text: string) => Promise<void>;
+  onLoadEarlier?: (beforeEventId: string) => Promise<TodoHistoryPage>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
   onBack?: () => void;
 }
@@ -82,11 +84,41 @@ export function TodoDetail({
   onDelete,
   onUnlinkThread,
   onComment,
+  onLoadEarlier,
   onOpenThread,
   onBack,
 }: TodoDetailProps) {
   const nameOf = (id: string) => ownerDisplayName(id, agents, graphs);
   const owner = ownerValue(todo);
+  const recent = todo.history ?? [];
+  const windowStart = recent[0]?.id;
+  const [earlier, setEarlier] = useState<{ from?: string; events: TodoEvent[]; more: boolean }>(() => ({
+    from: windowStart,
+    events: [],
+    more: !!todo.earlierHistory,
+  }));
+  // New events slide the server's window past what was loaded; start over rather than show a gap.
+  if (earlier.from !== windowStart) setEarlier({ from: windowStart, events: [], more: !!todo.earlierHistory });
+  const history = earlier.events.length > 0 ? [...earlier.events, ...recent] : recent;
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const showEarlier = async () => {
+    const oldest = history[0]?.id;
+    if (!onLoadEarlier || !oldest || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      const page = await onLoadEarlier(oldest);
+      setEarlier((prev) =>
+        prev.from === windowStart ? { from: windowStart, events: [...page.events, ...prev.events], more: page.more } : prev,
+      );
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
+  const wakesOwner = !!owner && !todo.completed && automationsEnabled;
+  const ownerUnavailable = owner
+    ? [...ownerOptions(agents, owner), ...workflowOptions(graphs, owner)].find((option) => option.id === owner)
+        ?.disabledReason
+    : undefined;
   const [title, setTitle] = useState(todo.title);
   const [notes, setNotes] = useState(todo.notes);
   const [newStep, setNewStep] = useState("");
@@ -336,16 +368,18 @@ export function TodoDetail({
       </section>
 
       <TodoTimeline
-        history={todo.history ?? []}
+        history={history}
+        {...(onLoadEarlier && earlier.more ? { onShowEarlier: () => void showEarlier(), loadingEarlier } : {})}
         liveThreadId={todo.backgroundThreadId}
         work={todo.work}
-        heldFor={owner && !todo.completed && automationsEnabled ? nameOf(owner) : undefined}
+        heldHint={wakesOwner && owner ? heldHint(nameOf(owner), ownerUnavailable) : undefined}
         nameOf={nameOf}
         {...(onComment
           ? {
               composer: (
                 <TodoCommentBox
                   ownerName={owner && !todo.completed ? nameOf(owner) : undefined}
+                  wakesOwner={wakesOwner && !ownerUnavailable}
                   waiting={todo.work === "waiting"}
                   onComment={onComment}
                 />
@@ -448,4 +482,8 @@ function TodoStepRow({
       </button>
     </li>
   );
+}
+
+function heldHint(ownerName: string, unavailable: string | undefined): string {
+  return unavailable ? `${ownerName} is unavailable; it sees this once it’s ready` : `${ownerName} sees this when it’s free`;
 }

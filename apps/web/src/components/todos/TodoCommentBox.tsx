@@ -6,9 +6,11 @@ import { TODO_NOTES_MAX } from "@pizza-bot/core";
 export function TodoCommentBox({
   ownerName,
   waiting = false,
+  wakesOwner = false,
   onComment,
 }: {
   ownerName?: string | undefined;
+  wakesOwner?: boolean;
   /** The owner's question is the one place to reply until it is answered. */
   waiting?: boolean;
   onComment: (text: string) => Promise<void>;
@@ -44,7 +46,7 @@ export function TodoCommentBox({
         placeholder={
           waiting
             ? `Answer ${ownerName ?? "the owner"}'s question above first`
-            : ownerName
+            : ownerName && wakesOwner
               ? `Comment — ${ownerName} picks it up`
               : "Add a comment"
         }

@@ -13,6 +13,8 @@ import {
   PenLine,
   RefreshCw,
   Reply,
+  Circle,
+  Unplug,
   RotateCcw,
   UserMinus,
   UserPlus,
@@ -24,7 +26,7 @@ import { L } from "../../lexicon.js";
 import { checkInFailed, checkInOrdinal } from "../../lib/work-sessions.js";
 import { WorkSessionCard } from "./WorkSessionCard.js";
 
-const ICONS: Record<TodoEvent["kind"], LucideIcon> = {
+const ICONS: Partial<Record<string, LucideIcon>> & Record<TodoEvent["kind"], LucideIcon> = {
   assigned: UserPlus,
   unassigned: UserMinus,
   "check-in": RefreshCw,
@@ -38,6 +40,7 @@ const ICONS: Record<TodoEvent["kind"], LucideIcon> = {
   failed: CircleAlert,
   snoozed: AlarmClock,
   comment: MessageSquareText,
+  interrupted: Unplug,
 };
 
 export function TodoTimeline({
@@ -47,7 +50,9 @@ export function TodoTimeline({
   liveThreadId,
   work,
   composer,
-  heldFor,
+  heldHint,
+  onShowEarlier,
+  loadingEarlier = false,
 }: {
   history: readonly TodoEvent[];
   /** The Todo's current work thread; its newest session shows live. */
@@ -56,12 +61,14 @@ export function TodoTimeline({
   nameOf: (agentId: string) => string;
   onOpenThread: (entry: TimelineEntry & { threadId: string }) => void;
   composer?: ReactNode;
-  /** The owner's name when it acts on comments; comments since its last check-in wait for it. */
-  heldFor?: string | undefined;
+  /** Shown on comments since the owner's last check-in when the owner acts on comments. */
+  heldHint?: string | undefined;
+  onShowEarlier?: () => void;
+  loadingEarlier?: boolean;
 }) {
   if (history.length === 0 && !composer) return null;
   const entries = todoTimeline(history, nameOf);
-  const held = heldFor ? commentsSinceLastCheckIn(history) : new Set<string>();
+  const held = heldHint ? commentsSinceLastCheckIn(history) : new Set<string>();
   const unseen = completedOverUnseenComment(history);
   const handoffs = new Set(history.filter((e) => e.kind === "assigned" && e.actor !== "user").map((e) => e.id));
   return (
@@ -72,7 +79,8 @@ export function TodoTimeline({
       {composer}
       <ol className="todo-timeline">
         {entries.map((entry) => {
-          const Icon = handoffs.has(entry.id) ? Forward : ICONS[entry.kind];
+          // A newer server's event kind still renders.
+          const Icon = handoffs.has(entry.id) ? Forward : (ICONS[entry.kind] ?? Circle);
           const ordinal = entry.kind === "check-in" && entry.threadId && entry.workOwner ? checkInOrdinal(history, entry.id) : undefined;
           if (ordinal !== undefined && ordinal >= 0 && entry.threadId && entry.workOwner) {
             const threadId = entry.threadId;
@@ -107,7 +115,7 @@ export function TodoTimeline({
                     ? { onOpen: () => onOpenThread(entry as TimelineEntry & { threadId: string }) }
                     : {})}
                 />
-                {held.has(entry.id) && <span className="todo-timeline-hint">{heldFor} sees this when it’s free</span>}
+                {held.has(entry.id) && <span className="todo-timeline-hint">{heldHint}</span>}
                 {unseen.has(entry.id) && (
                   <span className="todo-timeline-hint">Finished before seeing your comment; reopen it to have that picked up</span>
                 )}
@@ -119,6 +127,11 @@ export function TodoTimeline({
           );
         })}
       </ol>
+      {onShowEarlier && (
+        <button type="button" className="todo-timeline-link" disabled={loadingEarlier} onClick={onShowEarlier}>
+          {loadingEarlier ? "Loading…" : "Show earlier"}
+        </button>
+      )}
     </section>
   );
 }

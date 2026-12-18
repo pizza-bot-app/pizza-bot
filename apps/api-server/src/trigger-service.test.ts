@@ -767,7 +767,7 @@ describe("TriggerService: Todo check-ins owned by a graph", () => {
     svc.start();
     expect(resolved).toBe(0);
     expect(m.starts).toHaveLength(0);
-    expect(store.getOccurrence("occ")).toMatchObject({ status: "dead", lastError: "interrupted by a restart; the next check-in continues" });
+    expect(store.getOccurrence("occ")).toMatchObject({ status: "dead", lastError: "interrupted by a restart" });
     svc.stop();
   });
 });

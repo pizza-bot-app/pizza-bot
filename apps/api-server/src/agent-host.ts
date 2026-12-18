@@ -507,6 +507,7 @@ export class AgentHost {
       isEnabled: () => this.settings.get().enableAutomations,
       awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
       todoCheckIn: (trigger, occurrence) => this.todoService.resolveCheckIn(trigger, occurrence),
+      todoCheckInCutOff: (todoId, threadId, note) => this.todoService.recordCutOff(todoId, threadId, note),
     });
     this.todoService = new TodoService({
       todos: this.todoStore,
@@ -577,17 +578,32 @@ export class AgentHost {
     this.protocolEndUnsub = this.protocolRuns.onEnd(({ threadId, runId, status, inputType, error }) => {
       const outcome = terminalActivityOutcome(status);
       if (!outcome) return;
-      this.endingRuns.add(threadId);
+      this.endingRuns.set(threadId, (this.endingRuns.get(threadId) ?? 0) + 1);
+      if (status === "cancelled" && this.closing) {
+        const cut = this.threadStore.get(threadId);
+        if (cut?.background && cut.todoId) {
+          this.todoService.recordCutOff(cut.todoId, threadId, "The app closed before this check-in finished.");
+        }
+      }
       void this.queueThreadMaintenance(threadId, async () => {
         let interruptIds: string[] = [];
+        let released = false;
         try {
           // The checkpoint already contains the pending interrupt. Reindexing only
           // persists sidebar metadata, making the paused thread discoverable again.
           if (status === "interrupted") {
             interruptIds = await this.readThreadInterruptIds(threadId);
             this.threadStore.ensure({ threadId });
-            // A paused check-in is listed as waiting; only its updates and failures are news.
             const background = this.threadStore.get(threadId)?.background;
+            if (background && !this.todoService.holdsWork(threadId)) {
+              // Handed off, taken back, or completed while it ran: nobody should answer this pause.
+              released = true;
+              this.todoService.releasePause(threadId);
+              this.threadStore.update(threadId, { awaitingAction: false });
+              await this.runMaintenance.reindexThread(threadId);
+              return;
+            }
+            // A paused check-in is listed as waiting; only its updates and failures are news.
             this.threadStore.update(threadId, { awaitingAction: true, ...(background ? {} : { unread: true }) });
             if (background) {
               await this.isolated("record a check-in pause", async () => {
@@ -616,19 +632,21 @@ export class AgentHost {
             inputType === "resume",
           );
           // Maintenance creates a missing thread row; unread marking must follow it.
-          // Cancelled runs produce no result worth marking unread, and a check-in that
-          // finished on its own is not news: its updates come through notify_user.
-          if (status === "error" || (status === "success" && !ended?.background)) {
+          // Cancelled runs produce no result worth marking unread. A check-in's news is
+          // its Todo's unread mark (notify_user, or a recorded failure), not its thread's.
+          if (!ended?.background && (status === "error" || status === "success")) {
             this.threadStore.update(threadId, { unread: true, awaitingAction });
           } else {
             this.threadStore.update(threadId, { awaitingAction });
           }
         } finally {
-          this.endingRuns.delete(threadId);
+          const ending = (this.endingRuns.get(threadId) ?? 1) - 1;
+          if (ending > 0) this.endingRuns.set(threadId, ending);
+          else this.endingRuns.delete(threadId);
           const thread = this.threadStore.get(threadId);
           // A check-in that finished on its own is not news; one waiting on the user is.
-          if (thread?.background && outcome !== "interrupted") this.todoService.runEnded(threadId);
-          if (!thread?.background || outcome === "interrupted") {
+          if (thread?.background && outcome !== "interrupted" && !this.closing) this.todoService.runEnded(threadId);
+          if (!released && (!thread?.background || outcome === "interrupted")) {
             this.threadActivity.append({
               eventId: `${threadId}:${runId}`,
               threadId,
@@ -658,7 +676,8 @@ export class AgentHost {
   }
 
   private readonly protocolEndUnsub: () => void;
-  private readonly endingRuns = new Set<string>();
+  /** Runs per thread whose end is still being recorded. */
+  private readonly endingRuns = new Map<string, number>();
   private readonly runMaintenance: RunMaintenance;
   private readonly maintenanceByThread = new Map<string, Promise<void>>();
   private readonly pendingDeletes = new Map<string, Promise<boolean>>();

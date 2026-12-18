@@ -5,11 +5,13 @@ import {
   TODO_MAX_HANDOFFS,
   TODO_NOTE_MAX,
   TODO_NOTIFY_LIMIT_PER_DAY,
+  eventsSinceLastCheckIn,
   type AmbientTodoAccess,
   type OwnedTodoAccess,
   type Todo,
   type TodoAccess,
   type TodoAssignment,
+  type TodoAttention,
   type TodoCheckInReason,
   type TodoWorkState,
   type TodoCreateInput,
@@ -72,6 +74,9 @@ export interface TodoServiceDeps {
 export class TodoRefusal extends Error {}
 
 const TIMELINE_IN_PROMPT = 20;
+/** Comments run to 10,000 characters; the record is bounded so it fits small context windows. */
+const PROMPT_EVENT_CHARS = 1_500;
+const PROMPT_TIMELINE_CHARS = 20_000;
 const WORK_THREADS_KEPT = 5;
 const MAX_SNOOZE_MS = 90 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -112,16 +117,12 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   update(id: string, patch: TodoPatch, actor = "user"): Todo | undefined {
     const before = this.deps.todos.get(id);
     const { unread, ...edits } = patch;
-    if (unread === false) {
-      if (before?.unread) this.deps.todos.setUnread(id, false);
-      // The Inbox lists a work thread while it is unread; reading the Todo reads its work.
-      for (const thread of this.deps.threads.listByTodo(id)) {
-        if (thread.unread) this.deps.threads.update(thread.threadId, { unread: false });
-      }
-    }
-    // The user finishing a Todo ends its owner's work on it, so a running check-in can't undo that.
+    if (unread === false && before?.unread) this.deps.todos.setUnread(id, false);
+    // The user finishing a Todo ends its owner's work on it, so a running check-in can't undo that;
+    // it also settles any news the Todo carried.
     if (patch.completed === true && actor === "user" && before && !before.completed) {
       this.closeWorkThread(before, "the user completed the Todo");
+      if (before.unread) this.deps.todos.setUnread(id, false);
     }
     const todo = Object.keys(edits).length > 0 ? this.deps.todos.update(id, edits, actor) : this.deps.todos.get(id);
     if (!todo) return undefined;
@@ -178,7 +179,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
           ? existing.cron
           : undefined;
     this.saveSchedule(todo, cron);
-    if (newOwner && !todo.completed) this.wake(id, "assigned");
+    if (newOwner && !todo.completed && this.deps.automationsEnabled()) this.deliverPendingWake(this.deps.todos.get(id)!);
     return this.withCheckIn(this.deps.todos.get(id)!);
   }
 
@@ -251,17 +252,42 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return { threadId, prompt: this.checkInPrompt(this.deps.todos.get(todo.id)!, reason) };
   }
 
+  /** Whether the thread is its open Todo's current work thread, not one handed off, taken back, or finished. */
+  holdsWork(threadId: string): boolean {
+    const todo = this.deps.todos.forBackgroundThread(threadId);
+    return !!todo && !todo.completed && ownerOf(todo) !== null;
+  }
+
+  /** Closes a pause on a thread that no longer holds its Todo's work, so its occurrence does not wait forever. */
+  releasePause(threadId: string): void {
+    this.deps.triggers.killWaitingOccurrencesForThread(threadId, "the Todo moved on while it ran", new Date(this.now()).toISOString());
+  }
+
   /** A background run ended waiting on the user: an `ask_user` question or an approval. */
   recordPause(threadId: string, pause: CheckInPause = {}): void {
-    const todo = this.deps.todos.forBackgroundThread(threadId);
-    if (!todo) return;
-    const actor = todo.owner ?? (todo.ownerGraph ? `${TODO_GRAPH_OWNER_PREFIX}${todo.ownerGraph}` : undefined);
+    if (!this.holdsWork(threadId)) return;
+    const todo = this.deps.todos.forBackgroundThread(threadId)!;
+    const actor = ownerOf(todo);
     if (!actor) return;
     if (pause.approval) {
       this.deps.todos.appendEvent(todo.id, { kind: "approval", actor, threadId, note: pause.approval.join(", ") });
       return;
     }
     this.deps.todos.appendEvent(todo.id, { kind: "asked", actor, threadId, ...(pause.question ? { note: pause.question } : {}) });
+  }
+
+  /**
+   * A check-in ended before it finished on its own: the app closed, a restart found it
+   * in flight, or it never launched. It saw nothing, so the wake that started it stays
+   * pending (once; see `eventsSinceLastCheckIn`).
+   */
+  recordCutOff(todoId: string, threadId: string | undefined, note: string): void {
+    const todo = this.deps.todos.get(todoId);
+    const index = todo ? todo.history.findLastIndex((event) => event.kind === "check-in") : -1;
+    const checkIn = todo?.history[index];
+    if (!todo || !checkIn || (threadId && checkIn.threadId !== threadId)) return;
+    if (todo.history.slice(index + 1).some((event) => event.kind === "interrupted")) return;
+    this.deps.todos.appendEvent(todo.id, { kind: "interrupted", actor: checkIn.actor, ...(threadId ? { threadId } : {}), note });
   }
 
   /** The user answered a check-in's question or approval from the Todo or its work thread. */
@@ -287,7 +313,6 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     if (!reason || this.busyReason(todo)) return;
     // An unavailable owner would refuse on every sweep; the wake stays pending until it is ready.
     if (todo.owner && !this.deps.agentStatus(todo.owner)?.ready) return;
-    if (!this.deps.triggers.forTodo(todo.id)) this.saveSchedule(todo, undefined);
     this.wake(todo.id, reason);
   }
 
@@ -297,6 +322,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const actor = todo?.owner ?? (todo?.ownerGraph ? `${TODO_GRAPH_OWNER_PREFIX}${todo.ownerGraph}` : undefined);
     if (todo && actor) {
       this.deps.todos.appendEvent(todo.id, { kind: "failed", actor, threadId, note: message.slice(0, 500) });
+      this.deps.todos.setUnread(todo.id, true);
     }
   }
 
@@ -329,6 +355,11 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     update: { note: string } & Pick<TodoPatch, "completed" | "steps">,
   ): Todo {
     return this.progress(this.ownedBy(threadId), update);
+  }
+
+  /** Older timeline events, for paging past the window a Todo carries. */
+  history(id: string, before: string, limit: number): { events: TodoEvent[]; more: boolean } | undefined {
+    return this.deps.todos.historyBefore(id, before, limit);
   }
 
   listOwned(agentId: string, options?: { includeCompleted?: boolean }): Todo[] {
@@ -365,7 +396,6 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     }
     this.deps.todos.appendEvent(todo.id, { kind: "notified", actor: todo.owner, threadId, note: message });
     this.deps.todos.setUnread(todo.id, true);
-    this.deps.threads.update(threadId, { unread: true });
     this.deps.announce(threadId);
   }
 
@@ -383,8 +413,9 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
 
   private checkHandoff(threadId: string, toAgentId: string): AgentOwned {
     const todo = this.ownedBy(threadId);
+    if (todo.completed) throw new TodoRefusal("This Todo is complete; there is nothing to hand off.");
     if (toAgentId === todo.owner) throw new TodoRefusal("You already own this Todo.");
-    const handoffs = handoffsSinceUserAssigned(todo.history);
+    const handoffs = this.deps.todos.handoffsSinceUserAssigned(todo.id);
     if (handoffs.length >= TODO_MAX_HANDOFFS) {
       throw new TodoRefusal(
         `This Todo has been handed off ${handoffs.length} times since the user assigned it; ask the user how to proceed instead.`,
@@ -406,20 +437,18 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
 
   snooze(threadId: string, until: string, note: string): Todo {
     const todo = this.ownedBy(threadId);
+    if (todo.completed) throw new TodoRefusal("This Todo is complete; there is nothing to snooze.");
     const at = this.requireSnooze(until);
     return this.withCheckIn(this.deps.todos.setSnooze(todo.id, at, { actor: todo.owner, note })!);
   }
 
-  /** A busy owner is not woken; the wake stays pending on the timeline until that run ends. */
   private wake(todoId: string, reason: WakeReason): void {
-    const todo = this.deps.todos.get(todoId);
-    if (!todo || this.busyReason(todo)) return;
     const trigger = this.deps.triggers.forTodo(todoId);
     if (!trigger || !this.deps.automationsEnabled()) return;
     try {
       this.deps.scheduler()?.runNow(trigger.id, reason);
     } catch (error) {
-      // The pending wake stays on the timeline; a failed start must not fail the caller.
+      // TriggerService records the failed launch as a cut-off check-in; the caller must not fail.
       console.warn(`[todos] wake for ${todoId} failed:`, error);
     }
   }
@@ -432,9 +461,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const threadId = todo.backgroundThreadId;
     if (!threadId) return;
     if (this.deps.isRunning(threadId)) this.deps.cancelRun(threadId);
-    const thread = this.deps.threads.get(threadId);
-    if (thread?.unread) this.deps.threads.update(threadId, { unread: false });
-    if (!thread?.awaitingAction) return;
+    if (!this.deps.threads.get(threadId)?.awaitingAction) return;
     this.deps.triggers.killWaitingOccurrencesForThread(threadId, reason, new Date(this.now()).toISOString());
     this.deps.threads.update(threadId, { awaitingAction: false });
   }
@@ -460,10 +487,12 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return targets.length > 0 ? `You can hand off to: ${targets.join(", ")}.` : "No other agent is available.";
   }
 
+  /** Running counts every work thread, so a handing-off run still holds the Todo until it ends. */
   private workState(todo: StoredTodo): TodoWorkState | undefined {
-    if (!todo.backgroundThreadId) return undefined;
-    if (this.deps.isRunning(todo.backgroundThreadId)) return "running";
-    if (this.deps.threads.get(todo.backgroundThreadId)?.awaitingAction) return "waiting";
+    const current = todo.backgroundThreadId;
+    if (current && this.deps.isRunning(current)) return "running";
+    if (this.deps.threads.listByTodo(todo.id).some((thread) => this.deps.isRunning(thread.threadId))) return "running";
+    if (current && this.deps.threads.get(current)?.awaitingAction) return "waiting";
     return undefined;
   }
 
@@ -580,7 +609,8 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
 
   private withCheckIn(stored: StoredTodo): Todo {
     const work = this.workState(stored);
-    const todo: Todo = work ? { ...stored, work } : stored;
+    const attention = todoAttention(stored, work);
+    const todo: Todo = { ...stored, ...(work ? { work } : {}), ...(attention ? { attention } : {}) };
     const trigger = todo.owner || todo.ownerGraph ? this.deps.triggers.forTodo(todo.id) : undefined;
     if (!trigger?.cron) return todo;
     const nextRunAt = trigger.enabled ? this.deps.scheduler()?.nextRunAt(trigger.id) : undefined;
@@ -613,7 +643,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
       ...(todo.steps.length > 0 ? { steps: todo.steps } : {}),
       linkedConversations: todo.threadIds.length,
     };
-    const timeline = todo.history.slice(-TIMELINE_IN_PROMPT).map((event) => `- ${describeEvent(event, (id) => this.agentName(id))}`);
+    const timeline = promptTimeline(todo, (event) => describeEvent(event, (id) => this.agentName(id)));
     const agents = this.deps.readyAgents().filter((agent) => agent.id !== todo.owner);
     return escapeRecord([
       `Check-in on the Todo you own. ${why[reason]}`,
@@ -676,18 +706,32 @@ function checkInReason(reason: TriggerOccurrence["reason"]): TodoCheckInReason {
     : "cron";
 }
 
+const WAITING_KINDS = new Set<TodoEvent["kind"]>(["asked", "approval"]);
+const NEWS_KINDS = new Set<TodoEvent["kind"]>(["notified", "failed"]);
+
+function todoAttention(todo: StoredTodo, work: TodoWorkState | undefined): TodoAttention | undefined {
+  if (work === "waiting") {
+    const event = todo.history.findLast((e) => WAITING_KINDS.has(e.kind) && e.threadId === todo.backgroundThreadId);
+    return { kind: "waiting", threadId: todo.backgroundThreadId!, ...(event ? { event } : {}), at: event?.at ?? todo.updatedAt };
+  }
+  if (!todo.unread) return undefined;
+  const event = todo.history.findLast((e) => NEWS_KINDS.has(e.kind));
+  return {
+    kind: event?.kind === "failed" ? "failed" : "update",
+    ...(event?.threadId ? { threadId: event.threadId } : {}),
+    ...(event ? { event } : {}),
+    at: event?.at ?? todo.updatedAt,
+  };
+}
+
 /**
  * The `input.todo` a workflow check-in reads as `{{input.todo.…}}`; `comments` and
  * `handoffNote` hold what arrived since its last check-in, the parts a re-run acts on.
  */
 function graphTodoInput(todo: StoredTodo): Record<string, unknown> {
-  const comments: string[] = [];
-  let handoffNote: string | undefined;
-  for (const event of [...todo.history].reverse()) {
-    if (event.kind === "check-in") break;
-    if (event.kind === "comment" && event.actor === "user" && event.note) comments.unshift(event.note);
-    if (event.kind === "assigned" && event.actor !== "user" && event.note && handoffNote === undefined) handoffNote = event.note;
-  }
+  const unseen = eventsSinceLastCheckIn(todo.history);
+  const comments = unseen.filter((event) => event.kind === "comment" && event.actor === "user" && event.note).map((event) => event.note!);
+  const handoffNote = unseen.findLast((event) => event.kind === "assigned" && event.actor !== "user" && event.note)?.note;
   return {
     id: todo.id,
     title: todo.title,
@@ -701,32 +745,26 @@ function graphTodoInput(todo: StoredTodo): Record<string, unknown> {
 }
 
 /**
- * What the owner has not seen: an assignment, reopen or user comment after its latest check-in
- * (each check-in's prompt carries the whole timeline), else a snooze that has come due.
+ * What the owner has not seen: an assignment, reopen or user comment since its latest
+ * check-in (whose prompt carries the timeline), else a snooze that has come due.
  */
 function pendingWake(todo: StoredTodo, now: number): WakeReason | undefined {
   const owner = ownerOf(todo);
   if (!owner) return undefined;
+  const unseen = eventsSinceLastCheckIn(todo.history);
   let reason: WakeReason | undefined;
-  for (const event of [...todo.history].reverse()) {
-    if (event.kind === "check-in") break;
+  for (const event of [...unseen].reverse()) {
     if (event.kind === "assigned" && event.agentId === owner) return event.actor === "user" ? "assigned" : "handoff";
     if (event.kind === "reopened" && event.actor === "user") return "reopened";
     if (event.kind === "comment" && event.actor === "user") reason = "comment";
   }
   if (reason) return reason;
+  // A check-in in the window was cut off, and starting it cleared the snooze; one that
+  // follows an earlier cut-off was already the retry.
+  const retried = unseen.findIndex((event) => event.kind === "interrupted");
+  const cutOff = unseen.findIndex((event) => event.kind === "check-in");
+  if (cutOff >= 0 && (retried < 0 || retried > cutOff) && unseen[cutOff]!.reason === "follow-up") return "follow-up";
   return todo.snoozedUntil && Date.parse(todo.snoozedUntil) <= now ? "follow-up" : undefined;
-}
-
-/** Agent-acted assignments since the user last assigned the Todo. */
-function handoffsSinceUserAssigned(history: readonly TodoEvent[]): TodoEvent[] {
-  const handoffs: TodoEvent[] = [];
-  for (const event of [...history].reverse()) {
-    if (event.kind !== "assigned") continue;
-    if (event.actor === "user") break;
-    handoffs.push(event);
-  }
-  return handoffs;
 }
 
 function describeEvent(event: TodoEvent, name: (id: string) => string): string {
@@ -755,11 +793,38 @@ function describeEvent(event: TodoEvent, name: (id: string) => string): string {
       return `${at} ${who} ${event.note ?? "answered"}`;
     case "failed":
       return `${at} ${who}'s check-in failed: ${event.note ?? ""}`;
+    case "interrupted":
+      return `${at} ${who}'s check-in was cut off: ${event.note ?? ""}`;
     case "snoozed":
       return `${at} ${who} snoozed it ${event.note ?? ""}`;
     case "comment":
       return `${at} ${who} commented: ${event.note ?? ""}`;
+    default:
+      return `${at} ${who}: ${(event as TodoEvent).kind}${(event as TodoEvent).note ? ` ${(event as TodoEvent).note}` : ""}`;
   }
+}
+
+/**
+ * The newest timeline lines that fit the prompt: each note is capped, except the event
+ * that woke the owner, so a few long comments cannot crowd out the rest.
+ */
+function promptTimeline(todo: StoredTodo, describe: (event: TodoEvent) => string): string[] {
+  // The check-in this prompt opens is already on the timeline; what woke it came before.
+  const before = todo.history.at(-1)?.kind === "check-in" ? todo.history.slice(0, -1) : todo.history;
+  const waking = eventsSinceLastCheckIn(before).findLast((event) => (event.kind === "comment" && event.actor === "user") || event.kind === "assigned");
+  const lines: string[] = [];
+  let total = 0;
+  for (const event of todo.history.slice(-TIMELINE_IN_PROMPT).reverse()) {
+    const capped =
+      event !== waking && event.note && event.note.length > PROMPT_EVENT_CHARS
+        ? { ...event, note: `${event.note.slice(0, PROMPT_EVENT_CHARS)}… (shortened)` }
+        : event;
+    const line = `- ${describe(capped)}`;
+    if (total + line.length > PROMPT_TIMELINE_CHARS && lines.length > 0) break;
+    lines.unshift(line);
+    total += line.length;
+  }
+  return lines;
 }
 
 /** What the user decided, as a phrase after "You" / "The user": "approved it", "answered: …". */

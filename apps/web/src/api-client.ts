@@ -17,6 +17,7 @@ import type {
   LocalFolderList,
   GraphSpec,
   Todo,
+  TodoEvent,
   TodoAssignment,
   TodoCreateInput,
   TodoPatch,
@@ -247,6 +248,13 @@ export class ApiClient {
 
   async unlinkTodoThread(todoId: string, threadId: string): Promise<Todo> {
     return this.json("unlink todo thread", todoThreadPath(todoId, threadId), { method: "DELETE" });
+  }
+
+  async todoHistory(todoId: string, beforeEventId: string): Promise<TodoHistoryPage> {
+    return this.json(
+      "load todo history",
+      `/todos/${encodeURIComponent(todoId)}/history?before=${encodeURIComponent(beforeEventId)}`,
+    );
   }
 
   async commentOnTodo(todoId: string, text: string): Promise<Todo> {
@@ -857,6 +865,11 @@ function logQuerySuffix(query: LogQueryParams, includePaging: boolean): string {
   if (includePaging && query.since) params.set("since", query.since);
   if (includePaging && query.limit !== undefined) params.set("limit", String(query.limit));
   return params.size > 0 ? `?${params}` : "";
+}
+
+export interface TodoHistoryPage {
+  events: TodoEvent[];
+  more: boolean;
 }
 
 export interface ThreadInfo {

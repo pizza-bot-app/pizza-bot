@@ -277,7 +277,7 @@ describe("ThreadStore: agent threads", () => {
 });
 
 describe("ThreadStore: background threads", () => {
-  it("keeps a check-in thread out of the Inbox list until it awaits the user or has unread news", () => {
+  it("keeps a check-in thread out of the Inbox list until it awaits the user", () => {
     const s = openThreadStore(tmpDb());
     s.create({ threadId: "bg", agentId: "researcher", background: true, todoId: "todo-1" });
     s.create({ threadId: "chat" });
@@ -288,8 +288,6 @@ describe("ThreadStore: background threads", () => {
     expect(s.list().map((t) => t.threadId).sort()).toEqual(["bg", "chat"]);
 
     s.update("bg", { awaitingAction: false, unread: true });
-    expect(s.list().map((t) => t.threadId).sort()).toEqual(["bg", "chat"]);
-    s.update("bg", { unread: false });
     expect(s.list().map((t) => t.threadId)).toEqual(["chat"]);
   });
 

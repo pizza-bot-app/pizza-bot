@@ -21,6 +21,7 @@ export type TodoEventKind =
   | "approval"
   | "answered"
   | "failed"
+  | "interrupted"
   | "snoozed"
   | "comment";
 
@@ -41,6 +42,28 @@ export interface TodoEvent {
   reason?: TodoCheckInReason;
 }
 
+/**
+ * The events the owner has not seen: those after its latest check-in. A check-in that was
+ * cut off (an `interrupted` event follows it) saw nothing, so the window reaches past it,
+ * but past only one, so a wake that keeps failing to run is not retried forever.
+ */
+export function eventsSinceLastCheckIn(history: readonly TodoEvent[]): TodoEvent[] {
+  let skipped = false;
+  let cutOff = false;
+  for (let index = history.length - 1; index >= 0; index--) {
+    const event = history[index]!;
+    if (event.kind === "interrupted") cutOff = true;
+    if (event.kind !== "check-in") continue;
+    if (cutOff && !skipped) {
+      skipped = true;
+      cutOff = false;
+      continue;
+    }
+    return history.slice(index + 1);
+  }
+  return [...history];
+}
+
 export interface TodoCheckIn {
   cron: string;
   timezone: string;
@@ -48,6 +71,19 @@ export interface TodoCheckIn {
 }
 
 export type TodoWorkState = "running" | "waiting";
+
+/**
+ * Why a Todo is in the Inbox: its owner waits on the user, or it carries unread news (an
+ * update or a failed check-in). The Inbox lists a Todo by its id while this is set.
+ */
+export interface TodoAttention {
+  kind: "waiting" | "update" | "failed";
+  /** The work thread it concerns, for opening the transcript. */
+  threadId?: string;
+  /** The timeline event that brought it, when there is one. */
+  event?: TodoEvent;
+  at: string;
+}
 
 export interface Todo {
   id: string;
@@ -75,13 +111,18 @@ export interface Todo {
   snoozedUntil?: string;
   /** The owner sent an update the user has not opened yet. */
   unread?: boolean;
-  /** Oldest first. */
+  /** Oldest first: the newest `TODO_HISTORY_WINDOW` events. */
   history: TodoEvent[];
+  /** Older events exist; page them with `GET /todos/:id/history?before=<event id>`. */
+  earlierHistory?: true;
+  /** Set while the Inbox lists this Todo; computed by the server. */
+  attention?: TodoAttention;
   createdAt: string;
   updatedAt: string;
 }
 
 export const TODO_TITLE_MAX = 200;
+export const TODO_HISTORY_WINDOW = 100;
 export const TODO_NOTES_MAX = 10_000;
 export const TODO_STEPS_MAX = 100;
 export const TODO_THREADS_MAX = 50;

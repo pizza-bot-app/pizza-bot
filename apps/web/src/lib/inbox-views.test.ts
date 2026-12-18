@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inboxThreads, isWaiting, mergeThreadRows, nextWaitingThread, waitingReason } from "./inbox-views.js";
+import { inboxThreads, isWaiting, mergeThreadRows, nextWaitingThread, todoIdOfRow, todoRow, waitingReason } from "./inbox-views.js";
 import type { ThreadInfo } from "@/api-client";
 
 const base = { createdAt: "2026-01-01T00:00:00Z", title: "Thread" };
@@ -102,5 +102,14 @@ describe("nextWaitingThread", () => {
   it("returns undefined when no other thread is waiting", () => {
     expect(nextWaitingThread([{ threadId: "only", awaitingAction: true }], "only", now)).toBeUndefined();
     expect(nextWaitingThread([{ threadId: "idle", awaitingAction: false }], null, now)).toBeUndefined();
+  });
+});
+
+describe("todo rows", () => {
+  it("lists a waiting Todo under Waiting by its own row id", () => {
+    const row = todoRow({ todoId: "t1", title: "Book club", waiting: true, unread: false, at: base.createdAt });
+    expect(todoIdOfRow(row.threadId)).toBe("t1");
+    expect(todoIdOfRow("chat")).toBeUndefined();
+    expect(inboxThreads([...rows, row], "waiting").map((r) => r.threadId)).toContain(row.threadId);
   });
 });

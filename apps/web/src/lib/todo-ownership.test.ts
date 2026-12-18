@@ -4,16 +4,15 @@ import {
   activeSnooze,
   checkInChoice,
   graphIdOf,
+  inboxTodoItems,
   knownWorkThreads,
   localDateTimeToIso,
   nextCheckInLabel,
   ownerValue,
   snoozePresets,
   todoTimeline,
-  todosAwaitingUser,
   whenLabel,
   workOwnerOf,
-  workThreadTodos,
 } from "./todo-ownership.js";
 
 const names: Record<string, string> = {
@@ -98,17 +97,6 @@ describe("todoTimeline", () => {
     expect(entries[1]).toMatchObject({ text: "Researcher checked in (handed off)", workOwner: "researcher" });
     expect(entries[0]).toMatchObject({ threadId: "home" });
     expect(entries[0]!.workOwner).toBeUndefined();
-  });
-});
-
-describe("todosAwaitingUser", () => {
-  it("finds todos whose work thread is paused on the user", () => {
-    const todos = [
-      { id: "a", backgroundThreadId: "bg-a" },
-      { id: "b", backgroundThreadId: "bg-b" },
-      { id: "c" },
-    ] as Todo[];
-    expect([...todosAwaitingUser(todos, new Set(["bg-b", "other"]))]).toEqual(["b"]);
   });
 });
 
@@ -236,25 +224,25 @@ describe("knownWorkThreads", () => {
 });
 
 
-describe("workThreadTodos", () => {
-  it("gives each work thread its Todo and the latest thing it brought to the user", () => {
-    const base = { notes: "", importance: "normal", steps: [], completed: false, threadIds: [], createdAt: "", updatedAt: "" } as const;
-    const todo = {
-      ...base,
-      id: "a",
-      title: "Book club",
-      owner: "booker",
-      backgroundThreadId: "bg-2",
-      history: [
-        { id: "1", at: "", kind: "check-in", actor: "researcher", threadId: "bg-1", reason: "assigned" },
-        { id: "2", at: "", kind: "notified", actor: "researcher", threadId: "bg-1", note: "Found three rooms." },
-        { id: "3", at: "", kind: "check-in", actor: "booker", threadId: "bg-2", reason: "handoff" },
-        { id: "4", at: "", kind: "asked", actor: "booker", threadId: "bg-2", note: "Which room?" },
-        { id: "5", at: "", kind: "approval", actor: "booker", threadId: "bg-2", note: "book_room" },
-      ],
-    } as unknown as Todo;
-    const rows = workThreadTodos([todo], (id) => names[id] ?? id);
-    expect(rows.get("bg-1")).toEqual({ todoId: "a", title: "Book club", need: "Researcher posted an update: Found three rooms." });
-    expect(rows.get("bg-2")).toEqual({ todoId: "a", title: "Book club", need: "Booker needs your approval to run Book room" });
+describe("inboxTodoItems", () => {
+  const base = { notes: "", importance: "normal", steps: [], completed: false, threadIds: [], history: [], createdAt: "", updatedAt: "2026-01-01T00:00:00.000Z" } as const;
+  it("lists Todos the server flags for attention, with the event that brought them", () => {
+    const asked = { id: "4", at: "2026-01-02T00:00:00.000Z", kind: "asked", actor: "booker", threadId: "bg-2", note: "Which room?" } as const;
+    const todos = [
+      { ...base, id: "a", title: "Book club", attention: { kind: "waiting", threadId: "bg-2", event: asked, at: asked.at } },
+      { ...base, id: "b", title: "Quiet", owner: "booker" },
+      { ...base, id: "c", title: "Failed", unread: true, attention: { kind: "failed", at: "2026-01-03T00:00:00.000Z" } },
+    ] as unknown as Todo[];
+    expect(inboxTodoItems(todos, nameOf)).toEqual([
+      { todoId: "a", title: "Book club", unread: false, waiting: true, at: asked.at, need: "Booker asked: Which room?" },
+      { todoId: "c", title: "Failed", unread: true, waiting: false, at: "2026-01-03T00:00:00.000Z", need: "A check-in failed" },
+    ]);
+  });
+
+  it("keeps the open Todo listed after its attention clears", () => {
+    const todos = [{ ...base, id: "b", title: "Quiet" }] as unknown as Todo[];
+    expect(inboxTodoItems(todos, nameOf, "b")).toEqual([
+      { todoId: "b", title: "Quiet", unread: false, waiting: false, at: base.updatedAt },
+    ]);
   });
 });

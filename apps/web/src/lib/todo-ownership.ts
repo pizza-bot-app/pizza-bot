@@ -103,8 +103,10 @@ function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string
     }
     case "unassigned":
       return event.actor === "user" ? "You took this back" : `${actor} gave this back to you`;
-    case "check-in":
-      return event.reason ? `${actor} checked in (${CHECK_IN_REASONS[event.reason]})` : `${actor} checked in`;
+    case "check-in": {
+      const why = event.reason ? (CHECK_IN_REASONS[event.reason] ?? event.reason) : undefined;
+      return why ? `${actor} checked in (${why})` : `${actor} checked in`;
+    }
     case "progress":
       return note ? `${actor} noted: ${note}` : `${actor} made progress`;
     case "completed":
@@ -125,14 +127,20 @@ function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string
       const whose = event.actor === "user" ? "The" : `${actor}'s`;
       return note ? `${whose} check-in failed: ${note}` : `${whose} check-in failed`;
     }
+    case "interrupted":
+      return note ? `${actor}'s check-in was cut off: ${note}` : `${actor}'s check-in was cut off`;
     case "snoozed":
       return snoozeSentence(actor, note);
     case "comment":
       return `${event.actor === "user" ? "You" : actor} commented: ${note ?? ""}`;
+    default:
+      // A kind this build does not know, from an older or newer server.
+      return note ? `${actor}: ${note}` : actor;
   }
 }
 
-const WORK_THREAD_KINDS = new Set<TodoEvent["kind"]>(["check-in", "asked", "approval", "failed"]);
+/** Events an owner writes from a work thread. */
+const WORK_EVENT_KINDS = new Set<TodoEvent["kind"]>(["check-in", "asked", "approval", "failed", "interrupted"]);
 
 /** The Todo's history as display sentences, newest first. */
 export function todoTimeline(
@@ -147,42 +155,50 @@ export function todoTimeline(
       kind: event.kind,
       text: sentence(event, nameOf),
       ...(event.threadId ? { threadId: event.threadId } : {}),
-      ...(event.threadId && event.actor !== "user" && WORK_THREAD_KINDS.has(event.kind)
+      ...(event.threadId && event.actor !== "user" && WORK_EVENT_KINDS.has(event.kind)
         ? { workOwner: event.actor }
         : {}),
-      ...(event.kind === "check-in" && event.reason ? { checkInReason: CHECK_IN_REASONS[event.reason] } : {}),
+      ...(event.kind === "check-in" && event.reason ? { checkInReason: CHECK_IN_REASONS[event.reason] ?? event.reason } : {}),
     }));
 }
 
-const NEEDS_KINDS = new Set<TodoEvent["kind"]>(["asked", "approval", "notified", "failed"]);
-
-/** Each work thread's Todo and the latest thing it brought to the user, for its Inbox row. */
-export function workThreadTodos(
-  todos: readonly Todo[],
-  nameOf: (agentId: string) => string,
-): Map<string, { todoId: string; title: string; need?: string }> {
-  const rows = new Map<string, { todoId: string; title: string; need?: string }>();
-  for (const todo of todos) {
-    const threads = new Set<string>(todo.backgroundThreadId ? [todo.backgroundThreadId] : []);
-    for (const event of todo.history) if (event.threadId && WORK_EVENT_KINDS.has(event.kind)) threads.add(event.threadId);
-    for (const threadId of threads) {
-      const latest = todo.history.findLast((event) => event.threadId === threadId && NEEDS_KINDS.has(event.kind));
-      rows.set(threadId, { todoId: todo.id, title: todo.title, ...(latest ? { need: sentence(latest, nameOf) } : {}) });
-    }
-  }
-  return rows;
+/** A Todo the Inbox lists by its id: waiting on the user, or carrying unread news. */
+export interface InboxTodoItem {
+  todoId: string;
+  title: string;
+  /** What brought it, e.g. "Event Planner asked: …"; absent for an open Todo that needs nothing. */
+  need?: string;
+  unread: boolean;
+  waiting: boolean;
+  at: string;
 }
 
-/** Todos whose owner's work thread is paused on the user. */
-export function todosAwaitingUser(
+const ATTENTION_FALLBACK: Record<NonNullable<Todo["attention"]>["kind"], string> = {
+  waiting: "Waiting on you",
+  update: "Posted an update",
+  failed: "A check-in failed",
+};
+
+/** The Inbox's Todo rows, from the server's `attention`; the active Todo stays listed while it is open. */
+export function inboxTodoItems(
   todos: readonly Todo[],
-  awaitingThreadIds: ReadonlySet<string>,
-): Set<string> {
-  const waiting = new Set<string>();
-  for (const todo of todos) {
-    if (todo.backgroundThreadId && awaitingThreadIds.has(todo.backgroundThreadId)) waiting.add(todo.id);
-  }
-  return waiting;
+  nameOf: (agentId: string) => string,
+  activeTodoId?: string | null,
+): InboxTodoItem[] {
+  return todos.flatMap((todo): InboxTodoItem[] => {
+    const attention = todo.attention;
+    if (!attention && todo.id !== activeTodoId) return [];
+    return [
+      {
+        todoId: todo.id,
+        title: todo.title,
+        unread: !!todo.unread,
+        waiting: attention?.kind === "waiting",
+        at: attention?.at ?? todo.updatedAt,
+        ...(attention ? { need: attention.event ? sentence(attention.event, nameOf) : ATTENTION_FALLBACK[attention.kind] } : {}),
+      },
+    ];
+  });
 }
 
 /** "in 40m", "in 5h", or a weekday and time beyond a day; empty when unknown or past. */
@@ -240,7 +256,6 @@ export interface KnownWorkThreads {
   graphs: Array<{ threadId: string; graphId: string }>;
 }
 
-const WORK_EVENT_KINDS = new Set<TodoEvent["kind"]>(["check-in", "asked", "approval", "failed"]);
 
 /**
  * Every work thread the Todos name, current or from an earlier check-in, so one

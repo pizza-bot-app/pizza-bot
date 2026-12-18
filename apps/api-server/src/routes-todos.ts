@@ -46,6 +46,14 @@ export function todoRoutes(host: Pick<AgentHost, "todoService" | "todoStore" | "
     return todo ? c.json(todo) : c.json({ error: "not_found" }, 404);
   });
 
+  app.get("/todos/:todo_id/history", (c) => {
+    const before = c.req.query("before");
+    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 50) || 50, 1), 200);
+    if (!before) return c.json({ error: "invalid", detail: "Pass ?before=<event id>." }, 400);
+    const page = todos.history(c.req.param("todo_id"), before, limit);
+    return page ? c.json(page) : c.json({ error: "not_found" }, 404);
+  });
+
   app.post("/todos/:todo_id/comments", async (c) => {
     const id = c.req.param("todo_id");
     const parsed = todoCommentSchema.safeParse(await c.req.json().catch(() => undefined));

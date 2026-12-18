@@ -115,7 +115,6 @@ export const L = {
   todoTimeline: "Timeline",
   todoWaitingForYou: "Waiting for you",
   todoCheckInsPaused: "Check-ins are paused until Automations is turned on in Settings.",
-  todoWorkThread: "Todo",
   todoWorkflows: "Workflows",
   todoSnooze: "Snooze",
   todoSnoozeChoose: "Snooze until…",

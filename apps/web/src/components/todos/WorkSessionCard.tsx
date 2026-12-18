@@ -80,6 +80,14 @@ export function WorkSessionCard(props: WorkSessionCardProps) {
           />
         </div>
       )}
+      {status === "waiting" && !pending && snapshot.messages && !answered && (
+        // A pause the snapshot can't turn into a card, such as a workflow's own interrupt.
+        <div className="work-session-pending">
+          <button type="button" className="btn-secondary" onClick={props.onOpenTranscript}>
+            Open the run to answer
+          </button>
+        </div>
+      )}
     </>
   );
 }
@@ -128,8 +136,6 @@ function SessionCard({
   messages,
   status,
 }: CardProps & { session: WorkSession | undefined; messages: UIMessageLike[] | undefined; status: SessionStatus | undefined }) {
-  // Only a workflow's newest work threads are kept; an older session's thread reads back empty.
-  const gone = messages?.length === 0 && status === undefined;
   return (
     <Trace>
       <TraceCollapsible open={open} onOpenChange={onOpenChange}>
@@ -141,10 +147,6 @@ function SessionCard({
             <TraceLine status="pending">
               <TraceTitle>Loading…</TraceTitle>
             </TraceLine>
-          ) : gone ? (
-            <TraceLine>
-              <TraceTitle>This session’s transcript wasn’t kept</TraceTitle>
-            </TraceLine>
           ) : session && session.steps.length > 0 ? (
             session.steps.map((step) => <StepLine key={step.id} step={step} />)
           ) : (
@@ -153,11 +155,9 @@ function SessionCard({
             </TraceLine>
           )}
           {session?.summary && <p className="work-session-summary">{session.summary}</p>}
-          {!gone && (
-            <button type="button" className="todo-timeline-link" onClick={onOpenTranscript}>
-              Open full transcript
-            </button>
-          )}
+          <button type="button" className="todo-timeline-link" onClick={onOpenTranscript}>
+            Open full transcript
+          </button>
         </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>

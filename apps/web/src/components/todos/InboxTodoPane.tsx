@@ -1,7 +1,7 @@
-/** A Todo shown in the Inbox's reading pane when its work is the selected row; reading it marks it read. */
+/** A Todo in the Inbox's reading pane; reading it marks it read. */
 import { useEffect, useRef, useState } from "react";
 import type { Todo, TodoAssignment, TodoPatch } from "@pizza-bot/core";
-import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
+import { errorMessage, type AgentCatalogEntryInfo, type TodoHistoryPage } from "@/api-client";
 import { useAppToast } from "../AppToast.js";
 import { localToday } from "../../lib/todo-views.js";
 import { TodoDetail, type WorkThreadHint } from "./TodoDetail.js";
@@ -19,6 +19,7 @@ interface InboxTodoPaneProps {
   onDelete: (id: string) => Promise<boolean>;
   onUnlinkThread: (id: string, threadId: string) => Promise<Todo>;
   onComment: (id: string, text: string) => Promise<unknown>;
+  onLoadEarlier?: (id: string, beforeEventId: string) => Promise<TodoHistoryPage>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
   onBack?: () => void;
 }
@@ -29,6 +30,7 @@ export function InboxTodoPane({
   onDelete,
   onUnlinkThread,
   onComment,
+  onLoadEarlier,
   threadActivity,
   onBack,
   ...rest
@@ -60,6 +62,7 @@ export function InboxTodoPane({
             report("Could not update todo", error);
           }
         }}
+        {...(onLoadEarlier ? { onLoadEarlier: (before: string) => onLoadEarlier(todo.id, before) } : {})}
         onComment={async (text) => {
           await onComment(todo.id, text);
         }}

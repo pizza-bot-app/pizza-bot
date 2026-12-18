@@ -126,7 +126,7 @@ export function ambientTools(access: AmbientTodoAccess) {
       name: "snooze_until",
       description:
         "Set this Todo aside until a later time, when nothing useful can happen before then. You " +
-        "are woken at that time, or sooner if the user comments or asks.",
+        "are woken at that time, or sooner if the user comments.",
       schema: z.object({
         until: z.iso
           .datetime({ offset: true })

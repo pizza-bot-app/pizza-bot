@@ -40,4 +40,20 @@ describe("TodoTimeline", () => {
     );
     expect(html).toContain("Finished before seeing your comment");
   });
+
+  it("renders an event kind it does not know and offers earlier history", () => {
+    const html = renderToStaticMarkup(
+      <TodoTimeline
+        history={[
+          { id: "x1", at: "2026-12-17T12:00:00.000Z", kind: "rescheduled", actor: "planner", note: "Moved it." } as unknown as TodoEvent,
+          { id: "i1", at: "2026-12-17T12:00:00.000Z", kind: "interrupted", actor: "system" } as TodoEvent,
+        ]}
+        nameOf={() => "Event Planner"}
+        onOpenThread={vi.fn()}
+        onShowEarlier={vi.fn()}
+      />,
+    );
+    expect(html).toContain("Moved it.");
+    expect(html).toContain("Show earlier");
+  });
 });

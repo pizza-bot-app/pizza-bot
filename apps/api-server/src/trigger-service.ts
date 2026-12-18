@@ -49,6 +49,8 @@ export interface TriggerServiceOptions {
     | { threadId: string; prompt: string }
     | { threadId: string; graphId: string; input: Record<string, unknown> }
     | { skip: string };
+  /** A Todo check-in that will not run to its own end: it never launched, or a restart found it in flight. */
+  todoCheckInCutOff?: (todoId: string, threadId: string | undefined, note: string) => void;
   maxAttempts?: number;
   log?: (msg: string) => void;
 }
@@ -69,6 +71,7 @@ export class TriggerService {
   private readonly awaitsInput: ((threadId: string) => Promise<boolean>) | undefined;
   private readonly mintThreadId: () => string;
   private readonly todoCheckIn: TriggerServiceOptions["todoCheckIn"];
+  private readonly todoCheckInCutOff: TriggerServiceOptions["todoCheckInCutOff"];
   private readonly maxAttempts: number;
   private readonly log: (msg: string) => void;
   private active = false;
@@ -88,6 +91,7 @@ export class TriggerService {
     this.mintThreadId =
       opts.newThreadId ?? (() => `thread_trigger_${Date.now().toString(36)}_${threadCounter++}`);
     this.todoCheckIn = opts.todoCheckIn;
+    this.todoCheckInCutOff = opts.todoCheckInCutOff;
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.log = opts.log ?? ((message) => console.log(`[trigger-service] ${message}`));
   }
@@ -373,7 +377,8 @@ export class TriggerService {
     if (trigger.todoId) {
       if (begun.attempt > 1) {
         // Replaying a check-in could repeat its side effects; the next check-in picks up instead.
-        this.store.killOccurrence(begun.id, "interrupted by a restart; the next check-in continues", this.nowIso());
+        this.store.killOccurrence(begun.id, "interrupted by a restart", this.nowIso());
+        this.todoCheckInCutOff?.(trigger.todoId, begun.threadId, "A restart cut this check-in off before it finished.");
         return undefined;
       }
       const resolved = this.todoCheckIn?.(trigger, begun) ?? { skip: "Todo check-ins are not available" };
@@ -427,6 +432,9 @@ export class TriggerService {
       return handle;
     } catch (error) {
       this.store.failOccurrence(begun.id, errorMessage(error), this.nowIso());
+      if (trigger.todoId && checkIn) {
+        this.todoCheckInCutOff?.(trigger.todoId, checkIn.threadId, `The check-in could not start: ${errorMessage(error)}`);
+      }
       throw error;
     }
   }

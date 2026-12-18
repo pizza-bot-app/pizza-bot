@@ -139,9 +139,8 @@ describe("Todo flows through the host", () => {
     await vi.waitFor(() => expect(kinds(todo.id)).toContain("notified"), { timeout: 10_000 });
     await settled(thread);
     expect(history(todo.id).filter((e) => e.kind === "check-in").at(-1)?.reason).toBe("reopened");
-    expect(host.todoService.get(todo.id)!.unread).toBe(true);
-    expect(host.threadStore.get(thread)?.unread).toBe(true);
-    expect(host.threadStore.list().map((t) => t.threadId)).toContain(thread);
+    expect(host.todoService.get(todo.id)).toMatchObject({ unread: true, attention: { kind: "update", threadId: thread } });
+    expect(host.threadStore.get(thread)?.unread).toBe(false);
   });
 
   it("reads a paused check-in as busy from its end until its pause is recorded, without marking it unread", async () => {
@@ -154,6 +153,24 @@ describe("Todo flows through the host", () => {
     await vi.waitFor(() => expect(host.todoService.get(todo.id)!.work).toBe("waiting"), { timeout: 10_000 });
     expect(host.threadStore.get(thread)).toMatchObject({ awaitingAction: true, unread: false });
     expect(() => host.todoService.comment(todo.id, "Aisle.")).toThrow(/waiting for your answer/);
+  });
+
+  it("records a check-in the app closed on as cut off, and delivers its wake again after a restart", async () => {
+    model.scripts.set(RESEARCHER, ["hang"]);
+    const todo = host.todoService.create({ title: "Renew the passport" });
+    const assigned = await host.todoService.assign(todo.id, { owner: "researcher" });
+    const thread = assigned!.backgroundThreadId!;
+    await vi.waitFor(() => expect(host.protocolRuns.isRunning(thread)).toBe(true), { timeout: 10_000 });
+    await host.close();
+
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+    const graphs = (host as unknown as { graphs: { models: { resolveModel: (id: string) => Promise<BaseChatModel> } } }).graphs;
+    graphs.models.resolveModel = async () => model;
+    await host.agentFor();
+    expect(kinds(todo.id)).toContain("interrupted");
+    host.todoService.sweepPendingWakes();
+    await vi.waitFor(() => expect(kinds(todo.id).filter((kind) => kind === "check-in")).toHaveLength(2), { timeout: 10_000 });
+    expect(history(todo.id).filter((e) => e.kind === "check-in").at(-1)?.reason).toBe("assigned");
   });
 
   it("cancels a running check-in when the user takes the Todo back", async () => {

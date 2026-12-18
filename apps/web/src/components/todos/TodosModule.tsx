@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Todo, TodoAssignment, TodoCreateInput, TodoPatch } from "@pizza-bot/core";
-import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
+import { errorMessage, type AgentCatalogEntryInfo, type TodoHistoryPage } from "@/api-client";
 import {
   AlarmClock,
   Bot,
@@ -33,7 +33,7 @@ import {
   type TodoView,
 } from "../../lib/todo-views.js";
 import { L } from "../../lexicon.js";
-import { activeSnooze, graphIdOf, ownerValue, todosAwaitingUser, whenLabel } from "../../lib/todo-ownership.js";
+import { activeSnooze, graphIdOf, ownerValue, whenLabel } from "../../lib/todo-ownership.js";
 import { TodoDetail, ownerDisplayName, type WorkThreadHint } from "./TodoDetail.js";
 import type { TodoGraphOption } from "./TodoAssignment.js";
 
@@ -55,6 +55,7 @@ export interface TodosModuleProps {
   onDelete: (id: string) => Promise<boolean>;
   onUnlinkThread: (id: string, threadId: string) => Promise<Todo>;
   onComment?: (id: string, text: string) => Promise<unknown>;
+  onLoadEarlier?: (id: string, beforeEventId: string) => Promise<TodoHistoryPage>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
 }
 
@@ -100,6 +101,7 @@ export function TodosModule({
   onDelete,
   onUnlinkThread,
   onComment,
+  onLoadEarlier,
   onOpenThread,
 }: TodosModuleProps) {
   const notify = useAppToast();
@@ -118,7 +120,6 @@ export function TodosModule({
   const rows = useMemo(() => todosInView(todos, view, today), [todos, view, today]);
   const counts = useMemo(() => todoViewCounts(todos, today), [todos, today]);
   const selected = todos.find((todo) => todo.id === selectedId) ?? null;
-  const waiting = useMemo(() => todosAwaitingUser(todos, awaitingThreadIds), [todos, awaitingThreadIds]);
   const ownerName = (id: string) => ownerDisplayName(id, agents, graphs);
 
   const listNavigation = useSelectableListNavigation({
@@ -231,7 +232,7 @@ export function TodosModule({
                       today={today}
                       active={todo.id === selectedId}
                       {...(owner ? { ownerName: ownerName(owner), ownerIsGraph: graphIdOf(owner) !== undefined } : {})}
-                      waiting={waiting.has(todo.id)}
+                      waiting={todo.work === "waiting"}
                       onToggleComplete={() => void update(todo.id, { completed: !todo.completed })}
                       onToggleImportant={() =>
                         void update(todo.id, {
@@ -260,6 +261,7 @@ export function TodosModule({
               graphs={graphs}
               automationsEnabled={automationsEnabled}
               onUpdate={(patch) => update(selected.id, patch)}
+              {...(onLoadEarlier ? { onLoadEarlier: (before: string) => onLoadEarlier(selected.id, before) } : {})}
               {...(onComment
                 ? {
                     onComment: async (text: string) => {

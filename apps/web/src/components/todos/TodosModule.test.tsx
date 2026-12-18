@@ -221,7 +221,7 @@ describe("agent-owned todos", () => {
   it("marks an owned row with its agent and a waiting todo", () => {
     const html = wrap(
       <TodosModule
-        todos={[owned, todo("Plain")]}
+        todos={[{ ...owned, work: "waiting" }, todo("Plain")]}
         threadTitles={new Map()}
         today={TODAY}
         agents={[researcher]}

@@ -138,6 +138,17 @@ describe("todoRoutes", () => {
     expect(appDb.todos.get(todo.id)?.title).toBe("a");
   });
 
+  it("pages a Todo's older history", async () => {
+    const { routes, appDb } = testApp();
+    const todo = appDb.todos.create({ title: "a" });
+    const first = appDb.todos.appendEvent(todo.id, { kind: "comment", actor: "user", note: "one" });
+    const second = appDb.todos.appendEvent(todo.id, { kind: "comment", actor: "user", note: "two" });
+    const page = await routes.request(`/todos/${todo.id}/history?before=${second!.id}&limit=5`);
+    expect(await page.json()).toEqual({ events: [expect.objectContaining({ id: first!.id, note: "one" })], more: false });
+    expect((await routes.request(`/todos/${todo.id}/history`)).status).toBe(400);
+    expect((await routes.request(`/todos/${todo.id}/history?before=missing`)).status).toBe(404);
+  });
+
   it("records a comment, and refuses an empty one or a missing Todo", async () => {
     const { routes, appDb } = testApp();
     const todo = appDb.todos.create({ title: "a" });

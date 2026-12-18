@@ -1,6 +1,32 @@
-/** Inbox views: Waiting is the queue of threads that need the user; a Todo's work thread is listed only while it needs the user. */
+/** Inbox views: Waiting is the queue of what needs the user; a Todo is listed by its own row, never by its work threads. */
 import type { ThreadInfo } from "@/api-client";
-import { activeSnooze } from "./todo-ownership.js";
+import { activeSnooze, type InboxTodoItem } from "./todo-ownership.js";
+
+const TODO_ROW_PREFIX = "todo:";
+
+/** The list id of a Todo's Inbox row; thread ids never take this form. */
+export function todoRowId(todoId: string): string {
+  return `${TODO_ROW_PREFIX}${todoId}`;
+}
+
+export function todoIdOfRow(rowId: string | null | undefined): string | undefined {
+  return rowId?.startsWith(TODO_ROW_PREFIX) ? rowId.slice(TODO_ROW_PREFIX.length) : undefined;
+}
+
+/** A Todo's Inbox row in the list's thread-row shape, so filters, grouping and keyboard navigation treat both alike. */
+export function todoRow(item: InboxTodoItem): ThreadInfo {
+  return {
+    threadId: todoRowId(item.todoId),
+    title: item.title,
+    source: "trigger",
+    pinned: false,
+    unread: item.unread,
+    awaitingAction: item.waiting,
+    createdAt: item.at,
+    lastActivityAt: item.at,
+    todoId: item.todoId,
+  };
+}
 
 export type InboxFilter = "all" | "waiting" | "unfiled" | `folder:${string}`;
 

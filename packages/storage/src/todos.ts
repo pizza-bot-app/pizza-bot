@@ -1,7 +1,7 @@
 /** Durable Todos and their thread links, in the shared app.sqlite handle. */
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
-import { TODO_GRAPH_OWNER_PREFIX, TODO_THREADS_MAX } from "@pizza-bot/core";
+import { TODO_GRAPH_OWNER_PREFIX, TODO_HISTORY_WINDOW, TODO_THREADS_MAX } from "@pizza-bot/core";
 import type {
   Todo,
   TodoAccess,
@@ -45,7 +45,7 @@ interface EventRow {
 export type NewTodoEvent = Omit<TodoEvent, "id" | "at">;
 
 /** The Todo as stored; the host adds `checkIn` from its trigger. */
-export type StoredTodo = Omit<Todo, "checkIn" | "work">;
+export type StoredTodo = Omit<Todo, "checkIn" | "work" | "attention">;
 
 /** Inputs are expected to have passed `todoCreateSchema` / `todoPatchSchema`. */
 export class TodoStore implements Omit<TodoAccess, "assign"> {
@@ -120,7 +120,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       .all();
     const links = this.linksByTodo();
     const events = this.eventsByTodo();
-    return rows.map((row) => toTodo(row, links.get(row.todo_id) ?? [], events.get(row.todo_id) ?? []));
+    return rows.map((row) => toTodo(row, links.get(row.todo_id) ?? [], events.get(row.todo_id) ?? { events: [], more: false }));
   }
 
   get(id: string): StoredTodo | undefined {
@@ -386,22 +386,54 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     return created;
   }
 
-  private eventsOf(id: string): TodoEvent[] {
+  /** Up to `limit` events older than `beforeEventId`, oldest first, and whether more precede them. */
+  historyBefore(id: string, beforeEventId: string, limit: number): { events: TodoEvent[]; more: boolean } | undefined {
+    const anchor = this.db
+      .prepare<[string, string], { rowid: number }>("SELECT rowid FROM todo_events WHERE todo_id = ? AND event_id = ?")
+      .get(id, beforeEventId);
+    if (!anchor) return undefined;
+    const rows = this.db
+      .prepare<[string, number, number], EventRow>(
+        "SELECT * FROM todo_events WHERE todo_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT ?",
+      )
+      .all(id, anchor.rowid, limit + 1);
+    return { events: rows.slice(0, limit).reverse().map(toEvent), more: rows.length > limit };
+  }
+
+  /** Agent-acted assignments since the user last assigned the Todo, oldest first, read past the history window. */
+  handoffsSinceUserAssigned(id: string): TodoEvent[] {
     return this.db
-      .prepare<[string], EventRow>("SELECT * FROM todo_events WHERE todo_id = ? ORDER BY at, rowid")
-      .all(id)
+      .prepare<[string, string], EventRow>(
+        `SELECT * FROM todo_events WHERE todo_id = ? AND kind = 'assigned' AND actor != 'user'
+           AND rowid > COALESCE((SELECT MAX(rowid) FROM todo_events WHERE todo_id = ? AND kind = 'assigned' AND actor = 'user'), 0)
+         ORDER BY rowid`,
+      )
+      .all(id, id)
       .map(toEvent);
   }
 
-  private eventsByTodo(): Map<string, TodoEvent[]> {
-    const events = new Map<string, TodoEvent[]>();
+  private eventsOf(id: string): { events: TodoEvent[]; more: boolean } {
     const rows = this.db
-      .prepare<[], EventRow>("SELECT * FROM todo_events ORDER BY at, rowid")
-      .all();
+      .prepare<[string, number], EventRow>("SELECT * FROM todo_events WHERE todo_id = ? ORDER BY rowid DESC LIMIT ?")
+      .all(id, TODO_HISTORY_WINDOW + 1);
+    return { events: rows.slice(0, TODO_HISTORY_WINDOW).reverse().map(toEvent), more: rows.length > TODO_HISTORY_WINDOW };
+  }
+
+  private eventsByTodo(): Map<string, { events: TodoEvent[]; more: boolean }> {
+    const events = new Map<string, { events: TodoEvent[]; more: boolean }>();
+    const rows = this.db
+      .prepare<[number], EventRow & { rn: number }>(
+        `SELECT * FROM (
+           SELECT *, rowid AS seq, ROW_NUMBER() OVER (PARTITION BY todo_id ORDER BY rowid DESC) AS rn FROM todo_events
+         ) WHERE rn <= ? ORDER BY seq`,
+      )
+      .all(TODO_HISTORY_WINDOW + 1);
     for (const row of rows) {
-      const list = events.get(row.todo_id);
-      if (list) list.push(toEvent(row));
-      else events.set(row.todo_id, [toEvent(row)]);
+      const entry = events.get(row.todo_id) ?? { events: [], more: false };
+      events.set(row.todo_id, entry);
+      // The extra row only says older events exist; it is the oldest one fetched.
+      if (row.rn > TODO_HISTORY_WINDOW) entry.more = true;
+      else entry.events.push(toEvent(row));
     }
     return events;
   }
@@ -469,7 +501,7 @@ function ownerColumn(todo: StoredTodo): string | null {
   return todo.owner ?? null;
 }
 
-function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[]): StoredTodo {
+function toTodo(row: TodoRow, threadIds: string[], { events: history, more }: { events: TodoEvent[]; more: boolean }): StoredTodo {
   return {
     id: row.todo_id,
     title: row.title,
@@ -489,6 +521,7 @@ function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[]): Stored
     ...(row.snoozed_until ? { snoozedUntil: row.snoozed_until } : {}),
     ...(row.unread === 1 ? { unread: true } : {}),
     history,
+    ...(more ? { earlierHistory: true as const } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
