@@ -41,7 +41,14 @@ export type TaskFrame =
     };
 
 export type GraphRequest =
-  | { kind: "human"; interruptId: string; nodeId: string; prompt: string }
+  | {
+      kind: "human";
+      interruptId: string;
+      nodeId: string;
+      prompt: string;
+      choices?: string[];
+      multiple?: boolean;
+    }
   | { kind: "approval"; interruptId: string; nodeId?: string; value: unknown };
 
 interface RawEvent {
@@ -177,6 +184,9 @@ export function graphRequests(
         interruptId: interrupt.id,
         nodeId: interrupt.value.nodeId,
         prompt: interrupt.value.prompt,
+        ...(Array.isArray(interrupt.value.choices)
+          ? { choices: interrupt.value.choices.map(String), multiple: interrupt.value.multiple === true }
+          : {}),
       };
     }
     const nodeId = ownerOf.get(interrupt.id);
@@ -336,11 +346,12 @@ const OP_TEXT: Record<GraphCondition["op"], string> = {
   contains: "contains",
   exists: "exists",
   truthy: "is truthy",
+  empty: "is empty",
 };
 
 export function conditionLabel(condition: GraphCondition): string {
   const op = OP_TEXT[condition.op];
-  if (condition.op === "exists" || condition.op === "truthy") return `${condition.path} ${op}`;
+  if (condition.op === "exists" || condition.op === "truthy" || condition.op === "empty") return `${condition.path} ${op}`;
   return `${condition.path} ${op} ${JSON.stringify(condition.value)}`;
 }
 

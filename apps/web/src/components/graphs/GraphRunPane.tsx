@@ -165,6 +165,90 @@ function nodeLabel(spec: GraphSpec | null | undefined, nodeId: string | undefine
   return node?.label ?? nodeId;
 }
 
+function ChoiceRequest({
+  threadId,
+  request,
+  nodeLabel,
+}: {
+  threadId: string;
+  request: Extract<GraphRequest, { kind: "human" }> & { choices: string[] };
+  nodeLabel: string | undefined;
+}) {
+  const [picked, setPicked] = useState<number[]>([]);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const toggle = (index: number) =>
+    setPicked((prev) =>
+      prev.includes(index)
+        ? prev.filter((i) => i !== index)
+        : request.multiple
+          ? [...prev, index].sort((a, b) => a - b)
+          : [index],
+    );
+  const send = async (indexes: number[]) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = { picked: indexes, ...(note.trim() ? { note: note.trim() } : {}) };
+      await graphRunStore.respond(threadId, request.interruptId, response);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="graph-request"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send(picked);
+      }}
+    >
+      <div className="graph-request-head">{nodeLabel ?? "Human step"} needs your answer</div>
+      <MessageResponse className="graph-request-prompt graph-markdown" literalHtml>
+        {request.prompt}
+      </MessageResponse>
+      {request.choices.length === 0 ? (
+        <p className="graph-choices-empty">Nothing to pick from.</p>
+      ) : (
+        <fieldset className="graph-choices" disabled={busy}>
+          <legend className="sr-only">{request.multiple ? "Pick any" : "Pick one"}</legend>
+          {request.choices.map((label, index) => (
+            <label key={index} className="graph-choice">
+              <input
+                type={request.multiple ? "checkbox" : "radio"}
+                name={`choice-${request.interruptId}`}
+                checked={picked.includes(index)}
+                onChange={() => toggle(index)}
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <textarea
+        className="graph-request-input"
+        aria-label="Note (optional)"
+        placeholder="Note (optional)"
+        rows={2}
+        value={note}
+        disabled={busy}
+        onChange={(event) => setNote(event.target.value)}
+      />
+      {error && <div className="graph-request-error">{error}</div>}
+      <div className="graph-request-actions">
+        <button type="button" className="btn-secondary" disabled={busy} onClick={() => void send([])}>
+          None
+        </button>
+        <button type="submit" className="btn-primary" disabled={busy || picked.length === 0}>
+          {busy ? "Sending…" : picked.length > 0 ? `Send ${picked.length} picked` : "Send"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function RequestCard({
   threadId,
   request,
@@ -187,6 +271,10 @@ export function RequestCard({
       setBusy(false);
     }
   };
+
+  if (request.kind === "human" && request.choices) {
+    return <ChoiceRequest threadId={threadId} request={{ ...request, choices: request.choices }} nodeLabel={nodeLabel} />;
+  }
 
   if (request.kind === "human") {
     return (
