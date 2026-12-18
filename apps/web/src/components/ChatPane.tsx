@@ -1,4 +1,4 @@
-import { useCallback, useState, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type PointerEvent, type ReactNode } from "react";
 import { Square } from "lucide-react";
 import type { ModelsInfo, ApiClient } from "@/api-client";
 import { useThreadSlice } from "../use-thread-slice.js";
@@ -12,7 +12,8 @@ import { BlankTurnNotice } from "./BlankTurnNotice.js";
 import { CutOffRetryNotice } from "./CutOffRetryNotice.js";
 import { useHotkey } from "../hotkeys/index.js";
 import { RecipientField } from "./RecipientField.js";
-import { OPEN_TODO_LABEL, workThreadNotice } from "../lexicon.js";
+import { OPEN_TODO_LABEL, WORK_THREAD_CLOSED, workThreadNotice } from "../lexicon.js";
+import { sealPendingApprovals } from "../projection/messages.js";
 import type { RecipientOption, ThreadAgent } from "../lib/thread-agent.js";
 
 const INTERACTIVE_CHAT_SELECTOR =
@@ -70,8 +71,13 @@ export function ChatPane({
   onSearchTargetHandled,
   workThread,
 }: ChatPaneProps) {
-  const { messages, status, errorText, errorCode, blankTurn, retryingCutOff, queued, send, steerNow, cancelQueued, retry, stop, decide } =
+  const { messages: liveMessages, status, errorText, errorCode, blankTurn, retryingCutOff, queued, send, steerNow, cancelQueued, retry, stop, decide } =
     useThreadSlice(threadId, hydrateOnMount);
+  const closed = workThread !== undefined && !workThread.owned;
+  const messages = useMemo(
+    () => (closed ? sealPendingApprovals(liveMessages, WORK_THREAD_CLOSED) : liveMessages),
+    [closed, liveMessages],
+  );
   const [selectedModel, setSelectedModel] = useState(initialModel);
   const trackModel = useCallback(
     (modelId: string) => {

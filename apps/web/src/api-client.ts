@@ -226,6 +226,10 @@ export class ApiClient {
     return this.json("create todo", "/todos", { method: "POST", body: input });
   }
 
+  async getTodo(todoId: string): Promise<Todo> {
+    return this.json("read todo", `/todos/${encodeURIComponent(todoId)}`);
+  }
+
   async updateTodo(todoId: string, patch: TodoPatch & TodoAssignment): Promise<Todo> {
     return this.json("update todo", `/todos/${encodeURIComponent(todoId)}`, {
       method: "PATCH",

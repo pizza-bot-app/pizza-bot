@@ -6,6 +6,7 @@ import {
   parseInterruptActions,
   overlayInterrupt,
   sealOpenToolCalls,
+  sealPendingApprovals,
   messagesToUI,
   hydratedMessageId,
   rawIndexOf,
@@ -453,5 +454,23 @@ describe("sealOpenToolCalls — no tool card outlives its run", () => {
   it("returns the same reference when there are no messages", () => {
     const in_: UIMessageLike[] = [];
     expect(sealOpenToolCalls(in_)).toBe(in_);
+  });
+});
+
+describe("sealPendingApprovals", () => {
+  it("ends approval cards and leaves other parts alone", () => {
+    const messages = [
+      {
+        id: "a",
+        role: "assistant",
+        parts: [
+          { type: "tool-ask_user", toolCallId: "q", state: "approval-requested", input: {} },
+          { type: "tool-read", toolCallId: "r", state: "output-available", input: {}, output: "x" },
+        ],
+      },
+    ] as unknown as UIMessageLike[];
+    const sealed = sealPendingApprovals(messages, "moved on");
+    expect(sealed[0]!.parts.map((p) => (p as { state: string }).state)).toEqual(["output-error", "output-available"]);
+    expect(sealPendingApprovals(sealed, "moved on")).toBe(sealed);
   });
 });

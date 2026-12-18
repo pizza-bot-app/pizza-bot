@@ -21,6 +21,7 @@ function todo(id: string, fields: Partial<Todo> = {}): Todo {
     completed: false,
     threadIds: [],
     history: [],
+    workThreads: [],
     createdAt: "2026-11-01T00:00:00.000Z",
     updatedAt: "2026-11-01T00:00:00.000Z",
     ...fields,

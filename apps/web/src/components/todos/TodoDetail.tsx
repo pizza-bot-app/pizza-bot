@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { Todo, TodoAssignment as TodoAssignmentPatch, TodoPatch } from "@pizza-bot/core";
+import type { Todo, TodoAssignment as TodoAssignmentPatch, TodoEvent, TodoPatch } from "@pizza-bot/core";
 import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
 import {
   CalendarDays,
@@ -21,6 +21,7 @@ import { L } from "../../lexicon.js";
 import { TodoAssignment, ownerOptions } from "./TodoAssignment.js";
 import { TodoCommentBox } from "./TodoCommentBox.js";
 import { TodoTimeline } from "./TodoTimeline.js";
+import { mergedHistory } from "../../lib/todo-ownership.js";
 import {
   applyStepEdit,
   serialQueue,
@@ -51,6 +52,8 @@ export interface TodoDetailProps {
   onComment?: (text: string) => Promise<void>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
   onBack?: () => void;
+  /** Reads the Todo with its whole timeline; a listed Todo carries only its recent events. */
+  loadTodo?: (id: string) => Promise<Todo>;
 }
 
 export function ownerDisplayName(id: string, agents: readonly AgentCatalogEntryInfo[]): string {
@@ -58,6 +61,25 @@ export function ownerDisplayName(id: string, agents: readonly AgentCatalogEntryI
 }
 
 let localStepKey = 0;
+
+function useFullHistory(todo: Todo, loadTodo: TodoDetailProps["loadTodo"]): TodoEvent[] {
+  const [full, setFull] = useState<{ id: string; history: TodoEvent[] }>();
+  const latest = todo.history.at(-1)?.id;
+  useEffect(() => {
+    if (!loadTodo) return;
+    let alive = true;
+    loadTodo(todo.id).then(
+      (read) => {
+        if (alive) setFull({ id: read.id, history: read.history });
+      },
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [loadTodo, todo.id, latest]);
+  return mergedHistory(full?.id === todo.id ? full.history : undefined, todo.history);
+}
 
 export function TodoDetail({
   todo,
@@ -73,10 +95,11 @@ export function TodoDetail({
   onComment,
   onOpenThread,
   onBack,
+  loadTodo,
 }: TodoDetailProps) {
   const nameOf = (id: string) => ownerDisplayName(id, agents);
   const owner = todo.owner;
-  const history = todo.history ?? [];
+  const history = useFullHistory(todo, loadTodo);
   const wakesOwner = !!owner && !todo.completed && automationsEnabled;
   const ownerUnavailable = owner
     ? ownerOptions(agents, owner).find((option) => option.id === owner)?.disabledReason

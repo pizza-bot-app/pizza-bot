@@ -19,6 +19,7 @@ interface InboxTodoPaneProps {
   onComment: (id: string, text: string) => Promise<unknown>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
   onBack?: () => void;
+  loadTodo?: (id: string) => Promise<Todo>;
 }
 
 /** Clears an open Todo's unread once the window is visible; a Todo opened in a hidden window stays unread. */

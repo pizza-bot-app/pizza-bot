@@ -587,7 +587,10 @@ Refinements on top of check-ins:
   so the delimiters show as text, and folds every check-in prompt in a work
   thread. Background threads stay out of the activity stream unless they wait on
   the user.
-- **Full timeline.** A Todo carries its whole history; the web renders each
+- **Full timeline, bounded list.** `GET /todos/:id` carries a Todo's whole
+  history. `GET /todos` carries only the events from the second-latest check-in
+  onward, which is all a wake or the Inbox reads, plus `workThreads`, so the
+  list stays bounded as history grows. The web renders each
   check-in as a session card read from the checkpoint rather than a stream. Each
   check-in prompt ends with `[check-in <event id>]`, which the card matches its
   session by, so a check-in that never reached the checkpoint shifts no others.

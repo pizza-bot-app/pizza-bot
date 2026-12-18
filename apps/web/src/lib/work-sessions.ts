@@ -52,7 +52,7 @@ export function workSessions(messages: readonly UIMessageLike[]): WorkSession[] 
 /** The session a check-in event started, found by the marker its prompt ends with. */
 export function sessionForCheckIn(sessions: readonly WorkSession[], eventId: string): WorkSession | undefined {
   const marker = checkInMarker(eventId);
-  return sessions.find((session) => session.prompt?.includes(marker));
+  return sessions.find((session) => session.prompt?.trimEnd().endsWith(marker));
 }
 
 /** How the check-in ended, when the Todo recorded it before the thread's next check-in. */

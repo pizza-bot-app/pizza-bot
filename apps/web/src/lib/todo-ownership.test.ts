@@ -7,9 +7,11 @@ import {
   completedOverUnseenComment,
   inboxTodoItems,
   knownWorkThreads,
+  mergedHistory,
   localDateTimeToIso,
   nextCheckInLabel,
   snoozePresets,
+  workThreadOwned,
   todoTimeline,
   whenLabel,
 } from "./todo-ownership.js";
@@ -176,11 +178,8 @@ describe("knownWorkThreads", () => {
         title: "Flights",
         owner: "booker",
         backgroundThreadId: "bg-2",
-        history: [
-          { id: "1", at: "", kind: "check-in", actor: "researcher", threadId: "bg-1", reason: "cron" },
-          { id: "2", at: "", kind: "notified", actor: "researcher", threadId: "home" },
-          { id: "3", at: "", kind: "check-in", actor: "booker", threadId: "bg-2", reason: "assigned" },
-        ],
+        history: [],
+        workThreads: [{ threadId: "bg-1", agentId: "researcher" }],
       },
     ] as unknown as Todo[];
     expect(knownWorkThreads(todos)).toEqual([
@@ -190,9 +189,24 @@ describe("knownWorkThreads", () => {
   });
 });
 
+describe("mergedHistory", () => {
+  const event = (id: string) => ({ id, at: "", kind: "comment", actor: "user" }) as TodoEvent;
+  it("keeps the full history and appends the list's newer events", () => {
+    expect(mergedHistory([event("1"), event("2"), event("3")], [event("2"), event("3"), event("4")]).map((e) => e.id)).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+    ]);
+  });
+  it("shows the list's events until the full history is read", () => {
+    expect(mergedHistory(undefined, [event("3")]).map((e) => e.id)).toEqual(["3"]);
+  });
+});
+
 
 describe("inboxTodoItems", () => {
-  const base = { notes: "", importance: "normal", steps: [], completed: false, threadIds: [], history: [], createdAt: "", updatedAt: "2026-01-01T00:00:00.000Z" } as const;
+  const base = { notes: "", importance: "normal", steps: [], completed: false, threadIds: [], history: [], workThreads: [], createdAt: "", updatedAt: "2026-01-01T00:00:00.000Z" } as const;
   it("lists Todos the server flags for attention, with the event that brought them", () => {
     const asked = { id: "4", at: "2026-01-02T00:00:00.000Z", kind: "asked", actor: "booker", threadId: "bg-2", note: "Which room?" } as const;
     const todos = [
@@ -247,5 +261,19 @@ describe("completedOverUnseenComment", () => {
   it("ignores a comment the owner saw at a check-in", () => {
     const seen = [finished[1]!, finished[0]!, finished[2]!];
     expect(completedOverUnseenComment(seen).size).toBe(0);
+  });
+});
+
+describe("workThreadOwned", () => {
+  const open = { owner: "researcher", backgroundThreadId: "t2", completed: false };
+  it("is true only for the open Todo's current work thread and owner", () => {
+    expect(workThreadOwned(open, "t2", "researcher", false)).toBe(true);
+    expect(workThreadOwned(open, "t1", "researcher", false)).toBe(false);
+    expect(workThreadOwned(open, "t2", "booker", false)).toBe(false);
+    expect(workThreadOwned({ ...open, completed: true }, "t2", "researcher", false)).toBe(false);
+  });
+  it("reads as current until the Todos load", () => {
+    expect(workThreadOwned(undefined, "t2", "researcher", true)).toBe(true);
+    expect(workThreadOwned(undefined, "t2", "researcher", false)).toBe(false);
   });
 });

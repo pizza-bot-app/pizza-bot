@@ -54,6 +54,7 @@ export interface TodosModuleProps {
   onUnlinkThread: (id: string, threadId: string) => Promise<Todo>;
   onComment?: (id: string, text: string) => Promise<unknown>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
+  loadTodo?: (id: string) => Promise<Todo>;
 }
 
 const NO_AGENTS: readonly AgentCatalogEntryInfo[] = [];
@@ -96,6 +97,7 @@ export function TodosModule({
   onDelete,
   onUnlinkThread,
   onComment,
+  loadTodo,
   onOpenThread,
 }: TodosModuleProps) {
   const notify = useAppToast();
@@ -249,6 +251,7 @@ export function TodosModule({
               agents={agents}
               automationsEnabled={automationsEnabled}
               onUpdate={(patch) => update(selected.id, patch)}
+              {...(loadTodo ? { loadTodo } : {})}
               {...(onComment
                 ? {
                     onComment: async (text: string) => {

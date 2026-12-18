@@ -147,7 +147,6 @@ function interruptIdsOf(state: ThreadState): string[] {
   ];
 }
 
-/** The question an `ask_user` pause carries, wherever the approval payload nests it. */
 /** What a paused run waits on: an `ask_user` question, or the gated tools awaiting approval. */
 function pauseOf(interrupts: ReadonlyArray<{ value: unknown }> | undefined): CheckInPause {
   const tools: string[] = [];

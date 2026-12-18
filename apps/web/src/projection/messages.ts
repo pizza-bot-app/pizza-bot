@@ -312,6 +312,24 @@ export function sealOpenToolCalls(
   return changed ? next : messages;
 }
 
+/** Marks approval and question cards as ended, for a transcript whose pause can no longer be answered. */
+export function sealPendingApprovals(messages: UIMessageLike[], errorText: string): UIMessageLike[] {
+  let changed = false;
+  const next = messages.map((m) => {
+    if (!m.parts.some(isPendingApproval)) return m;
+    changed = true;
+    return {
+      ...m,
+      parts: m.parts.map((p) => (isPendingApproval(p) ? { ...p, state: "output-error" as const, errorText } : p)),
+    };
+  });
+  return changed ? next : messages;
+}
+
+function isPendingApproval(p: UIPartLike): p is ToolUIPart {
+  return isToolPart(p) && p.state === "approval-requested";
+}
+
 export interface UsageInfo {
   input: number;
   output: number;

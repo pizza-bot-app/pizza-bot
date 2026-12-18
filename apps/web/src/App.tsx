@@ -37,7 +37,7 @@ import { InboxTodoPane } from "./components/todos/InboxTodoPane.js";
 import { ownerDisplayName } from "./components/todos/TodoDetail.js";
 import { inboxTodoItems } from "./lib/todo-ownership.js";
 import { todoRowId } from "./lib/inbox-views.js";
-import { activeSnooze, knownWorkThreads, snoozePresets } from "./lib/todo-ownership.js";
+import { activeSnooze, knownWorkThreads, snoozePresets, workThreadOwned } from "./lib/todo-ownership.js";
 import { formatSnoozeTime, isWaiting } from "./lib/inbox-views.js";
 import { recipientOptions, threadAgent } from "./lib/thread-agent.js";
 import { subscribeSidebarRefresh } from "./sidebar-refresh.js";
@@ -70,11 +70,6 @@ function panesClass(showRail: boolean): string {
 
 let paneCounter = 0;
 const freshThreadId = () => `web-${Date.now().toString(36)}-${paneCounter++}`;
-
-/** Before the Todos load, a work thread reads as its owner's current work rather than as handed on. */
-function workThreadOwned(todo: { owner?: string } | undefined, agentId: string | undefined, todosLoading: boolean): boolean {
-  return todo ? todo.owner !== undefined && todo.owner === agentId : todosLoading;
-}
 
 function NoConversation() {
   return (
@@ -807,6 +802,7 @@ export function App() {
                 onDelete={todos.remove}
                 onUnlinkThread={todos.unlinkThread}
                 onComment={todos.comment}
+                loadTodo={todos.load}
                 onOpenThread={openTodoThread}
               />
             </div>
@@ -1044,6 +1040,7 @@ export function App() {
                             }}
                             onUnlinkThread={todos.unlinkThread}
                             onComment={todos.comment}
+                            loadTodo={todos.load}
                             onOpenThread={openTodoThread}
                             {...(isMobile ? { onBack: onBackToList } : {})}
                           />
@@ -1104,7 +1101,7 @@ export function App() {
                             {...(backgroundThreadIds.has(activeThreadId)
                               ? {
                                   workThread: {
-                                    owned: workThreadOwned(todoForThread(todos.todos, activeThreadId), activeAgentId, todos.loading),
+                                    owned: workThreadOwned(todoForThread(todos.todos, activeThreadId), activeThreadId, activeAgentId, todos.loading),
                                     onOpenTodo: () => {
                                       const todo = todoForThread(todos.todos, activeThreadId);
                                       if (todo) onSelectTodo(todo.id);

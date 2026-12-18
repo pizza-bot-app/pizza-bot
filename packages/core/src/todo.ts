@@ -93,6 +93,11 @@ export interface TodoAttention {
   at: string;
 }
 
+export interface TodoWorkThread {
+  threadId: string;
+  agentId: string;
+}
+
 export interface Todo {
   id: string;
   title: string;
@@ -117,8 +122,13 @@ export interface Todo {
   snoozedUntil?: string;
   /** The owner sent an update the user has not opened yet. */
   unread?: boolean;
-  /** Oldest first. */
+  /**
+   * Oldest first. A list carries only the events from the check-in before the latest onward,
+   * all that wakes and attention read; a Todo read by id carries every event.
+   */
   history: TodoEvent[];
+  /** Every thread an owner checked in on, oldest first. */
+  workThreads: TodoWorkThread[];
   /** Set while the Inbox lists this Todo; computed by the server. */
   attention?: TodoAttention;
   createdAt: string;
@@ -208,6 +218,7 @@ export interface AmbientTodoAccess {
 /** What an agent may do to the Todos it owns while the user talks to it; the host refuses any other Todo. */
 export interface OwnedTodoAccess {
   listOwned(agentId: string, options?: { includeCompleted?: boolean }): Todo[];
+  getOwned(agentId: string, todoId: string): Todo | undefined;
   updateOwned(agentId: string, todoId: string, update: { note: string } & Pick<TodoPatch, "completed" | "steps">): Todo;
 }
 

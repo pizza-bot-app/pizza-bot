@@ -254,10 +254,32 @@ export function knownWorkThreads(todos: readonly Todo[]): Array<{ threadId: stri
     if (owner !== "user") agents.set(threadId, owner);
   };
   for (const todo of todos) {
-    for (const event of todo.history) {
-      if (event.threadId && WORK_EVENT_KINDS.has(event.kind)) note(event.threadId, event.actor);
-    }
+    for (const thread of todo.workThreads) note(thread.threadId, thread.agentId);
     if (todo.backgroundThreadId && todo.owner) note(todo.backgroundThreadId, todo.owner);
   }
   return [...agents].map(([threadId, agentId]) => ({ threadId, agentId }));
+}
+
+/**
+ * The Todo's whole timeline: its full history once read, with any newer events the list
+ * carries since, so a refresh never shows the list's shorter window in between.
+ */
+export function mergedHistory(full: readonly TodoEvent[] | undefined, recent: readonly TodoEvent[]): TodoEvent[] {
+  if (!full) return [...recent];
+  const known = new Set(full.map((event) => event.id));
+  return [...full, ...recent.filter((event) => !known.has(event.id))];
+}
+
+/**
+ * Whether a work thread is its Todo's open check-in thread, the only one that still takes answers.
+ * Before the Todos load, it reads as current rather than as handed on.
+ */
+export function workThreadOwned(
+  todo: { owner?: string; backgroundThreadId?: string; completed?: boolean } | undefined,
+  threadId: string,
+  agentId: string | undefined,
+  todosLoading: boolean,
+): boolean {
+  if (!todo) return todosLoading;
+  return !todo.completed && todo.owner !== undefined && todo.owner === agentId && todo.backgroundThreadId === threadId;
 }

@@ -20,6 +20,31 @@ afterEach(() => {
 });
 
 describe("TodoStore", () => {
+  it("lists each Todo's events from its second-latest check-in on, and every work thread", () => {
+    const s = store();
+    const todo = s.create({ title: "Compare flights" });
+    s.appendEvent(todo.id, { kind: "comment", actor: "user", note: "early" });
+    s.appendEvent(todo.id, { kind: "check-in", actor: "researcher", threadId: "t1", reason: "assigned" });
+    s.appendEvent(todo.id, { kind: "progress", actor: "researcher", note: "old" });
+    s.appendEvent(todo.id, { kind: "check-in", actor: "booker", threadId: "t2", reason: "assigned" });
+    s.appendEvent(todo.id, { kind: "comment", actor: "user", note: "middle" });
+    s.appendEvent(todo.id, { kind: "check-in", actor: "booker", threadId: "t2", reason: "comment" });
+    s.appendEvent(todo.id, { kind: "comment", actor: "user", note: "latest" });
+    const untouched = s.create({ title: "Renew passport" });
+    s.appendEvent(untouched.id, { kind: "comment", actor: "user", note: "only" });
+
+    const listed = s.list().find((t) => t.id === todo.id)!;
+    expect(listed.history.map((e) => e.note ?? e.kind)).toEqual(["check-in", "middle", "check-in", "latest"]);
+    expect(s.get(todo.id)!.history.length).toBeGreaterThan(listed.history.length);
+    expect(s.list().find((t) => t.id === untouched.id)!.history.map((e) => e.note)).toContain("only");
+    const threads = [
+      { threadId: "t1", agentId: "researcher" },
+      { threadId: "t2", agentId: "booker" },
+    ];
+    expect(listed.workThreads).toEqual(threads);
+    expect(s.get(todo.id)!.workThreads).toEqual(threads);
+  });
+
   it("creates a plain to-do with defaults", () => {
     const todo = store().create({ title: "Buy flour" });
     expect(todo).toMatchObject({

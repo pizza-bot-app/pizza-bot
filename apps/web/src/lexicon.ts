@@ -160,8 +160,10 @@ export function scheduleKindLabel(kind: "cron" | "webhook"): string {
 export function workThreadNotice(agentName: string, owned: boolean): string {
   return owned
     ? `This is ${agentName}'s work on a Todo. Comment on the Todo to steer ${agentName}.`
-    : `This is ${agentName}'s earlier work on a Todo it no longer owns.`;
+    : `This is ${agentName}'s earlier work on a Todo.`;
 }
+
+export const WORK_THREAD_CLOSED = "The Todo moved on before this was answered.";
 
 export const OPEN_TODO_LABEL = "Open the Todo";
 

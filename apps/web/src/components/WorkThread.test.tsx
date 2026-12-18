@@ -23,7 +23,7 @@ describe("WorkThreadNotice", () => {
 
   it("stops offering to steer an agent that handed the Todo on", () => {
     const html = renderToStaticMarkup(<WorkThreadNotice agentName="Researcher" owned={false} onOpenTodo={vi.fn()} />);
-    expect(html).toContain("This is Researcher&#x27;s earlier work on a Todo it no longer owns.");
+    expect(html).toContain("This is Researcher&#x27;s earlier work on a Todo.");
     expect(html).not.toContain("steer");
   });
 });

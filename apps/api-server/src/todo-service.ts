@@ -321,6 +321,11 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return this.progress(this.ownedBy(threadId), update, true);
   }
 
+  getOwned(agentId: string, todoId: string): Todo | undefined {
+    const todo = this.get(todoId);
+    return todo?.owner === agentId ? todo : undefined;
+  }
+
   listOwned(agentId: string, options?: { includeCompleted?: boolean }): Todo[] {
     return this.list(options).filter((todo) => todo.owner === agentId);
   }

@@ -102,7 +102,7 @@ export function todoForThread(todos: readonly Todo[], threadId: string): Todo | 
     (todo) =>
       todo.threadIds.includes(threadId) ||
       todo.backgroundThreadId === threadId ||
-      todo.history.some((event) => event.threadId === threadId),
+      todo.workThreads.some((thread) => thread.threadId === threadId),
   );
 }
 

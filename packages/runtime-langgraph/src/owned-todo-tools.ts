@@ -44,7 +44,7 @@ export function ownedTodoTools(access: OwnedTodoAccess, agentId: string) {
   const listTodos = tool(
     (input: { id?: string; includeCompleted?: boolean }) => {
       if (input.id) {
-        const todo = access.listOwned(agentId).find((candidate) => candidate.id === input.id);
+        const todo = access.getOwned(agentId, input.id);
         if (!todo) throw new Error(`You own no Todo with id ${JSON.stringify(input.id)}.`);
         return JSON.stringify(view(todo, true));
       }

@@ -11,6 +11,7 @@ import type {
   TodoPatch,
   TodoStep,
   TodoStepInput,
+  TodoWorkThread,
 } from "@pizza-bot/core";
 
 interface TodoRow {
@@ -122,15 +123,18 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       )
       .all();
     const links = this.linksByTodo();
-    const events = this.eventsByTodo();
-    return rows.map((row) => toTodo(row, links.get(row.todo_id) ?? [], events.get(row.todo_id) ?? []));
+    const events = this.recentEventsByTodo();
+    const workThreads = this.workThreadsByTodo();
+    return rows.map((row) =>
+      toTodo(row, links.get(row.todo_id) ?? [], events.get(row.todo_id) ?? [], workThreads.get(row.todo_id) ?? []),
+    );
   }
 
   get(id: string): StoredTodo | undefined {
     const row = this.db
       .prepare<[string], TodoRow>("SELECT * FROM todos WHERE todo_id = ?")
       .get(id);
-    return row ? toTodo(row, this.threadIdsOf(id), this.eventsOf(id)) : undefined;
+    return row ? toTodo(row, this.threadIdsOf(id), this.eventsOf(id), this.workThreadsByTodo(id).get(id) ?? []) : undefined;
   }
 
   /** The Todo whose current owner checks in on this thread. */
@@ -398,9 +402,39 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       .map(toEvent);
   }
 
-  private eventsByTodo(): Map<string, TodoEvent[]> {
+  private workThreadsByTodo(id?: string): Map<string, TodoWorkThread[]> {
+    const threads = new Map<string, TodoWorkThread[]>();
+    const rows = this.db
+      .prepare<string[], { todo_id: string; thread_id: string; actor: string }>(
+        `SELECT todo_id, thread_id, actor, MIN(rowid) AS first FROM todo_events
+         WHERE kind = 'check-in' AND thread_id IS NOT NULL ${id === undefined ? "" : "AND todo_id = ?"}
+         GROUP BY todo_id, thread_id ORDER BY first`,
+      )
+      .all(...(id === undefined ? [] : [id]));
+    for (const row of rows) {
+      const entry = { threadId: row.thread_id, agentId: row.actor };
+      const list = threads.get(row.todo_id);
+      if (list) list.push(entry);
+      else threads.set(row.todo_id, [entry]);
+    }
+    return threads;
+  }
+
+  /** Each Todo's events from its second-latest check-in on, so a list stays bounded as history grows. */
+  private recentEventsByTodo(): Map<string, TodoEvent[]> {
     const events = new Map<string, TodoEvent[]>();
-    const rows = this.db.prepare<[], EventRow>("SELECT * FROM todo_events ORDER BY rowid").all();
+    const rows = this.db
+      .prepare<[], EventRow>(
+        `WITH ranked AS (
+           SELECT todo_id, rowid AS rid, ROW_NUMBER() OVER (PARTITION BY todo_id ORDER BY rowid DESC) AS n
+           FROM todo_events WHERE kind = 'check-in'
+         )
+         SELECT e.* FROM todo_events e
+         LEFT JOIN ranked r ON r.todo_id = e.todo_id AND r.n = 2
+         WHERE e.rowid >= COALESCE(r.rid, 0)
+         ORDER BY e.rowid`,
+      )
+      .all();
     for (const row of rows) {
       const list = events.get(row.todo_id);
       if (list) list.push(toEvent(row));
@@ -466,7 +500,7 @@ function toEvent(row: EventRow): TodoEvent {
   };
 }
 
-function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[]): StoredTodo {
+function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[], workThreads: TodoWorkThread[]): StoredTodo {
   return {
     id: row.todo_id,
     title: row.title,
@@ -482,6 +516,7 @@ function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[]): Stored
     ...(row.snoozed_until ? { snoozedUntil: row.snoozed_until } : {}),
     ...(row.unread === 1 ? { unread: true } : {}),
     history,
+    workThreads,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
