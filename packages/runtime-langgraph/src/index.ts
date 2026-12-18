@@ -404,6 +404,9 @@ async function assemblePizzaBot(systemPrompt: string, deps: RuntimeDeps): Promis
   return { compiled, reloadsSkills: rootSkills.length > 0 };
 }
 
+/** DeepAgents' own default for createDeepAgent. */
+const AGENT_NODE_RECURSION_LIMIT = 10_000;
+
 class LangGraphAgent extends LangGraphThreadGraph {
   constructor(
     compiled: CompiledGraph,
@@ -432,7 +435,10 @@ class LangGraphAgent extends LangGraphThreadGraph {
    */
   async runAsNode(prompt: string, config: unknown): Promise<string> {
     const input = withSkillReload({ messages: [{ role: "user", content: prompt }] }, this.reloadsSkills);
-    const result = (await this.compiled.invoke(input, config)) as { messages?: unknown[] };
+    // The node's config carries the outer graph's recursionLimit (LangGraph's default 25),
+    // which would override DeepAgents' own and stop the agent after about a dozen tool calls.
+    const nodeConfig = { ...(config as object), recursionLimit: AGENT_NODE_RECURSION_LIMIT };
+    const result = (await this.compiled.invoke(input, nodeConfig)) as { messages?: unknown[] };
     return contentText((result.messages?.at(-1) as { content?: unknown } | undefined)?.content);
   }
 }
