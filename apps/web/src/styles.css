@@ -2287,6 +2287,11 @@ select:focus-visible,
   background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
 }
 .graph-request-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.graph-choices { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.graph-choice { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1.4; }
+.graph-choice:hover { background: var(--panel-2); }
+.graph-choice input { margin-top: 3px; flex-shrink: 0; }
+.graph-choices-empty { margin: 0; font-size: 13px; color: var(--dim); }
 .graph-request-hint { margin-right: auto; min-width: 0; font-size: 12px; color: var(--dim); }
 .graph-request-actions .btn-primary { flex-shrink: 0; white-space: nowrap; }
 .graph-request-hint kbd {

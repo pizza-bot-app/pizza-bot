@@ -38,6 +38,37 @@ describe("graph run markdown", () => {
     expect(html).toContain("<kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line");
   });
 
+  it("offers a step with choices as a checklist with a note and a None button", () => {
+    const html = renderToStaticMarkup(
+      <RequestCard
+        threadId="thread_graph_1"
+        nodeLabel="Pick Todos"
+        request={{
+          kind: "human",
+          interruptId: "int-1",
+          nodeId: "review",
+          prompt: "Pick some",
+          choices: ["Now · Reply to Sam", "Later · Book the room"],
+          multiple: true,
+        }}
+      />,
+    );
+    expect(html.match(/type="checkbox"/g)).toHaveLength(2);
+    expect(html).toContain("Now · Reply to Sam");
+    expect(html).toContain('aria-label="Note (optional)"');
+    expect(html).toContain(">None</button>");
+    expect(html).not.toContain('aria-label="Your answer"');
+
+    const single = renderToStaticMarkup(
+      <RequestCard
+        threadId="thread_graph_1"
+        nodeLabel="Pick one"
+        request={{ kind: "human", interruptId: "int-2", nodeId: "ask", prompt: "Which?", choices: ["a", "b"] }}
+      />,
+    );
+    expect(single.match(/type="radio"/g)).toHaveLength(2);
+  });
+
   it("shows a node's input one key per row, prose as markdown and data as JSON", () => {
     const html = renderToStaticMarkup(<InputField value={{ ranked: "**Now**", input: { trigger: { id: "t" } } }} />);
     expect(html).toContain("<dt>ranked</dt>");

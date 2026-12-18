@@ -169,6 +169,13 @@ describe("graphRequests", () => {
       { kind: "approval", interruptId: "i2", nodeId: "draft", value: { actionRequests: [] } },
     ]);
   });
+
+  it("carries a human step's choices and whether it takes more than one", () => {
+    const choosing = { ...human, choices: ["a", "b"], multiple: true };
+    expect(graphRequests([{ id: "i1", value: choosing }], {})).toEqual([
+      { kind: "human", interruptId: "i1", nodeId: "approve", prompt: "Owner?", choices: ["a", "b"], multiple: true },
+    ]);
+  });
 });
 
 describe("graph topology", () => {
