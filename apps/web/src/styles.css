@@ -83,7 +83,7 @@ body {
   background: var(--panel-2); border-radius: 8px;
 }
 .segmented-btn {
-  flex: 1; height: 28px; border: 0; border-radius: 6px; cursor: pointer;
+  flex: 1; height: 28px; padding: 0 12px; border: 0; border-radius: 6px; cursor: pointer;
   background: transparent; color: var(--dim);
   font-size: 12px; font-weight: 600; white-space: nowrap;
   transition: background .15s, color .15s;
@@ -91,9 +91,10 @@ body {
 }
 .segmented-btn:hover { color: var(--text); }
 .segmented-btn.active {
-  background: var(--panel); color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--border), 0 1px 2px color-mix(in srgb, #000 12%, transparent);
+  background: color-mix(in srgb, var(--brand) 16%, var(--panel)); color: var(--brand);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--brand) 45%, transparent);
 }
+.segmented-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 
 .segmented-count {
   display: inline-flex; align-items: center; justify-content: center;
@@ -102,7 +103,7 @@ body {
   background: var(--panel); color: var(--dim);
 }
 .segmented-btn.active .segmented-count {
-  background: color-mix(in oklch, var(--brand) 14%, transparent);
+  background: color-mix(in oklch, var(--brand) 22%, transparent);
   color: var(--brand);
 }
 
@@ -1400,10 +1401,7 @@ button.sidebar-folder-row:hover,
 .settings-row-hint.error { color: var(--danger, #e5484d); }
 .settings-limit-control { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .settings-theme-toggle { flex: 0 0 auto; }
-.settings-theme-toggle .segmented-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  flex: 0 0 auto; padding: 0 12px;
-}
+.settings-theme-toggle .segmented-btn { flex: 0 0 auto; }
 .local-folder-list { display: flex; flex-direction: column; gap: 10px; }
 .local-folder-row {
   display: flex; align-items: center; gap: 12px;
@@ -2529,4 +2527,4 @@ select:focus-visible,
 .todo-unread-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--brand); vertical-align: middle; }
 
 .trigger-graph-link code { margin-left: 6px; color: var(--dim); font-weight: 400; }
-.schedule-runs { align-self: flex-start; }
+.schedule-runs { flex: 0 0 auto; align-self: flex-start; }
