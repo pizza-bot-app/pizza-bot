@@ -21,7 +21,7 @@ import { L } from "../../lexicon.js";
 import { TodoAssignment, ownerOptions } from "./TodoAssignment.js";
 import { TodoCommentBox } from "./TodoCommentBox.js";
 import { TodoTimeline } from "./TodoTimeline.js";
-import { mergedHistory } from "../../lib/todo-ownership.js";
+import { mergedHistory, workThreadAgent } from "../../lib/todo-ownership.js";
 import {
   applyStepEdit,
   serialQueue,
@@ -371,12 +371,10 @@ export function TodoDetail({
               ),
             }
           : {})}
-        onOpenThread={(entry) =>
-          onOpenThread(
-            entry.threadId,
-            entry.workOwner ? { agentId: entry.workOwner, title: todo.title } : undefined,
-          )
-        }
+        onOpenThread={(entry) => {
+          const agentId = workThreadAgent(todo, entry.threadId) ?? entry.workOwner;
+          onOpenThread(entry.threadId, agentId ? { agentId, title: todo.title } : undefined);
+        }}
       />
 
       <footer className="todo-detail-foot">

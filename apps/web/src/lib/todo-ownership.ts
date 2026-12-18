@@ -260,6 +260,12 @@ export function knownWorkThreads(todos: readonly Todo[]): Array<{ threadId: stri
   return [...agents].map(([threadId, agentId]) => ({ threadId, agentId }));
 }
 
+/** The agent whose work thread this is, whichever timeline entry links to it. */
+export function workThreadAgent(todo: Pick<Todo, "workThreads" | "backgroundThreadId" | "owner">, threadId: string): string | undefined {
+  if (todo.backgroundThreadId === threadId && todo.owner) return todo.owner;
+  return todo.workThreads.find((thread) => thread.threadId === threadId)?.agentId;
+}
+
 /**
  * The Todo's whole timeline: its full history once read, with any newer events the list
  * carries since, so a refresh never shows the list's shorter window in between.

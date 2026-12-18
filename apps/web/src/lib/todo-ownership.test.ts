@@ -8,6 +8,7 @@ import {
   inboxTodoItems,
   knownWorkThreads,
   mergedHistory,
+  workThreadAgent,
   localDateTimeToIso,
   nextCheckInLabel,
   snoozePresets,
@@ -275,5 +276,14 @@ describe("workThreadOwned", () => {
   it("reads as current until the Todos load", () => {
     expect(workThreadOwned(undefined, "t2", "researcher", true)).toBe(true);
     expect(workThreadOwned(undefined, "t2", "researcher", false)).toBe(false);
+  });
+});
+
+describe("workThreadAgent", () => {
+  const todo = { owner: "booker", backgroundThreadId: "t2", workThreads: [{ threadId: "t1", agentId: "researcher" }] };
+  it("names the agent of a current or earlier work thread, and no one for a conversation", () => {
+    expect(workThreadAgent(todo, "t2")).toBe("booker");
+    expect(workThreadAgent(todo, "t1")).toBe("researcher");
+    expect(workThreadAgent(todo, "chat")).toBeUndefined();
   });
 });
