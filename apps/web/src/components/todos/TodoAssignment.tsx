@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Todo, TodoAssignment as TodoAssignmentPatch } from "@pizza-bot/core";
-import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
-import { AlarmClock, Bot, CalendarClock, ExternalLink, RefreshCw } from "lucide-react";
+import type { AgentCatalogEntryInfo } from "@/api-client";
+import { AlarmClock, Bot, CalendarClock, ExternalLink } from "lucide-react";
 import { recipientOptions, type RecipientOption } from "../../lib/thread-agent.js";
 import {
   CHECK_IN_ON_REQUEST_LABEL,
@@ -28,7 +28,6 @@ export interface TodoAssignmentProps {
   graphs?: readonly TodoGraphOption[];
   automationsEnabled: boolean;
   onAssign: (patch: TodoAssignmentPatch) => Promise<void>;
-  onCheckIn: () => Promise<void>;
   onOpenWorkThread: (threadId: string) => void;
 }
 
@@ -77,37 +76,13 @@ export function TodoAssignment({
   graphs = [],
   automationsEnabled,
   onAssign,
-  onCheckIn,
   onOpenWorkThread,
 }: TodoAssignmentProps) {
-  const [checkingIn, setCheckingIn] = useState(false);
-  const [checkInError, setCheckInError] = useState<string | null>(null);
   const owner = ownerValue(todo);
   const options = ownerOptions(agents, owner);
   const workflows = workflowOptions(graphs, owner);
   const choice = checkInChoice(todo.checkIn?.cron);
   const next = nextCheckInLabel(todo.checkIn?.nextRunAt);
-  const ownerUnavailable = options.find((option) => option.id === owner)?.disabledReason;
-  const blocked = !automationsEnabled
-    ? L.todoCheckInsPaused
-    : todo.work === "running"
-      ? L.todoCheckInBusy
-      : todo.work === "waiting"
-        ? L.todoCheckInWaiting
-        : undefined;
-
-  const checkInNow = async () => {
-    setCheckingIn(true);
-    setCheckInError(null);
-    try {
-      await onCheckIn();
-    } catch (error) {
-      setCheckInError(errorMessage(error) ?? "The check-in could not start.");
-    } finally {
-      setCheckingIn(false);
-    }
-  };
-
   return (
     <section className="todo-detail-section">
       <h3 className="todo-detail-section-title">
@@ -165,17 +140,8 @@ export function TodoAssignment({
             )}
           </div>
           <TodoSnooze todo={todo} onAssign={onAssign} />
-          <div className="todo-assign-row">
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={checkingIn || todo.completed || blocked !== undefined || ownerUnavailable !== undefined}
-              title={blocked}
-              onClick={() => void checkInNow()}
-            >
-              <RefreshCw size={14} /> {L.todoCheckInNow}
-            </button>
-            {todo.backgroundThreadId && (
+          {todo.backgroundThreadId && (
+            <div className="todo-assign-row">
               <button
                 type="button"
                 className="btn-secondary"
@@ -183,14 +149,9 @@ export function TodoAssignment({
               >
                 <ExternalLink size={14} /> {L.todoOpenWorkThread}
               </button>
-            )}
-          </div>
-          {!automationsEnabled && <p className="field-hint">{L.todoCheckInsPaused}</p>}
-          {checkInError && (
-            <p className="field-hint error" role="alert">
-              {checkInError}
-            </p>
+            </div>
           )}
+          {!automationsEnabled && <p className="field-hint">{L.todoCheckInsPaused}</p>}
         </>
       )}
     </section>

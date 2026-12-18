@@ -98,7 +98,7 @@ describe("Todo flows through the host", () => {
     await vi.waitFor(() => expect(history(todo.id).some((e) => e.note === "Looking at venues.")).toBe(true), { timeout: 10_000 });
     const plannerThread = host.todoService.get(todo.id)!.backgroundThreadId!;
     await settled(plannerThread);
-    expect(host.todoService.comment(todo.id, "Thai, please.").wake).toBe("started");
+    host.todoService.comment(todo.id, "Thai, please.");
     await vi.waitFor(() => expect(history(todo.id).some((e) => e.note === "Picked the Thai place.")).toBe(true), { timeout: 10_000 });
     await settled(plannerThread);
 
@@ -106,7 +106,7 @@ describe("Todo flows through the host", () => {
     expect(humans).toHaveLength(2);
   });
 
-  it("reopens a Todo its owner finished while a comment waited, and runs the owner on the comment", async () => {
+  it("leaves a Todo its owner finished while a comment waited complete, and runs the owner once the user reopens it", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     model.scripts.set(RESEARCHER, [
@@ -129,19 +129,31 @@ describe("Todo flows through the host", () => {
     const thread = assigned!.backgroundThreadId!;
     await vi.waitFor(() => expect(host.protocolRuns.isRunning(thread)).toBe(true), { timeout: 10_000 });
 
-    expect(host.todoService.comment(todo.id, "Mention it is walking distance.").wake).toBe("queued");
+    host.todoService.comment(todo.id, "Mention it is walking distance.");
     release();
+    await settled(thread);
+    expect(host.todoService.get(todo.id)!.completed).toBe(true);
+    expect(kinds(todo.id).filter((kind) => kind === "check-in")).toHaveLength(1);
 
+    host.todoService.update(todo.id, { completed: false });
     await vi.waitFor(() => expect(kinds(todo.id)).toContain("notified"), { timeout: 10_000 });
     await settled(thread);
-    const events = history(todo.id);
-    expect(events.map((e) => e.kind)).toEqual(
-      expect.arrayContaining(["completed", "reopened", "check-in", "notified"]),
-    );
-    expect(events.find((e) => e.kind === "reopened")?.note).toBe("your comment came in before it finished");
+    expect(history(todo.id).filter((e) => e.kind === "check-in").at(-1)?.reason).toBe("reopened");
     expect(host.todoService.get(todo.id)!.unread).toBe(true);
     expect(host.threadStore.get(thread)?.unread).toBe(true);
     expect(host.threadStore.list().map((t) => t.threadId)).toContain(thread);
+  });
+
+  it("reads a paused check-in as busy from its end until its pause is recorded, without marking it unread", async () => {
+    model.scripts.set(RESEARCHER, [{ calls: [{ name: "ask_user", args: { question: "Window or aisle?" } }] }]);
+    const todo = host.todoService.create({ title: "Book the flight" });
+    const assigned = await host.todoService.assign(todo.id, { owner: "researcher" });
+    const thread = assigned!.backgroundThreadId!;
+    await settled(thread);
+    expect(host.todoService.get(todo.id)!.work).toBeDefined();
+    await vi.waitFor(() => expect(host.todoService.get(todo.id)!.work).toBe("waiting"), { timeout: 10_000 });
+    expect(host.threadStore.get(thread)).toMatchObject({ awaitingAction: true, unread: false });
+    expect(() => host.todoService.comment(todo.id, "Aisle.")).toThrow(/waiting for your answer/);
   });
 
   it("cancels a running check-in when the user takes the Todo back", async () => {

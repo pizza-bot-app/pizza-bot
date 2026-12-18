@@ -56,7 +56,7 @@ export interface TimelineEntry {
 
 const CHECK_IN_REASONS: Record<NonNullable<TodoEvent["reason"]>, string> = {
   cron: "scheduled",
-  manual: "you asked",
+  reopened: "you reopened it",
   handoff: "handed off",
   comment: "you commented",
   assigned: "you assigned it",

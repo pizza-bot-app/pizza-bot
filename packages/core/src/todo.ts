@@ -24,7 +24,9 @@ export type TodoEventKind =
   | "snoozed"
   | "comment";
 
-export type TodoCheckInReason = "cron" | "manual" | "handoff" | "comment" | "assigned" | "follow-up";
+export type TodoCheckInReason = "cron" | TodoWakeReason;
+/** What starts a Todo check-in outside its schedule. */
+export type TodoWakeReason = "handoff" | "comment" | "assigned" | "follow-up" | "reopened";
 
 /** One timeline entry. `actor` is "user" or the acting agent's id; an agent-acted `assigned` is a handoff. */
 export interface TodoEvent {

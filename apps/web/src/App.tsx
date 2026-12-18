@@ -766,7 +766,6 @@ export function App() {
                 onUpdate={todos.update}
                 onDelete={todos.remove}
                 onUnlinkThread={todos.unlinkThread}
-                onCheckIn={todos.checkIn}
                 onComment={todos.comment}
                 onOpenThread={openTodoThread}
               />
@@ -1017,7 +1016,6 @@ export function App() {
                               return deleted;
                             }}
                             onUnlinkThread={todos.unlinkThread}
-                            onCheckIn={todos.checkIn}
                             onComment={todos.comment}
                             onOpenThread={openTodoThread}
                             {...(isMobile ? { onBack: onBackToList } : {})}

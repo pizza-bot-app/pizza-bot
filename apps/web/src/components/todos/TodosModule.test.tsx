@@ -125,7 +125,6 @@ describe("TodoDetail", () => {
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
         onUnlinkThread={vi.fn()}
-        onCheckIn={vi.fn()}
         onOpenThread={vi.fn()}
       />,
     );
@@ -183,7 +182,6 @@ describe("agent-owned todos", () => {
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
         onUnlinkThread={vi.fn()}
-        onCheckIn={vi.fn()}
         onOpenThread={vi.fn()}
         {...fields}
       />,
@@ -194,7 +192,6 @@ describe("agent-owned todos", () => {
     const html = detail();
     expect(html).toMatch(/<option value="researcher" selected="">Researcher<\/option>/);
     expect(html).toMatch(/<option value="0 9 \* \* 1-5" selected="">Weekday mornings<\/option>/);
-    expect(html).toContain("Check in now");
     expect(html).toContain("Open conversation");
     expect(html).not.toContain("Check-ins are paused");
   });
@@ -202,7 +199,6 @@ describe("agent-owned todos", () => {
   it("tells the user check-ins wait for Automations", () => {
     const html = detail({ automationsEnabled: false });
     expect(html).toContain("Check-ins are paused until Automations is turned on in Settings.");
-    expect(html).toMatch(/<button type="button" class="btn-secondary" disabled="">.*Check in now/);
   });
 
   it("renders the timeline newest first, naming handoffs", () => {
@@ -218,7 +214,7 @@ describe("agent-owned todos", () => {
   it("hides scheduling for the user's own todo", () => {
     const html = detail({ todo: todo("Mine") });
     expect(html).toMatch(/<option value="" selected="">Me<\/option>/);
-    expect(html).not.toContain("Check in now");
+    expect(html).not.toContain('aria-label="Check in"');
     expect(html).not.toContain("Timeline");
   });
 
@@ -270,7 +266,6 @@ describe("todo refinements", () => {
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
         onUnlinkThread={vi.fn()}
-        onCheckIn={vi.fn()}
         onOpenThread={vi.fn()}
       />,
     );

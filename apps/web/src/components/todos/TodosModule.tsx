@@ -54,7 +54,6 @@ export interface TodosModuleProps {
   onUpdate: (id: string, patch: TodoPatch & TodoAssignment) => Promise<Todo>;
   onDelete: (id: string) => Promise<boolean>;
   onUnlinkThread: (id: string, threadId: string) => Promise<Todo>;
-  onCheckIn?: (id: string) => Promise<unknown>;
   onComment?: (id: string, text: string) => Promise<unknown>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
 }
@@ -100,7 +99,6 @@ export function TodosModule({
   onUpdate,
   onDelete,
   onUnlinkThread,
-  onCheckIn,
   onComment,
   onOpenThread,
 }: TodosModuleProps) {
@@ -262,9 +260,6 @@ export function TodosModule({
               graphs={graphs}
               automationsEnabled={automationsEnabled}
               onUpdate={(patch) => update(selected.id, patch)}
-              onCheckIn={async () => {
-                await onCheckIn?.(selected.id);
-              }}
               {...(onComment
                 ? {
                     onComment: async (text: string) => {

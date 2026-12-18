@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { TodoEvent } from "@pizza-bot/core";
+import type { TodoEvent, TodoWorkState } from "@pizza-bot/core";
 import {
   AlarmClock,
   CircleAlert,
@@ -45,12 +45,14 @@ export function TodoTimeline({
   nameOf,
   onOpenThread,
   liveThreadId,
+  work,
   composer,
   heldFor,
 }: {
   history: readonly TodoEvent[];
   /** The Todo's current work thread; its newest session shows live. */
   liveThreadId?: string | undefined;
+  work?: TodoWorkState | undefined;
   nameOf: (agentId: string) => string;
   onOpenThread: (entry: TimelineEntry & { threadId: string }) => void;
   composer?: ReactNode;
@@ -60,6 +62,7 @@ export function TodoTimeline({
   if (history.length === 0 && !composer) return null;
   const entries = todoTimeline(history, nameOf);
   const held = heldFor ? commentsSinceLastCheckIn(history) : new Set<string>();
+  const unseen = completedOverUnseenComment(history);
   const handoffs = new Set(history.filter((e) => e.kind === "assigned" && e.actor !== "user").map((e) => e.id));
   return (
     <section className="todo-detail-section">
@@ -82,8 +85,7 @@ export function TodoTimeline({
                     ordinal={ordinal}
                     ownerName={nameOf(entry.workOwner)}
                     reason={entry.checkInReason}
-                    live={newest && threadId === liveThreadId}
-                    startedAt={entry.at}
+                    work={newest && threadId === liveThreadId ? work : undefined}
                     failed={checkInFailed(history, entry.id)}
                     version={history.length}
                     onOpenTranscript={() => onOpenThread(entry as TimelineEntry & { threadId: string })}
@@ -106,6 +108,9 @@ export function TodoTimeline({
                     : {})}
                 />
                 {held.has(entry.id) && <span className="todo-timeline-hint">{heldFor} sees this when it’s free</span>}
+                {unseen.has(entry.id) && (
+                  <span className="todo-timeline-hint">Finished before seeing your comment; reopen it to have that picked up</span>
+                )}
               </span>
               <time className="todo-timeline-time" dateTime={entry.at} title={entry.at}>
                 {relativeTime(entry.at)}
@@ -150,4 +155,16 @@ function commentsSinceLastCheckIn(history: readonly TodoEvent[]): Set<string> {
     if (event.kind === "comment") held.add(event.id);
   }
   return held;
+}
+
+/** Completions an owner made without seeing a comment the user left during that check-in. */
+function completedOverUnseenComment(history: readonly TodoEvent[]): Set<string> {
+  const unseen = new Set<string>();
+  let commentUnseen = false;
+  for (const event of history) {
+    if (event.kind === "check-in") commentUnseen = false;
+    else if (event.kind === "comment" && event.actor === "user") commentUnseen = true;
+    else if (event.kind === "completed" && event.actor !== "user" && commentUnseen) unseen.add(event.id);
+  }
+  return unseen;
 }

@@ -208,23 +208,19 @@ describe("TodoService check-ins", () => {
     expect(service.resolveCheckIn(trigger, occurrence("cron"))).toEqual({
       skip: "the Todo is snoozed until 2026-11-27T09:00:00.000Z",
     });
-    expect("prompt" in service.resolveCheckIn(trigger, occurrence("manual"))).toBe(true);
+    expect("prompt" in service.resolveCheckIn(trigger, occurrence("comment"))).toBe(true);
     now = Date.parse("2026-11-27T09:00:01.000Z");
     expect("prompt" in service.resolveCheckIn(trigger, occurrence("cron"))).toBe(true);
   });
 
-  it("checks in on request, and explains why it cannot", async () => {
-    const { service } = harness();
-    const todo = service.create({ title: "a" });
-    expect(() => service.checkInNow(todo.id)).toThrow(/Assign this Todo/);
-    await service.assign(todo.id, { owner: "researcher", checkIn: null });
-    expect(service.checkInNow(todo.id)).toMatchObject({ runId: "run-2" });
-    expect(service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "check-in", reason: "manual" });
-
-    const paused = harness({ automations: false });
-    const other = paused.service.create({ title: "b" });
-    await paused.service.assign(other.id, { owner: "researcher" });
-    expect(() => paused.service.checkInNow(other.id)).toThrow(/Automations is turned off/);
+  it("wakes the owner when the user reopens a Todo", async () => {
+    const h = harness();
+    const { todo } = await ownedTodo(h);
+    h.service.update(todo.id, { completed: true });
+    h.service.update(todo.id, { completed: false });
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "reopened"]]);
+    const launch = h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("reopened"));
+    expect(prompt(launch)).toContain("The user reopened this Todo");
   });
 });
 
@@ -308,17 +304,16 @@ describe("TodoService ambient access", () => {
     expect(h.service.get(todo.id)!.history.at(-1)).toMatchObject({ kind: "approval", threadId, note: "send_email, book_flight" });
   });
 
-  it("reports whether the owner's work is running or waiting, and refuses a check-in in words the user can act on", async () => {
+  it("reports whether the owner's work is running or waiting, and refuses a comment while it waits", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     expect(h.service.get(todo.id)?.work).toBeUndefined();
     h.running.add(threadId);
     expect(h.service.get(todo.id)?.work).toBe("running");
-    expect(() => h.service.checkInNow(todo.id)).toThrow("A check-in is already running.");
     h.running.delete(threadId);
     h.appDb.threadStore.update(threadId, { awaitingAction: true });
     expect(h.service.list().find((t) => t.id === todo.id)?.work).toBe("waiting");
-    expect(() => h.service.checkInNow(todo.id)).toThrow("The last check-in is waiting for your answer; reply to it first.");
+    expect(() => h.service.comment(todo.id, "hello?")).toThrow("The owner is waiting for your answer to its question; answer that first.");
   });
 
   it("records the user's answer to a check-in on the Todo", async () => {
@@ -374,12 +369,14 @@ describe("TodoService ambient access", () => {
 });
 
 describe("TodoService handoffs", () => {
-  it("hands off with the note, wakes the new owner, and retires the old thread", async () => {
+  it("hands off with the note, wakes the new owner once the handing run ends, and retires the old thread", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     const handed = await h.service.reassign(threadId, "booker", "Book the Tuesday fare.");
     expect(handed.owner).toBe("booker");
-    expect(h.fired.at(-1)).toEqual([`todo_${todo.id}`, "handoff"]);
+    expect(h.fired).toEqual([]);
+    h.service.runEnded(threadId);
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "handoff"]]);
     const after = h.service.get(todo.id)!;
     expect(after.backgroundThreadId).not.toBe(threadId);
     expect(h.appDb.threadStore.get(after.backgroundThreadId!)?.agentId).toBe("booker");
@@ -391,8 +388,10 @@ describe("TodoService handoffs", () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     h.running.add(threadId);
-    expect(h.service.comment(todo.id, "Prefer the morning flight.").wake).toBe("queued");
+    h.service.comment(todo.id, "Prefer the morning flight.");
     await h.service.reassign(threadId, "booker", "Book it.");
+    h.running.delete(threadId);
+    h.service.runEnded(threadId);
     const bookerThread = h.service.get(todo.id)!.backgroundThreadId!;
     h.service.update(todo.id, { completed: true }, "booker");
     h.service.runEnded(bookerThread);
@@ -419,6 +418,7 @@ describe("TodoService handoffs", () => {
     await expect(h.service.reassign(threadId, "broken", "x")).rejects.toThrow(/Broken is unavailable/);
 
     await h.service.reassign(threadId, "booker", "over to you");
+    h.service.runEnded(threadId);
     const bookerThread = h.service.get(todo.id)!.backgroundThreadId!;
     await expect(h.service.reassign(bookerThread, "researcher", "back to you")).rejects.toThrow(/already handed this Todo on/);
   });
@@ -432,6 +432,7 @@ describe("TodoService handoffs", () => {
       let current = threadId;
       for (const next of agents.slice(1, 6)) {
         await h.service.reassign(current, next, "next");
+        h.service.runEnded(current);
         current = h.service.get(todo.id)!.backgroundThreadId!;
       }
       await expect(h.service.reassign(current, "a7", "next")).rejects.toThrow(/handed off 5 times/);
@@ -443,17 +444,29 @@ describe("TodoService handoffs", () => {
     }
   });
 
-  it("hands off to a workflow, which runs as a graph check-in in a new background run", async () => {
-    const h = harness();
+  it("hands off to a workflow, which runs as a graph check-in with what arrived since the last one", async () => {
+    const options = { automations: true };
+    const h = harness(options);
     await h.service.refreshGraphs();
     const { todo, threadId } = await ownedTodo(h);
     const handed = await h.service.reassign(threadId, "graph:triage", "Routine; let the workflow file it.");
     expect(handed.ownerGraph).toBe("triage");
     expect(handed.owner).toBeUndefined();
-    const run = h.appDb.threadStore.get(handed.backgroundThreadId!)!;
+    options.automations = false;
+    h.service.comment(todo.id, "File it under travel.");
+    const launch = h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("handoff"));
+    expect(launch).toMatchObject({
+      graphId: "triage",
+      input: {
+        todo: { id: todo.id, title: "Compare flights", comments: ["File it under travel."], handoffNote: "Routine; let the workflow file it." },
+        reason: "handoff",
+      },
+    });
+    const run = h.appDb.threadStore.get(h.service.get(todo.id)!.backgroundThreadId!)!;
     expect(run).toMatchObject({ graphId: "triage", background: true, todoId: todo.id });
-    const launch = h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("cron"));
-    expect(launch).toMatchObject({ graphId: "triage", input: { todo: { id: todo.id, title: "Compare flights" }, reason: "cron" } });
+    const next = h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("cron"));
+    expect(next).toMatchObject({ input: { todo: { comments: [] }, reason: "cron" } });
+    expect(next).not.toHaveProperty("input.todo.handoffNote");
     await expect(h.service.reassign(threadId, "graph:ghost", "x")).rejects.toThrow(/no longer owns a Todo/);
   });
 
@@ -567,10 +580,9 @@ describe("TodoService comments", () => {
     const h = harness();
     const { todo } = await ownedTodo(h);
     const result = h.service.comment(todo.id, "Pick Thai, not Italian.");
-    expect(result.wake).toBe("started");
     expect(h.fired.at(-1)).toEqual([`todo_${todo.id}`, "comment"]);
-    expect(result.todo.history.at(-2)).toMatchObject({ kind: "comment", actor: "user", note: "Pick Thai, not Italian." });
-    expect(result.todo.history.at(-1)).toMatchObject({ kind: "check-in", reason: "comment" });
+    expect(result.history.at(-2)).toMatchObject({ kind: "comment", actor: "user", note: "Pick Thai, not Italian." });
+    expect(result.history.at(-1)).toMatchObject({ kind: "check-in", reason: "comment" });
     const launch = h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("comment"));
     expect(prompt(launch)).toContain("The user commented on this Todo");
     expect(prompt(launch)).toContain("The user commented: Pick Thai, not Italian.");
@@ -580,7 +592,7 @@ describe("TodoService comments", () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     h.running.add(threadId);
-    expect(h.service.comment(todo.id, "Also check parking.").wake).toBe("queued");
+    h.service.comment(todo.id, "Also check parking.");
     expect(h.fired).toHaveLength(0);
     h.running.delete(threadId);
     h.service.runEnded(threadId);
@@ -589,28 +601,26 @@ describe("TodoService comments", () => {
     expect(h.fired).toHaveLength(1);
   });
 
-  it("reopens a Todo the owner finished while a comment waited, and delivers the comment", async () => {
+  it("leaves a Todo the owner finished while a comment waited complete, for the user to reopen", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     h.running.add(threadId);
-    expect(h.service.comment(todo.id, "Mention it is walking distance.").wake).toBe("queued");
+    h.service.comment(todo.id, "Mention it is walking distance.");
     h.service.recordProgress(threadId, { note: "Sent the invite.", completed: true });
     h.running.delete(threadId);
     h.service.runEnded(threadId);
-    const after = h.service.get(todo.id)!;
-    expect(after.completed).toBe(false);
-    expect(after.history.find((event) => event.kind === "reopened")).toMatchObject({
-      actor: "user",
-      note: "your comment came in before it finished",
-    });
-    expect(h.fired).toEqual([[`todo_${todo.id}`, "comment"]]);
+    h.service.sweepPendingWakes();
+    expect(h.service.get(todo.id)!.completed).toBe(true);
+    expect(h.fired).toEqual([]);
+    h.service.update(todo.id, { completed: false });
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "reopened"]]);
   });
 
   it("delivers a comment left during a run that a restart cut off", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     h.running.add(threadId);
-    expect(h.service.comment(todo.id, "Also check parking.").wake).toBe("queued");
+    h.service.comment(todo.id, "Also check parking.");
     // A restart ends the run without runEnded; the startup sweep finds the comment on the timeline.
     h.running.delete(threadId);
     h.service.sweepPendingWakes();
@@ -638,7 +648,7 @@ describe("TodoService comments", () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     h.running.add(threadId);
-    expect(h.service.comment(todo.id, "Never mind.").wake).toBe("queued");
+    h.service.comment(todo.id, "Never mind.");
     h.service.update(todo.id, { completed: true });
     expect(h.cancelled).toEqual([threadId]);
     h.service.runEnded(threadId);
@@ -646,21 +656,32 @@ describe("TodoService comments", () => {
     expect(h.fired).toEqual([]);
   });
 
+  it("clears a work thread's unread update when the user completes the Todo", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    h.service.notifyUser(threadId, "Found two options.");
+    expect(h.appDb.threadStore.get(threadId)?.unread).toBe(true);
+    h.service.update(todo.id, { completed: true });
+    expect(h.appDb.threadStore.get(threadId)?.unread).toBe(false);
+  });
+
   it("only records the comment on the user's own, a completed, or a paused-automations Todo", async () => {
     const own = harness();
     const mine = own.service.create({ title: "Mine" });
-    expect(own.service.comment(mine.id, "note to self").wake).toBe("none");
+    own.service.comment(mine.id, "note to self");
+    expect(own.fired).toHaveLength(0);
     expect(own.service.get(mine.id)!.history.at(-1)).toMatchObject({ kind: "comment" });
 
     const done = harness();
     const { todo } = await ownedTodo(done);
     done.service.update(todo.id, { completed: true });
-    expect(done.service.comment(todo.id, "thanks").wake).toBe("none");
+    done.service.comment(todo.id, "thanks");
+    expect(done.fired).toHaveLength(0);
 
     const off = harness({ automations: false });
     const paused = off.service.create({ title: "Paused" });
     await off.service.assign(paused.id, { owner: "researcher" });
-    expect(off.service.comment(paused.id, "go").wake).toBe("none");
+    off.service.comment(paused.id, "go");
     expect(off.fired).toHaveLength(0);
   });
 });
@@ -670,7 +691,7 @@ describe("TodoService review fixes", () => {
     const h = harness();
     const { threadId } = await ownedTodo(h);
     await expect(h.service.reassign(threadId, "graph:notes", "x")).rejects.toThrow(/cannot finish a Todo/);
-    const launch = h.service.resolveCheckIn(h.appDb.triggers.forTodo(h.service.list()[0]!.id)!, occurrence("manual"));
+    const launch = h.service.resolveCheckIn(h.appDb.triggers.forTodo(h.service.list()[0]!.id)!, occurrence("cron"));
     expect(prompt(launch)).not.toContain("graph:notes");
   });
 
@@ -804,7 +825,7 @@ describe("TodoService review fixes", () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
     h.running.add(threadId);
-    expect(h.service.comment(todo.id, "Also check parking.").wake).toBe("queued");
+    h.service.comment(todo.id, "Also check parking.");
     await h.service.assign(todo.id, { owner: "writer" });
     h.service.runEnded(threadId);
 

@@ -513,26 +513,28 @@ recovering occurrences, so recovered runs receive the settled skill projection.
 A Todo owned by an agent has one trigger with a `todoId`, created and edited
 through the Todo (`TodoService` in the api-server), never through `/triggers`,
 which does not list it. The owner wakes when the user assigns the Todo (reason
-`assigned`), comments on it (`POST /todos/:id/comments`, reason `comment`), asks
-for a check-in (`POST /todos/:id/check-in`), when its snooze comes due
-(`follow-up`), or when another agent hands it over; a cron schedule is opt-in.
+`assigned`), comments on it (`POST /todos/:id/comments`, reason `comment`),
+reopens it (`reopened`), when its snooze comes due (`follow-up`), or when another
+agent hands it over (`handoff`); a cron schedule is opt-in.
 Each firing resolves, through the `todoCheckIn` hook, to the owner's background
 thread for that Todo and a prompt describing the Todo, its timeline, and the
 agents it can hand off to; a check-in is skipped while the last one runs or waits
 on the user, and once the Todo is complete. A skipped firing deletes its
 occurrence, so a Todo waiting on its owner does not add a row per cron tick. The
 Todo's `work` field (`running` or `waiting`) reports its current check-in, which
-the web shows in place of the next check-in time and uses to hold back "Check in
-now". The background thread has the owner's
+the web shows in place of the next check-in time and on the live session card;
+while the owner waits on the user, a comment is refused (`409`), so the question
+is the one place to reply. The background thread has the owner's
 `agentId` and `background: true`, and runs the agent with the ambient tools
 (`runtime-langgraph/src/ambient-tools.ts`): `update_todo` writes the timeline,
 `notify_user` posts the update on the Todo's timeline, marks the Todo and its work
-thread unread until the user opens the Todo, and appends a `message` thread activity for the work thread (a
+thread unread until the user opens the Todo (a pause or a finished check-in is not
+news; a failed one is), and appends a `message` thread activity for the work thread (a
 desktop notification), `ask_user` pauses through `HumanInTheLoopMiddleware` with only `respond` allowed,
 and `reassign_todo` hands the Todo on. A handoff needs a note, refuses an agent
 that already handed this Todo on, is capped at `TODO_MAX_HANDOFFS` since the user
-last assigned it, and wakes the new owner at once with occurrence reason
-`handoff` in a new background thread. Background threads stay out of the activity
+last assigned it, and wakes the new owner with occurrence reason `handoff` in a
+new background thread once the handing run ends, not from inside its tool call. Background threads stay out of the activity
 stream unless they wait on the user; a check-in that ends in
 an error is recorded on the Todo as a `failed` event with the error's message.
 Forks write state with `updateStateAsFinished`, which writes as the graph's
@@ -542,18 +544,18 @@ Refinements on top of check-ins:
 
 - **Snooze.** `snoozedUntil` (set by the user, or by the agent's `snooze_until`
   tool, at most 90 days out) sets the Todo aside: scheduled check-ins are skipped,
-  and once it comes due the next check-in to start clears it. Comments, asked-for
-  check-ins, and handoffs still run during a snooze.
+  and once it comes due the next check-in to start clears it. Comments, reopens,
+  and handoffs still run during a snooze.
 - **The timeline is the wake queue.** A wake is pending while the owner has not
-  seen it: an assignment or a user comment after the latest check-in (whose
-  prompt carries the whole timeline), or a due snooze. One that arrives while the
+  seen it: an assignment, a user reopen, or a user comment after the latest
+  check-in (whose prompt carries the whole timeline), or a due snooze. One that arrives while the
   check-in runs or waits on the user stays pending; it is delivered when that run
   ends and by a host sweep every 30 seconds, which also covers a restart and
   Automations being turned back on. Nothing is held in memory. A pending wake
-  waits while its owner agent is unavailable. A comment the owner never saw
-  because it completed the Todo first reopens it, with a note saying why; a Todo
-  the user completed stays complete. The web marks a comment the owner has not
-  picked up yet.
+  waits while its owner agent is unavailable. A completed Todo wakes no one: if
+  the owner completed it before seeing a comment, the web says so on the
+  completion, and reopening the Todo wakes the owner. The web marks a comment the
+  owner has not picked up yet.
 - **Notifications.** An agent may send at most `TODO_NOTIFY_LIMIT_PER_DAY`
   updates in a rolling day.
 - **Work threads stay work logs.** `run.start` on a background thread is refused
@@ -565,15 +567,17 @@ Refinements on top of check-ins:
   prompt in a work thread.
 - **Changing hands stops the check-in.** Taking a Todo back, reassigning it,
   completing it yourself, or deleting it cancels its running check-in, closes a
-  paused one, and drops a wake queued for it; a handoff through the run's own
-  `reassign_todo` does not.
+  paused one, and clears its work thread's unread mark; a handoff through the
+  run's own `reassign_todo` does not.
 - **Work-thread retention.** Deleting a Todo removes its work threads through the
   host's thread delete path (checkpoints, search, activity). Each new work thread
   prunes the Todo's older ones beyond the newest five, sparing any that run or wait
   on the user, so a workflow-owned Todo cannot accumulate a thread per check-in.
+  A pruned session's card says its transcript wasn't kept.
 - **Workflows own Todos.** An owner of `graph:<id>` (stored in the same owner
   column) is checked in on by running that graph with `input.todo`, each run in a
-  new background graph thread. The spec's `todoOutcome` names the state key that
+  new background graph thread; `input.todo.comments` and `input.todo.handoffNote`
+  carry what arrived since its last check-in. The spec's `todoOutcome` names the state key that
   settles the Todo when the run succeeds (`done`/`complete`/`completed`/`true`
   completes it, `failed` records a failure, other text is a progress note). Agents
   can hand a Todo only to a workflow whose spec names a `todoOutcome`; a workflow

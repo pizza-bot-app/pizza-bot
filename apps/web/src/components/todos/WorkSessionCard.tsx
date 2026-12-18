@@ -1,6 +1,6 @@
 /** One check-in session on a Todo's timeline, composed from Trace like the Chain of Thought pattern; reads checkpoints, never a stream. */
 import { useEffect, useState } from "react";
-import type { HitlDecision } from "@pizza-bot/core";
+import type { HitlDecision, TodoWorkState } from "@pizza-bot/core";
 import { Bot, WrenchIcon } from "lucide-react";
 import {
   Trace,
@@ -27,10 +27,8 @@ interface WorkSessionCardProps {
   ownerName: string;
   /** Why the check-in ran, e.g. "asked by you". */
   reason?: string | undefined;
-  /** The Todo's current work thread, whose newest session may still be running. */
-  live: boolean;
-  /** When the check-in started. */
-  startedAt: string;
+  /** The Todo's work state, given only to its newest session on the current work thread. */
+  work?: TodoWorkState | undefined;
   /** The Todo recorded this check-in as failed. */
   failed?: boolean;
   /** Changes whenever the Todo's history does, so a paused or finished session re-reads. */
@@ -43,16 +41,14 @@ export function WorkSessionCard(props: WorkSessionCardProps) {
   const [open, setOpen] = useState(false);
   // An answer resumes the run; re-reading from then on picks it up running.
   const [answered, setAnswered] = useState<{ at: string; interruptId: string } | undefined>();
-  const answeredAt = answered?.at;
   const snapshot = useSessionSnapshot(
     props.threadId,
-    props.live || open,
-    props.live,
-    answeredAt ?? props.startedAt,
-    `${props.version ?? ""}:${answeredAt ?? ""}`,
+    props.work !== undefined || open,
+    props.work === "running",
+    `${props.version ?? ""}:${props.work ?? ""}:${answered?.at ?? ""}`,
   );
   const session = snapshot.messages ? workSessions(snapshot.messages)[props.ordinal] : undefined;
-  const status = props.failed ? "error" : sessionStatus(snapshot, props.live, session !== undefined, props.startedAt);
+  const status: SessionStatus | undefined = props.failed || snapshot.failed ? "error" : props.work;
   const pending =
     status === "waiting" && snapshot.pending?.card.toolCallId !== answered?.interruptId ? snapshot.pending : undefined;
   const answer = (decision: HitlDecision, editedArgs?: unknown, editedName?: string, message?: string) => {
@@ -70,7 +66,7 @@ export function WorkSessionCard(props: WorkSessionCardProps) {
         open={open}
         onOpenChange={setOpen}
         session={session}
-        loaded={snapshot.messages !== undefined || snapshot.failed}
+        messages={snapshot.messages}
         status={status}
       />
       {pending && (
@@ -92,21 +88,14 @@ type CardProps = WorkSessionCardProps & { open: boolean; onOpenChange: (open: bo
 
 interface SessionSnapshot {
   messages?: UIMessageLike[];
-  phase?: ThreadSnapshot["phase"];
   pending?: ThreadSnapshot["pending"];
   failed: boolean;
 }
 
 // Cards read the checkpoint instead of attaching a stream: each attached thread holds two of the
-// six connections a browser allows per host, and a timeline can list many sessions. The live one
-// re-reads while it runs.
-function useSessionSnapshot(
-  threadId: string,
-  enabled: boolean,
-  live: boolean,
-  startedAt: string,
-  version: number | string | undefined,
-): SessionSnapshot {
+// six connections a browser allows per host, and a timeline can list many sessions. A running
+// one re-reads to show its steps.
+function useSessionSnapshot(threadId: string, enabled: boolean, running: boolean, version: string): SessionSnapshot {
   const [snapshot, setSnapshot] = useState<SessionSnapshot>({ failed: false });
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -116,10 +105,8 @@ function useSessionSnapshot(
     streamStore.readSnapshot(threadId).then(
       (read) => {
         if (cancelled) return;
-        setSnapshot({ messages: read.messages, phase: read.phase, ...(read.pending ? { pending: read.pending } : {}), failed: false });
-        if (live && (read.phase === "running" || startingWindow(startedAt))) {
-          timer = setTimeout(() => setTick((n) => n + 1), LIVE_REFRESH_MS);
-        }
+        setSnapshot({ messages: read.messages, ...(read.pending ? { pending: read.pending } : {}), failed: false });
+        if (running) timer = setTimeout(() => setTick((n) => n + 1), LIVE_REFRESH_MS);
       },
       () => !cancelled && setSnapshot((prev) => ({ ...prev, failed: true })),
     );
@@ -127,30 +114,8 @@ function useSessionSnapshot(
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [threadId, enabled, live, startedAt, version, tick]);
+  }, [threadId, enabled, running, version, tick]);
   return snapshot;
-}
-
-/** A session reads as working or waiting only while it is the Todo's live one. */
-export function sessionStatus(
-  snapshot: Pick<SessionSnapshot, "phase" | "failed">,
-  live: boolean,
-  hasSession: boolean,
-  startedAt: string,
-  now = Date.now(),
-): SessionStatus | undefined {
-  if (snapshot.failed) return "error";
-  if (!live) return undefined;
-  if (snapshot.phase === "waiting") return "waiting";
-  if (snapshot.phase === "running") return "running";
-  // Before the first read, a just-started check-in has written nothing yet; the window keeps
-  // one whose state cannot be read from reading as running forever.
-  if (snapshot.phase === undefined && !hasSession && startingWindow(startedAt, now)) return "running";
-  return undefined;
-}
-
-function startingWindow(startedAt: string, now = Date.now()): boolean {
-  return now - Date.parse(startedAt) < STARTING_MS;
 }
 
 function SessionCard({
@@ -160,9 +125,11 @@ function SessionCard({
   onOpenChange,
   onOpenTranscript,
   session,
-  loaded,
+  messages,
   status,
-}: CardProps & { session: WorkSession | undefined; loaded: boolean; status: SessionStatus | undefined }) {
+}: CardProps & { session: WorkSession | undefined; messages: UIMessageLike[] | undefined; status: SessionStatus | undefined }) {
+  // Only a workflow's newest work threads are kept; an older session's thread reads back empty.
+  const gone = messages?.length === 0 && status === undefined;
   return (
     <Trace>
       <TraceCollapsible open={open} onOpenChange={onOpenChange}>
@@ -170,9 +137,13 @@ function SessionCard({
           <SessionLine ownerName={ownerName} reason={reason} steps={session?.steps.length} status={status} />
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent className="space-y-2">
-          {!loaded ? (
+          {messages === undefined && status !== "error" ? (
             <TraceLine status="pending">
               <TraceTitle>Loading…</TraceTitle>
+            </TraceLine>
+          ) : gone ? (
+            <TraceLine>
+              <TraceTitle>This session’s transcript wasn’t kept</TraceTitle>
             </TraceLine>
           ) : session && session.steps.length > 0 ? (
             session.steps.map((step) => <StepLine key={step.id} step={step} />)
@@ -182,9 +153,11 @@ function SessionCard({
             </TraceLine>
           )}
           {session?.summary && <p className="work-session-summary">{session.summary}</p>}
-          <button type="button" className="todo-timeline-link" onClick={onOpenTranscript}>
-            Open full transcript
-          </button>
+          {!gone && (
+            <button type="button" className="todo-timeline-link" onClick={onOpenTranscript}>
+              Open full transcript
+            </button>
+          )}
         </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>
@@ -233,7 +206,6 @@ function SessionLine({
   );
 }
 
-const STARTING_MS = 60_000;
 const LIVE_REFRESH_MS = 2_000;
 
 const STEP_STATUS: Record<WorkStep["state"], "running" | "error" | "pending" | undefined> = {

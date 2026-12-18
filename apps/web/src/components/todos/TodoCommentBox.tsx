@@ -5,9 +5,12 @@ import { TODO_NOTES_MAX } from "@pizza-bot/core";
 /** A comment on the Todo; with an owner, it also wakes the owner to act on it. */
 export function TodoCommentBox({
   ownerName,
+  waiting = false,
   onComment,
 }: {
   ownerName?: string | undefined;
+  /** The owner's question is the one place to reply until it is answered. */
+  waiting?: boolean;
   onComment: (text: string) => Promise<void>;
 }) {
   const [text, setText] = useState("");
@@ -37,7 +40,14 @@ export function TodoCommentBox({
         aria-label="Comment"
         rows={2}
         maxLength={TODO_NOTES_MAX}
-        placeholder={ownerName ? `Comment — ${ownerName} picks it up` : "Add a comment"}
+        disabled={waiting}
+        placeholder={
+          waiting
+            ? `Answer ${ownerName ?? "the owner"}'s question above first`
+            : ownerName
+              ? `Comment — ${ownerName} picks it up`
+              : "Add a comment"
+        }
         value={text}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
@@ -46,7 +56,7 @@ export function TodoCommentBox({
       />
       <div className="todo-comment-actions">
         {error && <span className="field-hint error" role="alert">{error}</span>}
-        <button type="submit" className="btn-secondary" disabled={sending || !text.trim()}>
+        <button type="submit" className="btn-secondary" disabled={waiting || sending || !text.trim()}>
           Comment
         </button>
       </div>

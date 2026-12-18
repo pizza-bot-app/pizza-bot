@@ -51,7 +51,6 @@ export interface TodoDetailProps {
   onUpdate: (patch: TodoPatch & TodoAssignmentPatch) => Promise<void>;
   onDelete: () => Promise<void>;
   onUnlinkThread: (threadId: string) => Promise<void>;
-  onCheckIn: () => Promise<void>;
   onComment?: (text: string) => Promise<void>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
   onBack?: () => void;
@@ -82,7 +81,6 @@ export function TodoDetail({
   onUpdate,
   onDelete,
   onUnlinkThread,
-  onCheckIn,
   onComment,
   onOpenThread,
   onBack,
@@ -214,7 +212,6 @@ export function TodoDetail({
         agents={agents}
         automationsEnabled={automationsEnabled}
         onAssign={onUpdate}
-        onCheckIn={onCheckIn}
         graphs={graphs}
         onOpenWorkThread={(threadId) =>
           onOpenThread(threadId, owner ? { ...workOwnerOf(owner), title: todo.title } : undefined)
@@ -341,10 +338,19 @@ export function TodoDetail({
       <TodoTimeline
         history={todo.history ?? []}
         liveThreadId={todo.backgroundThreadId}
+        work={todo.work}
         heldFor={owner && !todo.completed && automationsEnabled ? nameOf(owner) : undefined}
         nameOf={nameOf}
         {...(onComment
-          ? { composer: <TodoCommentBox ownerName={owner ? nameOf(owner) : undefined} onComment={onComment} /> }
+          ? {
+              composer: (
+                <TodoCommentBox
+                  ownerName={owner && !todo.completed ? nameOf(owner) : undefined}
+                  waiting={todo.work === "waiting"}
+                  onComment={onComment}
+                />
+              ),
+            }
           : {})}
         onOpenThread={(entry) =>
           onOpenThread(

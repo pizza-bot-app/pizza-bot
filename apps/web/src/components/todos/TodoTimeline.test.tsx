@@ -24,4 +24,20 @@ describe("TodoTimeline", () => {
     expect(html).toContain("…");
     expect(html.match(/Show more/g)).toHaveLength(1);
   });
+
+  it("says when the owner finished before seeing a comment", () => {
+    const at = "2026-12-17T12:00:00.000Z";
+    const html = renderToStaticMarkup(
+      <TodoTimeline
+        history={[
+          { id: "c1", at, kind: "check-in", actor: "planner", reason: "assigned" },
+          { id: "m1", at, kind: "comment", actor: "user", note: "Ask about parking." },
+          { id: "d1", at, kind: "completed", actor: "planner" },
+        ]}
+        nameOf={() => "Event Planner"}
+        onOpenThread={vi.fn()}
+      />,
+    );
+    expect(html).toContain("Finished before seeing your comment");
+  });
 });

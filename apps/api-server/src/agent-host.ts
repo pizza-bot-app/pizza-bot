@@ -513,7 +513,8 @@ export class AgentHost {
       threads: this.threadStore,
       triggers: this.triggers,
       scheduler: () => this.triggerService,
-      isRunning: (threadId) => this.protocolRuns.isRunning(threadId),
+      // Until its end is recorded, a paused check-in has not yet marked its thread as waiting.
+      isRunning: (threadId) => this.protocolRuns.isRunning(threadId) || this.endingRuns.has(threadId),
       cancelRun: (threadId) => {
         this.protocolRuns.cancel(threadId);
       },
@@ -576,6 +577,7 @@ export class AgentHost {
     this.protocolEndUnsub = this.protocolRuns.onEnd(({ threadId, runId, status, inputType, error }) => {
       const outcome = terminalActivityOutcome(status);
       if (!outcome) return;
+      this.endingRuns.add(threadId);
       void this.queueThreadMaintenance(threadId, async () => {
         let interruptIds: string[] = [];
         try {
@@ -584,8 +586,10 @@ export class AgentHost {
           if (status === "interrupted") {
             interruptIds = await this.readThreadInterruptIds(threadId);
             this.threadStore.ensure({ threadId });
-            this.threadStore.update(threadId, { unread: true, awaitingAction: true });
-            if (this.threadStore.get(threadId)?.background) {
+            // A paused check-in is listed as waiting; only its updates and failures are news.
+            const background = this.threadStore.get(threadId)?.background;
+            this.threadStore.update(threadId, { awaitingAction: true, ...(background ? {} : { unread: true }) });
+            if (background) {
               await this.isolated("record a check-in pause", async () => {
                 const state = await (await this.threadGraph(threadId)).getState(threadId);
                 this.todoService.recordPause(threadId, pauseOf(state.interrupts));
@@ -620,6 +624,7 @@ export class AgentHost {
             this.threadStore.update(threadId, { awaitingAction });
           }
         } finally {
+          this.endingRuns.delete(threadId);
           const thread = this.threadStore.get(threadId);
           // A check-in that finished on its own is not news; one waiting on the user is.
           if (thread?.background && outcome !== "interrupted") this.todoService.runEnded(threadId);
@@ -653,6 +658,7 @@ export class AgentHost {
   }
 
   private readonly protocolEndUnsub: () => void;
+  private readonly endingRuns = new Set<string>();
   private readonly runMaintenance: RunMaintenance;
   private readonly maintenanceByThread = new Map<string, Promise<void>>();
   private readonly pendingDeletes = new Map<string, Promise<boolean>>();

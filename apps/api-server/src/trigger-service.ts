@@ -8,6 +8,7 @@ import type {
   TriggerDef,
   TriggerOccurrence,
   TriggerOccurrenceReason,
+  TodoWakeReason,
 } from "@pizza-bot/core";
 import type { TriggerStore } from "@pizza-bot/storage";
 import type { Unsubscribe } from "./emitter.js";
@@ -154,7 +155,7 @@ export class TriggerService {
     return handle ? { handle } : undefined;
   }
 
-  runNow(triggerId: string, reason: "manual" | "handoff" | "comment" | "assigned" | "follow-up" = "manual"): { handle: RunHandle } | undefined {
+  runNow(triggerId: string, reason: "manual" | TodoWakeReason = "manual"): { handle: RunHandle } | undefined {
     if (!this.isEnabled()) return undefined;
     const trigger = this.store.get(triggerId);
     if (!trigger || !trigger.enabled) return undefined;

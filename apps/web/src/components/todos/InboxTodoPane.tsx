@@ -18,7 +18,6 @@ interface InboxTodoPaneProps {
   onUpdate: (id: string, patch: TodoPatch & TodoAssignment) => Promise<Todo>;
   onDelete: (id: string) => Promise<boolean>;
   onUnlinkThread: (id: string, threadId: string) => Promise<Todo>;
-  onCheckIn: (id: string) => Promise<unknown>;
   onComment: (id: string, text: string) => Promise<unknown>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
   onBack?: () => void;
@@ -29,7 +28,6 @@ export function InboxTodoPane({
   onUpdate,
   onDelete,
   onUnlinkThread,
-  onCheckIn,
   onComment,
   threadActivity,
   onBack,
@@ -61,9 +59,6 @@ export function InboxTodoPane({
           } catch (error) {
             report("Could not update todo", error);
           }
-        }}
-        onCheckIn={async () => {
-          await onCheckIn(todo.id);
         }}
         onComment={async (text) => {
           await onComment(todo.id, text);

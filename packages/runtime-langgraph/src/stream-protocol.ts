@@ -128,7 +128,7 @@ export async function* streamProtocolEvents(
   input: { messages: unknown[]; files?: unknown } | object | null,
   opts: RunOptions,
 ): AsyncIterable<ProtocolEvent> {
-  // A run started from inside another run's tool (a Todo handoff) would otherwise inherit the
+  // A run started from inside another run's tool (the orchestrator assigning a Todo) would otherwise inherit the
   // caller's async-local config and checkpoint under its tool namespace, not its own thread's root.
   const events = streamInRunContext(graph, input, opts)[Symbol.asyncIterator]();
   const detached = AsyncLocalStorageProviderSingleton.getInstance();

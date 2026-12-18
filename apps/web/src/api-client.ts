@@ -249,15 +249,11 @@ export class ApiClient {
     return this.json("unlink todo thread", todoThreadPath(todoId, threadId), { method: "DELETE" });
   }
 
-  async commentOnTodo(todoId: string, text: string): Promise<{ todo: Todo; wake: "started" | "queued" | "none" }> {
+  async commentOnTodo(todoId: string, text: string): Promise<Todo> {
     return this.json("comment on todo", `/todos/${encodeURIComponent(todoId)}/comments`, {
       method: "POST",
       body: { text },
     });
-  }
-
-  async checkInTodo(todoId: string): Promise<{ threadId: string; runId: string }> {
-    return this.json("check in", `/todos/${encodeURIComponent(todoId)}/check-in`, { method: "POST" });
   }
 
   async watchThreadChanges(

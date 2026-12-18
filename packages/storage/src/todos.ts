@@ -173,8 +173,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
   }
 
   /** A change to `completed` lands on the timeline as `actor`'s. */
-  /** `note` explains a completion change on the timeline. */
-  update(id: string, patch: TodoPatch, actor = "user", note?: string): StoredTodo | undefined {
+  update(id: string, patch: TodoPatch, actor = "user"): StoredTodo | undefined {
     const current = this.get(id);
     if (!current) return undefined;
     const now = this.now();
@@ -212,7 +211,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
         )
         .run(row);
       if (completed !== current.completed) {
-        this.insertEvent(id, { kind: completed ? "completed" : "reopened", actor, ...(note ? { note } : {}) }, now);
+        this.insertEvent(id, { kind: completed ? "completed" : "reopened", actor }, now);
       }
     })();
     this.emit();
