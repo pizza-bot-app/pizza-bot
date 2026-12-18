@@ -420,21 +420,35 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     return threads;
   }
 
-  /** Each Todo's events from its second-latest check-in on, so a list stays bounded as history grows. */
+  /**
+   * Each Todo's events from its second-latest check-in on, at most the newest `LIST_EVENTS`, so a
+   * list stays bounded as history grows. Its latest two check-ins, which wakes measure from, and
+   * its latest update or failure, which the Inbox previews however long it sits unread, always stay.
+   */
   private recentEventsByTodo(): Map<string, TodoEvent[]> {
     const events = new Map<string, TodoEvent[]>();
     const rows = this.db
-      .prepare<[], EventRow>(
+      .prepare<[number], EventRow>(
         `WITH ranked AS (
            SELECT todo_id, rowid AS rid, ROW_NUMBER() OVER (PARTITION BY todo_id ORDER BY rowid DESC) AS n
            FROM todo_events WHERE kind = 'check-in'
+         ),
+         news AS (
+           SELECT todo_id, MAX(rowid) AS rid FROM todo_events WHERE kind IN ('notified', 'failed') GROUP BY todo_id
+         ),
+         newest AS (
+           SELECT rowid AS rid, ROW_NUMBER() OVER (PARTITION BY todo_id ORDER BY rowid DESC) AS n FROM todo_events
          )
          SELECT e.* FROM todo_events e
+         JOIN newest ON newest.rid = e.rowid
          LEFT JOIN ranked r ON r.todo_id = e.todo_id AND r.n = 2
-         WHERE e.rowid >= COALESCE(r.rid, 0)
+         LEFT JOIN news ON news.todo_id = e.todo_id
+         WHERE (e.rowid >= COALESCE(r.rid, 0) AND newest.n <= ?)
+           OR e.rowid = news.rid
+           OR e.rowid IN (SELECT rid FROM ranked WHERE ranked.todo_id = e.todo_id AND ranked.n <= 2)
          ORDER BY e.rowid`,
       )
-      .all();
+      .all(LIST_EVENTS);
     for (const row of rows) {
       const list = events.get(row.todo_id);
       if (list) list.push(toEvent(row));
@@ -499,6 +513,8 @@ function toEvent(row: EventRow): TodoEvent {
     ...(row.reason ? { reason: row.reason as NonNullable<TodoEvent["reason"]> } : {}),
   };
 }
+
+const LIST_EVENTS = 100;
 
 function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[], workThreads: TodoWorkThread[]): StoredTodo {
   return {

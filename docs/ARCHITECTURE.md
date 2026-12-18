@@ -588,10 +588,11 @@ Refinements on top of check-ins:
   thread. Background threads stay out of the activity stream unless they wait on
   the user.
 - **Full timeline, bounded list.** `GET /todos/:id` carries a Todo's whole
-  history. `GET /todos` carries only the events from the second-latest check-in
-  onward, which is all a wake or the Inbox reads, plus `workThreads`, so the
-  list stays bounded as history grows. The web renders each
-  check-in as a session card read from the checkpoint rather than a stream. Each
+  history. `GET /todos` carries at most the newest 100 events from the
+  second-latest check-in onward, plus the latest two check-ins and the latest
+  update or failure, which is all a wake or the Inbox reads, and `workThreads`,
+  so the list stays bounded as history grows. The web
+  renders each check-in as a session card read from the checkpoint rather than a stream. Each
   check-in prompt ends with `[check-in <event id>]`, which the card matches its
   session by, so a check-in that never reached the checkpoint shifts no others.
 - **Work-thread retention.** Deleting a Todo removes its work threads through the

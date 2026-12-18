@@ -123,8 +123,8 @@ export interface Todo {
   /** The owner sent an update the user has not opened yet. */
   unread?: boolean;
   /**
-   * Oldest first. A list carries only the events from the check-in before the latest onward,
-   * all that wakes and attention read; a Todo read by id carries every event.
+   * Oldest first. A list carries a bounded recent slice, all that wakes and attention read;
+   * a Todo read by id carries every event.
    */
   history: TodoEvent[];
   /** Every thread an owner checked in on, oldest first. */

@@ -30,6 +30,23 @@ describe("TodoStore", () => {
     s.appendEvent(todo.id, { kind: "comment", actor: "user", note: "middle" });
     s.appendEvent(todo.id, { kind: "check-in", actor: "booker", threadId: "t2", reason: "comment" });
     s.appendEvent(todo.id, { kind: "comment", actor: "user", note: "latest" });
+    const aged = s.create({ title: "Book the venue" });
+    s.appendEvent(aged.id, { kind: "failed", actor: "researcher", threadId: "t3", note: "older" });
+    s.appendEvent(aged.id, { kind: "failed", actor: "researcher", threadId: "t3", note: "newest" });
+    for (let i = 0; i < 3; i++) s.appendEvent(aged.id, { kind: "check-in", actor: "researcher", threadId: "t3", reason: "cron" });
+    expect(s.list().find((t) => t.id === aged.id)!.history.map((e) => e.note ?? e.kind)).toEqual(["newest", "check-in", "check-in"]);
+    const chatty = s.create({ title: "Plan the offsite" });
+    s.appendEvent(chatty.id, { kind: "check-in", actor: "researcher", threadId: "t4", reason: "assigned" });
+    s.appendEvent(chatty.id, { kind: "notified", actor: "researcher", threadId: "t4", note: "update" });
+    for (let i = 0; i < 150; i++) s.appendEvent(chatty.id, { kind: "comment", actor: "user", note: `c${i}` });
+    const capped = s.list().find((t) => t.id === chatty.id)!.history;
+    expect(capped.length).toBe(102);
+    expect(capped.slice(0, 2).map((e) => e.kind)).toEqual(["check-in", "notified"]);
+    expect(capped.at(-1)!.note).toBe("c149");
+    const mine = s.create({ title: "Pack" });
+    for (let i = 0; i < 150; i++) s.appendEvent(mine.id, { kind: "comment", actor: "user", note: `m${i}` });
+    expect(s.list().find((t) => t.id === mine.id)!.history.length).toBe(100);
+    expect(s.get(mine.id)!.history.length).toBe(150);
     const untouched = s.create({ title: "Renew passport" });
     s.appendEvent(untouched.id, { kind: "comment", actor: "user", note: "only" });
 
