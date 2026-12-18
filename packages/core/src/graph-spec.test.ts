@@ -73,4 +73,25 @@ describe("parseGraphSpec", () => {
   it("requires an edge out of start", () => {
     expect(errorsOf({ ...valid, edges: valid.edges.slice(1) })).toContain("no edge leaves start");
   });
+
+  it("accepts structured llm output and choices read from a state key", () => {
+    const spec = {
+      id: "pick",
+      name: "Pick",
+      nodes: [
+        { id: "rank", type: "llm", prompt: "Rank", schema: { type: "object" }, output: "ranked" },
+        { id: "review", type: "human", prompt: "Pick", choices: "ranked.items", multiple: true, output: "picks" },
+      ],
+      edges: [
+        { from: "start", to: "rank" },
+        { from: "rank", to: "review" },
+        { from: "review", to: "end" },
+      ],
+    };
+    expect(errorsOf(spec)).toEqual([]);
+    expect(errorsOf({ ...spec, nodes: [{ ...spec.nodes[0], schema: { type: "array" } }, spec.nodes[1]] }))
+      .toEqual(['node "rank" schema must have type "object"']);
+    expect(errorsOf({ ...spec, nodes: [spec.nodes[0], { ...spec.nodes[1], choices: "missing.items" }] }))
+      .toEqual(['node "review" takes choices from "missing.items", which no node writes']);
+  });
 });

@@ -111,6 +111,15 @@ export interface GraphHumanRequest {
   type: "graph.human";
   nodeId: string;
   prompt: string;
+  /** Labels of the items the answer picks from; absent for a free-text answer. */
+  choices?: string[];
+  multiple?: boolean;
+}
+
+/** The response to a human step with choices: indexes into its `choices`, and an optional note. */
+export interface GraphChoiceResponse {
+  picked: number[];
+  note?: string;
 }
 
 /**

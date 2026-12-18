@@ -4,6 +4,7 @@ import { END } from "@langchain/langgraph";
 import type {
   AgentHandle,
   Checkpoint,
+  GraphHumanRequest,
   RunInput,
   RunOptions,
   StateHistoryOptions,
@@ -133,6 +134,10 @@ export class LangGraphThreadGraph implements AgentHandle {
         // An approval decision is not an answer; the human node would store it as one.
         throw new Error("A graph human step takes a response, not an approval decision.");
       }
+      if ("response" in input.command && isHumanRequest(target.value) && target.value.choices) {
+        const problem = choiceResponseProblem(input.command.response, target.value);
+        if (problem) throw new Error(`Invalid answer to human step ${target.value.nodeId}: ${problem}.`);
+      }
     }
     const continuing =
       "graphInput" in input &&
@@ -238,6 +243,20 @@ export function contentText(content: unknown): string {
     .join("");
 }
 
-function isHumanRequest(value: unknown): boolean {
+function isHumanRequest(value: unknown): value is GraphHumanRequest {
   return (value as { type?: unknown } | undefined)?.type === "graph.human";
+}
+
+function choiceResponseProblem(response: unknown, request: GraphHumanRequest): string | undefined {
+  if (!response || typeof response !== "object" || Array.isArray(response)) return "expected { picked, note? }";
+  const { picked, note } = response as { picked?: unknown; note?: unknown };
+  if (note !== undefined && typeof note !== "string") return "note must be text";
+  if (!Array.isArray(picked)) return "picked must be a list of choice indexes";
+  const count = request.choices?.length ?? 0;
+  if (!picked.every((index) => Number.isInteger(index) && index >= 0 && index < count)) {
+    return `picked must hold indexes from 0 to ${count - 1}`;
+  }
+  if (new Set(picked).size !== picked.length) return "picked repeats a choice";
+  if (!request.multiple && picked.length > 1) return "this step takes at most one choice";
+  return undefined;
 }

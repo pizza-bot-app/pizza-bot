@@ -49,6 +49,8 @@ export function evaluateCondition(condition: GraphCondition, state: unknown): bo
       return actual !== undefined && actual !== null;
     case "truthy":
       return Boolean(actual);
+    case "empty":
+      return isEmpty(actual);
     case "eq":
       return deepEqual(actual, expected);
     case "neq":
@@ -63,6 +65,12 @@ export function evaluateCondition(condition: GraphCondition, state: unknown): bo
     case "lte":
       return compare(actual, expected, condition.op);
   }
+}
+
+export function isEmpty(value: unknown): boolean {
+  if (value === undefined || value === null || value === "") return true;
+  if (Array.isArray(value)) return value.length === 0;
+  return typeof value === "object" && Object.keys(value).length === 0;
 }
 
 function compare(actual: unknown, expected: unknown, op: "gt" | "gte" | "lt" | "lte"): boolean {

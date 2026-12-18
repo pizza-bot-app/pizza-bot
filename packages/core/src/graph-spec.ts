@@ -18,7 +18,7 @@ const key = z
 
 const conditionSchema = z.object({
   path: z.string().min(1),
-  op: z.enum(["eq", "neq", "gt", "gte", "lt", "lte", "contains", "exists", "truthy"]),
+  op: z.enum(["eq", "neq", "gt", "gte", "lt", "lte", "contains", "exists", "truthy", "empty"]),
   value: z.unknown().optional(),
 });
 
@@ -45,6 +45,8 @@ const nodeSchema = z.discriminatedUnion("type", [
     prompt: z.string().min(1),
     system: z.string().optional(),
     model: z.string().optional(),
+    /** A JSON Schema object; the reply is parsed into a value of that shape instead of text. */
+    schema: z.record(z.string(), z.unknown()).optional(),
     output: key,
   }),
   z.object({
@@ -56,7 +58,15 @@ const nodeSchema = z.discriminatedUnion("type", [
     agentId: z.string().min(1).max(64).optional(),
     output: key,
   }),
-  z.object({ ...base, type: z.literal("human"), prompt: z.string().min(1), output: key }),
+  z.object({
+    ...base,
+    type: z.literal("human"),
+    prompt: z.string().min(1),
+    /** Path to an array in state; the answer picks from it instead of free text. */
+    choices: z.string().min(1).optional(),
+    multiple: z.boolean().optional(),
+    output: key,
+  }),
 ]);
 
 const specSchema = z.object({
@@ -133,6 +143,16 @@ function graphTopologyErrors(spec: GraphSpec): string[] {
   // LangGraph rejects a node named after a state channel.
   for (const stateKey of graphStateKeys(spec)) {
     if (nodes.has(stateKey)) errors.push(`node id "${stateKey}" is also a state key`);
+  }
+
+  const stateKeys = new Set(graphStateKeys(spec));
+  for (const node of spec.nodes) {
+    if (node.type === "llm" && node.schema && node.schema.type !== "object") {
+      errors.push(`node "${node.id}" schema must have type "object"`);
+    }
+    if (node.type === "human" && node.choices && !stateKeys.has(node.choices.split(".")[0]!)) {
+      errors.push(`node "${node.id}" takes choices from "${node.choices}", which no node writes`);
+    }
   }
 
   for (const edge of spec.edges) {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MemorySaver, type ProtocolEvent } from "@langchain/langgraph";
 import { AIMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { RunnableLambda } from "@langchain/core/runnables";
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 import { parseGraphSpec, type GraphSpec, type RunInput } from "@pizza-bot/core";
@@ -183,6 +184,118 @@ describe("compileGraphSpec", () => {
     }
     expect(asked).toEqual([["m1", "researcher"]]);
     expect((await graph.getState("named")).values).toMatchObject({ found: "researcher:Find fares" });
+  });
+
+  it("ranks with structured output and resumes a choice step with validated indexes", async () => {
+    const ranked = { summary: "Two things", items: [{ label: "Reply to Ada" }, "Book the room", { id: 3 }] };
+    const schemas: unknown[] = [];
+    class StructuredModel extends EchoModel {
+      override withStructuredOutput(schema: unknown) {
+        schemas.push(schema);
+        return RunnableLambda.from(async () => ranked) as never;
+      }
+    }
+    const pick = spec({
+      id: "pick",
+      name: "Pick",
+      nodes: [
+        { id: "rank", type: "llm", prompt: "Rank", schema: { type: "object" }, output: "ranked" },
+        { id: "review", type: "human", prompt: "{{ranked.summary}}", choices: "ranked.items", multiple: true, output: "picks" },
+        {
+          id: "any",
+          type: "branch",
+          cases: [{ when: { path: "picks.picked", op: "empty" }, to: "end" }],
+          default: "file",
+        },
+        { id: "file", type: "transform", set: { filed: "{{picks.picked}}" } },
+      ],
+      edges: [
+        { from: "start", to: "rank" },
+        { from: "rank", to: "review" },
+        { from: "review", to: "any" },
+        { from: "file", to: "end" },
+      ],
+    });
+    const graph = compileGraphSpec(pick, {
+      checkpointer: new MemorySaver(),
+      agentFor: async () => { throw new Error("unused"); },
+      modelFor: async () => new StructuredModel({}),
+      tool: () => undefined,
+    });
+    const run = async (threadId: string, input: RunInput) => {
+      const events: ProtocolEvent[] = [];
+      for await (const ev of graph.streamProtocol(input, { threadId })) events.push(ev);
+      return events;
+    };
+    const start = async (threadId: string) => {
+      const paused = await run(threadId, { graphInput: {} });
+      const data = paused.find((e) => e.method === "input.requested")!.params.data as {
+        interrupt_id: string;
+        payload: unknown;
+      };
+      return data;
+    };
+
+    const first = await start("pick-some");
+    expect(schemas).toEqual([{ type: "object" }]);
+    expect(first.payload).toEqual({
+      type: "graph.human",
+      nodeId: "review",
+      prompt: "Two things",
+      choices: ["Reply to Ada", "Book the room", '{"id":3}'],
+      multiple: true,
+    });
+    const answer = (response: unknown) => run("pick-some", { command: { interruptId: first.interrupt_id, response } });
+    await expect(answer("1, 2")).rejects.toThrow("expected { picked, note? }");
+    await expect(answer({ picked: [3] })).rejects.toThrow("picked must hold indexes from 0 to 2");
+    await expect(answer({ picked: [0, 0] })).rejects.toThrow("picked repeats a choice");
+    await expect(answer({ picked: [0], note: 7 })).rejects.toThrow("note must be text");
+    await answer({ picked: [2, 0], note: "Ada first" });
+    expect((await graph.getState("pick-some")).values).toMatchObject({
+      picks: { picked: [{ id: 3 }, { label: "Reply to Ada" }], note: "Ada first" },
+      filed: [{ id: 3 }, { label: "Reply to Ada" }],
+    });
+
+    const second = await start("pick-none");
+    await run("pick-none", { command: { interruptId: second.interrupt_id, response: { picked: [] } } });
+    const skipped = await graph.getState("pick-none");
+    expect(skipped.values).toMatchObject({ picks: { picked: [] } });
+    expect((skipped.values as { filed?: unknown }).filed).toBeUndefined();
+  });
+
+  it("allows one choice unless the step is multiple, and fails when choices are not a list", async () => {
+    const single = (items: unknown) => compileGraphSpec(spec({
+      id: "one",
+      name: "One",
+      nodes: [
+        { id: "seed", type: "transform", set: { options: items } },
+        { id: "ask", type: "human", prompt: "Which?", choices: "options", output: "choice" },
+      ],
+      edges: [{ from: "start", to: "seed" }, { from: "seed", to: "ask" }, { from: "ask", to: "end" }],
+    }), {
+      checkpointer: new MemorySaver(),
+      agentFor: async () => { throw new Error("unused"); },
+      modelFor: async () => { throw new Error("unused"); },
+      tool: () => undefined,
+    });
+    const drain = async (graph: ReturnType<typeof compileGraphSpec>, threadId: string, input: RunInput) => {
+      const events: ProtocolEvent[] = [];
+      for await (const ev of graph.streamProtocol(input, { threadId })) events.push(ev);
+      return events;
+    };
+
+    const graph = single(["a", "b"]);
+    const paused = await drain(graph, "one", { graphInput: {} });
+    const { interrupt_id: interruptId } = paused.find((e) => e.method === "input.requested")!.params.data as {
+      interrupt_id: string;
+    };
+    await expect(drain(graph, "one", { command: { interruptId, response: { picked: [0, 1] } } }))
+      .rejects.toThrow("this step takes at most one choice");
+    await drain(graph, "one", { command: { interruptId, response: { picked: [1] } } });
+    expect((await graph.getState("one")).values).toMatchObject({ choice: { picked: ["b"] } });
+
+    await expect(drain(single("a, b"), "bad", { graphInput: {} }))
+      .rejects.toThrow("Human step ask takes choices from options, which is not a list.");
   });
 });
 
