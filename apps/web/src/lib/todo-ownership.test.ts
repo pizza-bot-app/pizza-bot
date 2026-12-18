@@ -3,6 +3,8 @@ import type { Todo, TodoEvent } from "@pizza-bot/core";
 import {
   activeSnooze,
   checkInChoice,
+  commentsSinceLastCheckIn,
+  completedOverUnseenComment,
   inboxTodoItems,
   knownWorkThreads,
   localDateTimeToIso,
@@ -209,5 +211,41 @@ describe("inboxTodoItems", () => {
     expect(inboxTodoItems(todos, nameOf, "b")).toEqual([
       { todoId: "b", title: "Quiet", unread: false, waiting: false, at: base.updatedAt },
     ]);
+  });
+});
+
+describe("commentsSinceLastCheckIn", () => {
+  it("holds comments after the newest check-in, reaching past one that was cut off", () => {
+    const history = [
+      event({ id: "c0", kind: "comment", actor: "user" }),
+      event({ id: "k1", kind: "check-in" }),
+      event({ id: "c1", kind: "comment", actor: "user" }),
+      event({ id: "k2", kind: "check-in" }),
+      event({ id: "i2", kind: "interrupted" }),
+      event({ id: "c2", kind: "comment", actor: "user" }),
+    ];
+    expect([...commentsSinceLastCheckIn(history)]).toEqual(["c1", "c2"]);
+    expect([...commentsSinceLastCheckIn(history.slice(0, 4))]).toEqual([]);
+  });
+});
+
+describe("completedOverUnseenComment", () => {
+  const finished = [
+    event({ id: "k1", kind: "check-in" }),
+    event({ id: "c1", kind: "comment", actor: "user" }),
+    event({ id: "done", kind: "completed" }),
+  ];
+
+  it("flags an owner's completion over a comment it had not seen", () => {
+    expect([...completedOverUnseenComment(finished)]).toEqual(["done"]);
+  });
+
+  it("stops flagging once the user reopens the Todo", () => {
+    expect(completedOverUnseenComment([...finished, event({ id: "r", kind: "reopened", actor: "user" })]).size).toBe(0);
+  });
+
+  it("ignores a comment the owner saw at a check-in", () => {
+    const seen = [finished[1]!, finished[0]!, finished[2]!];
+    expect(completedOverUnseenComment(seen).size).toBe(0);
   });
 });

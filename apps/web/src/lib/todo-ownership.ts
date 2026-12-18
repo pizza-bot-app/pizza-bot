@@ -1,5 +1,5 @@
 /** Owned Todos: check-in and snooze presets, timeline sentences, and threads waiting on the user. */
-import type { Todo, TodoEvent } from "@pizza-bot/core";
+import { eventsSinceLastCheckIn, type Todo, type TodoEvent } from "@pizza-bot/core";
 import { formatArgumentLabel } from "./utils.js";
 
 export interface CheckInPreset {
@@ -134,6 +134,25 @@ export function todoTimeline(
         : {}),
       ...(event.kind === "check-in" && event.reason ? { checkInReason: CHECK_IN_REASONS[event.reason] ?? event.reason } : {}),
     }));
+}
+
+/** Comments the owner has not seen yet, by the same cut-off rule that decides its next wake. */
+export function commentsSinceLastCheckIn(history: readonly TodoEvent[]): Set<string> {
+  return new Set(eventsSinceLastCheckIn(history).filter((event) => event.kind === "comment").map((event) => event.id));
+}
+
+/** Owner completions made over a user comment it had not seen, until the user reopens the Todo. */
+export function completedOverUnseenComment(history: readonly TodoEvent[]): Set<string> {
+  const unseen = new Set<string>();
+  history.forEach((event, index) => {
+    if (event.kind !== "completed" || event.actor === "user") return;
+    if (history.slice(index + 1).some((later) => later.kind === "reopened")) return;
+    const missed = eventsSinceLastCheckIn(history.slice(0, index)).some(
+      (earlier) => earlier.kind === "comment" && earlier.actor === "user",
+    );
+    if (missed) unseen.add(event.id);
+  });
+  return unseen;
 }
 
 /** A Todo the Inbox lists by its id: waiting on the user, or carrying unread news. */

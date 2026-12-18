@@ -101,6 +101,7 @@ interface RawReasoningBlock {
 export interface RawMessage {
   id?: string | string[];
   getType?: () => string;
+  type?: string;
   content?: string | Array<{ type?: string; text?: string; reasoningText?: { text?: string } }>;
   tool_calls?: RawToolCall[];
   tool_call_id?: string;
@@ -187,6 +188,8 @@ function rawFileParts(m: RawMessage): UIPartLike[] {
 
 function rawType(m: RawMessage): string {
   if (typeof m.getType === "function") return m.getType();
+  // `GET /threads/:id/state` sends plain objects tagged with their type.
+  if (typeof m.type === "string") return m.type;
   // Serialized messages store the class name at the end of the ID path.
   return Array.isArray(m.id) ? (m.id[m.id.length - 1] ?? "") : "";
 }

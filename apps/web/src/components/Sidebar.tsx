@@ -56,6 +56,7 @@ import {
   formatSnoozeTime,
   inboxThreads,
   isListed,
+  isUnfiled,
   isWaiting,
   mergeThreadRows,
   nextWaitingThread,
@@ -424,7 +425,7 @@ export function Sidebar({
     return counts;
   }, [listedRows]);
   const unfiledCount = useMemo(
-    () => listedRows.filter((thread) => !thread.folderId).length,
+    () => listedRows.filter(isUnfiled).length,
     [listedRows],
   );
   const toggleFolders = useCallback(() => {

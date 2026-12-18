@@ -21,6 +21,29 @@ interface InboxTodoPaneProps {
   onBack?: () => void;
 }
 
+/** Clears an open Todo's unread once the window is visible; a Todo opened in a hidden window stays unread. */
+export function useMarkTodoRead(
+  unreadId: string | undefined,
+  onUpdate: (id: string, patch: { unread: false }) => Promise<unknown>,
+): void {
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
+  useEffect(() => {
+    if (!unreadId) return;
+    const markRead = () => {
+      if (document.hidden) return false;
+      onUpdateRef.current(unreadId, { unread: false }).catch(() => undefined);
+      return true;
+    };
+    if (markRead()) return;
+    const onVisible = () => {
+      if (markRead()) document.removeEventListener("visibilitychange", onVisible);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [unreadId]);
+}
+
 export function InboxTodoPane({
   todo,
   onUpdate,
@@ -36,12 +59,7 @@ export function InboxTodoPane({
   const report = (title: string, error: unknown) =>
     notify({ title, description: errorMessage(error), tone: "error" });
 
-  const onUpdateRef = useRef(onUpdate);
-  onUpdateRef.current = onUpdate;
-  const openedUnread = todo.unread ? todo.id : undefined;
-  useEffect(() => {
-    if (openedUnread) onUpdateRef.current(openedUnread, { unread: false }).catch(() => undefined);
-  }, [openedUnread]);
+  useMarkTodoRead(todo.unread ? todo.id : undefined, onUpdate);
 
   return (
     <div className="inbox-todo-pane">

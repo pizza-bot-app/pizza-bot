@@ -7,6 +7,7 @@ import { HotkeyProvider } from "../../hotkeys/index.js";
 import { TodosModule } from "./TodosModule.js";
 import { TodoDetail } from "./TodoDetail.js";
 import { FlagThreadButton } from "./FlagThreadButton.js";
+import { TodoCommentBox } from "./TodoCommentBox.js";
 
 const TODAY = "2026-11-26";
 
@@ -319,5 +320,20 @@ describe("FlagThreadButton", () => {
     expect(html).not.toContain("aria-pressed");
     expect(html).toContain('aria-label="Open todo: “Reply to Dana”"');
     expect(html).not.toContain("Open todo</button>");
+  });
+});
+
+describe("TodoCommentBox", () => {
+  it("defers to the owner's question without saying where it renders", () => {
+    const html = renderToStaticMarkup(<TodoCommentBox ownerName="Researcher" waiting wakesOwner onComment={vi.fn()} />);
+    expect(html).toContain("Answer Researcher&#x27;s question first");
+    expect(html).not.toContain("above");
+    expect(html).toMatch(/<textarea[^>]*disabled/);
+  });
+
+  it("says a comment wakes the owner", () => {
+    const html = renderToStaticMarkup(<TodoCommentBox ownerName="Researcher" wakesOwner onComment={vi.fn()} />);
+    expect(html).toContain("Comment — Researcher picks it up");
+    expect(html).not.toMatch(/<textarea[^>]*disabled/);
   });
 });

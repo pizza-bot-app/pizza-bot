@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Todo, TodoAssignment, TodoCreateInput, TodoPatch } from "@pizza-bot/core";
 import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
 import {
@@ -34,6 +34,7 @@ import {
 import { L } from "../../lexicon.js";
 import { activeSnooze, whenLabel } from "../../lib/todo-ownership.js";
 import { TodoDetail, ownerDisplayName, type WorkThreadHint } from "./TodoDetail.js";
+import { useMarkTodoRead } from "./InboxTodoPane.js";
 
 export interface TodosModuleProps {
   todos: Todo[];
@@ -133,12 +134,7 @@ export function TodosModule({
     }
   };
 
-  const onUpdateRef = useRef(onUpdate);
-  onUpdateRef.current = onUpdate;
-  const openedUnread = selected?.unread ? selected.id : undefined;
-  useEffect(() => {
-    if (openedUnread) onUpdateRef.current(openedUnread, { unread: false }).catch(() => undefined);
-  }, [openedUnread]);
+  useMarkTodoRead(selected?.unread ? selected.id : undefined, onUpdate);
 
   const add = async (event: FormEvent) => {
     event.preventDefault();

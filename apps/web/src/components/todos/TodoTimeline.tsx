@@ -20,9 +20,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { relativeTime } from "../../lib/conversation.js";
-import { todoTimeline, type TimelineEntry } from "../../lib/todo-ownership.js";
+import {
+  commentsSinceLastCheckIn,
+  completedOverUnseenComment,
+  todoTimeline,
+  type TimelineEntry,
+} from "../../lib/todo-ownership.js";
 import { L } from "../../lexicon.js";
-import { checkInFailed, checkInOrdinal } from "../../lib/work-sessions.js";
+import { checkInOutcome } from "../../lib/work-sessions.js";
 import { WorkSessionCard } from "./WorkSessionCard.js";
 
 const ICONS: Partial<Record<string, LucideIcon>> & Record<TodoEvent["kind"], LucideIcon> = {
@@ -75,21 +80,22 @@ export function TodoTimeline({
         {entries.map((entry) => {
           // A newer server's event kind still renders.
           const Icon = ICONS[entry.kind] ?? Circle;
-          const ordinal = entry.kind === "check-in" && entry.threadId && entry.workOwner ? checkInOrdinal(history, entry.id) : undefined;
-          if (ordinal !== undefined && ordinal >= 0 && entry.threadId && entry.workOwner) {
+          if (entry.kind === "check-in" && entry.threadId && entry.workOwner) {
             const threadId = entry.threadId;
             const newest = entries.find((e) => e.kind === "check-in" && e.threadId === threadId)?.id === entry.id;
+            const live = newest && threadId === liveThreadId;
             return (
               <li key={entry.id} className="todo-timeline-entry kind-check-in work-session-entry">
                 <span className="todo-timeline-text">
                   <WorkSessionCard
                     threadId={threadId}
-                    ordinal={ordinal}
+                    checkInId={entry.id}
                     ownerName={nameOf(entry.workOwner)}
                     reason={entry.checkInReason}
-                    work={newest && threadId === liveThreadId ? work : undefined}
-                    failed={checkInFailed(history, entry.id)}
-                    version={history.at(-1)?.id}
+                    live={live}
+                    work={live ? work : undefined}
+                    outcome={checkInOutcome(history, entry.id)}
+                    {...(live ? { version: history.at(-1)?.id } : {})}
                     onOpenTranscript={() => onOpenThread(entry as TimelineEntry & { threadId: string })}
                   />
                 </span>
@@ -147,26 +153,4 @@ function EntryText({ text, onOpen }: { text: string; onOpen?: () => void }) {
       )}
     </>
   );
-}
-
-function commentsSinceLastCheckIn(history: readonly TodoEvent[]): Set<string> {
-  const held = new Set<string>();
-  for (let index = history.length - 1; index >= 0; index--) {
-    const event = history[index]!;
-    if (event.kind === "check-in") break;
-    if (event.kind === "comment") held.add(event.id);
-  }
-  return held;
-}
-
-/** Completions an owner made without seeing a comment the user left during that check-in. */
-function completedOverUnseenComment(history: readonly TodoEvent[]): Set<string> {
-  const unseen = new Set<string>();
-  let commentUnseen = false;
-  for (const event of history) {
-    if (event.kind === "check-in") commentUnseen = false;
-    else if (event.kind === "comment" && event.actor === "user") commentUnseen = true;
-    else if (event.kind === "completed" && event.actor !== "user" && commentUnseen) unseen.add(event.id);
-  }
-  return unseen;
 }

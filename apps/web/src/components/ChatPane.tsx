@@ -1,4 +1,5 @@
 import { useCallback, useState, type PointerEvent, type ReactNode } from "react";
+import { Square } from "lucide-react";
 import type { ModelsInfo, ApiClient } from "@/api-client";
 import { useThreadSlice } from "../use-thread-slice.js";
 import type { PromptHistoryCycler } from "../use-prompt-history.js";
@@ -140,7 +141,7 @@ export function ChatPane({
         <RunErrorBanner
           text={errorText}
           code={errorCode}
-          onRetry={messages.at(-1)?.role === "user" ? () => retry(selectedModel) : undefined}
+          onRetry={!workThread && messages.at(-1)?.role === "user" ? () => retry(selectedModel) : undefined}
         />
       )}
       {status === "idle" && blankTurn && <BlankTurnNotice reason={blankTurn} />}
@@ -150,6 +151,7 @@ export function ChatPane({
           agentName={agent?.name ?? "the agent"}
           owned={workThread.owned}
           onOpenTodo={workThread.onOpenTodo}
+          {...(status === "streaming" ? { onStop: stop } : {})}
         />
       ) : (
         <>
@@ -191,17 +193,27 @@ export function WorkThreadNotice({
   agentName,
   owned,
   onOpenTodo,
+  onStop,
 }: {
   agentName: string;
   owned: boolean;
   onOpenTodo: () => void;
+  /** Present while a check-in runs on this thread. */
+  onStop?: () => void;
 }) {
   return (
     <div className="work-thread-notice" role="note">
       <span>{workThreadNotice(agentName, owned)}</span>
-      <button type="button" className="btn-secondary" onClick={onOpenTodo}>
-        {OPEN_TODO_LABEL}
-      </button>
+      <span className="work-thread-notice-actions">
+        {onStop && (
+          <button type="button" className="btn-secondary" onClick={onStop}>
+            <Square size={12} aria-hidden="true" /> Stop
+          </button>
+        )}
+        <button type="button" className="btn-secondary" onClick={onOpenTodo}>
+          {OPEN_TODO_LABEL}
+        </button>
+      </span>
     </div>
   );
 }

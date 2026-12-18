@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/trace";
 import type { UIMessageLike } from "@/projection";
 import { protocolStreamStore as streamStore, type ThreadSnapshot } from "../../protocol-stream-store.js";
-import { workSessions, type WorkSession, type WorkStep } from "../../lib/work-sessions.js";
+import { sessionForCheckIn, workSessions, type WorkSession, type WorkStep } from "../../lib/work-sessions.js";
 import { InterruptConfirmation } from "../ChatFeed.js";
 import { useAppToast } from "../AppToast.js";
 import { errorMessage } from "@/api-client";
@@ -22,16 +22,18 @@ import { formatArgumentLabel } from "../../lib/utils.js";
 
 interface WorkSessionCardProps {
   threadId: string;
-  /** Which session of the thread this check-in started. */
-  ordinal: number;
+  /** The check-in event whose session this card shows. */
+  checkInId: string;
   ownerName: string;
   /** Why the check-in ran, e.g. "asked by you". */
   reason?: string | undefined;
-  /** The Todo's work state, given only to its newest session on the current work thread. */
+  /** The newest session on the Todo's current work thread, which can still change. */
+  live?: boolean;
+  /** The Todo's work state, given only to the live session. */
   work?: TodoWorkState | undefined;
-  /** The Todo recorded this check-in as failed. */
-  failed?: boolean;
-  /** Changes whenever the Todo's history does, so a paused or finished session re-reads. */
+  /** How the Todo recorded this check-in ending, when it did not finish normally. */
+  outcome?: "failed" | "interrupted" | undefined;
+  /** Changes whenever the Todo's history does, so the live session re-reads as it pauses or finishes. */
   version?: string | undefined;
   onOpenTranscript: () => void;
 }
@@ -39,25 +41,32 @@ interface WorkSessionCardProps {
 export function WorkSessionCard(props: WorkSessionCardProps) {
   const notify = useAppToast();
   const [open, setOpen] = useState(false);
-  // An answer resumes the run; re-reading from then on picks it up running.
+  // Set once the server accepts an answer, so the re-read that follows sees the resumed run.
   const [answered, setAnswered] = useState<{ at: string; interruptId: string } | undefined>();
+  const [sending, setSending] = useState(false);
   const snapshot = useSessionSnapshot(
     props.threadId,
-    props.work !== undefined || open,
+    !!props.live || open,
     props.work === "running",
     `${props.version ?? ""}:${props.work ?? ""}:${answered?.at ?? ""}`,
   );
-  const session = snapshot.messages ? workSessions(snapshot.messages)[props.ordinal] : undefined;
-  const status: SessionStatus | undefined = props.failed || snapshot.failed ? "error" : props.work;
+  const session = snapshot.messages ? sessionForCheckIn(workSessions(snapshot.messages), props.checkInId) : undefined;
+  const status: SessionStatus | undefined =
+    props.outcome === "failed" ? "error" : props.outcome === "interrupted" ? "cut-off" : props.work;
   const pending =
     status === "waiting" && snapshot.pending?.card.toolCallId !== answered?.interruptId ? snapshot.pending : undefined;
   const answer = (decision: HitlDecision, editedArgs?: unknown, editedName?: string, message?: string) => {
-    if (!pending) return;
-    setAnswered({ at: new Date().toISOString(), interruptId: pending.card.toolCallId });
-    streamStore.answerSnapshot(props.threadId, pending, decision, editedArgs, editedName, message).catch((error: unknown) => {
-      setAnswered(undefined);
-      notify({ title: "Could not send your answer", description: errorMessage(error), tone: "error" });
-    });
+    if (!pending || sending) return;
+    const interruptId = pending.card.toolCallId;
+    setSending(true);
+    streamStore
+      .answerSnapshot(props.threadId, pending, decision, editedArgs, editedName, message)
+      .then(
+        () => setAnswered({ at: new Date().toISOString(), interruptId }),
+        // The card stays mounted, so what the user typed is still there to send again.
+        (error: unknown) => notify({ title: "Could not send your answer", description: errorMessage(error), tone: "error" }),
+      )
+      .finally(() => setSending(false));
   };
   return (
     <>
@@ -67,6 +76,7 @@ export function WorkSessionCard(props: WorkSessionCardProps) {
         onOpenChange={setOpen}
         session={session}
         messages={snapshot.messages}
+        loadFailed={snapshot.failed}
         status={status}
       />
       {pending && (
@@ -94,7 +104,7 @@ interface SessionSnapshot {
 
 // Cards read the checkpoint instead of attaching a stream: each attached thread holds two of the
 // six connections a browser allows per host, and a timeline can list many sessions. A running
-// one re-reads to show its steps.
+// one re-reads to show its steps, and a failed read is retried rather than shown as the run failing.
 function useSessionSnapshot(threadId: string, enabled: boolean, running: boolean, version: string): SessionSnapshot {
   const [snapshot, setSnapshot] = useState<SessionSnapshot>({ failed: false });
   const [tick, setTick] = useState(0);
@@ -108,7 +118,11 @@ function useSessionSnapshot(threadId: string, enabled: boolean, running: boolean
         setSnapshot({ messages: read.messages, ...(read.pending ? { pending: read.pending } : {}), failed: false });
         if (running) timer = setTimeout(() => setTick((n) => n + 1), LIVE_REFRESH_MS);
       },
-      () => !cancelled && setSnapshot((prev) => ({ ...prev, failed: true })),
+      () => {
+        if (cancelled) return;
+        setSnapshot((prev) => ({ ...prev, failed: true }));
+        timer = setTimeout(() => setTick((n) => n + 1), running ? LIVE_REFRESH_MS : RETRY_MS);
+      },
     );
     return () => {
       cancelled = true;
@@ -126,8 +140,14 @@ function SessionCard({
   onOpenTranscript,
   session,
   messages,
+  loadFailed,
   status,
-}: CardProps & { session: WorkSession | undefined; messages: UIMessageLike[] | undefined; status: SessionStatus | undefined }) {
+}: CardProps & {
+  session: WorkSession | undefined;
+  messages: UIMessageLike[] | undefined;
+  loadFailed: boolean;
+  status: SessionStatus | undefined;
+}) {
   return (
     <Trace>
       <TraceCollapsible open={open} onOpenChange={onOpenChange}>
@@ -135,9 +155,9 @@ function SessionCard({
           <SessionLine ownerName={ownerName} reason={reason} steps={session?.steps.length} status={status} />
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent className="space-y-2">
-          {messages === undefined && status !== "error" ? (
-            <TraceLine status="pending">
-              <TraceTitle>Loading…</TraceTitle>
+          {messages === undefined ? (
+            <TraceLine status={loadFailed ? "error" : "pending"}>
+              <TraceTitle>{loadFailed ? "Could not load this session; retrying…" : "Loading…"}</TraceTitle>
             </TraceLine>
           ) : session && session.steps.length > 0 ? (
             session.steps.map((step) => <StepLine key={step.id} step={step} />)
@@ -156,18 +176,20 @@ function SessionCard({
   );
 }
 
-export type SessionStatus = "running" | "waiting" | "error";
+export type SessionStatus = "running" | "waiting" | "error" | "cut-off";
 
 const SESSION_VERB: Record<SessionStatus, string> = {
   running: "is working",
   waiting: "is waiting on you",
   error: "stopped with an error",
+  "cut-off": "was cut off",
 };
 
 const TRACE_STATUS: Record<SessionStatus, "running" | "pending" | "error"> = {
   running: "running",
   waiting: "pending",
   error: "error",
+  "cut-off": "error",
 };
 
 function SessionLine({
@@ -199,6 +221,7 @@ function SessionLine({
 }
 
 const LIVE_REFRESH_MS = 2_000;
+const RETRY_MS = 10_000;
 
 const STEP_STATUS: Record<WorkStep["state"], "running" | "error" | "pending" | undefined> = {
   "input-streaming": "running",

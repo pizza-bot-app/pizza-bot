@@ -1,5 +1,5 @@
 /** Splits a Todo work thread into its check-in sessions; each check-in run starts with its prompt as a user message. */
-import type { TodoEvent } from "@pizza-bot/core";
+import { checkInMarker, type TodoEvent } from "@pizza-bot/core";
 import type { UIMessageLike, UIPartLike } from "@/projection";
 
 type ToolPartLike = Extract<UIPartLike, { toolCallId: string }>;
@@ -11,6 +11,8 @@ export interface WorkStep {
 }
 
 export interface WorkSession {
+  /** The check-in prompt that started it. */
+  prompt?: string;
   steps: WorkStep[];
   /** The session's last assistant text, if it wrote any. */
   summary?: string;
@@ -26,7 +28,8 @@ export function workSessions(messages: readonly UIMessageLike[]): WorkSession[] 
   let current: WorkSession | undefined;
   for (const message of messages) {
     if (message.role === "user") {
-      current = { steps: [] };
+      const prompt = message.parts.map((part) => (part.type === "text" ? part.text : "")).join("");
+      current = { prompt, steps: [] };
       sessions.push(current);
       continue;
     }
@@ -46,23 +49,21 @@ export function workSessions(messages: readonly UIMessageLike[]): WorkSession[] 
   return sessions;
 }
 
-/** Which session of its work thread a check-in event started, counting that thread's check-ins oldest first. */
-export function checkInOrdinal(history: readonly TodoEvent[], eventId: string): number | undefined {
-  const event = history.find((e) => e.id === eventId);
-  if (!event || event.kind !== "check-in" || !event.threadId) return undefined;
-  const sameThread = history.filter((e) => e.kind === "check-in" && e.threadId === event.threadId);
-  return sameThread.findIndex((e) => e.id === eventId);
+/** The session a check-in event started, found by the marker its prompt ends with. */
+export function sessionForCheckIn(sessions: readonly WorkSession[], eventId: string): WorkSession | undefined {
+  const marker = checkInMarker(eventId);
+  return sessions.find((session) => session.prompt?.includes(marker));
 }
 
-/** Whether the check-in ended in a recorded failure before its thread's next check-in. */
-export function checkInFailed(history: readonly TodoEvent[], eventId: string): boolean {
+/** How the check-in ended, when the Todo recorded it before the thread's next check-in. */
+export function checkInOutcome(history: readonly TodoEvent[], eventId: string): "failed" | "interrupted" | undefined {
   const start = history.findIndex((e) => e.id === eventId);
   const threadId = history[start]?.threadId;
-  if (start < 0 || !threadId) return false;
+  if (start < 0 || !threadId) return undefined;
   for (const event of history.slice(start + 1)) {
     if (event.threadId !== threadId) continue;
-    if (event.kind === "check-in") return false;
-    if (event.kind === "failed") return true;
+    if (event.kind === "check-in") return undefined;
+    if (event.kind === "failed" || event.kind === "interrupted") return event.kind;
   }
-  return false;
+  return undefined;
 }

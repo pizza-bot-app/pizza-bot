@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Todo, TodoAssignment as TodoAssignmentPatch } from "@pizza-bot/core";
 import type { AgentCatalogEntryInfo } from "@/api-client";
 import { AlarmClock, Bot, CalendarClock, ExternalLink } from "lucide-react";
@@ -135,6 +135,10 @@ function TodoSnooze({
 }) {
   const snoozed = activeSnooze(todo.snoozedUntil);
   const [custom, setCustom] = useState("");
+  // Cleared only once the server's snooze lands, so a refused one keeps the draft.
+  useEffect(() => {
+    if (snoozed) setCustom("");
+  }, [snoozed]);
   const presets = snoozePresets();
 
   return (
@@ -180,10 +184,7 @@ function TodoSnooze({
             disabled={localDateTimeToIso(custom) === undefined}
             onClick={() => {
               const until = localDateTimeToIso(custom);
-              if (until) {
-                setCustom("");
-                void onAssign({ snoozedUntil: until });
-              }
+              if (until) void onAssign({ snoozedUntil: until });
             }}
           >
             {L.todoSnooze}

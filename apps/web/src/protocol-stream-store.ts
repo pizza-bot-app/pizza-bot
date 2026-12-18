@@ -112,9 +112,13 @@ export interface ThreadSnapshot {
   pending?: { card: Extract<UIPartLike, { type: `tool-${string}` }>; count: number };
 }
 
+function agentInterrupt(interrupts: ThreadState["interrupts"]): NonNullable<ThreadState["interrupts"]>[number] | undefined {
+  return interrupts?.find((pending) => Array.isArray((pending.value as { actionRequests?: unknown })?.actionRequests));
+}
+
 /** A graph's human-node pause has no tool call to show, so only agent interrupts yield a card. */
 export function pendingCard(interrupts: ThreadState["interrupts"]): ThreadSnapshot["pending"] {
-  const first = interrupts?.find((pending) => Array.isArray((pending.value as { actionRequests?: unknown })?.actionRequests));
+  const first = agentInterrupt(interrupts);
   if (!first) return undefined;
   const { actions, allowedDecisions } = parseInterruptActions(first.value);
   if (actions.length === 0) return undefined;
@@ -158,11 +162,17 @@ export class ProtocolStreamStore {
   /** A thread's checkpointed messages and run phase, read without attaching a stream. */
   async readSnapshot(threadId: string): Promise<ThreadSnapshot> {
     const state = await this.apiClient.getState(threadId);
-    return {
-      messages: messagesToUI((state.values.messages ?? []) as unknown as RawMessage[], threadId),
-      phase: snapshotPhase(state),
-      ...(state.awaitingInput ? withPending(pendingCard(state.interrupts)) : {}),
-    };
+    const phase = snapshotPhase(state);
+    let messages = messagesToUI((state.values.messages ?? []) as unknown as RawMessage[], threadId);
+    const pending = state.awaitingInput ? pendingCard(state.interrupts) : undefined;
+    const paused = state.awaitingInput ? agentInterrupt(state.interrupts) : undefined;
+    if (paused) {
+      const { actions, allowedDecisions } = parseInterruptActions(paused.value);
+      messages = overlayInterrupt(messages, paused.id, actions, allowedDecisions);
+    }
+    // A run that ended leaves no tool call running, whatever its checkpoint holds.
+    if (phase === "idle") messages = sealOpenToolCalls(messages);
+    return { messages, phase, ...withPending(pending) };
   }
 
   /** Answers a paused thread read through `readSnapshot`, without attaching a stream. */

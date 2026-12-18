@@ -48,11 +48,16 @@ export function isBlankDraft(thread: Pick<ThreadInfo, "createdAt" | "title" | "l
   return thread.createdAt === "" && thread.title === "New conversation" && !thread.lastMessage;
 }
 
-/** Whether a thread belongs in the browsable lists; a work thread does while it is unread or waiting. */
-export function isListed(thread: FilterableThread, activeThreadId?: string | null, now = Date.now()): boolean {
-  if (thread.background) return thread.unread || isWaiting(thread, now) || thread.threadId === activeThreadId;
+/** Whether a row belongs in the Inbox lists; a work thread never does, since its Todo's row stands for it. */
+export function isListed(thread: FilterableThread, activeThreadId?: string | null): boolean {
+  if (thread.background) return false;
   if (isBlankDraft(thread)) return thread.threadId === activeThreadId;
   return true;
+}
+
+/** A conversation outside every folder; Todo rows belong to no folder view. */
+export function isUnfiled(thread: Pick<ThreadInfo, "threadId" | "folderId">): boolean {
+  return !thread.folderId && todoIdOfRow(thread.threadId) === undefined;
 }
 
 /** Waiting on the user and not deferred: what the Waiting queue, its count and the interrupt cues cover. */
@@ -93,9 +98,9 @@ export function inboxThreads<T extends FilterableThread>(
   activeThreadId?: string | null,
   now = Date.now(),
 ): T[] {
-  if (filter === "waiting") return rows.filter((thread) => isWaiting(thread, now));
-  const listed = rows.filter((thread) => isListed(thread, activeThreadId, now));
-  if (filter === "unfiled") return listed.filter((thread) => !thread.folderId);
+  const listed = rows.filter((thread) => isListed(thread, activeThreadId));
+  if (filter === "waiting") return listed.filter((thread) => isWaiting(thread, now));
+  if (filter === "unfiled") return listed.filter(isUnfiled);
   if (filter.startsWith("folder:")) {
     const folderId = filter.slice("folder:".length);
     return listed.filter((thread) => thread.folderId === folderId);

@@ -153,8 +153,10 @@ export function TodoDetail({
     setDeleteError(null);
     try {
       await onDelete();
+      setConfirmingDelete(false);
     } catch (error) {
       setDeleteError(errorMessage(error) ?? "The todo could not be deleted.");
+    } finally {
       setDeleting(false);
     }
   };

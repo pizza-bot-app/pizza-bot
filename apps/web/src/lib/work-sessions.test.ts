@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { TodoEvent } from "@pizza-bot/core";
+import { checkInMarker, type TodoEvent } from "@pizza-bot/core";
 import type { UIMessageLike } from "@/projection";
-import { checkInFailed, checkInOrdinal, workSessions } from "./work-sessions.js";
+import { checkInOutcome, sessionForCheckIn, workSessions } from "./work-sessions.js";
 
-const user = (id: string): UIMessageLike => ({ id, role: "user", parts: [{ type: "text", text: "check in" }] });
+const user = (id: string, text = "check in"): UIMessageLike => ({ id, role: "user", parts: [{ type: "text", text }] });
 const assistant = (id: string, parts: UIMessageLike["parts"]): UIMessageLike => ({ id, role: "assistant", parts });
 const tool = (id: string, name: string, state: "output-available" | "input-available" = "output-available") => ({
   type: `tool-${name}` as const,
@@ -20,8 +20,8 @@ describe("workSessions", () => {
       assistant("a2", [tool("t2", "update_todo", "input-available")]),
     ]);
     expect(sessions).toEqual([
-      { steps: [{ id: "t1", name: "search", state: "output-available" }], summary: "Found two places." },
-      { steps: [{ id: "t2", name: "update_todo", state: "input-available" }] },
+      { prompt: "check in", steps: [{ id: "t1", name: "search", state: "output-available" }], summary: "Found two places." },
+      { prompt: "check in", steps: [{ id: "t2", name: "update_todo", state: "input-available" }] },
     ]);
   });
 
@@ -30,38 +30,35 @@ describe("workSessions", () => {
   });
 });
 
-describe("checkInOrdinal", () => {
-  const event = (id: string, threadId: string, kind: TodoEvent["kind"] = "check-in"): TodoEvent => ({
-    id,
-    at: "2026-12-16T00:00:00Z",
-    kind,
-    actor: "planner",
-    threadId,
-  });
-  const history = [event("e1", "t1"), event("e2", "t2"), event("e3", "t1", "asked"), event("e4", "t1")];
-
-  it("counts only that thread's check-ins, oldest first", () => {
-    expect(checkInOrdinal(history, "e1")).toBe(0);
-    expect(checkInOrdinal(history, "e2")).toBe(0);
-    expect(checkInOrdinal(history, "e4")).toBe(1);
-  });
-
-  it("ignores events that are not check-ins", () => {
-    expect(checkInOrdinal(history, "e3")).toBeUndefined();
+describe("sessionForCheckIn", () => {
+  it("finds each check-in's session by its marker, even when an earlier check-in never reached the thread", () => {
+    // e1 was recorded but its run never wrote a prompt; e2 and e3 did.
+    const sessions = workSessions([
+      user("u2", `Check in.\n\n${checkInMarker("e2")}`),
+      assistant("a2", [tool("t2", "search")]),
+      user("u3", `Check in.\n\n${checkInMarker("e3")}`),
+      assistant("a3", [tool("t3", "notify_user")]),
+    ]);
+    expect(sessionForCheckIn(sessions, "e1")).toBeUndefined();
+    expect(sessionForCheckIn(sessions, "e2")?.steps.map((s) => s.id)).toEqual(["t2"]);
+    expect(sessionForCheckIn(sessions, "e3")?.steps.map((s) => s.id)).toEqual(["t3"]);
   });
 });
 
-describe("checkInFailed", () => {
+describe("checkInOutcome", () => {
   const event = (id: string, kind: TodoEvent["kind"], threadId?: string): TodoEvent =>
-    ({ id, at: "", kind, actor: "triage", ...(threadId ? { threadId } : {}) }) as TodoEvent;
-  it("finds a failure recorded before the thread's next check-in", () => {
+    ({ id, at: "", kind, actor: "planner", ...(threadId ? { threadId } : {}) }) as TodoEvent;
+  it("reports a failure or cut-off recorded before the thread's next check-in", () => {
     const history = [
       event("1", "check-in", "t"),
       event("2", "failed", "t"),
       event("3", "check-in", "t"),
-      event("4", "progress"),
+      event("4", "interrupted", "t"),
+      event("5", "check-in", "t"),
+      event("6", "progress"),
     ];
-    expect(checkInFailed(history, "1")).toBe(true);
-    expect(checkInFailed(history, "3")).toBe(false);
+    expect(checkInOutcome(history, "1")).toBe("failed");
+    expect(checkInOutcome(history, "3")).toBe("interrupted");
+    expect(checkInOutcome(history, "5")).toBeUndefined();
   });
 });

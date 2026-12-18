@@ -2387,6 +2387,7 @@ select:focus-visible,
 .todo-timeline-entry.kind-asked .todo-timeline-icon { color: var(--warning, #f5a623); }
 .todo-timeline-entry.kind-failed .todo-timeline-icon { color: var(--danger, #e5484d); }
 .todo-timeline-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.todo-timeline-entry:not(.work-session-entry) .todo-timeline-text { white-space: pre-wrap; }
 .todo-timeline-link {
   padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left;
   cursor: pointer; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 2px;
@@ -2442,6 +2443,7 @@ select:focus-visible,
   border: 1px dashed var(--border); border-radius: 10px;
   font-size: 13px; color: var(--dim);
 }
+.work-thread-notice-actions { display: flex; gap: 8px; }
 .composer-model-pinned {
   display: inline-flex; align-items: center; height: 32px; padding: 0 10px; max-width: min(300px, 55vw);
   color: var(--dim); font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -2494,7 +2496,9 @@ select:focus-visible,
 .todo-comment-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .todo-timeline-hint { display: block; margin-top: 2px; color: var(--dim); font-size: 12px; }
 .agent-todos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.agent-todo { display: flex; align-items: center; gap: 8px; color: var(--dim); }
+.agent-todo { display: flex; align-items: center; gap: 8px; }
+.agent-todo > svg { flex-shrink: 0; }
+.agent-todo.completed { color: var(--dim); }
 .agent-todo.completed .todo-timeline-link { text-decoration: line-through; color: var(--dim); }
 .todo-row.unread .todo-row-title { font-weight: 700; }
 .todo-unread-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--brand); vertical-align: middle; }

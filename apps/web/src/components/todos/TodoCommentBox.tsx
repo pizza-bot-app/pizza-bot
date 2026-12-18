@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage } from "@/api-client";
 import { TODO_NOTES_MAX } from "@pizza-bot/core";
 
@@ -18,6 +18,7 @@ export function TodoCommentBox({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => setError(null), [waiting]);
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -42,18 +43,23 @@ export function TodoCommentBox({
         aria-label="Comment"
         rows={2}
         maxLength={TODO_NOTES_MAX}
-        disabled={waiting}
+        disabled={waiting || sending}
         placeholder={
           waiting
-            ? `Answer ${ownerName ?? "the owner"}'s question above first`
+            ? `Answer ${ownerName ?? "the owner"}'s question first`
             : ownerName && wakesOwner
               ? `Comment — ${ownerName} picks it up`
               : "Add a comment"
         }
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          setError(null);
+        }}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void submit();
+          if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          void submit();
         }}
       />
       <div className="todo-comment-actions">

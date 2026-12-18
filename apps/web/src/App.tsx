@@ -71,6 +71,11 @@ function panesClass(showRail: boolean): string {
 let paneCounter = 0;
 const freshThreadId = () => `web-${Date.now().toString(36)}-${paneCounter++}`;
 
+/** Before the Todos load, a work thread reads as its owner's current work rather than as handed on. */
+function workThreadOwned(todo: { owner?: string } | undefined, agentId: string | undefined, todosLoading: boolean): boolean {
+  return todo ? todo.owner !== undefined && todo.owner === agentId : todosLoading;
+}
+
 function NoConversation() {
   return (
     <div className="no-conversation">
@@ -174,7 +179,7 @@ export function App() {
   );
 
   const triggers = useTriggers(client, 5_000, visibleAdmin.triggers);
-  const graphs = useGraphs(client, 5_000, visibleAdmin.graphs || view === "todos");
+  const graphs = useGraphs(client, 5_000, visibleAdmin.graphs);
   const todos = useTodos(client);
   const refreshTodos = todos.refresh;
   const threadTodos = useMemo(() => flaggedThreadTodos(todos.todos), [todos.todos]);
@@ -190,6 +195,8 @@ export function App() {
   const [threadActivity, setThreadActivity] = useState<ReadonlyMap<string, string>>(() => new Map());
   // The Inbox's selected Todo row; with an active thread too, that thread is its transcript.
   const [activeTodoId, setActiveTodoId] = useState<string | null>(null);
+  const activeTodoIdRef = useRef(activeTodoId);
+  activeTodoIdRef.current = activeTodoId;
   const [threadModels, setThreadModels] = useState<Map<string, string>>(() => new Map());
   // A thread's graph is fixed at creation, so entries are only ever added.
   const [threadGraphIds, setThreadGraphIds] = useState<Map<string, string>>(() => new Map());
@@ -237,7 +244,8 @@ export function App() {
   const snoozeWakeRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const seedThreadMetadataRef = useRef<(rows: ThreadInfo[]) => void>(() => {});
   const seedThreadMetadata = useCallback((rows: ThreadInfo[]) => {
-    setThreadCount(rows.filter((row) => isWaiting(row)).length);
+    // A waiting work thread is counted by its Todo's row instead.
+    setThreadCount(rows.filter((row) => isWaiting(row) && !row.background).length);
     clearTimeout(snoozeWakeRef.current);
     const wakeAt = Math.min(
       ...rows.filter((row) => row.awaitingAction && activeSnooze(row.snoozedUntil)).map((row) => Date.parse(row.snoozedUntil!)),
@@ -298,7 +306,7 @@ export function App() {
     });
     // On the first load, land on the most recent persisted conversation without
     // overriding a thread the user already opened.
-    if (!didAutoOpenRef.current && activeThreadIdRef.current === null) {
+    if (!didAutoOpenRef.current && activeThreadIdRef.current === null && activeTodoIdRef.current === null) {
       didAutoOpenRef.current = true;
       const waiting = rows.filter((row) => isWaiting(row) && (!row.background || row.todoId));
       const threadId = initialThreadId(waiting.length > 0 ? waiting : rows.filter((row) => !row.background));
@@ -363,10 +371,15 @@ export function App() {
   const searchTargetToken = useRef(0);
   const [threadCount, setThreadCount] = useState(0);
   const [threadsSeeded, setThreadsSeeded] = useState(false);
+  const waitingTodoCount = useMemo(
+    () => todos.todos.filter((todo) => todo.attention?.kind === "waiting").length,
+    [todos.todos],
+  );
+  const waitingCount = threadCount + waitingTodoCount;
   const baseTitleRef = useRef(document.title);
   useEffect(() => {
-    document.title = threadCount > 0 ? `(${threadCount}) ${baseTitleRef.current}` : baseTitleRef.current;
-  }, [threadCount]);
+    document.title = waitingCount > 0 ? `(${waitingCount}) ${baseTitleRef.current}` : baseTitleRef.current;
+  }, [waitingCount]);
   const notify = useAppToast();
   const [showRail, setShowRail] = useState(false);
 
@@ -439,8 +452,20 @@ export function App() {
       const [later] = snoozePresets();
       if (later) void snoozeActive(later.until);
     },
-    { enabled: view === "inbox" && activeThreadId !== null && awaitingThreadIds.has(activeThreadId) },
+    {
+      enabled:
+        view === "inbox" &&
+        activeThreadId !== null &&
+        awaitingThreadIds.has(activeThreadId) &&
+        !backgroundThreadIds.has(activeThreadId),
+    },
   );
+  const activeTodo = activeTodoId ? todos.todos.find((todo) => todo.id === activeTodoId) : undefined;
+  const inboxTodo = activeThreadId ? undefined : activeTodo;
+  // The thread on screen for notification purposes: a shown Todo stands for its work thread.
+  const shownThreadId = activeThreadId ?? inboxTodo?.backgroundThreadId ?? null;
+  const shownThreadIdRef = useRef(shownThreadId);
+  shownThreadIdRef.current = shownThreadId;
   const seenWaitingRef = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!threadsSeeded) return;
@@ -454,7 +479,7 @@ export function App() {
     for (const threadId of awaitingThreadIds) {
       if (seenWaitingRef.current.has(threadId)) continue;
       seenWaitingRef.current.add(threadId);
-      if (viewRef.current === "inbox" && threadId === activeThreadIdRef.current) continue;
+      if (viewRef.current === "inbox" && threadId === shownThreadIdRef.current) continue;
       notify({
         title: `${threadTitles.get(threadId) ?? "A conversation"} is waiting on you`,
         tone: "warning",
@@ -483,7 +508,7 @@ export function App() {
   );
   const desktopNotifications = useDesktopNotifications(
     openNotifiedThread,
-    activeThreadId,
+    shownThreadId,
   );
 
   const onSelectThread = useCallback((threadId: string) => {
@@ -495,9 +520,6 @@ export function App() {
   }, []);
 
   const onBackToList = useCallback(() => setMobileListVisible(true), []);
-
-  const activeTodo = activeTodoId ? todos.todos.find((todo) => todo.id === activeTodoId) : undefined;
-  const inboxTodo = activeThreadId ? undefined : activeTodo;
 
   const showMobileList = mobileListVisible || (activeThreadId === null && activeTodo === undefined);
 
@@ -951,7 +973,7 @@ export function App() {
                 isMobile ? (showMobileList ? " mobile-list" : " mobile-chat") : ""
               }`}
             >
-              <ModuleHeader icon={<Inbox size={18} />} title={L.inboxSection} count={threadCount}>
+              <ModuleHeader icon={<Inbox size={18} />} title={L.inboxSection} count={waitingCount}>
                 <span className="module-header-spacer" />
                 {!activeGraphId && !isMobile && (
                   <button
@@ -972,7 +994,7 @@ export function App() {
                 <Sidebar
                   client={client}
                   openedThreads={openedThreads}
-                  activeThreadId={inboxTodo ? todoRowId(inboxTodo.id) : activeThreadId}
+                  activeThreadId={activeTodo ? todoRowId(activeTodo.id) : activeThreadId}
                   onSelect={onSelectThread}
                   onSelectTodo={onSelectTodo}
                   onNewChat={onNewChat}
@@ -1079,10 +1101,10 @@ export function App() {
                               searchTarget?.threadId === activeThreadId ? searchTarget : undefined
                             }
                             onSearchTargetHandled={onSearchTargetHandled}
-                            {...(activeAgentId && backgroundThreadIds.has(activeThreadId)
+                            {...(backgroundThreadIds.has(activeThreadId)
                               ? {
                                   workThread: {
-                                    owned: todoForThread(todos.todos, activeThreadId)?.owner === activeAgentId,
+                                    owned: workThreadOwned(todoForThread(todos.todos, activeThreadId), activeAgentId, todos.loading),
                                     onOpenTodo: () => {
                                       const todo = todoForThread(todos.todos, activeThreadId);
                                       if (todo) onSelectTodo(todo.id);
@@ -1093,7 +1115,7 @@ export function App() {
                               : {})}
                             headerActions={
                               <>
-                                {awaitingThreadIds.has(activeThreadId) && (
+                                {awaitingThreadIds.has(activeThreadId) && !backgroundThreadIds.has(activeThreadId) && (
                                   <SnoozeMenu labeled={!isMobile} onSnooze={(until) => void snoozeActive(until)} />
                                 )}
                                 {threadTitles.has(activeThreadId) &&

@@ -12,6 +12,15 @@ describe("WorkThreadNotice", () => {
     expect(html).toContain('role="note"');
   });
 
+  it("offers Stop only while a check-in runs", () => {
+    const idle = renderToStaticMarkup(<WorkThreadNotice agentName="Researcher" owned onOpenTodo={vi.fn()} />);
+    expect(idle).not.toContain(">Stop<");
+    const running = renderToStaticMarkup(
+      <WorkThreadNotice agentName="Researcher" owned onOpenTodo={vi.fn()} onStop={vi.fn()} />,
+    );
+    expect(running).toContain("Stop</button>");
+  });
+
   it("stops offering to steer an agent that handed the Todo on", () => {
     const html = renderToStaticMarkup(<WorkThreadNotice agentName="Researcher" owned={false} onOpenTodo={vi.fn()} />);
     expect(html).toContain("This is Researcher&#x27;s earlier work on a Todo it no longer owns.");

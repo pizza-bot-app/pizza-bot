@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inboxThreads, isWaiting, mergeThreadRows, nextWaitingThread, todoIdOfRow, todoRow, waitingReason } from "./inbox-views.js";
+import { inboxThreads, isUnfiled, isWaiting, mergeThreadRows, nextWaitingThread, todoIdOfRow, todoRow, waitingReason } from "./inbox-views.js";
 import type { ThreadInfo } from "@/api-client";
 
 const base = { createdAt: "2026-01-01T00:00:00Z", title: "Thread" };
@@ -14,15 +14,14 @@ const ids = (filter: Parameters<typeof inboxThreads>[1], active?: string) =>
   inboxThreads(rows, filter, active).map((row) => row.threadId);
 
 describe("inboxThreads", () => {
-  it("lists everything waiting on the user, work threads included, in the Waiting view", () => {
-    expect(ids("waiting")).toEqual(["filed", "work-thread"]);
+  it("lists conversations waiting on the user in the Waiting view, leaving work threads to their Todo row", () => {
+    expect(ids("waiting")).toEqual(["filed"]);
   });
 
-  it("lists a work thread only while it needs the user or is open", () => {
-    expect(ids("all")).toContain("work-thread");
-    expect(ids("all")).not.toContain("quiet-work");
-    expect(ids("all", "quiet-work")).toContain("quiet-work");
-    expect(ids("folder:work")).toEqual(["filed", "work-thread"]);
+  it("never lists a work thread, even while it waits or is open", () => {
+    expect(ids("all")).not.toContain("work-thread");
+    expect(ids("all", "quiet-work")).not.toContain("quiet-work");
+    expect(ids("folder:work")).toEqual(["filed"]);
     expect(ids("unfiled")).not.toContain("filed");
   });
 
@@ -111,5 +110,13 @@ describe("todo rows", () => {
     expect(todoIdOfRow(row.threadId)).toBe("t1");
     expect(todoIdOfRow("chat")).toBeUndefined();
     expect(inboxThreads([...rows, row], "waiting").map((r) => r.threadId)).toContain(row.threadId);
+  });
+
+  it("keeps Todo rows out of Unfiled", () => {
+    const row = todoRow({ todoId: "t1", title: "Book club", waiting: false, unread: true, at: base.createdAt });
+    expect(inboxThreads([...rows, row], "all").map((r) => r.threadId)).toContain(row.threadId);
+    expect(inboxThreads([...rows, row], "unfiled").map((r) => r.threadId)).not.toContain(row.threadId);
+    expect(isUnfiled(row)).toBe(false);
+    expect(isUnfiled({ threadId: "chat" })).toBe(true);
   });
 });
