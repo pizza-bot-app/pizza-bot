@@ -67,6 +67,10 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
         steps_json   TEXT NOT NULL DEFAULT '[]',
         completed    INTEGER NOT NULL DEFAULT 0,
         completed_at TEXT,
+        owner        TEXT,
+        background_thread_id TEXT,
+        snoozed_until TEXT,
+        unread       INTEGER NOT NULL DEFAULT 0,
         created_at   TEXT NOT NULL,
         updated_at   TEXT NOT NULL
       );
@@ -93,25 +97,8 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       );
       CREATE INDEX IF NOT EXISTS idx_todo_events_todo
         ON todo_events (todo_id, at);
-    `);
-    const columns = this.db.prepare<[], { name: string }>("PRAGMA table_info(todos)").all();
-    if (!columns.some((column) => column.name === "owner")) {
-      this.db.exec("ALTER TABLE todos ADD COLUMN owner TEXT");
-    }
-    for (const [name, type] of [
-      ["background_thread_id", "TEXT"],
-      ["snoozed_until", "TEXT"],
-      ["unread", "INTEGER NOT NULL DEFAULT 0"],
-    ] as const) {
-      if (!columns.some((column) => column.name === name)) {
-        this.db.exec(`ALTER TABLE todos ADD COLUMN ${name} ${type}`);
-      }
-    }
-    this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_todo_events_actor ON todo_events (kind, actor, at);
     `);
-    // Only agents own Todos; an owner naming a graph is returned to the user.
-    this.db.exec("UPDATE todos SET owner = NULL, background_thread_id = NULL WHERE owner LIKE 'graph:%'");
   }
 
   /** Incomplete first, newest first within each group. */

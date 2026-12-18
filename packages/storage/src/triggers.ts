@@ -111,8 +111,6 @@ export class TriggerStore {
     if (!columns.some((column) => column.name === "todo_id")) {
       this.db.exec("ALTER TABLE triggers ADD COLUMN todo_id TEXT");
     }
-    // A Todo's check-in runs its owner agent, never a graph; a graph here would misroute recovery.
-    this.db.exec("UPDATE triggers SET graph_id = NULL WHERE todo_id IS NOT NULL AND graph_id IS NOT NULL");
     const occurrenceColumns = this.db
       .prepare<[], { name: string }>("PRAGMA table_info(trigger_occurrences)")
       .all();

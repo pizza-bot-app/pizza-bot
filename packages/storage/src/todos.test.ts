@@ -176,17 +176,6 @@ describe("TodoStore", () => {
     expect(changes).toBe(4);
   });
 
-  it("returns a Todo owned by a graph to the user when it opens", () => {
-    const appDb = openAppDatabase(":memory:");
-    open.push(appDb);
-    const todo = appDb.todos.create({ title: "File expenses" });
-    appDb.db.prepare("UPDATE todos SET owner = 'graph:filer', background_thread_id = 'run-1' WHERE todo_id = ?").run(todo.id);
-    const reopened = new TodoStore(appDb.db);
-    expect(reopened.get(todo.id)).toMatchObject({ title: "File expenses" });
-    expect(reopened.get(todo.id)!.owner).toBeUndefined();
-    expect(reopened.get(todo.id)!.backgroundThreadId).toBeUndefined();
-  });
-
   it("returns undefined when updating a missing Todo", () => {
     expect(store().update("missing", { title: "x" })).toBeUndefined();
   });
