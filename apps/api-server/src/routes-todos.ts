@@ -6,7 +6,7 @@ import { TodoRefusal } from "./todo-service.js";
 
 const patchSchema = todoPatchSchema.extend(todoAssignmentSchema.shape);
 
-export function todoRoutes(host: Pick<AgentHost, "todoService" | "threadStore">): Hono {
+export function todoRoutes(host: Pick<AgentHost, "todoService">): Hono {
   const app = new Hono();
   const todos = host.todoService;
 
@@ -15,11 +15,12 @@ export function todoRoutes(host: Pick<AgentHost, "todoService" | "threadStore">)
   app.post("/todos", async (c) => {
     const parsed = todoCreateSchema.safeParse(await c.req.json().catch(() => undefined));
     if (!parsed.success) return c.json({ error: "invalid", detail: describe(parsed.error) }, 400);
-    const origin = parsed.data.originThreadId;
-    if (origin !== undefined && !host.threadStore.get(origin)) {
-      return c.json({ error: "invalid", detail: `thread ${JSON.stringify(origin)} not found` }, 400);
+    try {
+      return c.json(todos.create(parsed.data), 201);
+    } catch (error) {
+      if (error instanceof TodoRefusal) return c.json({ error: "invalid", detail: error.message }, 400);
+      throw error;
     }
-    return c.json(todos.create(parsed.data), 201);
   });
 
   app.get("/todos/:todo_id", (c) => {

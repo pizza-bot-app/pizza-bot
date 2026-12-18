@@ -104,7 +104,14 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return todo ? this.withCheckIn(todo) : undefined;
   }
 
+  /** Refuses an origin that is unknown or a check-in's work thread, which only its own Todo's owner may see. */
   create(input: TodoCreateInput): Todo {
+    const origin = input.originThreadId;
+    if (origin !== undefined) {
+      const thread = this.deps.threads.get(origin);
+      if (!thread) throw new TodoRefusal(`thread ${JSON.stringify(origin)} not found`);
+      if (thread.background) throw new TodoRefusal("A Todo cannot be created from a check-in's work thread.");
+    }
     return this.withCheckIn(this.deps.todos.create(input));
   }
 
@@ -382,10 +389,11 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   async readOrigin(threadId: string): Promise<string> {
     const todo = this.ownedBy(threadId);
     const origin = todo.originThreadId;
-    if (!origin || !this.deps.threads.get(origin)) {
+    const thread = origin ? this.deps.threads.get(origin) : undefined;
+    if (!thread || thread.background) {
       throw new TodoRefusal("This Todo was not created from a conversation; work from its notes and timeline.");
     }
-    const messages = await this.deps.readMessages(origin);
+    const messages = await this.deps.readMessages(thread.threadId);
     const lines: string[] = [];
     let total = 0;
     for (const message of messages.slice(-ORIGIN_MESSAGES).reverse()) {

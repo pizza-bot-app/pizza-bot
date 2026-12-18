@@ -27,7 +27,7 @@ function testApp() {
     timezone: "UTC",
   });
   return {
-    routes: todoRoutes({ todoService, threadStore: appDb.threadStore }),
+    routes: todoRoutes({ todoService }),
     appDb,
   };
 }
@@ -92,11 +92,15 @@ describe("todoRoutes", () => {
     expect((await routes.request("/todos/missing", json("PATCH", { title: "x" }))).status).toBe(404);
   });
 
-  it("flags a thread into a Todo as its origin and refuses unknown threads", async () => {
-    const { routes } = testApp();
+  it("flags a thread into a Todo as its origin and refuses unknown and work threads", async () => {
+    const { routes, appDb } = testApp();
     const flagged = await routes.request("/todos", json("POST", { title: "Lunch plans", originThreadId: "th1" }));
     expect(((await flagged.json()) as Todo).originThreadId).toBe("th1");
     expect((await routes.request("/todos", json("POST", { title: "x", originThreadId: "nope" }))).status).toBe(400);
+    appDb.threadStore.create({ threadId: "work", background: true, agentId: "researcher" });
+    const fromWork = await routes.request("/todos", json("POST", { title: "x", originThreadId: "work" }));
+    expect(fromWork.status).toBe(400);
+    expect(await fromWork.json()).toMatchObject({ detail: expect.stringContaining("work thread") });
   });
 
   it("keeps the origin read-only and serves no link routes", async () => {

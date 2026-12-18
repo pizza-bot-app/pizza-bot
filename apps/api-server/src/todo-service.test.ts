@@ -403,6 +403,14 @@ describe("TodoService ambient access", () => {
     await expect(h.service.readOrigin("not-a-check-in")).rejects.toThrow(/no longer owns a Todo/);
     const { threadId: plain } = await ownedTodo(h, "booker");
     await expect(h.service.readOrigin(plain)).rejects.toThrow(/not created from a conversation/);
+
+    expect(() => h.service.create({ title: "x", originThreadId: threadId })).toThrow(/work thread/);
+    expect(() => h.service.create({ title: "x", originThreadId: "missing" })).toThrow(/not found/);
+    // A work thread stored as an origin by any other path still stays unreadable.
+    const smuggled = h.appDb.todos.create({ title: "x", originThreadId: threadId });
+    await h.service.assign(smuggled.id, { owner: "writer" });
+    const writerThread = h.service.get(smuggled.id)!.backgroundThreadId!;
+    await expect(h.service.readOrigin(writerThread)).rejects.toThrow(/not created from a conversation/);
   });
 
   it("bounds the origin conversation to its newest messages", async () => {

@@ -534,7 +534,8 @@ agent with the ambient tools (`runtime-langgraph/src/ambient-tools.ts`):
 allowed, `snooze_until` sets the Todo aside, and `read_origin_conversation`
 returns the newest messages of the Todo's origin conversation (at most 30, each
 cut to 2,000 characters, within 16,000 in all), framed as a record like the
-check-in prompt. It reads no other thread, and deleting the origin thread clears
+check-in prompt. It reads no other thread; a work thread is never accepted as
+an origin, so one owner cannot read another's check-ins. Deleting the origin thread clears
 `originThreadId` but keeps the Todo. The Todo's `work` field
 (`running` or `waiting`) reports its current check-in. A check-in that ends in an
 error is recorded as a `failed` event with the error's message. Forks write state
