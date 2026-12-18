@@ -300,9 +300,12 @@ export function App() {
     // overriding a thread the user already opened.
     if (!didAutoOpenRef.current && activeThreadIdRef.current === null) {
       didAutoOpenRef.current = true;
-      const waiting = rows.filter((row) => isWaiting(row) && !row.background);
+      const waiting = rows.filter((row) => isWaiting(row) && (!row.background || row.todoId));
       const threadId = initialThreadId(waiting.length > 0 ? waiting : rows.filter((row) => !row.background));
-      if (threadId) {
+      const waitingTodo = rows.find((row) => row.threadId === threadId && row.background)?.todoId;
+      if (waitingTodo) {
+        setActiveTodoId(waitingTodo);
+      } else if (threadId) {
         setOpenedThreads((prev) =>
           prev.has(threadId) ? prev : new Set(prev).add(threadId),
         );

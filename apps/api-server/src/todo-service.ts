@@ -340,6 +340,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
       this.update(todo.id, { completed: true }, actor);
     } else if (text.toLowerCase() === "failed") {
       this.deps.todos.appendEvent(todo.id, { kind: "failed", actor, threadId, note: "The workflow reported failure." });
+      this.deps.todos.setUnread(todo.id, true);
     } else {
       this.deps.todos.appendEvent(todo.id, { kind: "progress", actor, note: text.slice(0, 2_000) });
     }

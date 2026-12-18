@@ -495,6 +495,15 @@ describe("TodoService handoffs", () => {
     h.service.recordGraphOutcome(thread(launch), "done");
     expect(h.service.get(todo.id)).toMatchObject({ completed: true });
   });
+
+  it("brings a workflow-reported failure to the Inbox", async () => {
+    const h = harness();
+    const todo = h.service.create({ title: "File the request" });
+    await h.service.assign(todo.id, { owner: "graph:triage" });
+    const launch = h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("cron"));
+    h.service.recordGraphOutcome(thread(launch), "failed");
+    expect(h.service.get(todo.id)).toMatchObject({ unread: true, attention: { kind: "failed" } });
+  });
 });
 
 describe("TodoService follow-ups", () => {
