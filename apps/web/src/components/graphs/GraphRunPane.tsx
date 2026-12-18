@@ -15,6 +15,7 @@ import { graphRunStore, type GraphRunSnapshot } from "../../graph-run-store.js";
 import { useAgentTranscript, useGraphRun } from "../../use-graph-run.js";
 import { ChatHeader } from "../ChatHeader.js";
 import { outputText, SubagentTranscript } from "../ActivityRail.js";
+import { MessageResponse } from "@/components/ai-elements/message";
 import { GraphCanvas } from "./GraphCanvas.js";
 import { GRAPH_NODE_TYPE_LABEL, GRAPH_STATUS_LABEL } from "./graph-labels.js";
 
@@ -164,7 +165,7 @@ function nodeLabel(spec: GraphSpec | null | undefined, nodeId: string | undefine
   return node?.label ?? nodeId;
 }
 
-function RequestCard({
+export function RequestCard({
   threadId,
   request,
   nodeLabel,
@@ -198,7 +199,9 @@ function RequestCard({
         }}
       >
         <div className="graph-request-head">{nodeLabel ?? "Human step"} needs your answer</div>
-        <p className="graph-request-prompt">{request.prompt}</p>
+        <MessageResponse className="graph-request-prompt graph-markdown" literalHtml>
+          {request.prompt}
+        </MessageResponse>
         <textarea
           className="graph-request-input"
           aria-label="Your answer"
@@ -330,12 +333,26 @@ function hasContent(value: unknown): boolean {
   return typeof value !== "object" || Object.keys(value).length > 0;
 }
 
+/** Prose a node produced: a string, or the `{ [output]: string }` update an llm or agent node returns. */
+export function markdownText(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entries = Object.values(value);
+  return entries.length === 1 && typeof entries[0] === "string" ? entries[0] : undefined;
+}
+
 function Field({ label, value, collapsed = false }: { label: string; value: unknown; collapsed?: boolean }) {
-  const text = outputText(value) ?? "";
+  const markdown = markdownText(value);
   return (
     <details className="graph-node-field" open={!collapsed}>
       <summary>{label}</summary>
-      <pre className="graph-node-detail-io">{text}</pre>
+      {markdown !== undefined ? (
+        <MessageResponse className="graph-node-detail-md graph-markdown" literalHtml>
+          {markdown}
+        </MessageResponse>
+      ) : (
+        <pre className="graph-node-detail-io">{outputText(value) ?? ""}</pre>
+      )}
     </details>
   );
 }

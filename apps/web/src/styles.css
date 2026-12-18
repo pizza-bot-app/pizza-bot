@@ -2275,7 +2275,13 @@ select:focus-visible,
   background: color-mix(in srgb, var(--warn) 8%, var(--panel));
 }
 .graph-request-head { font-size: 13px; font-weight: 700; color: var(--text); }
-.graph-request-prompt { margin: 0; font-size: 13px; color: var(--text); white-space: pre-wrap; }
+.graph-request-prompt { max-height: 50vh; overflow-y: auto; }
+.graph-markdown { font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.graph-markdown :is(h1, h2, h3, h4) { font-size: 14px; margin: 10px 0 4px; }
+.graph-markdown :is(p, ul, ol) { margin: 4px 0; }
+.graph-node-detail-md {
+  margin: 4px 0 0; max-height: 360px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--panel-2);
+}
 .graph-request-input {
   width: 100%; resize: vertical; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
   background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
