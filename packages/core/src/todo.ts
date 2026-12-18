@@ -40,6 +40,8 @@ export interface TodoEvent {
   note?: string;
   threadId?: string;
   reason?: TodoCheckInReason;
+  /** On a check-in, how many check-ins its work thread had before it; counted past the history window. */
+  session?: number;
 }
 
 /**

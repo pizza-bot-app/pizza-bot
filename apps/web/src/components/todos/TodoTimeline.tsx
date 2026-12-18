@@ -95,7 +95,7 @@ export function TodoTimeline({
                     reason={entry.checkInReason}
                     work={newest && threadId === liveThreadId ? work : undefined}
                     failed={checkInFailed(history, entry.id)}
-                    version={history.length}
+                    version={history.at(-1)?.id}
                     onOpenTranscript={() => onOpenThread(entry as TimelineEntry & { threadId: string })}
                   />
                 </span>

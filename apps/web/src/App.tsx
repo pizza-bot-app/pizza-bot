@@ -478,7 +478,8 @@ export function App() {
           prev.has(threadId) ? prev : new Map(prev).set(threadId, workThread.title),
         );
       }
-      const todo = todoForThread(todosRef.current, threadId);
+      // A work thread's transcript keeps its Todo for "Back to todo"; a linked conversation is just opened.
+      const todo = workThread ? todoForThread(todosRef.current, threadId) : undefined;
       setView("inbox");
       setSearchTarget(null);
       openThread(threadId, true);
@@ -979,7 +980,7 @@ export function App() {
                 <Sidebar
                   client={client}
                   openedThreads={openedThreads}
-                  activeThreadId={activeTodo ? todoRowId(activeTodo.id) : activeThreadId}
+                  activeThreadId={inboxTodo ? todoRowId(inboxTodo.id) : activeThreadId}
                   onSelect={onSelectThread}
                   onSelectTodo={onSelectTodo}
                   onNewChat={onNewChat}

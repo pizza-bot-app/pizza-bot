@@ -32,7 +32,7 @@ interface WorkSessionCardProps {
   /** The Todo recorded this check-in as failed. */
   failed?: boolean;
   /** Changes whenever the Todo's history does, so a paused or finished session re-reads. */
-  version?: number;
+  version?: string | undefined;
   onOpenTranscript: () => void;
 }
 

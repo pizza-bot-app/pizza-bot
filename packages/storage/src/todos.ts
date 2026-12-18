@@ -40,9 +40,16 @@ interface EventRow {
   note: string | null;
   thread_id: string | null;
   reason: string | null;
+  session?: number | null;
 }
 
-export type NewTodoEvent = Omit<TodoEvent, "id" | "at">;
+export type NewTodoEvent = Omit<TodoEvent, "id" | "at" | "session">;
+
+/** Event columns plus a check-in's position on its thread, for rows read `FROM todo_events e`. */
+const EVENT_COLUMNS = `e.*, CASE WHEN e.kind = 'check-in' AND e.thread_id IS NOT NULL THEN (
+  SELECT COUNT(*) FROM todo_events p
+  WHERE p.todo_id = e.todo_id AND p.thread_id = e.thread_id AND p.kind = 'check-in' AND p.rowid < e.rowid
+) END AS session`;
 
 /** The Todo as stored; the host adds `checkIn` from its trigger. */
 export type StoredTodo = Omit<Todo, "checkIn" | "work" | "attention">;
@@ -394,7 +401,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     if (!anchor) return undefined;
     const rows = this.db
       .prepare<[string, number, number], EventRow>(
-        "SELECT * FROM todo_events WHERE todo_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT ?",
+        `SELECT ${EVENT_COLUMNS} FROM todo_events e WHERE e.todo_id = ? AND e.rowid < ? ORDER BY e.rowid DESC LIMIT ?`,
       )
       .all(id, anchor.rowid, limit + 1);
     return { events: rows.slice(0, limit).reverse().map(toEvent), more: rows.length > limit };
@@ -414,7 +421,9 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
 
   private eventsOf(id: string): { events: TodoEvent[]; more: boolean } {
     const rows = this.db
-      .prepare<[string, number], EventRow>("SELECT * FROM todo_events WHERE todo_id = ? ORDER BY rowid DESC LIMIT ?")
+      .prepare<[string, number], EventRow>(
+        `SELECT ${EVENT_COLUMNS} FROM todo_events e WHERE e.todo_id = ? ORDER BY e.rowid DESC LIMIT ?`,
+      )
       .all(id, TODO_HISTORY_WINDOW + 1);
     return { events: rows.slice(0, TODO_HISTORY_WINDOW).reverse().map(toEvent), more: rows.length > TODO_HISTORY_WINDOW };
   }
@@ -424,7 +433,8 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     const rows = this.db
       .prepare<[number], EventRow & { rn: number }>(
         `SELECT * FROM (
-           SELECT *, rowid AS seq, ROW_NUMBER() OVER (PARTITION BY todo_id ORDER BY rowid DESC) AS rn FROM todo_events
+           SELECT ${EVENT_COLUMNS}, e.rowid AS seq, ROW_NUMBER() OVER (PARTITION BY e.todo_id ORDER BY e.rowid DESC) AS rn
+           FROM todo_events e
          ) WHERE rn <= ? ORDER BY seq`,
       )
       .all(TODO_HISTORY_WINDOW + 1);
@@ -492,6 +502,7 @@ function toEvent(row: EventRow): TodoEvent {
     ...(row.note ? { note: row.note } : {}),
     ...(row.thread_id ? { threadId: row.thread_id } : {}),
     ...(row.reason ? { reason: row.reason as NonNullable<TodoEvent["reason"]> } : {}),
+    ...(typeof row.session === "number" ? { session: row.session } : {}),
   };
 }
 

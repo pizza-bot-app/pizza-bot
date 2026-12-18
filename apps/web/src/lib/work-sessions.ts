@@ -50,6 +50,8 @@ export function workSessions(messages: readonly UIMessageLike[]): WorkSession[] 
 export function checkInOrdinal(history: readonly TodoEvent[], eventId: string): number | undefined {
   const event = history.find((e) => e.id === eventId);
   if (!event || event.kind !== "check-in" || !event.threadId) return undefined;
+  // The server counts past the loaded window; the fallback covers an event it has not re-read yet.
+  if (event.session !== undefined) return event.session;
   const sameThread = history.filter((e) => e.kind === "check-in" && e.threadId === event.threadId);
   return sameThread.findIndex((e) => e.id === eventId);
 }

@@ -20,6 +20,23 @@ afterEach(() => {
 });
 
 describe("TodoStore", () => {
+  it("numbers each check-in on its thread past the history window", () => {
+    const todos = store(ticking());
+    const todo = todos.create({ title: "Weekly" });
+    for (let i = 0; i < 40; i++) {
+      todos.appendEvent(todo.id, { kind: "check-in", actor: "researcher", threadId: "bg-1", reason: "cron" });
+      todos.appendEvent(todo.id, { kind: "progress", actor: "researcher", threadId: "bg-1", note: `${i}` });
+      todos.appendEvent(todo.id, { kind: "notified", actor: "researcher", threadId: "bg-1", note: `${i}` });
+    }
+    const checkIns = (events: readonly { kind: string; session?: number }[]) =>
+      events.filter((e) => e.kind === "check-in").map((e) => e.session);
+    const loaded = todos.get(todo.id)!;
+    expect(checkIns(loaded.history).at(-1)).toBe(39);
+    expect(checkIns(todos.list()[0]!.history)).toEqual(checkIns(loaded.history));
+    expect(checkIns(todos.historyBefore(todo.id, loaded.history[0]!.id, 200)!.events)[0]).toBe(0);
+    expect(loaded.history.find((e) => e.kind === "progress")).not.toHaveProperty("session");
+  });
+
   it("carries the newest events in a window and pages the older ones", () => {
     const todos = store(ticking());
     const todo = todos.create({ title: "Long-running" });
@@ -222,7 +239,7 @@ describe("TodoStore", () => {
       const todo = s.create({ title: "a" });
       const event = s.appendEvent(todo.id, { kind: "check-in", actor: "researcher", threadId: "bg", reason: "cron" });
       expect(event).toMatchObject({ kind: "check-in", threadId: "bg", reason: "cron" });
-      expect(s.get(todo.id)!.history).toEqual([event]);
+      expect(s.get(todo.id)!.history).toEqual([{ ...event, session: 0 }]);
       expect(s.appendEvent("missing", { kind: "progress", actor: "user" })).toBeUndefined();
       s.delete(todo.id);
       const again = s.create({ title: "b" });
