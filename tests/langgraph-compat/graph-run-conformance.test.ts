@@ -166,4 +166,36 @@ describe("compiled GraphSpec protocol stream (offline)", () => {
       }
     })()).rejects.toThrow(`No pending step has interrupt id ${approval!.id}`);
   });
+
+  it("lets an agent node make more tool calls than the outer graph's recursion limit", async () => {
+    const checkpointer = new MemorySaver();
+    const toolCalls = Array.from({ length: 20 }, (_, i) => new AIMessage({
+      content: "",
+      tool_calls: [{ id: `ls-${i}`, name: "ls", args: { path: "/" }, type: "tool_call" }],
+    }));
+    const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+      model: new ScriptedModel([...toolCalls, new AIMessage({ content: "Looked around." })]),
+      checkpointer,
+    });
+    const parsed = parseGraphSpec({
+      id: "busy",
+      name: "Busy",
+      nodes: [{ id: "assistant", type: "agent", prompt: "Look around", output: "reply" }],
+      edges: [{ from: "start", to: "assistant" }, { from: "assistant", to: "end" }],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const graph = compileGraphSpec(parsed.spec, {
+      checkpointer,
+      agentFor: async () => agent,
+      modelFor: async () => { throw new Error("unused"); },
+      tool: () => undefined,
+    });
+    const threadId = `graph_busy_${Math.random().toString(36).slice(2)}`;
+    for await (const _ of graph.streamProtocol({ graphInput: {} }, { threadId })) {
+      // drain
+    }
+    const state = await graph.getState(threadId);
+    expect(state.values).toMatchObject({ reply: "Looked around." });
+    expect(state.next).toEqual([]);
+  });
 });
