@@ -1,5 +1,5 @@
 /** Todo smart views: pure predicates and ordering over calendar dates in the viewer's zone. */
-import { isTodoDueDate, type Todo } from "@pizza-bot/core";
+import { isTodoDueDate, TODO_TITLE_MAX, type Todo, type TodoCreateInput } from "@pizza-bot/core";
 
 export type TodoView = "today" | "planned" | "important" | "all" | "completed";
 
@@ -86,28 +86,33 @@ export function stepProgress(todo: Todo): { done: number; total: number } | unde
   return { done: todo.steps.filter((step) => step.completed).length, total: todo.steps.length };
 }
 
-/** The open Todo each linked thread belongs to; the oldest wins when several link it. */
+/** The open Todo flagged from each thread; the first listed wins when several share an origin. */
 export function flaggedThreadTodos(todos: readonly Todo[]): Map<string, Todo> {
   const flagged = new Map<string, Todo>();
   for (const todo of todos) {
-    if (todo.completed) continue;
-    for (const threadId of todo.threadIds) if (!flagged.has(threadId)) flagged.set(threadId, todo);
+    if (todo.completed || !todo.originThreadId) continue;
+    if (!flagged.has(todo.originThreadId)) flagged.set(todo.originThreadId, todo);
   }
   return flagged;
 }
 
-/** The Todo a thread belongs to: linked, its current work thread, or a work thread it has retired. */
+/** The Todo a thread belongs to: its origin, its current work thread, or a work thread it has retired. */
 export function todoForThread(todos: readonly Todo[], threadId: string): Todo | undefined {
   return todos.find(
     (todo) =>
-      todo.threadIds.includes(threadId) ||
+      todo.originThreadId === threadId ||
       todo.backgroundThreadId === threadId ||
       todo.workThreads.some((thread) => thread.threadId === threadId),
   );
 }
 
+/** What the flag button creates: a Todo named after the conversation, with it as the origin. */
+export function flagThreadInput(threadId: string, title: string | undefined): TodoCreateInput {
+  return { title: (title?.trim() || "Conversation").slice(0, TODO_TITLE_MAX), originThreadId: threadId };
+}
+
 export function openTodoForThread(todos: readonly Todo[], threadId: string): Todo | undefined {
-  return todos.find((todo) => !todo.completed && todo.threadIds.includes(threadId));
+  return todos.find((todo) => !todo.completed && todo.originThreadId === threadId);
 }
 
 export const DUE_DATE_MIN = "1900-01-01";

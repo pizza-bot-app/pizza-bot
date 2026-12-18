@@ -6,7 +6,7 @@ import { useAppToast } from "../AppToast.js";
 import { L } from "../../lexicon.js";
 
 export interface FlagThreadButtonProps {
-  /** The incomplete Todo already linked to this thread, if any. */
+  /** The incomplete Todo already flagged from this thread, if any. */
   todo: Todo | undefined;
   compact?: boolean;
   onFlag: () => Promise<unknown>;

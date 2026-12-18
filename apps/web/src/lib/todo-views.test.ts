@@ -3,6 +3,7 @@ import type { Todo } from "@pizza-bot/core";
 import {
   dueDateCommit,
   dueLabel,
+  flagThreadInput,
   flaggedThreadTodos,
   msUntilLocalMidnight,
   isOverdue,
@@ -24,7 +25,6 @@ function todo(id: string, fields: Partial<Todo> = {}): Todo {
     importance: "normal",
     steps: [],
     completed: false,
-    threadIds: [],
     history: [],
     workThreads: [],
     createdAt: `2026-11-0${id.length}T00:00:00.000Z`,
@@ -116,20 +116,28 @@ describe("todo labels and links", () => {
     ).toEqual({ done: 1, total: 2 });
   });
 
-  it("flags threads linked to an incomplete todo", () => {
+  it("flags the origin thread of an incomplete todo", () => {
     const todos = [
-      todo("a", { threadIds: ["t1", "t2"] }),
-      todo("b", { threadIds: ["t3"], completed: true }),
+      todo("a", { originThreadId: "t1" }),
+      todo("a2", { originThreadId: "t1" }),
+      todo("b", { originThreadId: "t3", completed: true }),
+      todo("c"),
     ];
-    expect([...flaggedThreadTodos(todos).keys()].sort()).toEqual(["t1", "t2"]);
+    expect([...flaggedThreadTodos(todos).keys()]).toEqual(["t1"]);
     expect(flaggedThreadTodos(todos).get("t1")?.id).toBe("a");
-    expect(openTodoForThread(todos, "t2")?.id).toBe("a");
+    expect(openTodoForThread(todos, "t1")?.id).toBe("a");
     expect(openTodoForThread(todos, "t3")).toBeUndefined();
   });
 
-  it("finds the todo for a linked thread, its work thread, or a work thread it retired", () => {
+  it("flags a conversation into a todo named after it, with it as the origin", () => {
+    expect(flagThreadInput("t1", "Lunch plans")).toEqual({ title: "Lunch plans", originThreadId: "t1" });
+    expect(flagThreadInput("t1", "  ")).toEqual({ title: "Conversation", originThreadId: "t1" });
+    expect(flagThreadInput("t1", "x".repeat(300)).title).toHaveLength(200);
+  });
+
+  it("finds the todo for its origin thread, its work thread, or a work thread it retired", () => {
     const todos = [
-      todo("a", { threadIds: ["t1"] }),
+      todo("a", { originThreadId: "t1" }),
       todo("b", { backgroundThreadId: "w1", workThreads: [{ threadId: "w0", agentId: "planner" }] }),
     ];
     expect(todoForThread(todos, "t1")?.id).toBe("a");

@@ -32,7 +32,7 @@ import { TodosModule } from "./components/todos/TodosModule.js";
 import type { WorkThreadHint } from "./components/todos/TodoDetail.js";
 import { SnoozeMenu } from "./components/SnoozeMenu.js";
 import { FlagThreadButton } from "./components/todos/FlagThreadButton.js";
-import { flaggedThreadTodos, openTodoForThread, todoForThread } from "./lib/todo-views.js";
+import { flagThreadInput, flaggedThreadTodos, openTodoForThread, todoForThread } from "./lib/todo-views.js";
 import { InboxTodoPane } from "./components/todos/InboxTodoPane.js";
 import { ownerDisplayName } from "./components/todos/TodoDetail.js";
 import { inboxTodoItems } from "./lib/todo-ownership.js";
@@ -492,7 +492,7 @@ export function App() {
           prev.has(threadId) ? prev : new Map(prev).set(threadId, workThread.title),
         );
       }
-      // A work thread's transcript keeps its Todo for "Back to todo"; a linked conversation is just opened.
+      // A work thread's transcript keeps its Todo for "Back to todo"; an origin conversation is just opened.
       const todo = workThread ? todoForThread(todosRef.current, threadId) : undefined;
       setView("inbox");
       setSearchTarget(null);
@@ -800,7 +800,6 @@ export function App() {
                 onCreate={todos.create}
                 onUpdate={todos.update}
                 onDelete={todos.remove}
-                onUnlinkThread={todos.unlinkThread}
                 onComment={todos.comment}
                 loadTodo={todos.load}
                 onOpenThread={openTodoThread}
@@ -1038,7 +1037,6 @@ export function App() {
                               if (deleted) setActiveTodoId((active) => (active === id ? null : active));
                               return deleted;
                             }}
-                            onUnlinkThread={todos.unlinkThread}
                             onComment={todos.comment}
                             loadTodo={todos.load}
                             onOpenThread={openTodoThread}
@@ -1120,12 +1118,7 @@ export function App() {
                                   <FlagThreadButton
                                     todo={openTodoForThread(todos.todos, activeThreadId)}
                                     compact={isMobile}
-                                    onFlag={() =>
-                                      todos.create({
-                                        title: (activeThreadTitle ?? "Conversation").slice(0, 200),
-                                        threadIds: [activeThreadId],
-                                      })
-                                    }
+                                    onFlag={() => todos.create(flagThreadInput(activeThreadId, activeThreadTitle))}
                                     onOpenTodo={openTodo}
                                   />
                                 )}

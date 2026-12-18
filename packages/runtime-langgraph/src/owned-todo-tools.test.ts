@@ -10,7 +10,6 @@ function todo(id: string, overrides: Partial<Todo> = {}): Todo {
     importance: "normal",
     steps: [],
     completed: false,
-    threadIds: [],
     owner: "researcher",
     history: [],
     workThreads: [],

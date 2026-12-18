@@ -245,14 +245,6 @@ export class ApiClient {
     );
   }
 
-  async linkTodoThread(todoId: string, threadId: string): Promise<Todo> {
-    return this.json("link todo thread", todoThreadPath(todoId, threadId), { method: "PUT" });
-  }
-
-  async unlinkTodoThread(todoId: string, threadId: string): Promise<Todo> {
-    return this.json("unlink todo thread", todoThreadPath(todoId, threadId), { method: "DELETE" });
-  }
-
   async commentOnTodo(todoId: string, text: string): Promise<Todo> {
     return this.json("comment on todo", `/todos/${encodeURIComponent(todoId)}/comments`, {
       method: "POST",
@@ -729,10 +721,6 @@ export class ApiClient {
       }
     ).default;
   }
-}
-
-function todoThreadPath(todoId: string, threadId: string): string {
-  return `/todos/${encodeURIComponent(todoId)}/threads/${encodeURIComponent(threadId)}`;
 }
 
 async function fetchWithTimeout(

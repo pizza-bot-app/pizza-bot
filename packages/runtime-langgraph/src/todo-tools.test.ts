@@ -18,7 +18,7 @@ function memoryTodos(): TodoAccess & { all: Todo[] } {
         importance: input.importance ?? "normal",
         steps: (input.steps ?? []).map((step, i) => ({ id: `s${i}`, title: step.title, completed: false })),
         completed: false,
-        threadIds: input.threadIds ?? [],
+        ...(input.originThreadId ? { originThreadId: input.originThreadId } : {}),
         history: [],
         workThreads: [],
         createdAt: "2026-01-01T00:00:00Z",
@@ -36,7 +36,6 @@ function memoryTodos(): TodoAccess & { all: Todo[] } {
       else if (patch.dueDate !== undefined) todo.dueDate = patch.dueDate;
       return todo;
     },
-    linkThread: () => undefined,
     async assign(id, assignment) {
       const todo = all.find((candidate) => candidate.id === id);
       if (!todo) return undefined;
@@ -56,26 +55,40 @@ function byName(todos: TodoAccess) {
 const inThread = { configurable: { thread_id: "th-1" } };
 
 describe("todoTools", () => {
-  it("creates a Todo linked to the calling conversation", async () => {
+  it("creates a Todo whose origin is the calling conversation", async () => {
     const todos = memoryTodos();
     const tools = byName(todos);
     const result = JSON.parse(
-      await tools.create_todo.invoke({ title: " Renew passport ", dueDate: "2026-12-01", steps: ["Photos"] }, inThread),
+      await tools.create_todo.invoke(
+        { title: " Renew passport ", notes: "Renew before the March trip.", dueDate: "2026-12-01", steps: ["Photos"] },
+        inThread,
+      ),
     );
-    expect(result).toMatchObject({ title: "Renew passport", dueDate: "2026-12-01", linkedConversations: 1 });
-    expect(todos.all[0]!.threadIds).toEqual(["th-1"]);
+    expect(result).toMatchObject({ title: "Renew passport", dueDate: "2026-12-01", fromConversation: true });
+    expect(todos.all[0]!.originThreadId).toBe("th-1");
+    expect(todos.all[0]!.notes).toBe("Renew before the March trip.");
     expect(todos.all[0]!.steps.map((step) => step.title)).toEqual(["Photos"]);
   });
 
-  it("skips the link when asked to", async () => {
+  it("skips the origin when asked to", async () => {
     const todos = memoryTodos();
-    await byName(todos).create_todo.invoke({ title: "Standalone", linkConversation: false }, inThread);
-    expect(todos.all[0]!.threadIds).toEqual([]);
+    await byName(todos).create_todo.invoke({ title: "Standalone", notes: "Brief", linkConversation: false }, inThread);
+    expect(todos.all[0]!.originThreadId).toBeUndefined();
+  });
+
+  it("refuses a Todo without a brief", async () => {
+    const todos = memoryTodos();
+    const tools = byName(todos);
+    await expect(tools.create_todo.invoke({ title: "Renew passport" }, inThread)).rejects.toThrow(/brief in notes/);
+    await expect(tools.create_todo.invoke({ title: "Renew passport", notes: "  " }, inThread)).rejects.toThrow(
+      /brief in notes/,
+    );
+    expect(todos.all).toEqual([]);
   });
 
   it("refuses an invalid due date with a message the model can act on", async () => {
     const tools = byName(memoryTodos());
-    await expect(tools.create_todo.invoke({ title: "x", dueDate: "next friday" }, inThread)).rejects.toThrow(
+    await expect(tools.create_todo.invoke({ title: "x", notes: "Brief", dueDate: "next friday" }, inThread)).rejects.toThrow(
       /dueDate/,
     );
   });

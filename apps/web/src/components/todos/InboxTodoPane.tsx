@@ -15,7 +15,6 @@ interface InboxTodoPaneProps {
   automationsEnabled: boolean;
   onUpdate: (id: string, patch: TodoPatch & TodoAssignment) => Promise<Todo>;
   onDelete: (id: string) => Promise<boolean>;
-  onUnlinkThread: (id: string, threadId: string) => Promise<Todo>;
   onComment: (id: string, text: string) => Promise<unknown>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
   onBack?: () => void;
@@ -49,7 +48,6 @@ export function InboxTodoPane({
   todo,
   onUpdate,
   onDelete,
-  onUnlinkThread,
   onComment,
   threadActivity,
   onBack,
@@ -82,13 +80,6 @@ export function InboxTodoPane({
         }}
         onDelete={async () => {
           await onDelete(todo.id);
-        }}
-        onUnlinkThread={async (threadId) => {
-          try {
-            await onUnlinkThread(todo.id, threadId);
-          } catch (error) {
-            report("Could not unlink conversation", error);
-          }
         }}
         {...(onBack ? { onBack } : {})}
       />

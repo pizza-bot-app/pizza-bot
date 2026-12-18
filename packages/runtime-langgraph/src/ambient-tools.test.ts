@@ -58,7 +58,6 @@ const todo: Todo = {
   importance: "normal",
   steps: [],
   completed: false,
-  threadIds: [],
   owner: "researcher",
   history: [],
   workThreads: [],
@@ -80,6 +79,10 @@ function recordingAccess() {
     snooze: (threadId, until, note) => {
       calls.push(["snooze", threadId, { until, note }]);
       return { ...todo, snoozedUntil: until };
+    },
+    readOrigin: async (threadId) => {
+      calls.push(["origin", threadId, undefined]);
+      return "<origin-conversation>user: Book the cheapest fare.</origin-conversation>";
     },
   };
   return { access, calls };
@@ -156,6 +159,16 @@ describe("ambient check-in tools", () => {
     expect(model.boundToolSets[0]).toContain("snooze_until");
     expect(model.boundToolSets[0]).not.toContain("request_todo");
     expect(calls).toEqual([["snooze", "bg-4", { until: "2026-12-01T09:00:00-08:00", note: "Fares update Monday." }]]);
+  });
+
+  it("reads the origin conversation through the host, scoped to the calling thread", async () => {
+    const model = new ScriptedModel([[{ name: "read_origin_conversation", args: {} }]]);
+    const { access, calls } = recordingAccess();
+    const agent = await createAgentRootAgent(owner, { model, checkpointer: new MemorySaver() }, { ambient: access });
+    await drain(agent.streamProtocol(checkIn, { threadId: "bg-origin" }));
+    expect(calls).toEqual([["origin", "bg-origin", undefined]]);
+    const messages = (await agent.getState("bg-origin")).values as { messages: Array<{ content: unknown }> };
+    expect(JSON.stringify(messages)).toContain("Book the cheapest fare.");
   });
 
   it("is absent from an agent's ordinary conversations", async () => {

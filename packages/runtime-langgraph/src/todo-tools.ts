@@ -24,14 +24,20 @@ const listSchema = z.object({
 
 const createSchema = z.object({
   title: z.string().describe("Short imperative title, e.g. 'Renew passport'."),
-  notes: z.string().optional(),
+  notes: z
+    .string()
+    .optional()
+    .describe(
+      "Required. A short brief for whoever works on this later without this conversation: what was " +
+        "asked, the decisions made so far, and what done means.",
+    ),
   dueDate: dueDate.optional(),
   importance: z.enum(["normal", "high"]).optional(),
   steps: z.array(z.string()).max(TODO_STEPS_MAX).optional().describe("Checklist step titles, in order."),
   linkConversation: z
     .boolean()
     .optional()
-    .describe("Link this conversation to the Todo so the user can return to it. Defaults to true."),
+    .describe("Record this conversation as the Todo's origin, so the user can return to it. Defaults to true."),
 });
 
 const updateSchema = z.object({
@@ -79,7 +85,7 @@ function view(todo: Todo): Record<string, unknown> {
     ...(todo.checkIn ? { checkIn: todo.checkIn } : {}),
     completed: todo.completed,
     steps: todo.steps,
-    linkedConversations: todo.threadIds.length,
+    ...(todo.originThreadId ? { fromConversation: true } : {}),
   };
 }
 
@@ -107,14 +113,20 @@ export function todoTools(todos: TodoAccess) {
 
   const createTodo = tool(
     (input: z.infer<typeof createSchema>, config?: ToolRunnableConfig) => {
+      if (!input.notes?.trim()) {
+        throw new Error(
+          "create_todo needs a brief in notes: what the user asked, the decisions made so far, and what " +
+            "done means. Whoever works on this Todo later cannot read this conversation's details.",
+        );
+      }
       const threadId = input.linkConversation === false ? undefined : threadIdOf(config);
       const parsed = todoCreateSchema.safeParse({
         title: input.title,
-        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        notes: input.notes,
         ...(input.dueDate !== undefined ? { dueDate: input.dueDate } : {}),
         ...(input.importance !== undefined ? { importance: input.importance } : {}),
         ...(input.steps ? { steps: input.steps.map((title) => ({ title })) } : {}),
-        ...(threadId ? { threadIds: [threadId] } : {}),
+        ...(threadId ? { originThreadId: threadId } : {}),
       });
       if (!parsed.success) throw invalid(parsed.error);
       return JSON.stringify(view(todos.create(parsed.data)));

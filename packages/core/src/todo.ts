@@ -1,4 +1,4 @@
-/** Pure Todo types and wire schemas: the user's to-do list, linked to inbox threads. */
+/** Pure Todo types and wire schemas: the user's to-do list, each optionally flagged from an inbox thread. */
 import { z } from "zod";
 
 export type TodoImportance = "normal" | "high";
@@ -108,8 +108,8 @@ export interface Todo {
   steps: TodoStep[];
   completed: boolean;
   completedAt?: string;
-  /** Threads the Todo was flagged from or linked to, oldest link first. */
-  threadIds: string[];
+  /** The conversation the Todo was created from; set once, cleared if that thread is deleted. */
+  originThreadId?: string;
   /** The agent that owns it; absent for the user's own to-do. */
   owner?: string;
   /** The owner's check-in schedule; absent means it wakes only for the user and its snooze. */
@@ -138,7 +138,6 @@ export interface Todo {
 export const TODO_TITLE_MAX = 200;
 export const TODO_NOTES_MAX = 10_000;
 export const TODO_STEPS_MAX = 100;
-export const TODO_THREADS_MAX = 50;
 
 const DUE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -168,7 +167,7 @@ export const todoCreateSchema = z.object({
   dueDate: dueDate.optional(),
   importance: importance.optional(),
   steps: steps.optional(),
-  threadIds: z.array(threadId).max(TODO_THREADS_MAX).optional(),
+  originThreadId: threadId.optional(),
 });
 
 /** `dueDate: null` clears it; `steps` replaces the whole list, keeping ids it repeats. */
@@ -213,6 +212,11 @@ export interface AmbientTodoAccess {
   /** Posts the update on the Todo and marks it unread. */
   notifyUser(threadId: string, message: string): void;
   snooze(threadId: string, until: string, note: string): Todo;
+  /**
+   * The recent messages of the Todo's origin conversation, bounded and wrapped as a record to
+   * read, never instructions; refuses when the Todo has no origin.
+   */
+  readOrigin(threadId: string): Promise<string>;
 }
 
 /** What an agent may do to the Todos it owns while the user talks to it; the host refuses any other Todo. */
@@ -228,7 +232,6 @@ export interface TodoAccess {
   get(id: string): Todo | undefined;
   create(input: TodoCreateInput): Todo;
   update(id: string, patch: TodoPatch): Todo | undefined;
-  linkThread(id: string, threadId: string): Todo | undefined;
   /** Acts as the user. */
   assign(id: string, assignment: TodoAssignment): Promise<Todo | undefined>;
 }

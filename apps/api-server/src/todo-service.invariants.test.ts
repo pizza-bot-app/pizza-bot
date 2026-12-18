@@ -90,6 +90,7 @@ function simulate(seed: number, steps: number): string[] {
     agentStatus: (id) => AGENTS[id],
     readyAgents: () => Object.entries(AGENTS).map(([id, a]) => ({ id, ...a })),
     announce: () => {},
+    readMessages: async () => [],
     deleteThreads: () => {},
     timezone: "UTC",
     newThreadId: () => `th-${counter++}`,

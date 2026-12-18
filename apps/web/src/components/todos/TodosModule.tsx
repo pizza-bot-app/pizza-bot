@@ -9,7 +9,6 @@ import {
   CircleCheck,
   Hourglass,
   ListTodo,
-  MessageSquare,
   Plus,
   Star,
 } from "lucide-react";
@@ -43,7 +42,7 @@ export interface TodosModuleProps {
   automationsEnabled?: boolean;
   /** Threads currently paused on the user; marks the Todos whose work thread is among them. */
   awaitingThreadIds?: ReadonlySet<string>;
-  /** Last activity per thread, to tell a todo's linked conversations apart. */
+  /** Last activity per thread, shown beside a Todo's origin conversation. */
   threadActivity?: ReadonlyMap<string, string>;
   /** Initially selected Todo; remount the module to focus another. */
   focusId?: string;
@@ -51,7 +50,6 @@ export interface TodosModuleProps {
   onCreate: (input: TodoCreateInput) => Promise<Todo>;
   onUpdate: (id: string, patch: TodoPatch & TodoAssignment) => Promise<Todo>;
   onDelete: (id: string) => Promise<boolean>;
-  onUnlinkThread: (id: string, threadId: string) => Promise<Todo>;
   onComment?: (id: string, text: string) => Promise<unknown>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
   loadTodo?: (id: string) => Promise<Todo>;
@@ -95,7 +93,6 @@ export function TodosModule({
   onCreate,
   onUpdate,
   onDelete,
-  onUnlinkThread,
   onComment,
   loadTodo,
   onOpenThread,
@@ -263,13 +260,6 @@ export function TodosModule({
                 await onDelete(selected.id);
                 setSelectedId(null);
               }}
-              onUnlinkThread={async (threadId) => {
-                try {
-                  await onUnlinkThread(selected.id, threadId);
-                } catch (error) {
-                  report("Could not unlink conversation", error);
-                }
-              }}
               onOpenThread={onOpenThread}
               {...(isMobile ? { onBack: () => setSelectedId(null) } : {})}
             />
@@ -310,7 +300,6 @@ function TodoRow({
   const hasMeta =
     todo.dueDate !== undefined ||
     progress !== undefined ||
-    todo.threadIds.length > 0 ||
     ownerName !== undefined ||
     snoozed !== undefined ||
     waiting;
@@ -370,15 +359,6 @@ function TodoRow({
             {progress && (
               <span className="todo-steps-progress">
                 {progress.done} of {progress.total}
-              </span>
-            )}
-            {todo.threadIds.length > 0 && (
-              <span
-                className="todo-linked"
-                title={`${todo.threadIds.length} linked conversation${todo.threadIds.length === 1 ? "" : "s"}`}
-              >
-                <MessageSquare size={12} aria-hidden="true" />
-                {todo.threadIds.length}
               </span>
             )}
           </span>

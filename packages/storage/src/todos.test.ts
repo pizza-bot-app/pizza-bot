@@ -70,8 +70,8 @@ describe("TodoStore", () => {
       importance: "normal",
       steps: [],
       completed: false,
-      threadIds: [],
     });
+    expect(todo.originThreadId).toBeUndefined();
     expect(todo.dueDate).toBeUndefined();
     expect(todo.completedAt).toBeUndefined();
   });
@@ -122,24 +122,22 @@ describe("TodoStore", () => {
     expect(updated.steps.map((step) => step.id)).not.toContain(flight!.id);
   });
 
-  it("links threads once, in link order, and unlinks them", () => {
+  it("keeps the origin thread through edits and lists it", () => {
     const s = store(ticking());
-    const todo = s.create({ title: "Reply", threadIds: ["th1", "th1"] });
-    expect(todo.threadIds).toEqual(["th1"]);
-    s.linkThread(todo.id, "th2");
-    s.linkThread(todo.id, "th1");
-    expect(s.get(todo.id)!.threadIds).toEqual(["th1", "th2"]);
-    expect(s.unlinkThread(todo.id, "th1")!.threadIds).toEqual(["th2"]);
-    expect(s.linkThread("missing", "th1")).toBeUndefined();
+    const todo = s.create({ title: "Reply", originThreadId: "th1" });
+    expect(todo.originThreadId).toBe("th1");
+    expect(s.update(todo.id, { title: "Reply soon", completed: true })!.originThreadId).toBe("th1");
+    expect(s.list().find((listed) => listed.id === todo.id)!.originThreadId).toBe("th1");
   });
 
-  it("forgets a deleted thread without deleting its Todos", () => {
+  it("clears a deleted origin thread without deleting its Todos", () => {
     const s = store();
-    const a = s.create({ title: "a", threadIds: ["gone", "kept"] });
-    const b = s.create({ title: "b", threadIds: ["gone"] });
+    const a = s.create({ title: "a", notes: "brief", originThreadId: "gone" });
+    const b = s.create({ title: "b", originThreadId: "kept" });
     s.forgetThread("gone");
-    expect(s.get(a.id)!.threadIds).toEqual(["kept"]);
-    expect(s.get(b.id)!.threadIds).toEqual([]);
+    expect(s.get(a.id)).toMatchObject({ title: "a", notes: "brief" });
+    expect(s.get(a.id)!.originThreadId).toBeUndefined();
+    expect(s.get(b.id)!.originThreadId).toBe("kept");
   });
 
   it("drops a forgotten thread from timeline events", () => {
@@ -151,29 +149,25 @@ describe("TodoStore", () => {
     expect(s.get(todo.id)!.history.map((event) => event.threadId)).toEqual([undefined, "kept"]);
   });
 
-  it("deletes a Todo with its links", () => {
+  it("deletes a Todo", () => {
     const s = store();
-    const todo = s.create({ title: "a", threadIds: ["th1"] });
+    const todo = s.create({ title: "a", originThreadId: "th1" });
     expect(s.delete(todo.id)).toBe(true);
     expect(s.get(todo.id)).toBeUndefined();
     expect(s.delete(todo.id)).toBe(false);
-    expect(s.create({ title: "b", threadIds: ["th1"] }).threadIds).toEqual(["th1"]);
   });
 
-  it("notifies subscribers on changes, not on no-op links", () => {
+  it("notifies subscribers on changes, not on no-ops", () => {
     const s = store();
     let changes = 0;
     const unsubscribe = s.subscribe(() => changes++);
     const todo = s.create({ title: "a" });
     s.update(todo.id, { title: "b" });
-    s.linkThread(todo.id, "th1");
-    s.linkThread(todo.id, "th1");
-    s.unlinkThread(todo.id, "missing");
     s.forgetThread("missing");
     s.delete(todo.id);
     unsubscribe();
     s.create({ title: "c" });
-    expect(changes).toBe(4);
+    expect(changes).toBe(3);
   });
 
   it("returns undefined when updating a missing Todo", () => {
@@ -298,13 +292,6 @@ describe("TodoStore", () => {
       s.appendEvent(a.id, { kind: "notified", actor: "booker", threadId: "work" });
       expect(s.countEvents("notified", "researcher", "2026-01-01T00:00:00.000Z")).toBe(2);
       expect(s.countEvents("notified", "researcher", "2027-01-01T00:00:00.000Z")).toBe(0);
-    });
-
-    it("caps linked threads", () => {
-      const s = store();
-      const todo = s.create({ title: "a", threadIds: Array.from({ length: 50 }, (_, i) => `th${i}`) });
-      expect(s.linkThread(todo.id, "one-more")!.threadIds).toHaveLength(50);
-      expect(s.linkThread(todo.id, "th3")!.threadIds).toHaveLength(50);
     });
   });
 });

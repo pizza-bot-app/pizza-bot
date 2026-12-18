@@ -22,11 +22,12 @@ function testApp() {
     agentStatus: (id) => (id === "researcher" ? { name: "Researcher", description: "Finds sources.", ready: true } : undefined),
     readyAgents: () => [],
     announce: () => {},
+    readMessages: async () => [],
     deleteThreads: () => {},
     timezone: "UTC",
   });
   return {
-    routes: todoRoutes({ todoService, todoStore: appDb.todos, threadStore: appDb.threadStore }),
+    routes: todoRoutes({ todoService }),
     appDb,
   };
 }
@@ -91,24 +92,24 @@ describe("todoRoutes", () => {
     expect((await routes.request("/todos/missing", json("PATCH", { title: "x" }))).status).toBe(404);
   });
 
-  it("flags a thread into a Todo and refuses unknown threads", async () => {
-    const { routes } = testApp();
-    const flagged = await routes.request("/todos", json("POST", { title: "Lunch plans", threadIds: ["th1"] }));
-    expect(((await flagged.json()) as Todo).threadIds).toEqual(["th1"]);
-    expect((await routes.request("/todos", json("POST", { title: "x", threadIds: ["nope"] }))).status).toBe(400);
+  it("flags a thread into a Todo as its origin and refuses unknown and work threads", async () => {
+    const { routes, appDb } = testApp();
+    const flagged = await routes.request("/todos", json("POST", { title: "Lunch plans", originThreadId: "th1" }));
+    expect(((await flagged.json()) as Todo).originThreadId).toBe("th1");
+    expect((await routes.request("/todos", json("POST", { title: "x", originThreadId: "nope" }))).status).toBe(400);
+    appDb.threadStore.create({ threadId: "work", background: true, agentId: "researcher" });
+    const fromWork = await routes.request("/todos", json("POST", { title: "x", originThreadId: "work" }));
+    expect(fromWork.status).toBe(400);
+    expect(await fromWork.json()).toMatchObject({ detail: expect.stringContaining("work thread") });
   });
 
-  it("links and unlinks threads", async () => {
+  it("keeps the origin read-only and serves no link routes", async () => {
     const { routes, appDb } = testApp();
-    const todo = appDb.todos.create({ title: "Pay invoice", threadIds: ["th1"] });
-    const linked = await routes.request(`/todos/${todo.id}/threads/th2`, { method: "PUT" });
-    expect(((await linked.json()) as Todo).threadIds).toEqual(["th1", "th2"]);
-    expect((await routes.request(`/todos/${todo.id}/threads/nope`, { method: "PUT" })).status).toBe(404);
-    expect((await routes.request("/todos/missing/threads/th1", { method: "PUT" })).status).toBe(404);
-
-    const unlinked = await routes.request(`/todos/${todo.id}/threads/th1`, { method: "DELETE" });
-    expect(((await unlinked.json()) as Todo).threadIds).toEqual(["th2"]);
-    expect((await routes.request("/todos/missing/threads/th1", { method: "DELETE" })).status).toBe(404);
+    const todo = appDb.todos.create({ title: "Pay invoice", originThreadId: "th1" });
+    const patched = await routes.request(`/todos/${todo.id}`, json("PATCH", { title: "Pay it", originThreadId: "th2" }));
+    expect(((await patched.json()) as Todo).originThreadId).toBe("th1");
+    expect((await routes.request(`/todos/${todo.id}/threads/th2`, { method: "PUT" })).status).toBe(404);
+    expect((await routes.request(`/todos/${todo.id}/threads/th1`, { method: "DELETE" })).status).toBe(404);
   });
 
   it("assigns, reschedules, and unassigns in the same PATCH as other edits", async () => {

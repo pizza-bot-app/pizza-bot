@@ -19,7 +19,6 @@ function todo(id: string, fields: Partial<Todo> = {}): Todo {
     importance: "normal",
     steps: [],
     completed: false,
-    threadIds: [],
     history: [],
     workThreads: [],
     createdAt: "2026-11-01T00:00:00.000Z",
@@ -40,7 +39,6 @@ const handlers = {
   onCreate: vi.fn(),
   onUpdate: vi.fn(),
   onDelete: vi.fn(),
-  onUnlinkThread: vi.fn(),
   onOpenThread: vi.fn(),
 };
 
@@ -49,7 +47,7 @@ describe("TodosModule", () => {
     todo("Send the deck", {
       dueDate: "2026-11-20",
       importance: "high",
-      threadIds: ["t1"],
+      originThreadId: "t1",
       steps: [
         { id: "s1", title: "Draft", completed: true },
         { id: "s2", title: "Review", completed: false },
@@ -59,7 +57,7 @@ describe("TodosModule", () => {
     todo("Filed taxes", { completed: true, completedAt: "2026-11-10T00:00:00.000Z" }),
   ];
 
-  it("lists incomplete todos with their due date, steps, links, and importance", () => {
+  it("lists incomplete todos with their due date, steps, and importance", () => {
     const html = wrap(
       <TodosModule todos={todos} threadTitles={new Map()} today={TODAY} {...handlers} />,
     );
@@ -68,7 +66,7 @@ describe("TodosModule", () => {
     expect(html).not.toContain("Filed taxes");
     expect(html).toContain(`class="todo-due overdue"`);
     expect(html).toContain("1 of 2");
-    expect(html).toContain('title="1 linked conversation"');
+    expect(html).not.toContain("linked conversation");
     expect(html).toContain('aria-label="Remove importance from “Send the deck”"');
     expect(html).toContain('placeholder="Add a todo"');
   });
@@ -110,13 +108,13 @@ describe("TodosModule", () => {
 });
 
 describe("TodoDetail", () => {
-  it("shows steps, the due date, and linked conversations by title", () => {
+  it("shows steps, the due date, and the origin conversation by title", () => {
     const html = wrap(
       <TodoDetail
         todo={todo("Reply to Dana", {
           dueDate: TODAY,
           notes: "Mention the budget",
-          threadIds: ["t1", "gone"],
+          originThreadId: "t1",
           steps: [{ id: "s1", title: "Check numbers", completed: true }],
         })}
         today={TODAY}
@@ -125,7 +123,6 @@ describe("TodoDetail", () => {
         automationsEnabled
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
-        onUnlinkThread={vi.fn()}
         onOpenThread={vi.fn()}
       />,
     );
@@ -134,9 +131,9 @@ describe("TodoDetail", () => {
     expect(html).toContain('value="2026-11-26"');
     expect(html).toContain('min="1900-01-01" max="2999-12-31"');
     expect(html).toMatch(/class="todo-due">Today</);
-    expect(html).toContain("Budget thread");
-    expect(html).toContain('aria-label="Unlink “Budget thread”"');
-    expect(html).toContain(">Conversation</button>");
+    expect(html).toContain("> From</h3>");
+    expect(html).toContain(">Budget thread</button>");
+    expect(html).not.toContain("Unlink");
     expect(html).toContain("Mention the budget");
   });
 });
@@ -181,7 +178,6 @@ describe("agent-owned todos", () => {
         automationsEnabled
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
-        onUnlinkThread={vi.fn()}
         onOpenThread={vi.fn()}
         {...fields}
       />,
@@ -229,7 +225,6 @@ describe("agent-owned todos", () => {
         onCreate={vi.fn()}
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
-        onUnlinkThread={vi.fn()}
         onOpenThread={vi.fn()}
       />,
     );
@@ -263,7 +258,6 @@ describe("todo refinements", () => {
         automationsEnabled
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
-        onUnlinkThread={vi.fn()}
         onOpenThread={vi.fn()}
       />,
     );

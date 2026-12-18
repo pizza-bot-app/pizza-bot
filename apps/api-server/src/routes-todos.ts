@@ -6,7 +6,7 @@ import { TodoRefusal } from "./todo-service.js";
 
 const patchSchema = todoPatchSchema.extend(todoAssignmentSchema.shape);
 
-export function todoRoutes(host: Pick<AgentHost, "todoService" | "todoStore" | "threadStore">): Hono {
+export function todoRoutes(host: Pick<AgentHost, "todoService">): Hono {
   const app = new Hono();
   const todos = host.todoService;
 
@@ -15,11 +15,12 @@ export function todoRoutes(host: Pick<AgentHost, "todoService" | "todoStore" | "
   app.post("/todos", async (c) => {
     const parsed = todoCreateSchema.safeParse(await c.req.json().catch(() => undefined));
     if (!parsed.success) return c.json({ error: "invalid", detail: describe(parsed.error) }, 400);
-    const unknown = parsed.data.threadIds?.find((id) => !host.threadStore.get(id));
-    if (unknown !== undefined) {
-      return c.json({ error: "invalid", detail: `thread ${JSON.stringify(unknown)} not found` }, 400);
+    try {
+      return c.json(todos.create(parsed.data), 201);
+    } catch (error) {
+      if (error instanceof TodoRefusal) return c.json({ error: "invalid", detail: error.message }, 400);
+      throw error;
     }
-    return c.json(todos.create(parsed.data), 201);
   });
 
   app.get("/todos/:todo_id", (c) => {
@@ -59,19 +60,6 @@ export function todoRoutes(host: Pick<AgentHost, "todoService" | "todoStore" | "
   });
 
   app.delete("/todos/:todo_id", (c) => c.json({ deleted: todos.delete(c.req.param("todo_id")) }));
-
-  app.put("/todos/:todo_id/threads/:thread_id", (c) => {
-    const threadId = c.req.param("thread_id");
-    if (!host.threadStore.get(threadId)) return c.json({ error: "not_found", detail: "thread not found" }, 404);
-    const todo = todos.linkThread(c.req.param("todo_id"), threadId);
-    return todo ? c.json(todo) : c.json({ error: "not_found" }, 404);
-  });
-
-  app.delete("/todos/:todo_id/threads/:thread_id", (c) => {
-    const id = c.req.param("todo_id");
-    const todo = host.todoStore.unlinkThread(id, c.req.param("thread_id"));
-    return todo ? c.json(todos.get(id)) : c.json({ error: "not_found" }, 404);
-  });
 
   return app;
 }
