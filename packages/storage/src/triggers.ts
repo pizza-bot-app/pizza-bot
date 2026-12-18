@@ -474,6 +474,11 @@ export class TriggerStore {
       .run(error, now, threadId);
   }
 
+  /** Deletes an occurrence that never produced a run; one with a run keeps its record. */
+  deleteOccurrence(id: string): void {
+    this.db.prepare("DELETE FROM trigger_occurrences WHERE id = ? AND status IN ('pending', 'running')").run(id);
+  }
+
   killOccurrence(id: string, error: string, now: string): void {
     this.db
       .prepare(

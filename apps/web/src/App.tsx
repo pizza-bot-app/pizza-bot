@@ -33,7 +33,11 @@ import type { WorkThreadHint } from "./components/todos/TodoDetail.js";
 import { SnoozeMenu } from "./components/SnoozeMenu.js";
 import { FlagThreadButton } from "./components/todos/FlagThreadButton.js";
 import { flaggedThreadTodos, openTodoForThread, todoForThread } from "./lib/todo-views.js";
-import { activeSnooze, knownWorkThreads, snoozePresets } from "./lib/todo-ownership.js";
+import { InboxTodoPane } from "./components/todos/InboxTodoPane.js";
+import { ownerDisplayName } from "./components/todos/TodoDetail.js";
+import { inboxTodoItems } from "./lib/todo-ownership.js";
+import { todoRowId } from "./lib/inbox-views.js";
+import { activeSnooze, knownWorkThreads, snoozePresets, workThreadOwned } from "./lib/todo-ownership.js";
 import { formatSnoozeTime, isWaiting } from "./lib/inbox-views.js";
 import { recipientOptions, threadAgent } from "./lib/thread-agent.js";
 import { subscribeSidebarRefresh } from "./sidebar-refresh.js";
@@ -170,7 +174,7 @@ export function App() {
   );
 
   const triggers = useTriggers(client, 5_000, visibleAdmin.triggers);
-  const graphs = useGraphs(client, 5_000, visibleAdmin.graphs || view === "todos");
+  const graphs = useGraphs(client, 5_000, visibleAdmin.graphs);
   const todos = useTodos(client);
   const refreshTodos = todos.refresh;
   const threadTodos = useMemo(() => flaggedThreadTodos(todos.todos), [todos.todos]);
@@ -184,7 +188,10 @@ export function App() {
 
   const [threadTitles, setThreadTitles] = useState<Map<string, string>>(() => new Map());
   const [threadActivity, setThreadActivity] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [returnThreadId, setReturnThreadId] = useState<string | null>(null);
+  // The Inbox's selected Todo row; with an active thread too, that thread is its transcript.
+  const [activeTodoId, setActiveTodoId] = useState<string | null>(null);
+  const activeTodoIdRef = useRef(activeTodoId);
+  activeTodoIdRef.current = activeTodoId;
   const [threadModels, setThreadModels] = useState<Map<string, string>>(() => new Map());
   // A thread's graph is fixed at creation, so entries are only ever added.
   const [threadGraphIds, setThreadGraphIds] = useState<Map<string, string>>(() => new Map());
@@ -232,7 +239,8 @@ export function App() {
   const snoozeWakeRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const seedThreadMetadataRef = useRef<(rows: ThreadInfo[]) => void>(() => {});
   const seedThreadMetadata = useCallback((rows: ThreadInfo[]) => {
-    setThreadCount(rows.filter((row) => isWaiting(row)).length);
+    // A waiting work thread is counted by its Todo's row instead.
+    setThreadCount(rows.filter((row) => isWaiting(row) && !row.background).length);
     clearTimeout(snoozeWakeRef.current);
     const wakeAt = Math.min(
       ...rows.filter((row) => row.awaitingAction && activeSnooze(row.snoozedUntil)).map((row) => Date.parse(row.snoozedUntil!)),
@@ -293,11 +301,14 @@ export function App() {
     });
     // On the first load, land on the most recent persisted conversation without
     // overriding a thread the user already opened.
-    if (!didAutoOpenRef.current && activeThreadIdRef.current === null) {
+    if (!didAutoOpenRef.current && activeThreadIdRef.current === null && activeTodoIdRef.current === null) {
       didAutoOpenRef.current = true;
-      const waiting = rows.filter((row) => isWaiting(row));
+      const waiting = rows.filter((row) => isWaiting(row) && (!row.background || row.todoId));
       const threadId = initialThreadId(waiting.length > 0 ? waiting : rows.filter((row) => !row.background));
-      if (threadId) {
+      const waitingTodo = rows.find((row) => row.threadId === threadId && row.background)?.todoId;
+      if (waitingTodo) {
+        setActiveTodoId(waitingTodo);
+      } else if (threadId) {
         setOpenedThreads((prev) =>
           prev.has(threadId) ? prev : new Set(prev).add(threadId),
         );
@@ -332,10 +343,9 @@ export function App() {
 
   useEffect(() => {
     const known = knownWorkThreads(todos.todos);
-    noteAgentThreads(known.agents);
-    noteGraphThreads(known.graphs);
-    noteBackgroundThreads([...known.agents, ...known.graphs].map((entry) => entry.threadId));
-  }, [todos.todos, noteAgentThreads, noteBackgroundThreads, noteGraphThreads]);
+    noteAgentThreads(known);
+    noteBackgroundThreads(known.map((entry) => entry.threadId));
+  }, [todos.todos, noteAgentThreads, noteBackgroundThreads]);
 
   // Only the active pane renders; every thread's run remains owned by the store.
   // A thread is in this set once opened from a persisted source, meaning it should
@@ -356,10 +366,15 @@ export function App() {
   const searchTargetToken = useRef(0);
   const [threadCount, setThreadCount] = useState(0);
   const [threadsSeeded, setThreadsSeeded] = useState(false);
+  const waitingTodoCount = useMemo(
+    () => todos.todos.filter((todo) => todo.attention?.kind === "waiting").length,
+    [todos.todos],
+  );
+  const waitingCount = threadCount + waitingTodoCount;
   const baseTitleRef = useRef(document.title);
   useEffect(() => {
-    document.title = threadCount > 0 ? `(${threadCount}) ${baseTitleRef.current}` : baseTitleRef.current;
-  }, [threadCount]);
+    document.title = waitingCount > 0 ? `(${waitingCount}) ${baseTitleRef.current}` : baseTitleRef.current;
+  }, [waitingCount]);
   const notify = useAppToast();
   const [showRail, setShowRail] = useState(false);
 
@@ -372,19 +387,31 @@ export function App() {
   const { cycler: history } = usePromptHistory();
 
   const openThread = useCallback((threadId: string, hydrate: boolean) => {
+    setActiveTodoId(null);
     if (hydrate) setOpenedThreads((prev) => (prev.has(threadId) ? prev : new Set(prev).add(threadId)));
     setActiveThreadId(threadId);
     setRevealToken((n) => n + 1);
     setMobileListVisible(false);
   }, []);
 
+  const todosRef = useRef(todos.todos);
+  todosRef.current = todos.todos;
+  const onSelectTodo = useCallback((todoId: string) => {
+    setSearchTarget(null);
+    setActiveTodoId(todoId);
+    setActiveThreadId(null);
+    setRevealToken((n) => n + 1);
+    setMobileListVisible(false);
+  }, []);
   const openNotifiedThread = useCallback(
     (threadId: string) => {
       setView("inbox");
       setSearchTarget(null);
-      openThread(threadId, true);
+      const todo = backgroundThreadIds.has(threadId) ? todoForThread(todosRef.current, threadId) : undefined;
+      if (todo) onSelectTodo(todo.id);
+      else openThread(threadId, true);
     },
-    [openThread],
+    [openThread, onSelectTodo, backgroundThreadIds],
   );
   // A thread that starts waiting on the user while they are elsewhere is easy to miss in a count.
   const snoozeActive = useCallback(
@@ -420,8 +447,20 @@ export function App() {
       const [later] = snoozePresets();
       if (later) void snoozeActive(later.until);
     },
-    { enabled: view === "inbox" && activeThreadId !== null && awaitingThreadIds.has(activeThreadId) },
+    {
+      enabled:
+        view === "inbox" &&
+        activeThreadId !== null &&
+        awaitingThreadIds.has(activeThreadId) &&
+        !backgroundThreadIds.has(activeThreadId),
+    },
   );
+  const activeTodo = activeTodoId ? todos.todos.find((todo) => todo.id === activeTodoId) : undefined;
+  const inboxTodo = activeThreadId ? undefined : activeTodo;
+  // The thread on screen for notification purposes: a shown Todo stands for its work thread.
+  const shownThreadId = activeThreadId ?? inboxTodo?.backgroundThreadId ?? null;
+  const shownThreadIdRef = useRef(shownThreadId);
+  shownThreadIdRef.current = shownThreadId;
   const seenWaitingRef = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!threadsSeeded) return;
@@ -435,7 +474,7 @@ export function App() {
     for (const threadId of awaitingThreadIds) {
       if (seenWaitingRef.current.has(threadId)) continue;
       seenWaitingRef.current.add(threadId);
-      if (viewRef.current === "inbox" && threadId === activeThreadIdRef.current) continue;
+      if (viewRef.current === "inbox" && threadId === shownThreadIdRef.current) continue;
       notify({
         title: `${threadTitles.get(threadId) ?? "A conversation"} is waiting on you`,
         tone: "warning",
@@ -447,25 +486,29 @@ export function App() {
   const openTodoThread = useCallback(
     (threadId: string, workThread?: WorkThreadHint) => {
       if (workThread) {
-        if ("graphId" in workThread) noteGraphThreads([{ threadId, graphId: workThread.graphId }]);
-        else noteAgentThreads([{ threadId, agentId: workThread.agentId }]);
+        noteAgentThreads([{ threadId, agentId: workThread.agentId }]);
         noteBackgroundThreads([threadId]);
         setThreadTitles((prev) =>
           prev.has(threadId) ? prev : new Map(prev).set(threadId, workThread.title),
         );
       }
-      openNotifiedThread(threadId);
-      setReturnThreadId(threadId);
+      // A work thread's transcript keeps its Todo for "Back to todo"; a linked conversation is just opened.
+      const todo = workThread ? todoForThread(todosRef.current, threadId) : undefined;
+      setView("inbox");
+      setSearchTarget(null);
+      openThread(threadId, true);
+      if (todo) setActiveTodoId(todo.id);
     },
-    [noteAgentThreads, noteBackgroundThreads, noteGraphThreads, openNotifiedThread],
+    [noteAgentThreads, noteBackgroundThreads, openThread],
   );
   const desktopNotifications = useDesktopNotifications(
     openNotifiedThread,
-    activeThreadId,
+    shownThreadId,
   );
 
   const onSelectThread = useCallback((threadId: string) => {
     setSearchTarget(null);
+    setActiveTodoId(null);
     setActiveThreadId(threadId);
     setRevealToken((n) => n + 1);
     setMobileListVisible(false);
@@ -473,7 +516,7 @@ export function App() {
 
   const onBackToList = useCallback(() => setMobileListVisible(true), []);
 
-  const showMobileList = mobileListVisible || activeThreadId === null;
+  const showMobileList = mobileListVisible || (activeThreadId === null && activeTodo === undefined);
 
   // The mobile rail is a per-conversation drawer: close it on entering mobile and
   // whenever the list shows, so it never reopens over the next thread unasked.
@@ -565,15 +608,16 @@ export function App() {
   );
 
   const onMessageAgent = useCallback(
-    async (agentId: string) => {
-      const home = await client.openAgentHome(agentId);
-      noteAgentThreads([home]);
-      setThreadTitles((prev) =>
-        prev.get(home.threadId) === home.title ? prev : new Map(prev).set(home.threadId, home.title),
-      );
-      openNotifiedThread(home.threadId);
+    (agentId: string) => {
+      shouldFocusComposerRef.current = true;
+      setSearchTarget(null);
+      setView("inbox");
+      const threadId = freshThreadId();
+      blankDraftsRef.current.add(threadId);
+      setThreadDrafts((prev) => new Map(prev).set(threadId, { agentId }));
+      openThread(threadId, false);
     },
-    [client, noteAgentThreads, openNotifiedThread],
+    [openThread],
   );
 
   const onOpenSearchHit = useCallback(
@@ -701,6 +745,15 @@ export function App() {
     ? (threadAgentIds.get(activeThreadId) ?? activeDraft?.agentId)
     : undefined;
   const catalogAgents = agentsAdmin.agents.agents;
+  const todoItems = useMemo(
+    () =>
+      inboxTodoItems(
+        todos.todos,
+        (id) => ownerDisplayName(id, catalogAgents),
+        activeTodoId ?? undefined,
+      ),
+    [todos.todos, catalogAgents, activeTodoId],
+  );
   const activeAgent = useMemo(
     () => threadAgent(activeAgentId, catalogAgents, agent),
     [activeAgentId, agent, catalogAgents],
@@ -741,7 +794,6 @@ export function App() {
                 todos={todos.todos}
                 threadTitles={threadTitles}
                 agents={catalogAgents}
-                graphs={graphs.listing.graphs}
                 automationsEnabled={features.enableAutomations}
                 awaitingThreadIds={awaitingThreadIds}
                 threadActivity={threadActivity}
@@ -749,7 +801,8 @@ export function App() {
                 onUpdate={todos.update}
                 onDelete={todos.remove}
                 onUnlinkThread={todos.unlinkThread}
-                onCheckIn={todos.checkIn}
+                onComment={todos.comment}
+                loadTodo={todos.load}
                 onOpenThread={openTodoThread}
               />
             </div>
@@ -806,6 +859,18 @@ export function App() {
                 onGenerate={agentsAdmin.generate}
                 onOpenPlugin={openPlugin}
                 onMessage={onMessageAgent}
+                todosFor={(agentId) =>
+                  todos.todos
+                    .filter((todo) => todo.owner === agentId)
+                    .sort((a, b) => Number(a.completed) - Number(b.completed))
+                    .map((todo) => ({
+                      id: todo.id,
+                      title: todo.title,
+                      completed: todo.completed,
+                      waiting: todo.backgroundThreadId !== undefined && awaitingThreadIds.has(todo.backgroundThreadId),
+                    }))
+                }
+                onOpenTodo={openTodo}
                 onGetMemory={(id) => client.getAgentMemory(id)}
                 onSaveMemory={(id, content) => client.setAgentMemory(id, content)}
               />
@@ -904,7 +969,7 @@ export function App() {
                 isMobile ? (showMobileList ? " mobile-list" : " mobile-chat") : ""
               }`}
             >
-              <ModuleHeader icon={<Inbox size={18} />} title={L.inboxSection} count={threadCount}>
+              <ModuleHeader icon={<Inbox size={18} />} title={L.inboxSection} count={waitingCount}>
                 <span className="module-header-spacer" />
                 {!activeGraphId && !isMobile && (
                   <button
@@ -925,8 +990,9 @@ export function App() {
                 <Sidebar
                   client={client}
                   openedThreads={openedThreads}
-                  activeThreadId={activeThreadId}
+                  activeThreadId={activeTodo ? todoRowId(activeTodo.id) : activeThreadId}
                   onSelect={onSelectThread}
+                  onSelectTodo={onSelectTodo}
                   onNewChat={onNewChat}
                   onOpenThread={(threadId) => openThread(threadId, true)}
                   onOpenSearchHit={onOpenSearchHit}
@@ -935,6 +1001,7 @@ export function App() {
                   onMetadataChanged={onMetadataChanged}
                   threadTitles={threadTitles}
                   threadTodos={threadTodos}
+                  todoItems={todoItems}
                   awaitingThreadIds={awaitingThreadIds}
                   backgroundThreadIds={backgroundThreadIds}
                   revealToken={revealToken}
@@ -945,27 +1012,39 @@ export function App() {
                 <main className="content">
                   <div className={panesClass(railVisible)}>
                     <section className="chat-pane">
-                      {activeThreadId && activeThreadId === returnThreadId && (
+                      {activeThreadId && activeTodo && (
                         <button
                           type="button"
                           className="thread-back-to-todo"
-                          onClick={() => {
-                            const todo = todoForThread(todos.todos, activeThreadId);
-                            setReturnThreadId(null);
-                            if (todo) openTodo(todo.id);
-                            else setView("todos");
-                          }}
+                          onClick={() => onSelectTodo(activeTodo.id)}
                         >
                           <ArrowLeft size={13} aria-hidden="true" />
-                          Back to todo
-                          {(() => {
-                            const todo = todoForThread(todos.todos, activeThreadId);
-                            return todo ? `: ${todo.title}` : "";
-                          })()}
+                          Back to todo: {activeTodo.title}
                         </button>
                       )}
                       <div className="pane-slot" style={{ display: "flex" }}>
-                        {activeThreadId && activeGraphId ? (
+                        {inboxTodo ? (
+                          <InboxTodoPane
+                            key={inboxTodo.id}
+                            todo={inboxTodo}
+                            threadTitles={threadTitles}
+                            agents={catalogAgents}
+                            automationsEnabled={features.enableAutomations}
+                            awaitingThreadIds={awaitingThreadIds}
+                            threadActivity={threadActivity}
+                            onUpdate={todos.update}
+                            onDelete={async (id) => {
+                              const deleted = await todos.remove(id);
+                              if (deleted) setActiveTodoId((active) => (active === id ? null : active));
+                              return deleted;
+                            }}
+                            onUnlinkThread={todos.unlinkThread}
+                            onComment={todos.comment}
+                            loadTodo={todos.load}
+                            onOpenThread={openTodoThread}
+                            {...(isMobile ? { onBack: onBackToList } : {})}
+                          />
+                        ) : activeThreadId && activeGraphId ? (
                           <GraphRunPane
                             key={activeThreadId}
                             client={client}
@@ -1019,20 +1098,21 @@ export function App() {
                               searchTarget?.threadId === activeThreadId ? searchTarget : undefined
                             }
                             onSearchTargetHandled={onSearchTargetHandled}
-                            {...(activeAgentId && backgroundThreadIds.has(activeThreadId)
+                            {...(backgroundThreadIds.has(activeThreadId)
                               ? {
                                   workThread: {
-                                    onOpenConversation: () => {
-                                      onMessageAgent(activeAgentId).catch((error: unknown) =>
-                                        console.error("open agent conversation failed", error),
-                                      );
+                                    owned: workThreadOwned(todoForThread(todos.todos, activeThreadId), activeThreadId, activeAgentId, todos.loading),
+                                    onOpenTodo: () => {
+                                      const todo = todoForThread(todos.todos, activeThreadId);
+                                      if (todo) onSelectTodo(todo.id);
+                                      else setView("todos");
                                     },
                                   },
                                 }
                               : {})}
                             headerActions={
                               <>
-                                {awaitingThreadIds.has(activeThreadId) && (
+                                {awaitingThreadIds.has(activeThreadId) && !backgroundThreadIds.has(activeThreadId) && (
                                   <SnoozeMenu labeled={!isMobile} onSnooze={(until) => void snoozeActive(until)} />
                                 )}
                                 {threadTitles.has(activeThreadId) &&

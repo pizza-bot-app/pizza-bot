@@ -20,6 +20,48 @@ afterEach(() => {
 });
 
 describe("TodoStore", () => {
+  it("lists each Todo's events from its second-latest check-in on, and every work thread", () => {
+    const s = store();
+    const todo = s.create({ title: "Compare flights" });
+    s.appendEvent(todo.id, { kind: "comment", actor: "user", note: "early" });
+    s.appendEvent(todo.id, { kind: "check-in", actor: "researcher", threadId: "t1", reason: "assigned" });
+    s.appendEvent(todo.id, { kind: "progress", actor: "researcher", note: "old" });
+    s.appendEvent(todo.id, { kind: "check-in", actor: "booker", threadId: "t2", reason: "assigned" });
+    s.appendEvent(todo.id, { kind: "comment", actor: "user", note: "middle" });
+    s.appendEvent(todo.id, { kind: "check-in", actor: "booker", threadId: "t2", reason: "comment" });
+    s.appendEvent(todo.id, { kind: "comment", actor: "user", note: "latest" });
+    const aged = s.create({ title: "Book the venue" });
+    s.appendEvent(aged.id, { kind: "failed", actor: "researcher", threadId: "t3", note: "older" });
+    s.appendEvent(aged.id, { kind: "failed", actor: "researcher", threadId: "t3", note: "newest" });
+    for (let i = 0; i < 3; i++) s.appendEvent(aged.id, { kind: "check-in", actor: "researcher", threadId: "t3", reason: "cron" });
+    expect(s.list().find((t) => t.id === aged.id)!.history.map((e) => e.note ?? e.kind)).toEqual(["newest", "check-in", "check-in"]);
+    const chatty = s.create({ title: "Plan the offsite" });
+    s.appendEvent(chatty.id, { kind: "check-in", actor: "researcher", threadId: "t4", reason: "assigned" });
+    s.appendEvent(chatty.id, { kind: "notified", actor: "researcher", threadId: "t4", note: "update" });
+    for (let i = 0; i < 150; i++) s.appendEvent(chatty.id, { kind: "comment", actor: "user", note: `c${i}` });
+    const capped = s.list().find((t) => t.id === chatty.id)!.history;
+    expect(capped.length).toBe(102);
+    expect(capped.slice(0, 2).map((e) => e.kind)).toEqual(["check-in", "notified"]);
+    expect(capped.at(-1)!.note).toBe("c149");
+    const mine = s.create({ title: "Pack" });
+    for (let i = 0; i < 150; i++) s.appendEvent(mine.id, { kind: "comment", actor: "user", note: `m${i}` });
+    expect(s.list().find((t) => t.id === mine.id)!.history.length).toBe(100);
+    expect(s.get(mine.id)!.history.length).toBe(150);
+    const untouched = s.create({ title: "Renew passport" });
+    s.appendEvent(untouched.id, { kind: "comment", actor: "user", note: "only" });
+
+    const listed = s.list().find((t) => t.id === todo.id)!;
+    expect(listed.history.map((e) => e.note ?? e.kind)).toEqual(["check-in", "middle", "check-in", "latest"]);
+    expect(s.get(todo.id)!.history.length).toBeGreaterThan(listed.history.length);
+    expect(s.list().find((t) => t.id === untouched.id)!.history.map((e) => e.note)).toContain("only");
+    const threads = [
+      { threadId: "t1", agentId: "researcher" },
+      { threadId: "t2", agentId: "booker" },
+    ];
+    expect(listed.workThreads).toEqual(threads);
+    expect(s.get(todo.id)!.workThreads).toEqual(threads);
+  });
+
   it("creates a plain to-do with defaults", () => {
     const todo = store().create({ title: "Buy flour" });
     expect(todo).toMatchObject({
@@ -139,7 +181,7 @@ describe("TodoStore", () => {
   });
 
   describe("ownership and timeline", () => {
-    it("records assignment, handoff, and unassignment, and resets the background thread", () => {
+    it("records assignment, reassignment, and unassignment, and resets the background thread", () => {
       const s = store(ticking());
       const todo = s.create({ title: "Research flights" });
       expect(todo.history).toEqual([]);
@@ -148,16 +190,16 @@ describe("TodoStore", () => {
       s.setBackgroundThread(todo.id, "bg-1");
       expect(s.forBackgroundThread("bg-1")?.id).toBe(todo.id);
 
-      const handed = s.setOwner(todo.id, "booker", { actor: "researcher", note: "Found options; book one." })!;
-      expect(handed.owner).toBe("booker");
-      expect(handed.backgroundThreadId).toBeUndefined();
+      const reassigned = s.setOwner(todo.id, "booker", { actor: "user" })!;
+      expect(reassigned.owner).toBe("booker");
+      expect(reassigned.backgroundThreadId).toBeUndefined();
       expect(s.forBackgroundThread("bg-1")).toBeUndefined();
 
       const cleared = s.setOwner(todo.id, null, { actor: "user" })!;
       expect(cleared.owner).toBeUndefined();
       expect(cleared.history.map((event) => [event.kind, event.actor, event.agentId, event.note])).toEqual([
         ["assigned", "user", "researcher", undefined],
-        ["assigned", "researcher", "booker", "Found options; book one."],
+        ["assigned", "user", "booker", undefined],
         ["unassigned", "user", undefined, undefined],
       ]);
     });
@@ -196,16 +238,6 @@ describe("TodoStore", () => {
   });
 
   describe("refinements", () => {
-    it("stores a graph owner apart from an agent owner", () => {
-      const s = store();
-      const todo = s.create({ title: "Triage" });
-      const graphOwned = s.setOwner(todo.id, "graph:triage", { actor: "researcher", note: "Routine" })!;
-      expect(graphOwned.ownerGraph).toBe("triage");
-      expect(graphOwned.owner).toBeUndefined();
-      expect(graphOwned.history.at(-1)).toMatchObject({ kind: "assigned", agentId: "graph:triage" });
-      expect(s.setOwner(todo.id, "graph:triage", { actor: "user" })!.history).toHaveLength(1);
-    });
-
     it("snoozes and lifts the snooze on the timeline, and a new owner starts unsnoozed", () => {
       const s = store(ticking());
       const todo = s.create({ title: "a" });
@@ -221,49 +253,49 @@ describe("TodoStore", () => {
       expect(s.setOwner(todo.id, "booker", { actor: "researcher" })!.snoozedUntil).toBeUndefined();
     });
 
-    it("counts budgeted check-ins since the user last assigned it", () => {
+    it("marks a Todo unread until the user opens it", () => {
       const s = store(ticking());
+      const a = s.create({ title: "a" });
+      expect(s.get(a.id)!.unread).toBeUndefined();
+      s.setUnread(a.id, true);
+      expect(s.get(a.id)!.unread).toBe(true);
+      s.update(a.id, { title: "b" });
+      expect(s.get(a.id)!.unread).toBe(true);
+      s.setUnread(a.id, false);
+      expect(s.get(a.id)!.unread).toBeUndefined();
+    });
+
+    it("clears unread when the Todo changes hands, and when a patch says so", () => {
+      const s = store();
       const todo = s.create({ title: "a" });
-      expect(s.get(todo.id)!.notify).toBe("immediate");
       s.setOwner(todo.id, "researcher", { actor: "user" });
-      s.setPreferences(todo.id, { maxCheckIns: 3, notify: "digest" });
-      s.appendEvent(todo.id, { kind: "check-in", actor: "researcher", reason: "cron" });
-      s.appendEvent(todo.id, { kind: "check-in", actor: "researcher", reason: "cron" });
-      expect(s.get(todo.id)).toMatchObject({ notify: "digest", budget: { maxCheckIns: 3, used: 2 } });
-      s.setOwner(todo.id, "booker", { actor: "user" });
-      expect(s.get(todo.id)!.budget).toEqual({ maxCheckIns: 3, used: 0 });
-      expect(s.setPreferences(todo.id, { maxCheckIns: null })!.budget).toBeUndefined();
+      s.setUnread(todo.id, true);
+      expect(s.update(todo.id, { unread: false })!.unread).toBeFalsy();
+      s.setUnread(todo.id, true);
+      expect(s.setOwner(todo.id, "booker", { actor: "user" })!.unread).toBeFalsy();
     });
 
-    it("lists children and orphans them when the parent is deleted", () => {
-      const s = store(ticking());
-      const parent = s.create({ title: "Plan trip" });
-      const child = s.create({ title: "Book hotel" }, { parentTodoId: parent.id });
-      expect(child.parentTodoId).toBe(parent.id);
-      expect(s.children(parent.id).map((todo) => todo.id)).toEqual([child.id]);
-      s.delete(parent.id);
-      expect(s.get(child.id)!.parentTodoId).toBeUndefined();
+    it("forgets a deleted work thread as the Todo's current one", () => {
+      const s = store();
+      const todo = s.create({ title: "a" });
+      s.setOwner(todo.id, "researcher", { actor: "user" });
+      s.setBackgroundThread(todo.id, "bg-1");
+      s.forgetThread("bg-1");
+      expect(s.get(todo.id)!.backgroundThreadId).toBeUndefined();
     });
 
-    it("keeps digest entries until they are deleted as delivered", () => {
-      const s = store(ticking());
-      const a = s.create({ title: "a" });
-      s.enqueueDigest("researcher", a.id, "first");
-      s.enqueueDigest("booker", a.id, "other");
-      s.enqueueDigest("researcher", a.id, "second");
-      const pending = s.pendingDigests();
-      expect(pending.get("researcher")!.map((entry) => entry.message)).toEqual(["first", "second"]);
-      s.deleteDigestEntries(pending.get("researcher")!.map((entry) => entry.id));
-      expect([...s.pendingDigests().keys()]).toEqual(["booker"]);
+    it("records no event for lifting a snooze that is not set", () => {
+      const s = store();
+      const todo = s.create({ title: "a" });
+      expect(s.setSnooze(todo.id, null, { actor: "user" })!.history).toEqual([]);
     });
 
-    it("counts delivered notifications by actor since a time", () => {
+    it("counts notifications by actor since a time", () => {
       const s = store(ticking());
       const a = s.create({ title: "a" });
-      s.appendEvent(a.id, { kind: "notified", actor: "researcher", threadId: "home" });
-      s.appendEvent(a.id, { kind: "notified", actor: "researcher", note: "queued" });
-      s.appendEvent(a.id, { kind: "notified", actor: "booker", threadId: "home" });
-      expect(s.countEvents("notified", "researcher", "2026-01-01T00:00:00.000Z", true)).toBe(1);
+      s.appendEvent(a.id, { kind: "notified", actor: "researcher", threadId: "work" });
+      s.appendEvent(a.id, { kind: "notified", actor: "researcher", threadId: "work" });
+      s.appendEvent(a.id, { kind: "notified", actor: "booker", threadId: "work" });
       expect(s.countEvents("notified", "researcher", "2026-01-01T00:00:00.000Z")).toBe(2);
       expect(s.countEvents("notified", "researcher", "2027-01-01T00:00:00.000Z")).toBe(0);
     });

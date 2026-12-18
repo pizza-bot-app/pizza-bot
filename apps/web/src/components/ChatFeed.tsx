@@ -78,8 +78,8 @@ export interface ChatFeedProps {
   searchTarget?: { messageId: string; token: number };
   onSearchTargetHandled?: (token: number) => void;
   onSurfacePointerDown?: PointerEventHandler<HTMLDivElement>;
-  /** An agent's work thread opens on its internal check-in prompt; fold it so the question is what shows. */
-  foldFirstUserMessage?: boolean;
+  /** In a work thread every user turn is an internal check-in prompt; fold each so the work is what shows. */
+  foldCheckInPrompts?: boolean;
 }
 
 /** What an agent receives when the user declines a question instead of answering it. */
@@ -94,7 +94,7 @@ export function ChatFeed({
   searchTarget,
   onSearchTargetHandled,
   onSurfacePointerDown,
-  foldFirstUserMessage = false,
+  foldCheckInPrompts = false,
 }: ChatFeedProps) {
   const assistantName = assistant?.name ?? "Pizza Bot";
   // An agent without an avatar shows its initials; only the default assistant is 🍕.
@@ -146,7 +146,7 @@ export function ChatFeed({
             description="Type a message below to start the conversation"
           />
         ) : (
-          messages.map((m, index) => {
+          messages.map((m) => {
             const rawIndex = rawIndexOf(m.id);
             const partViews = m.parts.map((part, i) => (
               <PartErrorBoundary key={i}>
@@ -160,7 +160,7 @@ export function ChatFeed({
                 />
               </PartErrorBoundary>
             ));
-            const folded = foldFirstUserMessage && index === 0 && m.role === "user";
+            const folded = foldCheckInPrompts && m.role === "user";
             return (
               <Message
                 from={m.role}

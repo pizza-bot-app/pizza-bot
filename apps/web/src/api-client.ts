@@ -21,7 +21,7 @@ import type {
   TodoCreateInput,
   TodoPatch,
 } from "@pizza-bot/core";
-import type { ThreadStateValues } from "@pizza-bot/core";
+import type { ResumeCommand, ThreadStateValues } from "@pizza-bot/core";
 import {
   threadStateWireSchema,
   updateStateWireSchema,
@@ -141,6 +141,14 @@ export class ApiClient {
     return fromWireState(decode(threadStateWireSchema, await res.json(), "getState"));
   }
 
+  /** Resumes a paused thread without attaching a stream; the run's frames still reach any observer. */
+  async respond(threadId: string, response: ResumeCommand): Promise<void> {
+    await this.send("answer", `/threads/${encodeURIComponent(threadId)}/commands`, {
+      method: "POST",
+      body: { id: Date.now(), method: "input.respond", params: { response } },
+    });
+  }
+
   async stopRun(threadId: string): Promise<void> {
     await this.send("stop run", `/threads/${encodeURIComponent(threadId)}/commands`, {
       method: "POST",
@@ -184,13 +192,6 @@ export class ApiClient {
     });
   }
 
-  /** The agent's pinned home thread, created on first use. */
-  async openAgentHome(agentId: string): Promise<ThreadInfo> {
-    return this.json("open agent conversation", `/agents/${encodeURIComponent(agentId)}/home`, {
-      method: "POST",
-    });
-  }
-
   async listFolders(): Promise<FolderInfo[]> {
     return this.json("list folders", "/folders");
   }
@@ -225,6 +226,10 @@ export class ApiClient {
     return this.json("create todo", "/todos", { method: "POST", body: input });
   }
 
+  async getTodo(todoId: string): Promise<Todo> {
+    return this.json("read todo", `/todos/${encodeURIComponent(todoId)}`);
+  }
+
   async updateTodo(todoId: string, patch: TodoPatch & TodoAssignment): Promise<Todo> {
     return this.json("update todo", `/todos/${encodeURIComponent(todoId)}`, {
       method: "PATCH",
@@ -248,8 +253,11 @@ export class ApiClient {
     return this.json("unlink todo thread", todoThreadPath(todoId, threadId), { method: "DELETE" });
   }
 
-  async checkInTodo(todoId: string): Promise<{ threadId: string; runId: string }> {
-    return this.json("check in", `/todos/${encodeURIComponent(todoId)}/check-in`, { method: "POST" });
+  async commentOnTodo(todoId: string, text: string): Promise<Todo> {
+    return this.json("comment on todo", `/todos/${encodeURIComponent(todoId)}/comments`, {
+      method: "POST",
+      body: { text },
+    });
   }
 
   async watchThreadChanges(
@@ -877,8 +885,6 @@ export interface ThreadInfo {
   graphId?: string;
   /** The agent this thread talks to; absent means Pizza Bot. Fixed at creation. */
   agentId?: string;
-  /** The agent's pinned home thread. */
-  agentHome?: boolean;
   /** An agent's work thread for a Todo; listed only while it awaits the user. */
   background?: true;
   todoId?: string;
@@ -1269,5 +1275,7 @@ function fromWireState(s: ThreadStateWire): ThreadState {
     next: s.next,
     createdAt: s.created_at,
     ...(s.awaiting_input !== undefined ? { awaitingInput: s.awaiting_input } : {}),
+    ...(s.running !== undefined ? { running: s.running } : {}),
+    ...(s.tasks ? { interrupts: s.tasks.flatMap((task) => task.interrupts ?? []) } : {}),
   };
 }

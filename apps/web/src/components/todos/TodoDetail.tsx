@@ -1,34 +1,27 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import {
-  type Todo,
-  type TodoAssignment as TodoAssignmentPatch,
-  type TodoPatch,
-} from "@pizza-bot/core";
+import type { Todo, TodoAssignment as TodoAssignmentPatch, TodoEvent, TodoPatch } from "@pizza-bot/core";
 import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
 import {
-  Bot,
   CalendarDays,
   ChevronLeft,
   Circle,
   CircleCheck,
-  CornerLeftUp,
   ListChecks,
-  ListTree,
   MessageSquare,
   Plus,
   Star,
   StickyNote,
   Trash2,
-  Workflow,
   X,
 } from "lucide-react";
 import { ConfirmationDialog } from "../ConfirmationDialog.js";
 import { relativeTime } from "../../lib/conversation.js";
 import { dueLabel, isOverdue } from "../../lib/todo-views.js";
-import { graphIdOf, ownerValue, workOwnerOf, type WorkOwner } from "../../lib/todo-ownership.js";
 import { L } from "../../lexicon.js";
-import { TodoAssignment, type TodoGraphOption } from "./TodoAssignment.js";
+import { TodoAssignment, ownerOptions } from "./TodoAssignment.js";
+import { TodoCommentBox } from "./TodoCommentBox.js";
 import { TodoTimeline } from "./TodoTimeline.js";
+import { mergedHistory, workThreadAgent } from "../../lib/todo-ownership.js";
 import {
   applyStepEdit,
   serialQueue,
@@ -39,8 +32,11 @@ import {
 } from "../../lib/todo-steps.js";
 import { dueDateCommit, DUE_DATE_MAX, DUE_DATE_MIN } from "../../lib/todo-views.js";
 
-/** Identifies a work thread (an agent's, or a graph run) so it opens correctly while unlisted. */
-export type WorkThreadHint = WorkOwner & { title: string };
+/** Identifies an agent's work thread so it opens correctly while unlisted. */
+export interface WorkThreadHint {
+  agentId: string;
+  title: string;
+}
 
 export interface TodoDetailProps {
   todo: Todo;
@@ -49,31 +45,41 @@ export interface TodoDetailProps {
   awaitingThreadIds?: ReadonlySet<string>;
   threadActivity?: ReadonlyMap<string, string>;
   agents: readonly AgentCatalogEntryInfo[];
-  graphs?: readonly TodoGraphOption[];
-  /** Every Todo, for this one's parent and subtasks. */
-  todos?: readonly Todo[];
   automationsEnabled: boolean;
   onUpdate: (patch: TodoPatch & TodoAssignmentPatch) => Promise<void>;
   onDelete: () => Promise<void>;
   onUnlinkThread: (threadId: string) => Promise<void>;
-  onCheckIn: () => Promise<void>;
+  onComment?: (text: string) => Promise<void>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
-  onSelectTodo?: (todoId: string) => void;
   onBack?: () => void;
+  /** Reads the Todo with its whole timeline; a listed Todo carries only its recent events. */
+  loadTodo?: (id: string) => Promise<Todo>;
 }
 
-/** An owner or actor's display name: an agent's name, or a `graph:<id>`'s graph name. */
-export function ownerDisplayName(
-  id: string,
-  agents: readonly AgentCatalogEntryInfo[],
-  graphs: readonly TodoGraphOption[],
-): string {
-  const graphId = graphIdOf(id);
-  if (graphId) return graphs.find((graph) => graph.id === graphId)?.name ?? graphId;
+export function ownerDisplayName(id: string, agents: readonly AgentCatalogEntryInfo[]): string {
   return agents.find((agent) => agent.id === id)?.name ?? id;
 }
 
 let localStepKey = 0;
+
+function useFullHistory(todo: Todo, loadTodo: TodoDetailProps["loadTodo"]): TodoEvent[] {
+  const [full, setFull] = useState<{ id: string; history: TodoEvent[] }>();
+  const latest = todo.history.at(-1)?.id;
+  useEffect(() => {
+    if (!loadTodo) return;
+    let alive = true;
+    loadTodo(todo.id).then(
+      (read) => {
+        if (alive) setFull({ id: read.id, history: read.history });
+      },
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [loadTodo, todo.id, latest]);
+  return mergedHistory(full?.id === todo.id ? full.history : undefined, todo.history);
+}
 
 export function TodoDetail({
   todo,
@@ -82,21 +88,22 @@ export function TodoDetail({
   awaitingThreadIds,
   threadActivity,
   agents,
-  graphs = [],
-  todos = [],
   automationsEnabled,
   onUpdate,
   onDelete,
   onUnlinkThread,
-  onCheckIn,
+  onComment,
   onOpenThread,
-  onSelectTodo,
   onBack,
+  loadTodo,
 }: TodoDetailProps) {
-  const nameOf = (id: string) => ownerDisplayName(id, agents, graphs);
-  const owner = ownerValue(todo);
-  const parent = todo.parentTodoId ? todos.find((candidate) => candidate.id === todo.parentTodoId) : undefined;
-  const subtasks = todos.filter((candidate) => candidate.parentTodoId === todo.id);
+  const nameOf = (id: string) => ownerDisplayName(id, agents);
+  const owner = todo.owner;
+  const history = useFullHistory(todo, loadTodo);
+  const wakesOwner = !!owner && !todo.completed && automationsEnabled;
+  const ownerUnavailable = owner
+    ? ownerOptions(agents, owner).find((option) => option.id === owner)?.disabledReason
+    : undefined;
   const [title, setTitle] = useState(todo.title);
   const [notes, setNotes] = useState(todo.notes);
   const [newStep, setNewStep] = useState("");
@@ -169,8 +176,10 @@ export function TodoDetail({
     setDeleteError(null);
     try {
       await onDelete();
+      setConfirmingDelete(false);
     } catch (error) {
       setDeleteError(errorMessage(error) ?? "The todo could not be deleted.");
+    } finally {
       setDeleting(false);
     }
   };
@@ -222,48 +231,10 @@ export function TodoDetail({
         agents={agents}
         automationsEnabled={automationsEnabled}
         onAssign={onUpdate}
-        onCheckIn={onCheckIn}
-        graphs={graphs}
         onOpenWorkThread={(threadId) =>
-          onOpenThread(threadId, owner ? { ...workOwnerOf(owner), title: todo.title } : undefined)
+          onOpenThread(threadId, owner ? { agentId: owner, title: todo.title } : undefined)
         }
       />
-
-      {parent && (
-        <p className="todo-parent-link">
-          <CornerLeftUp size={14} aria-hidden="true" /> {L.todoPartOf}{" "}
-          <button type="button" className="todo-timeline-link" onClick={() => onSelectTodo?.(parent.id)}>
-            {parent.title}
-          </button>
-        </p>
-      )}
-
-      {subtasks.length > 0 && (
-        <section className="todo-detail-section">
-          <h3 className="todo-detail-section-title">
-            <ListTree size={14} /> {L.todoSubtasks}
-          </h3>
-          <ul className="todo-subtasks">
-            {subtasks.map((child) => {
-              const childOwner = ownerValue(child);
-              return (
-                <li key={child.id} className={`todo-subtask${child.completed ? " completed" : ""}`}>
-                  {child.completed ? <CircleCheck size={14} aria-hidden="true" /> : <Circle size={14} aria-hidden="true" />}
-                  <button type="button" className="todo-thread-open" onClick={() => onSelectTodo?.(child.id)}>
-                    {child.title}
-                  </button>
-                  {childOwner && (
-                    <span className="todo-owner">
-                      {graphIdOf(childOwner) ? <Workflow size={11} aria-hidden="true" /> : <Bot size={11} aria-hidden="true" />}
-                      {nameOf(childOwner)}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
 
       <section className="todo-detail-section">
         <h3 className="todo-detail-section-title">
@@ -383,15 +354,27 @@ export function TodoDetail({
       </section>
 
       <TodoTimeline
-        history={todo.history ?? []}
+        history={history}
+        liveThreadId={todo.backgroundThreadId}
+        work={todo.work}
+        heldHint={wakesOwner && owner ? heldHint(nameOf(owner), ownerUnavailable) : undefined}
         nameOf={nameOf}
-        onOpenThread={(entry) =>
-          onOpenThread(
-            entry.threadId,
-            entry.workOwner ? { ...workOwnerOf(entry.workOwner), title: todo.title } : undefined,
-          )
-        }
-        {...(onSelectTodo ? { onOpenTodo: onSelectTodo } : {})}
+        {...(onComment
+          ? {
+              composer: (
+                <TodoCommentBox
+                  ownerName={owner && !todo.completed ? nameOf(owner) : undefined}
+                  wakesOwner={wakesOwner && !ownerUnavailable}
+                  waiting={todo.work === "waiting"}
+                  onComment={onComment}
+                />
+              ),
+            }
+          : {})}
+        onOpenThread={(entry) => {
+          const agentId = workThreadAgent(todo, entry.threadId) ?? entry.workOwner;
+          onOpenThread(entry.threadId, agentId ? { agentId, title: todo.title } : undefined);
+        }}
       />
 
       <footer className="todo-detail-foot">
@@ -482,4 +465,8 @@ function TodoStepRow({
       </button>
     </li>
   );
+}
+
+function heldHint(ownerName: string, unavailable: string | undefined): string {
+  return unavailable ? `${ownerName} is unavailable; it sees this once it’s ready` : `${ownerName} sees this when it’s free`;
 }

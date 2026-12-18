@@ -11,7 +11,7 @@ import { useState } from "react";
 import { Bot } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
 import { AgentEditor } from "./AgentEditor.js";
-import { AgentView } from "./AgentView.js";
+import { AgentView, type AgentTodo } from "./AgentView.js";
 import { ResourceModule, type ResourceDetailArgs } from "../ResourceModule.js";
 import { ResourceList } from "../ResourceList.js";
 import { ResourceEditorSkeleton } from "../ResourceDetailSkeleton.js";
@@ -36,8 +36,11 @@ export interface AgentsModuleProps {
   onGetDefinition: (id: string) => Promise<AgentDefinition | undefined>;
   onGenerate: (prompt: string) => Promise<AgentDraft>;
   onOpenPlugin?: (pluginName: string) => void;
-  /** Opens the agent's own conversation in the Inbox. */
-  onMessage?: (id: string) => Promise<void>;
+  /** Starts a new conversation with the agent. */
+  onMessage?: (id: string) => void;
+  /** The Todos each agent owns. */
+  todosFor?: (id: string) => readonly AgentTodo[];
+  onOpenTodo?: (todoId: string) => void;
   onGetMemory?: (id: string) => Promise<AgentMemory>;
   onSaveMemory?: (id: string, content: string) => Promise<AgentMemory>;
 }
@@ -128,6 +131,8 @@ function AgentDetail({
   onGenerate,
   onOpenPlugin,
   onMessage,
+  todosFor,
+  onOpenTodo,
   onGetMemory,
   onSaveMemory,
 }: ResourceDetailArgs<AgentEntry> & AgentsModuleProps) {
@@ -241,6 +246,8 @@ function AgentDetail({
       }
       onEdit={() => setSelection({ mode: "edit", id: selected.id })}
       {...(onMessage ? { onMessage: () => onMessage(selected.id) } : {})}
+      {...(todosFor ? { todos: todosFor(selected.id) } : {})}
+      {...(onOpenTodo ? { onOpenTodo } : {})}
       {...(onGetMemory && onSaveMemory
         ? { memory: { load: () => onGetMemory(selected.id), save: (content: string) => onSaveMemory(selected.id, content) } }
         : {})}

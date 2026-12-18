@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { openAppDatabase, type AppDatabase, type ThreadRecord } from "@pizza-bot/storage";
+import { openAppDatabase, type AppDatabase } from "@pizza-bot/storage";
 import type { AgentCatalogEntry } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
-import { agentRoutes } from "./routes-agents.js";
 import { langGraphRoutes } from "./routes-langgraph.js";
 
 const open: AppDatabase[] = [];
@@ -71,28 +70,10 @@ describe("POST /threads with an agent", () => {
       .toBe(409);
     expect(appDb.threadStore.get("t2")?.agentId).toBeUndefined();
   });
-});
 
-describe("POST /agents/:id/home", () => {
-  it("creates the agent's pinned home thread once and returns it after", async () => {
+  it("refuses a turned-off agent", async () => {
     const { host } = testHost();
-    const routes = agentRoutes(host);
-    const created = await routes.request("/agents/researcher/home", { method: "POST" });
-    expect(created.status).toBe(201);
-    const home = (await created.json()) as ThreadRecord;
-    expect(home).toMatchObject({ title: "Researcher", agentId: "researcher", agentHome: true, pinned: true });
-
-    const again = await routes.request("/agents/researcher/home", { method: "POST" });
-    expect(again.status).toBe(200);
-    expect(((await again.json()) as ThreadRecord).threadId).toBe(home.threadId);
-  });
-
-  it("404s for an unknown agent and refuses a turned-off one", async () => {
-    const { host, appDb } = testHost();
-    expect((await agentRoutes(host).request("/agents/ghost/home", { method: "POST" })).status).toBe(404);
-    expect((await agentRoutes(host).request("/agents/off/home", { method: "POST" })).status).toBe(409);
     expect((await langGraphRoutes(host).request("/threads", post({ thread_id: "t9", metadata: { agent_id: "off" } }))).status)
       .toBe(409);
-    expect(appDb.threadStore.agentHome("off")).toBeUndefined();
   });
 });

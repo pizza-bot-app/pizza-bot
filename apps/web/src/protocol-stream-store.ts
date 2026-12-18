@@ -4,6 +4,7 @@ import {
   CUT_OFF_TOOL_CALLS_CHANNEL,
   type HitlDecision,
   type AttachmentMeta,
+  type ThreadState,
   type ThreadStateValues,
   BLANK_TURN_CHANNEL,
 } from "@pizza-bot/core";
@@ -14,6 +15,8 @@ import {
   usageFromMessages,
   overlayInterrupt,
   parseInterruptActions,
+  interruptCard,
+  type UIPartLike,
   type ThreadSlice,
   type StreamStatus,
   type RawMessage,
@@ -102,6 +105,36 @@ interface QueuedSteer {
 
 const QUEUED_RETRY_LABEL = "Retry";
 
+export interface ThreadSnapshot {
+  messages: UIMessageLike[];
+  phase: "running" | "waiting" | "idle";
+  /** The pending question or approval as the chat's card, when an agent's tool call is paused. */
+  pending?: { card: Extract<UIPartLike, { type: `tool-${string}` }>; count: number };
+}
+
+function agentInterrupt(interrupts: ThreadState["interrupts"]): NonNullable<ThreadState["interrupts"]>[number] | undefined {
+  return interrupts?.find((pending) => Array.isArray((pending.value as { actionRequests?: unknown })?.actionRequests));
+}
+
+/** A graph's human-node pause has no tool call to show, so only agent interrupts yield a card. */
+export function pendingCard(interrupts: ThreadState["interrupts"]): ThreadSnapshot["pending"] {
+  const first = agentInterrupt(interrupts);
+  if (!first) return undefined;
+  const { actions, allowedDecisions } = parseInterruptActions(first.value);
+  if (actions.length === 0) return undefined;
+  return { card: interruptCard(first.id, actions, allowedDecisions), count: actions.length };
+}
+
+/** `next` alone misreads a run cut short by a server restart as still running. */
+export function snapshotPhase(state: Pick<ThreadState, "next" | "awaitingInput" | "running">): ThreadSnapshot["phase"] {
+  if (state.awaitingInput) return "waiting";
+  return (state.running ?? state.next.length > 0) ? "running" : "idle";
+}
+
+function withPending(pending: ThreadSnapshot["pending"]): Pick<ThreadSnapshot, "pending"> {
+  return pending ? { pending } : {};
+}
+
 export class ProtocolStreamStore {
   private readonly entries = new Map<string, ThreadEntry>();
   private readonly slices = new Map<string, ProtocolThreadSlice>();
@@ -125,6 +158,35 @@ export class ProtocolStreamStore {
     private readonly maxInactiveControllers = 12,
     private readonly maxParallelRuns = MAX_PARALLEL_BROWSER_RUNS,
   ) {}
+
+  /** A thread's checkpointed messages and run phase, read without attaching a stream. */
+  async readSnapshot(threadId: string): Promise<ThreadSnapshot> {
+    const state = await this.apiClient.getState(threadId);
+    const phase = snapshotPhase(state);
+    let messages = messagesToUI((state.values.messages ?? []) as unknown as RawMessage[], threadId);
+    const pending = state.awaitingInput ? pendingCard(state.interrupts) : undefined;
+    const paused = state.awaitingInput ? agentInterrupt(state.interrupts) : undefined;
+    if (paused) {
+      const { actions, allowedDecisions } = parseInterruptActions(paused.value);
+      messages = overlayInterrupt(messages, paused.id, actions, allowedDecisions);
+    }
+    // A run that ended leaves no tool call running, whatever its checkpoint holds.
+    if (phase === "idle") messages = sealOpenToolCalls(messages);
+    return { messages, phase, ...withPending(pending) };
+  }
+
+  /** Answers a paused thread read through `readSnapshot`, without attaching a stream. */
+  async answerSnapshot(
+    threadId: string,
+    pending: NonNullable<ThreadSnapshot["pending"]>,
+    decision: HitlDecision,
+    editedArgs?: unknown,
+    editedName?: string,
+    message?: string,
+  ): Promise<void> {
+    const command = buildBatchResumeCommand(pending.card.toolCallId, decision, pending.count, editedArgs, editedName, message);
+    await this.apiClient.respond(threadId, command);
+  }
 
   getSlice(threadId: string | null): ProtocolThreadSlice {
     return (threadId ? this.slices.get(threadId) : undefined) ?? EMPTY_PROTOCOL_SLICE;

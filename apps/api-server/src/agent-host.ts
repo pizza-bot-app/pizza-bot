@@ -2,7 +2,6 @@ import {
   BUILTIN_EVAL_TOOL_DESCRIPTION,
   BUILTIN_EVAL_TOOL_REF,
   BUILTIN_TOOL_REFS,
-  TODO_DIGEST_CRON,
   ModelRegistry,
   ModelUnavailableError,
   projectAgentReadiness,
@@ -101,7 +100,6 @@ import {
   resolveMcpConfig,
 } from "./plugins-dir.js";
 import { randomUUID } from "node:crypto";
-import { CronJob } from "cron";
 import { lstat, mkdir, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { ProtocolRunManager } from "./protocol-run-manager.js";
@@ -109,7 +107,7 @@ import { GraphRegistry } from "./graph-registry.js";
 import type { ImportedPlugin } from "./plugin-import.js";
 import { protocolRunLauncher } from "./protocol-run-launcher.js";
 import { TriggerService } from "./trigger-service.js";
-import { TodoService, type AgentStatus } from "./todo-service.js";
+import { TodoService, type AgentStatus, type CheckInPause } from "./todo-service.js";
 import { SystemMessage, HumanMessage, type AIMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { GraphManager } from "./graph-manager.js";
@@ -128,6 +126,7 @@ import { getLogger, redactDiagnosticText } from "@pizza-bot/logging";
 const mcpLog = getLogger("mcp");
 const LAST_RESORT_MODEL = "bedrock:global.anthropic.claude-sonnet-5";
 const MAX_COMPILED_GRAPHS = 32;
+const FOLLOW_UP_SWEEP_MS = 30_000;
 const PLUGIN_HOST_CONTRACT = createPluginHostContract(apiPackage.version);
 
 function stateAwaitsAction(state: ThreadState): boolean {
@@ -148,14 +147,19 @@ function interruptIdsOf(state: ThreadState): string[] {
   ];
 }
 
-/** The question an `ask_user` pause carries, wherever the approval payload nests it. */
-function askUserQuestion(interrupts: ReadonlyArray<{ value: unknown }> | undefined): string | undefined {
+/** What a paused run waits on: an `ask_user` question, or the gated tools awaiting approval. */
+function pauseOf(interrupts: ReadonlyArray<{ value: unknown }> | undefined): CheckInPause {
+  const tools: string[] = [];
   for (const pending of interrupts ?? []) {
     const value = pending.value as { actionRequests?: Array<{ name?: string; args?: { question?: unknown } }> };
-    const request = value?.actionRequests?.find((candidate) => candidate.name === "ask_user");
-    if (typeof request?.args?.question === "string") return request.args.question;
+    for (const request of value?.actionRequests ?? []) {
+      if (request.name === "ask_user") {
+        return typeof request.args?.question === "string" ? { question: request.args.question } : {};
+      }
+      if (request.name) tools.push(request.name);
+    }
   }
-  return undefined;
+  return tools.length > 0 ? { approval: tools } : {};
 }
 
 function terminalActivityOutcome(
@@ -423,7 +427,7 @@ export class AgentHost {
   readonly folderStore: FolderStore;
   readonly todoStore: TodoStore;
   readonly todoService: TodoService;
-  private digestJob: CronJob | undefined;
+  private followUpTimer: ReturnType<typeof setInterval> | undefined;
   readonly search: SearchStore;
   readonly settings: SettingsStore;
   readonly providerConfigs: ProviderConfigStore;
@@ -502,13 +506,16 @@ export class AgentHost {
       isEnabled: () => this.settings.get().enableAutomations,
       awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
       todoCheckIn: (trigger, occurrence) => this.todoService.resolveCheckIn(trigger, occurrence),
+      todoCheckInCutOff: (todoId, threadId, note, earlierProcess) =>
+        this.todoService.recordCutOff(todoId, threadId, note, earlierProcess),
     });
     this.todoService = new TodoService({
       todos: this.todoStore,
       threads: this.threadStore,
       triggers: this.triggers,
       scheduler: () => this.triggerService,
-      isRunning: (threadId) => this.protocolRuns.isRunning(threadId),
+      // Until its end is recorded, a paused check-in has not yet marked its thread as waiting.
+      isRunning: (threadId) => this.protocolRuns.isRunning(threadId) || this.endingRuns.has(threadId),
       cancelRun: (threadId) => {
         this.protocolRuns.cancel(threadId);
       },
@@ -521,23 +528,7 @@ export class AgentHost {
             const status = this.agentStatus(state.id);
             return status ? [{ id: state.id, ...status }] : [];
           }),
-      listGraphs: async () =>
-        (await this.graphRegistry.list()).graphs.map((spec) => ({
-          id: spec.id,
-          name: spec.name,
-          ...(spec.description ? { description: spec.description } : {}),
-          settlesTodos: spec.todoOutcome !== undefined,
-        })),
-      awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
-      postToThread: async (threadId, text) => {
-        const graph = await this.threadGraph(threadId);
-        await graph.updateStateAsFinished(threadId, {
-          messages: [{ role: "assistant", content: text, id: `msg_notify_${randomUUID()}` }],
-        });
-      },
-      announce: async (threadId, { notify }) => {
-        await this.runMaintenance.reindexThread(threadId);
-        if (!notify) return;
+      announce: (threadId) => {
         const messageId = `msg_${randomUUID()}`;
         this.threadActivity.append({
           eventId: `${threadId}:${messageId}`,
@@ -580,19 +571,37 @@ export class AgentHost {
     this.protocolEndUnsub = this.protocolRuns.onEnd(({ threadId, runId, status, inputType, error }) => {
       const outcome = terminalActivityOutcome(status);
       if (!outcome) return;
+      this.endingRuns.set(threadId, (this.endingRuns.get(threadId) ?? 0) + 1);
+      if (status === "cancelled" && this.closing) {
+        const cut = this.threadStore.get(threadId);
+        if (cut?.background && cut.todoId) {
+          this.todoService.recordCutOff(cut.todoId, threadId, "The app closed before this check-in finished.");
+        }
+      }
       void this.queueThreadMaintenance(threadId, async () => {
         let interruptIds: string[] = [];
+        let released = false;
         try {
           // The checkpoint already contains the pending interrupt. Reindexing only
           // persists sidebar metadata, making the paused thread discoverable again.
           if (status === "interrupted") {
             interruptIds = await this.readThreadInterruptIds(threadId);
             this.threadStore.ensure({ threadId });
-            this.threadStore.update(threadId, { unread: true, awaitingAction: true });
-            if (this.threadStore.get(threadId)?.background) {
+            const background = this.threadStore.get(threadId)?.background;
+            if (background && !this.todoService.holdsWork(threadId)) {
+              // Taken back, reassigned, or completed while it ran: nobody should answer this pause.
+              released = true;
+              this.todoService.releasePause(threadId);
+              this.threadStore.update(threadId, { awaitingAction: false });
+              await this.runMaintenance.reindexThread(threadId);
+              return;
+            }
+            // A paused check-in is listed as waiting; only its updates and failures are news.
+            this.threadStore.update(threadId, { awaitingAction: true, ...(background ? {} : { unread: true }) });
+            if (background) {
               await this.isolated("record a check-in pause", async () => {
                 const state = await (await this.threadGraph(threadId)).getState(threadId);
-                await this.todoService.recordPause(threadId, askUserQuestion(state.interrupts));
+                this.todoService.recordPause(threadId, pauseOf(state.interrupts));
               });
             }
             await this.runMaintenance.reindexThread(threadId);
@@ -600,10 +609,6 @@ export class AgentHost {
           }
           const ended = this.threadStore.get(threadId);
           if (ended?.background) {
-            if (status === "success" && ended.graphId) {
-              const graphId = ended.graphId;
-              await this.isolated("settle a workflow check-in", () => this.settleGraphCheckIn(threadId, graphId));
-            }
             if (status === "error" || status === "timeout") {
               await this.isolated("record a failed check-in", async () =>
                 this.todoService.recordFailure(threadId, error ?? (status === "timeout" ? "The check-in timed out." : "The check-in failed.")),
@@ -611,22 +616,27 @@ export class AgentHost {
             }
           }
           await this.runMaintenance.onRunEnd(threadId);
-          const awaitingAction = await this.readThreadAwaitingAction(
-            threadId,
-            inputType === "resume",
-          );
+          // A work thread whose Todo moved on keeps no pause the user could answer.
+          const awaitingAction =
+            ended?.background && !this.todoService.holdsWork(threadId)
+              ? false
+              : await this.readThreadAwaitingAction(threadId, inputType === "resume");
           // Maintenance creates a missing thread row; unread marking must follow it.
-          // Cancelled runs produce no result worth marking unread.
-          if (status === "success" || status === "error") {
+          // Cancelled runs produce no result worth marking unread. A check-in's news is
+          // its Todo's unread mark (notify_user, or a recorded failure), not its thread's.
+          if (!ended?.background && (status === "error" || status === "success")) {
             this.threadStore.update(threadId, { unread: true, awaitingAction });
           } else {
             this.threadStore.update(threadId, { awaitingAction });
           }
         } finally {
+          const ending = (this.endingRuns.get(threadId) ?? 1) - 1;
+          if (ending > 0) this.endingRuns.set(threadId, ending);
+          else this.endingRuns.delete(threadId);
           const thread = this.threadStore.get(threadId);
           // A check-in that finished on its own is not news; one waiting on the user is.
-          if (thread?.background && outcome !== "interrupted") this.todoService.runEnded(threadId);
-          if (!thread?.background || outcome === "interrupted") {
+          if (thread?.background && outcome !== "interrupted" && !this.closing) this.todoService.runEnded(threadId);
+          if (!released && (!thread?.background || outcome === "interrupted")) {
             this.threadActivity.append({
               eventId: `${threadId}:${runId}`,
               threadId,
@@ -656,6 +666,8 @@ export class AgentHost {
   }
 
   private readonly protocolEndUnsub: () => void;
+  /** Runs per thread whose end is still being recorded. */
+  private readonly endingRuns = new Map<string, number>();
   private readonly runMaintenance: RunMaintenance;
   private readonly maintenanceByThread = new Map<string, Promise<void>>();
   private readonly pendingDeletes = new Map<string, Promise<boolean>>();
@@ -734,9 +746,10 @@ export class AgentHost {
     ]);
   }
 
-  async clearThreadAwaitingAction(threadId: string): Promise<void> {
+  async clearThreadAwaitingAction(threadId: string, answer?: unknown): Promise<void> {
     await this.queueThreadMaintenance(threadId, async () => {
       this.threadStore.update(threadId, { awaitingAction: false });
+      if (answer !== undefined) this.todoService.recordAnswer(threadId, answer);
     });
   }
 
@@ -961,19 +974,12 @@ export class AgentHost {
   async startAutomations(): Promise<void> {
     await this.whenInitialMcpSettled();
     if (this.closing) return;
-    await this.todoService.refreshGraphs().catch((error: unknown) => console.warn("[todos] graph list failed:", error));
-    if (this.closing) return;
     this.triggerService.start();
-    this.digestJob ??= CronJob.from({
-      cronTime: TODO_DIGEST_CRON,
-      onTick: () => {
-        if (!this.closing && this.settings.get().enableAutomations) {
-          void this.isolated("post Todo digests", () => this.todoService.flushDigests());
-        }
-      },
-      start: true,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    });
+    this.followUpTimer ??= setInterval(() => {
+      if (!this.closing) void this.isolated("wake Todos with pending work", () => this.todoService.sweepPendingWakes());
+    }, FOLLOW_UP_SWEEP_MS);
+    this.followUpTimer.unref();
+    void this.isolated("wake Todos with pending work", () => this.todoService.sweepPendingWakes());
   }
 
   /** Runs a Todo side step of run-end handling so its failure cannot skip the rest. */
@@ -983,14 +989,6 @@ export class AgentHost {
     } catch (error) {
       console.warn(`[todos] failed to ${what}:`, error);
     }
-  }
-
-  /** A graph that owns a Todo settles it from the `todoOutcome` state key its spec names. */
-  private async settleGraphCheckIn(threadId: string, graphId: string): Promise<void> {
-    const spec = await this.runSpec(threadId, graphId);
-    if (!spec.todoOutcome) return;
-    const state = await this.compiledGraph(spec).getState(threadId);
-    this.todoService.recordGraphOutcome(threadId, (state.values as Record<string, unknown>)[spec.todoOutcome]);
   }
 
   private async whenInitialMcpSettled(): Promise<void> {
@@ -2348,7 +2346,7 @@ export class AgentHost {
     for (const timer of this.mcpRecoveryTimers.values()) clearTimeout(timer);
     this.mcpRecoveryTimers.clear();
     this.triggerService.stop();
-    void this.digestJob?.stop();
+    clearInterval(this.followUpTimer);
     // Warmup may still be opening persistence or spawning MCP children.
     await this.warmup.catch(() => {});
     // Refuse new runs, abort in-flight ones, and drain them; run-end side effects

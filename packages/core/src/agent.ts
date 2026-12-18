@@ -15,8 +15,8 @@ export const PIZZA_BOT_TODO_PROMPT =
   "`list_todos`, `create_todo`, `update_todo`, and `assign_todo`. Add or change a Todo only when " +
   "the user asks you to; if something they mention sounds worth tracking, you may " +
   "offer to add it, but do not add it unasked. A Todo you create from a " +
-  "conversation is linked back to it. `assign_todo` gives a Todo to an agent or " +
-  "workflow that works on it in the background over time; use `task` instead for " +
+  "conversation is linked back to it. `assign_todo` gives a Todo to an agent " +
+  "that works on it in the background over time; use `task` instead for " +
   "work the user wants done in this conversation.";
 
 const PIZZA_BOT_BASE_PROMPT = [

@@ -96,9 +96,14 @@ export function flaggedThreadTodos(todos: readonly Todo[]): Map<string, Todo> {
   return flagged;
 }
 
-/** The Todo a thread belongs to, as a linked conversation or as its work thread. */
+/** The Todo a thread belongs to: linked, its current work thread, or a work thread it has retired. */
 export function todoForThread(todos: readonly Todo[], threadId: string): Todo | undefined {
-  return todos.find((todo) => todo.threadIds.includes(threadId) || todo.backgroundThreadId === threadId);
+  return todos.find(
+    (todo) =>
+      todo.threadIds.includes(threadId) ||
+      todo.backgroundThreadId === threadId ||
+      todo.workThreads.some((thread) => thread.threadId === threadId),
+  );
 }
 
 export function openTodoForThread(todos: readonly Todo[], threadId: string): Todo | undefined {

@@ -3,24 +3,24 @@ import type { Todo, TodoEvent } from "@pizza-bot/core";
 import {
   activeSnooze,
   checkInChoice,
-  graphIdOf,
+  commentsSinceLastCheckIn,
+  completedOverUnseenComment,
+  inboxTodoItems,
   knownWorkThreads,
+  mergedHistory,
+  workThreadAgent,
   localDateTimeToIso,
   nextCheckInLabel,
-  ownerValue,
-  parseCheckInLimit,
   snoozePresets,
+  workThreadOwned,
   todoTimeline,
-  todosAwaitingUser,
   whenLabel,
-  workOwnerOf,
 } from "./todo-ownership.js";
 
 const names: Record<string, string> = {
   researcher: "Researcher",
   writer: "Writer",
   booker: "Booker",
-  "graph:triage": "Triage",
 };
 const nameOf = (id: string) => names[id] ?? id;
 
@@ -45,7 +45,7 @@ describe("todoTimeline", () => {
       event({ id: "3", kind: "progress", note: "Found two offices" }),
       event({ id: "4", kind: "asked", threadId: "bg" }),
       event({ id: "5", kind: "notified", threadId: "home" }),
-      event({ id: "6", kind: "assigned", agentId: "writer", note: "Needs a letter" }),
+      event({ id: "6", kind: "assigned", actor: "user", agentId: "writer" }),
       event({ id: "7", kind: "completed", actor: "writer" }),
       event({ id: "8", kind: "reopened", actor: "user" }),
       event({ id: "9", kind: "unassigned", actor: "user" }),
@@ -54,12 +54,23 @@ describe("todoTimeline", () => {
       "You took this back",
       "You reopened this",
       "Writer completed this",
-      "Researcher handed this to Writer: Needs a letter",
-      "Researcher sent you an update",
+      "You assigned this to Writer",
+      "Researcher posted an update",
       "Researcher asked you a question",
       "Researcher noted: Found two offices",
       "Researcher checked in (scheduled)",
       "You assigned this to Researcher",
+    ]);
+  });
+
+  it("names the tools an approval is for and what the user decided", () => {
+    const history: TodoEvent[] = [
+      event({ id: "1", kind: "approval", threadId: "bg", note: "mcp-status__get_mcp_status, send_email" }),
+      event({ id: "2", kind: "answered", actor: "user", threadId: "bg", note: "approved it" }),
+    ];
+    expect(todoTimeline(history, nameOf).map((entry) => entry.text)).toEqual([
+      "You approved it",
+      "Researcher needs your approval to run MCP status get MCP status, Send email",
     ]);
   });
 
@@ -79,25 +90,14 @@ describe("todoTimeline", () => {
   it("marks only check-in, question, and failure threads as the agent's work thread", () => {
     const entries = todoTimeline(
       [
-        event({ id: "1", kind: "check-in", reason: "handoff", threadId: "bg" }),
+        event({ id: "1", kind: "check-in", reason: "comment", threadId: "bg" }),
         event({ id: "2", kind: "notified", threadId: "home" }),
       ],
       nameOf,
     );
-    expect(entries[1]).toMatchObject({ text: "Researcher checked in (handed off)", workOwner: "researcher" });
+    expect(entries[1]).toMatchObject({ text: "Researcher checked in (you commented)", workOwner: "researcher" });
     expect(entries[0]).toMatchObject({ threadId: "home" });
     expect(entries[0]!.workOwner).toBeUndefined();
-  });
-});
-
-describe("todosAwaitingUser", () => {
-  it("finds todos whose work thread is paused on the user", () => {
-    const todos = [
-      { id: "a", backgroundThreadId: "bg-a" },
-      { id: "b", backgroundThreadId: "bg-b" },
-      { id: "c" },
-    ] as Todo[];
-    expect([...todosAwaitingUser(todos, new Set(["bg-b", "other"]))]).toEqual(["b"]);
   });
 });
 
@@ -112,48 +112,20 @@ describe("nextCheckInLabel", () => {
   });
 });
 
-describe("owners", () => {
-  it("reads agent and graph owners as picker values and work-thread owners", () => {
-    expect(ownerValue({ owner: "researcher" })).toBe("researcher");
-    expect(ownerValue({ ownerGraph: "triage" })).toBe("graph:triage");
-    expect(ownerValue({})).toBeUndefined();
-    expect(graphIdOf("graph:triage")).toBe("triage");
-    expect(graphIdOf("researcher")).toBeUndefined();
-    expect(workOwnerOf("graph:triage")).toEqual({ graphId: "triage" });
-    expect(workOwnerOf("researcher")).toEqual({ agentId: "researcher" });
-  });
-});
-
 describe("refinement timeline sentences", () => {
-  it("describes snoozes, subtasks, pauses, and handoffs to a workflow", () => {
+  it("describes snoozes", () => {
     const until = "2026-12-01T09:00:00.000Z";
     const history: TodoEvent[] = [
       event({ id: "1", kind: "snoozed", note: `until ${until}: Fares update Monday` }),
       event({ id: "2", kind: "snoozed", actor: "user", note: "snooze lifted" }),
-      event({ id: "3", kind: "subtask", agentId: "booker", todoId: "child", note: "requested: Book hotel" }),
-      event({ id: "4", kind: "subtask", agentId: "booker", todoId: "child", note: "finished: Book hotel" }),
-      event({ id: "5", kind: "paused", actor: "user", note: "Check-in budget used up (10 of 10)." }),
-      event({ id: "6", kind: "assigned", agentId: "graph:triage", note: "Routine" }),
-      event({ id: "7", kind: "completed", actor: "graph:triage" }),
-      event({ id: "8", kind: "check-in", reason: "subtask", threadId: "bg" }),
+      event({ id: "8", kind: "check-in", reason: "follow-up", threadId: "bg" }),
     ];
     const entries = todoTimeline(history, nameOf);
     expect(entries.map((entry) => entry.text)).toEqual([
-      "Researcher checked in (a subtask finished)",
-      "Triage completed this",
-      "Researcher handed this to the Triage workflow: Routine",
-      "Check-ins paused: Check-in budget used up (10 of 10).",
-      "Booker finished: Book hotel",
-      "Researcher asked Booker to: Book hotel",
+      "Researcher checked in (snooze ended)",
       "You lifted the snooze",
-      `Researcher snoozed check-ins until ${whenLabel(until)} — Fares update Monday`,
+      `Researcher snoozed this until ${whenLabel(until)} — Fares update Monday`,
     ]);
-    expect(entries.find((entry) => entry.id === "3")?.todoId).toBe("child");
-  });
-
-  it("marks a graph's work thread with its graph owner", () => {
-    const [entry] = todoTimeline([event({ kind: "failed", actor: "graph:triage", threadId: "run-1" })], nameOf);
-    expect(entry).toMatchObject({ text: "Triage's check-in failed", workOwner: "graph:triage" });
   });
 });
 
@@ -186,17 +158,6 @@ describe("snooze helpers", () => {
   });
 });
 
-describe("parseCheckInLimit", () => {
-  it("clears on blank, accepts 1-1000, and rejects anything else", () => {
-    expect(parseCheckInLimit("  ")).toBeNull();
-    expect(parseCheckInLimit("10")).toBe(10);
-    expect(parseCheckInLimit("0")).toBeUndefined();
-    expect(parseCheckInLimit("1001")).toBeUndefined();
-    expect(parseCheckInLimit("2.5")).toBeUndefined();
-    expect(parseCheckInLimit("ten")).toBeUndefined();
-  });
-});
-
 describe("whenLabel dates", () => {
   it("adds the date when the time is more than six days away", () => {
     const now = Date.parse("2026-11-26T12:00:00.000Z");
@@ -209,7 +170,7 @@ describe("whenLabel dates", () => {
 });
 
 describe("knownWorkThreads", () => {
-  it("collects current and earlier work threads with their agent or graph", () => {
+  it("collects current and earlier work threads with their agent", () => {
     const base = { notes: "", importance: "normal", steps: [], completed: false, threadIds: [], notify: "immediate", createdAt: "", updatedAt: "" } as const;
     const todos = [
       {
@@ -218,27 +179,111 @@ describe("knownWorkThreads", () => {
         title: "Flights",
         owner: "booker",
         backgroundThreadId: "bg-2",
-        history: [
-          { id: "1", at: "", kind: "check-in", actor: "researcher", threadId: "bg-1", reason: "cron" },
-          { id: "2", at: "", kind: "notified", actor: "researcher", threadId: "home" },
-          { id: "3", at: "", kind: "check-in", actor: "booker", threadId: "bg-2", reason: "handoff" },
-        ],
-      },
-      {
-        ...base,
-        id: "b",
-        title: "Expenses",
-        ownerGraph: "filer",
-        backgroundThreadId: "run-1",
-        history: [{ id: "4", at: "", kind: "check-in", actor: "graph:filer", threadId: "run-1", reason: "manual" }],
+        history: [],
+        workThreads: [{ threadId: "bg-1", agentId: "researcher" }],
       },
     ] as unknown as Todo[];
-    const known = knownWorkThreads(todos);
-    expect(known.agents).toEqual([
+    expect(knownWorkThreads(todos)).toEqual([
       { threadId: "bg-1", agentId: "researcher" },
       { threadId: "bg-2", agentId: "booker" },
     ]);
-    expect(known.graphs).toEqual([{ threadId: "run-1", graphId: "filer" }]);
   });
 });
 
+describe("mergedHistory", () => {
+  const event = (id: string) => ({ id, at: "", kind: "comment", actor: "user" }) as TodoEvent;
+  it("keeps the full history and appends the list's newer events", () => {
+    expect(mergedHistory([event("1"), event("2"), event("3")], [event("2"), event("3"), event("4")]).map((e) => e.id)).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+    ]);
+  });
+  it("shows the list's events until the full history is read", () => {
+    expect(mergedHistory(undefined, [event("3")]).map((e) => e.id)).toEqual(["3"]);
+  });
+});
+
+
+describe("inboxTodoItems", () => {
+  const base = { notes: "", importance: "normal", steps: [], completed: false, threadIds: [], history: [], workThreads: [], createdAt: "", updatedAt: "2026-01-01T00:00:00.000Z" } as const;
+  it("lists Todos the server flags for attention, with the event that brought them", () => {
+    const asked = { id: "4", at: "2026-01-02T00:00:00.000Z", kind: "asked", actor: "booker", threadId: "bg-2", note: "Which room?" } as const;
+    const todos = [
+      { ...base, id: "a", title: "Book club", attention: { kind: "waiting", threadId: "bg-2", event: asked, at: asked.at } },
+      { ...base, id: "b", title: "Quiet", owner: "booker" },
+      { ...base, id: "c", title: "Failed", unread: true, attention: { kind: "failed", at: "2026-01-03T00:00:00.000Z" } },
+    ] as unknown as Todo[];
+    expect(inboxTodoItems(todos, nameOf)).toEqual([
+      { todoId: "a", title: "Book club", unread: false, waiting: true, at: asked.at, need: "Booker asked: Which room?" },
+      { todoId: "c", title: "Failed", unread: true, waiting: false, at: "2026-01-03T00:00:00.000Z", need: "A check-in failed" },
+    ]);
+  });
+
+  it("keeps the open Todo listed after its attention clears", () => {
+    const todos = [{ ...base, id: "b", title: "Quiet" }] as unknown as Todo[];
+    expect(inboxTodoItems(todos, nameOf, "b")).toEqual([
+      { todoId: "b", title: "Quiet", unread: false, waiting: false, at: base.updatedAt },
+    ]);
+  });
+});
+
+describe("commentsSinceLastCheckIn", () => {
+  it("holds comments after the newest check-in, reaching past one that was cut off", () => {
+    const history = [
+      event({ id: "c0", kind: "comment", actor: "user" }),
+      event({ id: "k1", kind: "check-in" }),
+      event({ id: "c1", kind: "comment", actor: "user" }),
+      event({ id: "k2", kind: "check-in" }),
+      event({ id: "i2", kind: "interrupted" }),
+      event({ id: "c2", kind: "comment", actor: "user" }),
+    ];
+    expect([...commentsSinceLastCheckIn(history)]).toEqual(["c1", "c2"]);
+    expect([...commentsSinceLastCheckIn(history.slice(0, 4))]).toEqual([]);
+  });
+});
+
+describe("completedOverUnseenComment", () => {
+  const finished = [
+    event({ id: "k1", kind: "check-in" }),
+    event({ id: "c1", kind: "comment", actor: "user" }),
+    event({ id: "done", kind: "completed" }),
+  ];
+
+  it("flags an owner's completion over a comment it had not seen", () => {
+    expect([...completedOverUnseenComment(finished)]).toEqual(["done"]);
+  });
+
+  it("stops flagging once the user reopens the Todo", () => {
+    expect(completedOverUnseenComment([...finished, event({ id: "r", kind: "reopened", actor: "user" })]).size).toBe(0);
+  });
+
+  it("ignores a comment the owner saw at a check-in", () => {
+    const seen = [finished[1]!, finished[0]!, finished[2]!];
+    expect(completedOverUnseenComment(seen).size).toBe(0);
+  });
+});
+
+describe("workThreadOwned", () => {
+  const open = { owner: "researcher", backgroundThreadId: "t2", completed: false };
+  it("is true only for the open Todo's current work thread and owner", () => {
+    expect(workThreadOwned(open, "t2", "researcher", false)).toBe(true);
+    expect(workThreadOwned(open, "t1", "researcher", false)).toBe(false);
+    expect(workThreadOwned(open, "t2", "booker", false)).toBe(false);
+    expect(workThreadOwned({ ...open, completed: true }, "t2", "researcher", false)).toBe(false);
+  });
+  it("reads as current until the Todos load", () => {
+    expect(workThreadOwned(undefined, "t2", "researcher", true)).toBe(true);
+    expect(workThreadOwned(undefined, "t2", "researcher", false)).toBe(false);
+  });
+});
+
+describe("workThreadAgent", () => {
+  const todo = { owner: "booker", backgroundThreadId: "t2", workThreads: [{ threadId: "t1", agentId: "researcher" }] };
+  it("names the agent of a current or earlier work thread, and no one for a conversation", () => {
+    expect(workThreadAgent(todo, "t2")).toBe("booker");
+    expect(workThreadAgent(todo, "t1")).toBe("researcher");
+    expect(workThreadAgent(todo, "chat")).toBeUndefined();
+  });
+});

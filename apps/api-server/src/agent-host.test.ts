@@ -620,19 +620,6 @@ describe("AgentHost agent threads", () => {
     expect(await host.threadGraph("plain")).toBe(host.agent);
   });
 
-  it("announces and indexes a message posted to an agent's home thread", async () => {
-    await host.agentFor();
-    const todo = host.todoService.create({ title: "Compare flights" });
-    host.todoStore.enqueueDigest("researcher", todo.id, "Fares to Lisbon dropped to 412 euros.");
-
-    await host.todoService.flushDigests();
-
-    const home = host.threadStore.agentHome("researcher")!;
-    const activity = host.threadActivity.listAfter(0).filter((event) => event.threadId === home.threadId);
-    expect(activity).toMatchObject([{ outcome: "message", threadTitle: "researcher" }]);
-    expect(host.search.search("Lisbon").map((hit) => hit.threadId)).toEqual([home.threadId]);
-  });
-
   it("still opens a thread whose agent pins a model that cannot load", async () => {
     host.threadStore.create({ threadId: "with-orphan", agentId: "orphaned" });
 
@@ -735,110 +722,6 @@ describe("AgentHost turn routing", () => {
   });
 });
 
-describe("AgentHost Todo check-in run ends", () => {
-  let dataRoot: string;
-  let pluginsDir: string;
-  let host: AgentHost;
-
-  beforeEach(async () => {
-    dataRoot = mkdtempSync(join(tmpdir(), "checkin-wiring-data-"));
-    pluginsDir = mkdtempSync(join(tmpdir(), "checkin-wiring-plugins-"));
-    host = await AgentHost.create({ dataRoot, pluginsDir });
-    await host.agentFor();
-    host.settings.patch({ enableAutomations: true });
-  });
-
-  afterEach(async () => {
-    await host.close();
-    for (const d of [dataRoot, pluginsDir]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  });
-
-  /** A workflow-owned Todo checked in on now; no model is involved, so the run is deterministic. */
-  async function checkInWorkflow(spec: Record<string, unknown>) {
-    const parsed = parseGraphSpec(spec);
-    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
-    await host.graphRegistry.put(parsed.spec);
-    await host.todoService.refreshGraphs();
-    const todo = host.todoService.create({ title: "File the November expenses" });
-    await host.todoService.assign(todo.id, { owner: `graph:${parsed.spec.id}`, checkIn: null });
-    const { threadId } = host.todoService.checkInNow(todo.id);
-    return { todoId: todo.id, threadId };
-  }
-
-  function history(todoId: string) {
-    return host.todoService.get(todoId)!.history;
-  }
-
-  function activityFor(threadId: string) {
-    return host.threadActivity.listAfter(0).filter((event) => event.threadId === threadId);
-  }
-
-  it("settles a workflow's Todo from its outcome and keeps the finished check-in quiet", async () => {
-    const { todoId, threadId } = await checkInWorkflow({
-      id: "filer",
-      name: "Filer",
-      todoOutcome: "outcome",
-      nodes: [{ id: "file", type: "transform", set: { outcome: "done" } }],
-      edges: [{ from: "start", to: "file" }, { from: "file", to: "end" }],
-    });
-    await vi.waitFor(() => expect(host.todoService.get(todoId)?.completed).toBe(true), { timeout: 10_000 });
-    expect(history(todoId).at(-1)).toMatchObject({ kind: "completed", actor: "graph:filer" });
-    expect(host.threadStore.get(threadId)).toMatchObject({ background: true, todoId });
-    expect(activityFor(threadId)).toEqual([]);
-  });
-
-  it("removes a deleted Todo's work threads, so its workflow can be deleted", async () => {
-    const { todoId, threadId } = await checkInWorkflow({
-      id: "filer",
-      name: "Filer",
-      todoOutcome: "outcome",
-      nodes: [{ id: "file", type: "transform", set: { outcome: "done" } }],
-      edges: [{ from: "start", to: "file" }, { from: "file", to: "end" }],
-    });
-    await vi.waitFor(() => expect(host.todoService.get(todoId)?.completed).toBe(true), { timeout: 10_000 });
-
-    host.todoService.delete(todoId);
-
-    await vi.waitFor(async () => {
-      expect(host.threadStore.listByGraph("filer")).toEqual([]);
-      const checkpoint = await host.persistence.checkpointer.getTuple({ configurable: { thread_id: threadId, checkpoint_ns: "" } });
-      expect(checkpoint).toBeUndefined();
-    });
-  });
-
-  it("records a pause as a question, marks the work thread for action, and reports it", async () => {
-    const { todoId, threadId } = await checkInWorkflow({
-      id: "approver",
-      name: "Approver",
-      todoOutcome: "answer",
-      nodes: [{ id: "ask", type: "human", prompt: "Approve the expense?", output: "answer" }],
-      edges: [{ from: "start", to: "ask" }, { from: "ask", to: "end" }],
-    });
-    await vi.waitFor(() => expect(history(todoId).at(-1)?.kind).toBe("asked"), { timeout: 10_000 });
-    expect(history(todoId).at(-1)).toMatchObject({ actor: "graph:approver", threadId });
-    expect(host.threadStore.get(threadId)?.awaitingAction).toBe(true);
-    expect(host.threadStore.list().map((thread) => thread.threadId)).toContain(threadId);
-    await vi.waitFor(() => expect(activityFor(threadId).map((event) => event.outcome)).toEqual(["interrupted"]));
-  });
-
-  it("records a failed check-in with the run's error and keeps it out of the activity stream", async () => {
-    const { todoId, threadId } = await checkInWorkflow({
-      id: "broken",
-      name: "Broken",
-      nodes: [{ id: "call", type: "tool", tool: "mcp:gone:x", output: "out" }],
-      edges: [{ from: "start", to: "call" }, { from: "call", to: "end" }],
-    });
-    await vi.waitFor(() => expect(history(todoId).at(-1)?.kind).toBe("failed"), { timeout: 10_000 });
-    expect(history(todoId).at(-1)).toMatchObject({
-      actor: "graph:broken",
-      threadId,
-      note: "Tool mcp:gone:x is not connected.",
-    });
-    expect(host.todoService.get(todoId)?.completed).toBe(false);
-    expect(activityFor(threadId)).toEqual([]);
-  });
-});
-
 describe("AgentHost graph run specs", () => {
   let dataRoot: string;
   let pluginsDir: string;
@@ -936,19 +819,6 @@ describe("AgentHost graph run specs", () => {
       status: "error",
       error: "Tool mcp:gone:first is not connected.",
     });
-  });
-
-  it("settles a Todo from the outcome key of the spec its check-in ran", async () => {
-    await host.graphRegistry.put(approval("v1"));
-    await host.todoService.refreshGraphs();
-    const todo = host.todoService.create({ title: "File the November expenses" });
-    await host.todoService.assign(todo.id, { owner: "graph:approval", checkIn: null });
-    const { threadId } = host.todoService.checkInNow(todo.id);
-    await vi.waitFor(() => expect(host.threadStore.get(threadId)?.awaitingAction).toBe(true), { timeout: 10_000 });
-
-    await host.graphRegistry.put(approval("v2"));
-    await answer(threadId, "done");
-    await vi.waitFor(() => expect(host.todoService.get(todo.id)?.completed).toBe(true), { timeout: 10_000 });
   });
 
   it("reads a run without a pinned spec through the current one", async () => {

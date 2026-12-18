@@ -13,7 +13,7 @@ function todo(id: string, overrides: Partial<Todo> = {}): Todo {
     threadIds: [],
     owner: "researcher",
     history: [],
-    notify: "immediate",
+    workThreads: [],
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
     ...overrides,
@@ -26,6 +26,10 @@ function setup(todos: Todo[]) {
     listOwned: (agentId, options) => {
       calls.push(["list", agentId]);
       return todos.filter((item) => item.owner === agentId && (options?.includeCompleted !== false || !item.completed));
+    },
+    getOwned: (agentId, id) => {
+      calls.push(["get", agentId, id]);
+      return todos.find((item) => item.id === id && item.owner === agentId);
     },
     updateOwned: (agentId, id, update) => {
       calls.push(["update", agentId, id, update]);

@@ -1,4 +1,5 @@
-import { useCallback, useState, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type PointerEvent, type ReactNode } from "react";
+import { Square } from "lucide-react";
 import type { ModelsInfo, ApiClient } from "@/api-client";
 import { useThreadSlice } from "../use-thread-slice.js";
 import type { PromptHistoryCycler } from "../use-prompt-history.js";
@@ -11,7 +12,8 @@ import { BlankTurnNotice } from "./BlankTurnNotice.js";
 import { CutOffRetryNotice } from "./CutOffRetryNotice.js";
 import { useHotkey } from "../hotkeys/index.js";
 import { RecipientField } from "./RecipientField.js";
-import { messageAgentLabel, workThreadNotice } from "../lexicon.js";
+import { OPEN_TODO_LABEL, WORK_THREAD_CLOSED, workThreadNotice } from "../lexicon.js";
+import { sealPendingApprovals } from "../projection/messages.js";
 import type { RecipientOption, ThreadAgent } from "../lib/thread-agent.js";
 
 const INTERACTIVE_CHAT_SELECTOR =
@@ -43,8 +45,8 @@ export interface ChatPaneProps {
   headerActions?: ReactNode;
   searchTarget?: { messageId: string; token: number };
   onSearchTargetHandled?: (token: number) => void;
-  /** An agent's Todo work thread: read-only, with a way to the agent's own conversation. */
-  workThread?: { onOpenConversation: () => void };
+  /** An agent's Todo work thread: read-only, with a way to its Todo; `owned` is false once the Todo has passed to someone else. */
+  workThread?: { owned: boolean; onOpenTodo: () => void };
 }
 
 export function ChatPane({
@@ -69,8 +71,13 @@ export function ChatPane({
   onSearchTargetHandled,
   workThread,
 }: ChatPaneProps) {
-  const { messages, status, errorText, errorCode, blankTurn, retryingCutOff, queued, send, steerNow, cancelQueued, retry, stop, decide } =
+  const { messages: liveMessages, status, errorText, errorCode, blankTurn, retryingCutOff, queued, send, steerNow, cancelQueued, retry, stop, decide } =
     useThreadSlice(threadId, hydrateOnMount);
+  const closed = workThread !== undefined && !workThread.owned;
+  const messages = useMemo(
+    () => (closed ? sealPendingApprovals(liveMessages, WORK_THREAD_CLOSED) : liveMessages),
+    [closed, liveMessages],
+  );
   const [selectedModel, setSelectedModel] = useState(initialModel);
   const trackModel = useCallback(
     (modelId: string) => {
@@ -133,20 +140,25 @@ export function ChatPane({
           searchTarget={searchTarget}
           onSearchTargetHandled={onSearchTargetHandled}
           onSurfacePointerDown={focusChatSurface}
-          foldFirstUserMessage={workThread !== undefined}
+          foldCheckInPrompts={workThread !== undefined}
         />
       )}
       {status === "error" && errorText && (
         <RunErrorBanner
           text={errorText}
           code={errorCode}
-          onRetry={messages.at(-1)?.role === "user" ? () => retry(selectedModel) : undefined}
+          onRetry={!workThread && messages.at(-1)?.role === "user" ? () => retry(selectedModel) : undefined}
         />
       )}
       {status === "idle" && blankTurn && <BlankTurnNotice reason={blankTurn} />}
       {status === "streaming" && retryingCutOff && <CutOffRetryNotice />}
       {workThread ? (
-        <WorkThreadNotice agentName={agent?.name ?? "the agent"} onOpenConversation={workThread.onOpenConversation} />
+        <WorkThreadNotice
+          agentName={agent?.name ?? "the agent"}
+          owned={workThread.owned}
+          onOpenTodo={workThread.onOpenTodo}
+          {...(status === "streaming" ? { onStop: stop } : {})}
+        />
       ) : (
         <>
       {recipient && (
@@ -185,17 +197,29 @@ export function ChatPane({
 
 export function WorkThreadNotice({
   agentName,
-  onOpenConversation,
+  owned,
+  onOpenTodo,
+  onStop,
 }: {
   agentName: string;
-  onOpenConversation: () => void;
+  owned: boolean;
+  onOpenTodo: () => void;
+  /** Present while a check-in runs on this thread. */
+  onStop?: () => void;
 }) {
   return (
     <div className="work-thread-notice" role="note">
-      <span>{workThreadNotice(agentName)}</span>
-      <button type="button" className="btn-secondary" onClick={onOpenConversation}>
-        {messageAgentLabel(agentName)}
-      </button>
+      <span>{workThreadNotice(agentName, owned)}</span>
+      <span className="work-thread-notice-actions">
+        {onStop && (
+          <button type="button" className="btn-secondary" onClick={onStop}>
+            <Square size={12} aria-hidden="true" /> Stop
+          </button>
+        )}
+        <button type="button" className="btn-secondary" onClick={onOpenTodo}>
+          {OPEN_TODO_LABEL}
+        </button>
+      </span>
     </div>
   );
 }

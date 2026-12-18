@@ -183,9 +183,8 @@ in `core/src/protocol-types.ts`:
   grant: `builtin:task` gives it a `task` tool over the other ready agents, and
   without it the tool is absent. `GraphManager.rootAgentFor` caches one compiled
   graph per agent and model, cleared with the assistant's on capability changes.
-  An agent's home thread is its single pinned `agentHome` thread
-  (`POST /agents/:id/home`). An unavailable agent's thread still reads its
-  history through the assistant; runs on it fail with the agent's status.
+  An unavailable agent's thread still reads its history through the assistant;
+  runs on it fail with the agent's status.
 - **Todo tools** (`list_todos`, `create_todo`, `update_todo`, `assign_todo`,
   `runtime-langgraph/src/todo-tools.ts`) go to the assistant only, over the
   `TodoAccess` seam in `RuntimeDeps`; subagents never receive them. A Todo created
@@ -513,76 +512,91 @@ recovering occurrences, so recovered runs receive the settled skill projection.
 
 A Todo owned by an agent has one trigger with a `todoId`, created and edited
 through the Todo (`TodoService` in the api-server), never through `/triggers`,
-which does not list it. Its cron is the most frequent check-in; with no cron the
-agent checks in only when asked (`POST /todos/:id/check-in`) or handed the Todo.
-Each firing resolves, through the `todoCheckIn` hook, to the owner's background
-thread for that Todo and a prompt describing the Todo, its timeline, and the
-agents it can hand off to; a check-in is skipped while the last one runs or waits
-on the user, and once the Todo is complete. The background thread has the owner's
-`agentId` and `background: true`, and runs the agent with the ambient tools
-(`runtime-langgraph/src/ambient-tools.ts`): `update_todo` writes the timeline,
-`notify_user` appends a message to the agent's home thread, marks it unread,
-indexes it for search, and appends a `message` thread activity (a desktop
-notification), `ask_user` pauses through `HumanInTheLoopMiddleware` with only `respond` allowed,
-and `reassign_todo` hands the Todo on. A handoff needs a note, refuses an agent
-that already handed this Todo on, is capped at `TODO_MAX_HANDOFFS` since the user
-last assigned it, and wakes the new owner at once with occurrence reason
-`handoff` in a new background thread. Background threads stay out of the Inbox
-list and the activity stream unless they wait on the user; a check-in that ends in
-an error is recorded on the Todo as a `failed` event with the error's message.
-`notify_user` and forks write state with `updateStateAsFinished`, which writes as
-the graph's terminal node so the thread has no pending step.
+which does not list it. Only the user assigns, reassigns, or takes back a Todo;
+workflows do not own Todos. The owner wakes when the user assigns the Todo
+(reason `assigned`), comments on it (`POST /todos/:id/comments`, reason
+`comment`), or reopens it (`reopened`), and when its snooze comes due
+(`follow-up`); a cron schedule is opt-in. Each firing resolves, through the
+`todoCheckIn` hook, to the owner's work thread for that Todo and a prompt
+describing the Todo and its timeline. The prompt keeps the newest 20 timeline
+events, each note cut to 1,500 characters except the event that woke the owner,
+within 20,000 characters in all. A skipped firing deletes its occurrence, so a
+Todo waiting on its owner does not add a row per cron tick, and a restarted
+check-in occurrence is closed rather than replayed, so its side effects never
+repeat.
+
+The work thread has the owner's `agentId` and `background: true`, and runs the
+agent with the ambient tools (`runtime-langgraph/src/ambient-tools.ts`):
+`update_todo` writes the timeline, `notify_user` posts an update on it,
+`ask_user` pauses through `HumanInTheLoopMiddleware` with only `respond`
+allowed, and `snooze_until` sets the Todo aside. The Todo's `work` field
+(`running` or `waiting`) reports its current check-in. A check-in that ends in an
+error is recorded as a `failed` event with the error's message. Forks write state
+with `updateStateAsFinished`, which writes as the graph's terminal node so the
+thread has no pending step.
+
+Invariants (`apps/api-server/src/todo-service.ts`; the randomized sequences in
+`todo-service.invariants.test.ts` check them):
+
+- **One owner, one work thread.** A Todo has at most one owner and one current
+  work thread. Assigning it to another agent starts a new work thread; the
+  previous one keeps its transcript but no longer acts on the Todo.
+- **The timeline is the wake queue.** A wake is pending while the owner has not
+  seen it: an `assigned` to the current owner, a user `reopened`, or a user
+  `comment` after the newest check-in, or a snooze that came due after that
+  check-in started. Nothing is held in memory.
+- **A check-in claims, its end acknowledges.** A check-in sees everything before
+  it. One cut off by a restart, a quit, or a failed launch is followed by an
+  `interrupted` event, and the wakes it claimed are pending again, once; a second
+  cut-off in a row gives up on them. Startup recovery marks only a check-in an
+  earlier process started, since a new one can begin on the same thread while
+  MCP servers connect. A user Stop counts as seen.
+- **Busy owners are not woken.** While the current work thread runs or waits on
+  the user, wakes stay pending and scheduled check-ins are skipped; while it
+  waits, a comment is refused (`409`), so the question is the one place to reply.
+  A pending wake is delivered when the run ends and by a host sweep every 30
+  seconds, which also covers a restart and Automations being turned back on. It
+  waits while the owner agent is unavailable.
+- **A completed Todo wakes no one.** Its schedule pauses; if the owner completed
+  it before seeing a comment, the web says so on the completion, and reopening
+  the Todo wakes the owner.
+- **Changing hands stops the check-in.** Taking a Todo back, reassigning it,
+  completing it (anywhere but from its own check-in), or deleting it cancels its
+  running check-in and closes a paused one. Afterwards the old work thread
+  records no pause, answer, or failure, and `input.respond` on it is refused
+  (`409 work_thread`).
+- **The Todo carries the only unread flag.** An update or a failed check-in marks
+  the Todo unread until the user opens or completes it, and the Inbox lists the
+  Todo while it is unread or waits on the user. A pause or a finished check-in is
+  not news, and work threads themselves are never unread.
 
 Refinements on top of check-ins:
 
-- **Snooze.** `snoozedUntil` (set by the user, or by the agent's `snooze_until`
-  tool, at most 90 days out) skips scheduled check-ins; asked-for check-ins,
-  handoffs, and subtask wakes still run.
-- **Budget.** `maxCheckIns` caps check-ins since the user last assigned the Todo;
-  once used up, check-ins are skipped and one `paused` event is recorded.
+- **Snooze.** `snoozedUntil` (set by the user, or by `snooze_until`, at most 90
+  days out) skips scheduled check-ins until it comes due. Comments and reopens
+  still wake the owner during a snooze. The field stays on the Todo after it
+  comes due, as the record the wake rule compares with the newest check-in.
 - **Notifications.** An agent may send at most `TODO_NOTIFY_LIMIT_PER_DAY`
-  immediate notifications in a rolling day. A Todo in `digest` mode queues them
-  instead, and a host cron (`TODO_DIGEST_CRON`, 5 pm local, while Automations is
-  on) posts one message per agent to its home thread; a busy home thread keeps the
-  queue for the next run.
-- **Questions surface.** An `ask_user` pause also posts the question to the agent's
-  home thread, so it reads like a message from a colleague. That post raises no
-  notification of its own; the paused work thread already does.
-- **Home-thread writes** (`notify_user`, surfaced questions, digests) run one at a
-  time per agent and are refused while the home thread runs or waits on a decision,
-  because writing past a pending interrupt would discard it. Notifications still
-  in flight count toward the daily limit, so parallel tool calls cannot exceed it.
-- **Work threads stay work logs.** `run.start` on a background thread is refused
-  (`409 work_thread`) and search leaves them out; the check-in prompt carries the
-  Todo and its timeline inside a `<todo-record>` block that the ambient prompt
-  marks as data, never instructions. The web renders user-authored messages
-  without raw HTML, so the delimiters show as text.
-- **Changing hands stops the check-in.** Taking a Todo back, reassigning it, or
-  deleting it cancels its running check-in, closes a paused one, and drops a wake
-  queued for it; a handoff through the run's own `reassign_todo` does not.
+  updates in a rolling day, and each also appends a `message` thread activity
+  (a desktop notification).
+- **Work threads stay work logs.** `run.start` on a work thread is refused
+  (`409 work_thread`); the user steers the owner by commenting on the Todo, and
+  search leaves work threads out. The check-in prompt carries the Todo and its
+  timeline inside a `<todo-record>` block that the ambient prompt marks as data,
+  never instructions. The web renders user-authored messages without raw HTML,
+  so the delimiters show as text, and folds every check-in prompt in a work
+  thread. Background threads stay out of the activity stream unless they wait on
+  the user.
+- **Full timeline, bounded list.** `GET /todos/:id` carries a Todo's whole
+  history. `GET /todos` carries at most the newest 100 events from the
+  second-latest check-in onward, plus the latest two check-ins and the latest
+  update or failure, which is all a wake or the Inbox reads, and `workThreads`,
+  so the list stays bounded as history grows. The web
+  renders each check-in as a session card read from the checkpoint rather than a stream. Each
+  check-in prompt ends with `[check-in <event id>]`, which the card matches its
+  session by, so a check-in that never reached the checkpoint shifts no others.
 - **Work-thread retention.** Deleting a Todo removes its work threads through the
-  host's thread delete path (checkpoints, search, activity). Each new work thread
-  prunes the Todo's older ones beyond the newest five, sparing any that run or wait
-  on the user, so a workflow-owned Todo cannot accumulate a thread per check-in.
-- **Subtasks.** `request_todo` creates a child Todo (`parentTodoId`) owned by
-  another agent, on its parent's schedule, and wakes it; the parent keeps its Todo,
-  sees its children in each check-in prompt, and is woken with reason `subtask`
-  when one finishes. A wake that arrives while the Todo's last check-in is busy is
-  delivered when that run ends. Nesting is capped at `TODO_MAX_DEPTH`, open
-  children at `TODO_MAX_OPEN_SUBTASKS`, and requests since the user last assigned
-  the Todo at `TODO_MAX_SUBTASKS`. A child starts with its parent's check-in
-  limit. While any Todo above it is complete or unowned, only asked-for check-ins
-  run and it cannot request subtasks; deleting a parent returns its open children
-  to the user. A child the user has assigned themselves is exempt.
-- **Workflows own Todos.** An owner of `graph:<id>` (stored in the same owner
-  column) is checked in on by running that graph with `input.todo`, each run in a
-  new background graph thread. The spec's `todoOutcome` names the state key that
-  settles the Todo when the run succeeds (`done`/`complete`/`completed`/`true`
-  completes it, `failed` records a failure, other text is a progress note). Agents
-  can hand a Todo only to a workflow whose spec names a `todoOutcome`; a workflow
-  is a final destination; a graph that owns a
-  Todo cannot be deleted. A restarted check-in occurrence is closed rather than
-  replayed, so a check-in's side effects never repeat.
+  host's thread delete path (checkpoints, search, activity).
 
 ### Graph runs
 
@@ -599,7 +613,7 @@ with no expressions, so a graph without `llm`/`agent` nodes is deterministic.
   thread to the compiled graph, never to the assistant. `/commands` refuses a
   chat message on a graph thread (`409 graph_thread`) and a `graph_id` the thread
   does not run (`409 graph_mismatch`) before any run starts; forks are refused
-  too. A spec that a trigger targets, a Todo is owned by, or any run still uses
+  too. A spec that a trigger targets or any run still uses
   can't be deleted (`409 in_use`). A file that does not parse can be.
 - **A run keeps the spec it started with.** Starting a run pins the spec to its
   thread (`threads.graph_spec`, written once), and every state read, resume,
@@ -743,8 +757,7 @@ not model-maintained progress state.
 The inbox opens on **Waiting**, the queue of every thread that needs the user (a chat
 approval, a graph human step, an agent's question on a Todo); `All` is the archive,
 with unread threads in bold. Each row carries an icon for its kind (chat, workflow
-run, agent conversation, an agent's work on a Todo). An agent's home conversation is
-listed only while it is unread, waiting, or open. A thread that starts waiting while the
+run, a Todo). A thread that starts waiting while the
 user is elsewhere raises a toast and the tab title carries the waiting count; Enter on
 the list focuses a pending answer box, Enter sends it, and Cmd/Ctrl+J or the "Next
 waiting" button opens the next waiting thread. A waiting row can be snoozed (`snoozedUntil` on
@@ -752,12 +765,27 @@ the thread record, cleared when it stops waiting) and returns to the queue, with
 the time passes; a question card's Dismiss replies that the user declined to answer.
 A new conversation has a **To:** picker (Pizza Bot or an enabled agent) until
 its first message; choosing an agent creates the thread with `metadata.agent_id`.
-Agent threads show the agent's name in the Inbox and welcome state, and the Agents
-view's Message action opens the agent's home thread.
+Agent threads show the agent's name in the Inbox and welcome state; the Agents
+view's Message action starts a new conversation with the agent, and an agent's
+page lists the Todos it owns.
 
-A Todo's detail assigns it to an agent with a check-in schedule and shows its
-timeline. Background check-in threads appear only in the Waiting view, and an
-`ask_user` pause renders as a question card that takes a typed answer.
+A Todo's detail assigns it and shows its timeline, newest first, with a comment box
+above it. Each check-in is a collapsed work-session card (built on the vendored
+shadcn Trace) that lists the session's tool steps and closing summary. Cards read
+the thread's checkpoint over REST, the live one every two seconds while it runs,
+and never attach a stream: the SDK holds two connections per watched thread and a
+browser allows six per host, so a timeline of streaming cards stalls every other
+request. When the live session waits on the user, its card shows the chat's
+question or approval card and answers it with `input.respond`, still without a
+stream; a workflow's human step is answered from its run view. Either way the
+answer is recorded on the Todo as an `answered` event.
+
+The Inbox lists a Todo by its own row, never its work threads, while the server's
+`attention` on it is set: `waiting` (its current check-in waits on the user),
+`update` (an unread `notify_user`), or `failed`, each with the event that brought
+it. The row shows the Todo's title and that event, selecting it shows the Todo in
+the reading pane, and a session's transcript opens from its card with a way back to
+the Todo. A paused workflow with no answer card offers to open its run instead.
 
 **Todos** sit beside the Inbox with their own smart views (Today, Planned,
 Important, All, Completed). "Make a todo" in a conversation's header creates a Todo linked to it, and the

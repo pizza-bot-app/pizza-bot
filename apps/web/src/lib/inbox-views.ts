@@ -1,12 +1,46 @@
-/** Inbox views: Waiting is the queue of threads that need the user; an agent's work threads appear only there. */
+/** Inbox views: Waiting is the queue of what needs the user; a Todo is listed by its own row, never by its work threads. */
 import type { ThreadInfo } from "@/api-client";
-import { activeSnooze } from "./todo-ownership.js";
+import { activeSnooze, type InboxTodoItem } from "./todo-ownership.js";
+
+const TODO_ROW_PREFIX = "todo:";
+
+/** The list id of a Todo's Inbox row; thread ids never take this form. */
+export function todoRowId(todoId: string): string {
+  return `${TODO_ROW_PREFIX}${todoId}`;
+}
+
+export function todoIdOfRow(rowId: string | null | undefined): string | undefined {
+  return rowId?.startsWith(TODO_ROW_PREFIX) ? rowId.slice(TODO_ROW_PREFIX.length) : undefined;
+}
+
+/** A Todo's Inbox row in the list's thread-row shape, so filters, grouping and keyboard navigation treat both alike. */
+export function todoRow(item: InboxTodoItem): ThreadInfo {
+  return {
+    threadId: todoRowId(item.todoId),
+    title: item.title,
+    source: "trigger",
+    pinned: false,
+    unread: item.unread,
+    awaitingAction: item.waiting,
+    createdAt: item.at,
+    lastActivityAt: item.at,
+    todoId: item.todoId,
+  };
+}
 
 export type InboxFilter = "all" | "waiting" | "unfiled" | `folder:${string}`;
 
 type FilterableThread = Pick<
   ThreadInfo,
-  "threadId" | "awaitingAction" | "snoozedUntil" | "folderId" | "background" | "agentHome" | "createdAt" | "title" | "lastMessage"
+  | "threadId"
+  | "awaitingAction"
+  | "snoozedUntil"
+  | "folderId"
+  | "background"
+  | "createdAt"
+  | "title"
+  | "lastMessage"
+  | "unread"
 >;
 
 /** A conversation the user opened with New and has not sent in: it exists only in this window. */
@@ -14,19 +48,16 @@ export function isBlankDraft(thread: Pick<ThreadInfo, "createdAt" | "title" | "l
   return thread.createdAt === "" && thread.title === "New conversation" && !thread.lastMessage;
 }
 
-/**
- * Whether a thread belongs in the browsable lists. A work thread never does, and an agent's home
- * conversation does only while it holds something unread or is open; otherwise it is reached from Agents.
- */
-export function isListed<T extends FilterableThread>(
-  thread: T,
-  isUnread: (thread: T) => boolean,
-  activeThreadId?: string | null,
-): boolean {
+/** Whether a row belongs in the Inbox lists; a work thread never does, since its Todo's row stands for it. */
+export function isListed(thread: FilterableThread, activeThreadId?: string | null): boolean {
   if (thread.background) return false;
   if (isBlankDraft(thread)) return thread.threadId === activeThreadId;
-  if (!thread.agentHome) return true;
-  return thread.awaitingAction || isUnread(thread) || thread.threadId === activeThreadId;
+  return true;
+}
+
+/** A conversation outside every folder; Todo rows belong to no folder view. */
+export function isUnfiled(thread: Pick<ThreadInfo, "threadId" | "folderId">): boolean {
+  return !thread.folderId && todoIdOfRow(thread.threadId) === undefined;
 }
 
 /** Waiting on the user and not deferred: what the Waiting queue, its count and the interrupt cues cover. */
@@ -64,13 +95,12 @@ export function waitingReason(thread: Pick<ThreadInfo, "awaitingAction" | "backg
 export function inboxThreads<T extends FilterableThread>(
   rows: readonly T[],
   filter: InboxFilter,
-  isUnread: (thread: T) => boolean,
   activeThreadId?: string | null,
   now = Date.now(),
 ): T[] {
-  if (filter === "waiting") return rows.filter((thread) => isWaiting(thread, now));
-  const listed = rows.filter((thread) => isListed(thread, isUnread, activeThreadId));
-  if (filter === "unfiled") return listed.filter((thread) => !thread.folderId);
+  const listed = rows.filter((thread) => isListed(thread, activeThreadId));
+  if (filter === "waiting") return listed.filter((thread) => isWaiting(thread, now));
+  if (filter === "unfiled") return listed.filter(isUnfiled);
   if (filter.startsWith("folder:")) {
     const folderId = filter.slice("folder:".length);
     return listed.filter((thread) => thread.folderId === folderId);

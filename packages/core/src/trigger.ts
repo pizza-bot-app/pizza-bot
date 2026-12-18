@@ -1,4 +1,5 @@
 import type { RunStatus } from "./protocol-types.js";
+import type { TodoWakeReason } from "./todo.js";
 
 export type TriggerKind = "cron" | "webhook";
 
@@ -22,7 +23,7 @@ export interface TriggerDef {
   lastThreadId?: string;
 }
 
-export type TriggerOccurrenceReason = "cron" | "cron-recovery" | "manual" | "webhook" | "handoff" | "subtask";
+export type TriggerOccurrenceReason = "cron" | "cron-recovery" | "manual" | "webhook" | TodoWakeReason;
 
 export type TriggerOccurrenceStatus =
   | "pending"
