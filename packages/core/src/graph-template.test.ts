@@ -37,8 +37,18 @@ describe("evaluateCondition", () => {
     [{ path: "summary", op: "eq", value: "ok" }, true],
     [{ path: "nope", op: "exists" }, false],
     [{ path: "summary", op: "truthy" }, true],
+    [{ path: "input.body.tags", op: "empty" }, false],
+    [{ path: "nope", op: "empty" }, true],
   ] as const)("%j -> %s", (condition, expected) => {
     expect(evaluateCondition(condition, state)).toBe(expected);
+  });
+
+  it("treats an empty list, object, or string as empty", () => {
+    const picks = { a: [], b: {}, c: "", d: { picked: [] } };
+    for (const path of ["a", "b", "c", "d.picked"]) {
+      expect(evaluateCondition({ path, op: "empty" }, picks)).toBe(true);
+    }
+    expect(evaluateCondition({ path: "d", op: "empty" }, picks)).toBe(false);
   });
 
   it("compares objects by content, whatever order their keys were written in", () => {

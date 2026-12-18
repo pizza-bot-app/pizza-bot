@@ -637,7 +637,15 @@ with no expressions, so a graph without `llm`/`agent` nodes is deterministic.
   `<node>:<task>` namespace and resume through the parent.
 - **The human node** calls `interrupt()` with a `GraphHumanRequest`. It resumes
   with `input.respond` carrying `{ interruptId, response }`, keyed by interrupt
-  id.
+  id. With `choices` (a path to a list in state) the request carries the items'
+  labels and the response is `{ picked, note? }`: indexes into that list, at most
+  one unless `multiple`. The resume is refused before any run starts when the
+  indexes don't fit, and the node stores the picked items themselves.
+- **Structured output.** An `llm` node with a `schema` (a JSON Schema object)
+  stores the parsed object instead of text, which is how a node produces the
+  list a later `human` step picks from. The `empty` condition op matches an
+  absent value, `""`, `[]`, or `{}`, so a branch can skip work when nothing was
+  picked.
 - **Recovery** replays a crashed graph occurrence on its own thread with
   `continueFromCheckpoint`. If the thread has a checkpoint, the run resumes it
   instead of re-running finished nodes. If it has none, the run starts from the

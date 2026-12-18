@@ -16,8 +16,10 @@ import {
   GRAPH_START,
   evaluateCondition,
   graphStateKeys,
+  readPath,
   renderText,
   renderValue,
+  type GraphChoiceResponse,
   type GraphHumanRequest,
   type GraphNodeSpec,
   type GraphSpec,
@@ -101,6 +103,10 @@ function nodeFn(node: GraphNodeSpec, deps: GraphRuntimeDeps): NodeFn {
         const messages: BaseMessage[] = [];
         if (node.system) messages.push(new SystemMessage(renderText(node.system, state)));
         messages.push(new HumanMessage(renderText(node.prompt, state)));
+        if (node.schema) {
+          const structured = model.withStructuredOutput(node.schema, { name: node.output });
+          return { [node.output]: await structured.invoke(messages, config) };
+        }
         const reply = await model.invoke(messages, config);
         return { [node.output]: contentText(reply.content) };
       };
@@ -111,14 +117,33 @@ function nodeFn(node: GraphNodeSpec, deps: GraphRuntimeDeps): NodeFn {
       };
     case "human":
       return async (state) => {
+        const items = node.choices === undefined ? undefined : readPath(state, node.choices);
+        if (items !== undefined && !Array.isArray(items)) {
+          throw new Error(`Human step ${node.id} takes choices from ${node.choices}, which is not a list.`);
+        }
         const request: GraphHumanRequest = {
           type: "graph.human",
           nodeId: node.id,
           prompt: renderText(node.prompt, state),
+          ...(items ? { choices: items.map(choiceLabel), multiple: node.multiple === true } : {}),
         };
-        return { [node.output]: interrupt(request) };
+        const response: unknown = interrupt(request);
+        if (!items) return { [node.output]: response };
+        // The resume path validated the indexes against the request, so they are in range.
+        const { picked, note } = response as GraphChoiceResponse;
+        return { [node.output]: { picked: picked.map((index) => items[index]), ...(note ? { note } : {}) } };
       };
   }
+}
+
+function choiceLabel(item: unknown): string {
+  if (typeof item === "string") return item;
+  if (item && typeof item === "object") {
+    const { label, title } = item as { label?: unknown; title?: unknown };
+    if (typeof label === "string") return label;
+    if (typeof title === "string") return title;
+  }
+  return JSON.stringify(item) ?? String(item);
 }
 
 /** MCP tools answer with text (often JSON) or content blocks; keep structure when there is one. */
