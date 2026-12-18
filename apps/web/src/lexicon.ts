@@ -108,26 +108,18 @@ export const L = {
   todoAssignedTo: "Assigned to",
   todoAssignedToMe: "Me",
   todoCheckIn: "Check in",
-  todoCheckInNow: "Check in now",
   todoNextCheckIn: "Next check-in",
+  todoWorking: "Working on it now",
+  todoWaitingOnYou: "Waiting on you",
   todoOpenWorkThread: "Open conversation",
   todoTimeline: "Timeline",
   todoWaitingForYou: "Waiting for you",
   todoCheckInsPaused: "Check-ins are paused until Automations is turned on in Settings.",
-  todoWorkThread: "Todo",
-  todoWorkflows: "Workflows",
-  todoUpdates: "Updates",
-  todoUpdatesImmediate: "Each update",
-  todoUpdatesDigest: "Daily digest (5 pm)",
   todoSnooze: "Snooze",
   todoSnoozeChoose: "Snooze until…",
   todoSnoozeCustom: "Snooze until a date and time",
   todoSnoozedUntil: "Snoozed until",
   todoUnsnooze: "Unsnooze",
-  todoBudget: "Limit check-ins",
-  todoBudgetNone: "No limit",
-  todoPartOf: "Part of",
-  todoSubtasks: "Subtasks",
   agentQuestion: "Question",
   agentQuestionPlaceholder: "Your answer",
   agentQuestionSend: "Send answer",
@@ -136,10 +128,10 @@ export const L = {
   recipientLabel: "To",
   recipientPickerLabel: "Send this conversation to",
   agentUnavailable: "unavailable",
-  workflowUnavailable: "workflow no longer exists",
   agentMissingDescription: "This agent is no longer in your catalog, so it can't reply.",
-  agentHomeThread: "Home conversation",
   messageAgent: "Message",
+  agentTodos: "Todos",
+  todoUnread: "New update",
 
   cronSchedule: "Scheduled",
   webhookSchedule: "Webhook",
@@ -165,11 +157,11 @@ export function scheduleKindLabel(kind: "cron" | "webhook"): string {
   return kind === "cron" ? L.cronSchedule : L.webhookSchedule;
 }
 
-export function workThreadNotice(agentName: string): string {
-  return `This is ${agentName}'s work on a Todo. Message ${agentName} in your conversation with them.`;
+export function workThreadNotice(agentName: string, owned: boolean): string {
+  return owned
+    ? `This is ${agentName}'s work on a Todo. Comment on the Todo to steer ${agentName}.`
+    : `This is ${agentName}'s earlier work on a Todo it no longer owns.`;
 }
 
-export function messageAgentLabel(agentName: string): string {
-  return `Message ${agentName}`;
-}
+export const OPEN_TODO_LABEL = "Open the Todo";
 

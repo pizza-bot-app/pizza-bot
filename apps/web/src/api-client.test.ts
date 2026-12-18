@@ -276,25 +276,6 @@ describe("ApiClient", () => {
     ]);
   });
 
-  it("opens an agent's home thread", async () => {
-    const captured: { url?: string; method?: string } = {};
-    const client = new ApiClient({
-      baseUrl: "http://x",
-      fetch: (async (url: string, init?: RequestInit) => {
-        captured.url = url;
-        captured.method = init?.method;
-        return new Response(
-          JSON.stringify({ threadId: "home-1", title: "Research", agentId: "re/search", agentHome: true }),
-          { status: 201 },
-        );
-      }) as unknown as typeof fetch,
-    });
-
-    const home = await client.openAgentHome("re/search");
-    expect(captured).toEqual({ url: "http://x/agents/re%2Fsearch/home", method: "POST" });
-    expect(home).toMatchObject({ threadId: "home-1", agentId: "re/search", agentHome: true });
-  });
-
   it("moves a thread back to Unfiled with an explicit null folder", async () => {
     const captured: { url?: string; method?: string; body?: unknown } = {};
     const client = new ApiClient({
@@ -523,7 +504,7 @@ describe("ApiClient", () => {
     expect(errorMessage(failure)).toBe("title must not be empty");
   });
 
-  it("assigns a todo, sets its check-in, and asks its owner to check in now", async () => {
+  it("assigns a todo and sets its check-in", async () => {
     const calls: Array<{ url: string; method?: string; body?: string }> = [];
     const client = new ApiClient({
       baseUrl: "http://x",
@@ -533,14 +514,12 @@ describe("ApiClient", () => {
           method: init?.method,
           body: typeof init?.body === "string" ? init.body : undefined,
         });
-        const body = url.endsWith("/check-in") ? { threadId: "bg", runId: "run-1" } : { id: "t/1" };
-        return new Response(JSON.stringify(body), { status: url.endsWith("/check-in") ? 202 : 200 });
+        return new Response(JSON.stringify({ id: "t/1" }), { status: 200 });
       }) as unknown as typeof fetch,
     });
 
     await client.updateTodo("t/1", { owner: "researcher", checkIn: "0 9 * * 1-5" });
     await client.updateTodo("t/1", { owner: null });
-    expect(await client.checkInTodo("t/1")).toEqual({ threadId: "bg", runId: "run-1" });
     expect(calls).toEqual([
       {
         url: "http://x/todos/t%2F1",
@@ -548,7 +527,6 @@ describe("ApiClient", () => {
         body: JSON.stringify({ owner: "researcher", checkIn: "0 9 * * 1-5" }),
       },
       { url: "http://x/todos/t%2F1", method: "PATCH", body: JSON.stringify({ owner: null }) },
-      { url: "http://x/todos/t%2F1/check-in", method: "POST", body: undefined },
     ]);
   });
 
@@ -562,28 +540,28 @@ describe("ApiClient", () => {
       }) as unknown as typeof fetch,
     });
 
-    await client.updateTodo("t1", { owner: "graph:triage" });
-    await client.updateTodo("t1", { snoozedUntil: "2026-12-01T09:00:00.000Z", notify: "digest", maxCheckIns: 5 });
-    await client.updateTodo("t1", { snoozedUntil: null, maxCheckIns: null });
+    await client.updateTodo("t1", { owner: "researcher" });
+    await client.updateTodo("t1", { snoozedUntil: "2026-12-01T09:00:00.000Z" });
+    await client.updateTodo("t1", { snoozedUntil: null });
     expect(bodies).toEqual([
-      { owner: "graph:triage" },
-      { snoozedUntil: "2026-12-01T09:00:00.000Z", notify: "digest", maxCheckIns: 5 },
-      { snoozedUntil: null, maxCheckIns: null },
+      { owner: "researcher" },
+      { snoozedUntil: "2026-12-01T09:00:00.000Z" },
+      { snoozedUntil: null },
     ]);
   });
 
-  it("surfaces a refused check-in with the server's sentence", async () => {
+  it("surfaces a refused comment with the server's sentence", async () => {
     const client = new ApiClient({
       baseUrl: "http://x",
       fetch: (async () =>
         new Response(
-          JSON.stringify({ error: "conflict", detail: "Researcher is already checking in on this todo." }),
+          JSON.stringify({ error: "conflict", detail: "The owner is waiting for your answer to its question; answer that first." }),
           { status: 409 },
         )) as unknown as typeof fetch,
     });
 
-    const failure = await client.checkInTodo("t1").catch((error: unknown) => error);
-    expect(errorMessage(failure)).toBe("Researcher is already checking in on this todo.");
+    const failure = await client.commentOnTodo("t1", "hi").catch((error: unknown) => error);
+    expect(errorMessage(failure)).toBe("The owner is waiting for your answer to its question; answer that first.");
   });
 
   it("watches authenticated thread-change events over SSE", async () => {

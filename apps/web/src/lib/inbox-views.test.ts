@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inboxThreads, isWaiting, mergeThreadRows, nextWaitingThread, waitingReason } from "./inbox-views.js";
+import { inboxThreads, isWaiting, mergeThreadRows, nextWaitingThread, todoIdOfRow, todoRow, waitingReason } from "./inbox-views.js";
 import type { ThreadInfo } from "@/api-client";
 
 const base = { createdAt: "2026-01-01T00:00:00Z", title: "Thread" };
@@ -7,36 +7,30 @@ const rows = [
   { ...base, threadId: "chat", awaitingAction: false, unread: true },
   { ...base, threadId: "filed", awaitingAction: true, unread: false, folderId: "work" },
   { ...base, threadId: "work-thread", awaitingAction: true, unread: true, background: true as const, folderId: "work" },
-  { ...base, threadId: "home-read", awaitingAction: false, unread: false, agentHome: true },
-  { ...base, threadId: "home-unread", awaitingAction: false, unread: true, agentHome: true },
-  { ...base, threadId: "home-waiting", awaitingAction: true, unread: false, agentHome: true },
+  { ...base, threadId: "quiet-work", awaitingAction: false, unread: false, background: true as const },
   { ...base, threadId: "draft", awaitingAction: false, unread: false, createdAt: "", title: "New conversation" },
 ];
-const isUnread = (row: (typeof rows)[number]) => row.unread;
 const ids = (filter: Parameters<typeof inboxThreads>[1], active?: string) =>
-  inboxThreads(rows, filter, isUnread, active).map((row) => row.threadId);
+  inboxThreads(rows, filter, active).map((row) => row.threadId);
 
 describe("inboxThreads", () => {
   it("lists everything waiting on the user, work threads included, in the Waiting view", () => {
-    expect(ids("waiting")).toEqual(["filed", "work-thread", "home-waiting"]);
+    expect(ids("waiting")).toEqual(["filed", "work-thread"]);
   });
 
-  it("keeps work threads out of the browsable lists", () => {
-    expect(ids("all")).not.toContain("work-thread");
-    expect(ids("folder:work")).toEqual(["filed"]);
+  it("lists a work thread only while it needs the user or is open", () => {
+    expect(ids("all")).toContain("work-thread");
+    expect(ids("all")).not.toContain("quiet-work");
+    expect(ids("all", "quiet-work")).toContain("quiet-work");
+    expect(ids("folder:work")).toEqual(["filed", "work-thread"]);
     expect(ids("unfiled")).not.toContain("filed");
-  });
-
-  it("lists an agent's home conversation only while it is unread, waiting, or open", () => {
-    expect(ids("all")).toEqual(["chat", "filed", "home-unread", "home-waiting"]);
-    expect(ids("all", "home-read")).toContain("home-read");
   });
 
   it("keeps a snoozed thread out of Waiting until the snooze passes", () => {
     const snoozed = [{ ...base, threadId: "s", awaitingAction: true, unread: false, snoozedUntil: "2030-01-01T00:00:00Z" }];
-    expect(inboxThreads(snoozed, "waiting", () => false, null, Date.parse("2029-12-31T00:00:00Z"))).toEqual([]);
-    expect(inboxThreads(snoozed, "waiting", () => false, null, Date.parse("2030-01-02T00:00:00Z"))).toHaveLength(1);
-    expect(inboxThreads(snoozed, "all", () => false)).toHaveLength(1);
+    expect(inboxThreads(snoozed, "waiting", null, Date.parse("2029-12-31T00:00:00Z"))).toEqual([]);
+    expect(inboxThreads(snoozed, "waiting", null, Date.parse("2030-01-02T00:00:00Z"))).toHaveLength(1);
+    expect(inboxThreads(snoozed, "all")).toHaveLength(1);
   });
 
   it("lists an unsent draft only while it is open", () => {
@@ -63,9 +57,9 @@ describe("mergeThreadRows", () => {
     const merged = mergeThreadRows(listed, ["chat", "work", "draft"], new Map([["work", "Compare flights"]]), new Set(["work"]));
     expect(merged.find((row) => row.threadId === "work")).toMatchObject({ title: "Compare flights", background: true });
     expect(merged.find((row) => row.threadId === "draft")?.background).toBeUndefined();
-    expect(inboxThreads(merged, "all", () => false).map((row) => row.threadId)).toEqual(["chat"]);
-    expect(inboxThreads(merged, "all", () => false, "draft").map((row) => row.threadId)).toEqual(["chat", "draft"]);
-    expect(inboxThreads(merged, "waiting", () => false)).toEqual([]);
+    expect(inboxThreads(merged, "all").map((row) => row.threadId)).toEqual(["chat"]);
+    expect(inboxThreads(merged, "all", "draft").map((row) => row.threadId)).toEqual(["chat", "draft"]);
+    expect(inboxThreads(merged, "waiting")).toEqual([]);
   });
 
   it("prefers a locally known title over the server's", () => {
@@ -108,5 +102,14 @@ describe("nextWaitingThread", () => {
   it("returns undefined when no other thread is waiting", () => {
     expect(nextWaitingThread([{ threadId: "only", awaitingAction: true }], "only", now)).toBeUndefined();
     expect(nextWaitingThread([{ threadId: "idle", awaitingAction: false }], null, now)).toBeUndefined();
+  });
+});
+
+describe("todo rows", () => {
+  it("lists a waiting Todo under Waiting by its own row id", () => {
+    const row = todoRow({ todoId: "t1", title: "Book club", waiting: true, unread: false, at: base.createdAt });
+    expect(todoIdOfRow(row.threadId)).toBe("t1");
+    expect(todoIdOfRow("chat")).toBeUndefined();
+    expect(inboxThreads([...rows, row], "waiting").map((r) => r.threadId)).toContain(row.threadId);
   });
 });

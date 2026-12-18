@@ -34,7 +34,7 @@ export function protocolRoutes(host: AgentHost): Hono {
       );
     }
     const cmd = body as ProtocolCommand;
-    // A Todo check-in thread is the agent's work log; the user talks to the agent in its home thread.
+    // A Todo's work thread is the owner's log; the user steers it by commenting on the Todo.
     const thread = host.threadStore.get(threadId);
     if (cmd.method === "run.start" && thread?.background) {
       return c.json(
@@ -42,7 +42,7 @@ export function protocolRoutes(host: AgentHost): Hono {
           type: "error",
           id: cmd.id ?? null,
           error: "work_thread",
-          message: "This is an agent's work on a Todo; message the agent in your conversation with them.",
+          message: "This is an agent's work on a Todo; comment on the Todo to steer it.",
         },
         409,
       );
@@ -62,7 +62,7 @@ export function protocolRoutes(host: AgentHost): Hono {
       });
       if (outcome.kind === "success") {
         if (cmd.method === "input.respond") {
-          await host.clearThreadAwaitingAction(threadId);
+          await host.clearThreadAwaitingAction(threadId, cmd.params?.response ?? cmd.params);
         }
         // The SDK waits for this acknowledgement before opening its event stream.
         return c.json({ type: "success", id: outcome.id, result: outcome.result });
@@ -169,7 +169,7 @@ export function protocolRoutes(host: AgentHost): Hono {
     await host.whenReady();
     const threadId = c.req.param("thread_id");
     const state = await (await host.threadGraph(threadId)).getState(threadId);
-    return c.json(toProtocolState(state));
+    return c.json({ ...toProtocolState(state), running: host.protocolRuns.isRunning(threadId) });
   });
 
   return app;

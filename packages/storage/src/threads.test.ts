@@ -273,23 +273,6 @@ describe("ThreadStore: agent threads", () => {
     s.create({ threadId: "th1", agentId: "researcher" });
     s.update("th1", { title: "Renamed", pinned: true });
     expect(s.get("th1")).toMatchObject({ agentId: "researcher", title: "Renamed", pinned: true });
-    expect(s.get("th1")?.agentHome).toBeUndefined();
-  });
-
-  it("finds an agent's single home thread", () => {
-    const s = openThreadStore(tmpDb());
-    s.create({ threadId: "chat", agentId: "researcher" });
-    expect(s.agentHome("researcher")).toBeUndefined();
-    s.create({ threadId: "home", agentId: "researcher", agentHome: true, pinned: true });
-    expect(s.agentHome("researcher")).toMatchObject({ threadId: "home", agentHome: true, pinned: true });
-    expect(() => s.create({ threadId: "home2", agentId: "researcher", agentHome: true })).toThrow();
-    expect(s.agentHome("writer")).toBeUndefined();
-  });
-
-  it("ignores a home flag without an agent", () => {
-    const s = openThreadStore(tmpDb());
-    expect(s.create({ threadId: "th1", agentHome: true }).agentHome).toBeUndefined();
-    expect(s.get("th1")?.agentHome).toBeUndefined();
   });
 });
 
@@ -303,6 +286,9 @@ describe("ThreadStore: background threads", () => {
 
     s.update("bg", { awaitingAction: true });
     expect(s.list().map((t) => t.threadId).sort()).toEqual(["bg", "chat"]);
+
+    s.update("bg", { awaitingAction: false, unread: true });
+    expect(s.list().map((t) => t.threadId)).toEqual(["chat"]);
   });
 
   it("lists a Todo's work threads newest first", () => {

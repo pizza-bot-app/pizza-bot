@@ -22,7 +22,6 @@ function todo(id: string, fields: Partial<Todo> = {}): Todo {
     title: id,
     notes: "",
     importance: "normal",
-    notify: "immediate",
     steps: [],
     completed: false,
     threadIds: [],
@@ -127,10 +126,12 @@ describe("todo labels and links", () => {
     expect(openTodoForThread(todos, "t3")).toBeUndefined();
   });
 
-  it("finds the todo for a linked thread or its work thread", () => {
-    const todos = [todo("a", { threadIds: ["t1"] }), todo("b", { backgroundThreadId: "w1" })];
+  it("finds the todo for a linked thread, its work thread, or a work thread it retired", () => {
+    const retired = { id: "e1", at: "2026-12-16T00:00:00.000Z", kind: "check-in" as const, actor: "planner", threadId: "w0" };
+    const todos = [todo("a", { threadIds: ["t1"] }), todo("b", { backgroundThreadId: "w1", history: [retired] })];
     expect(todoForThread(todos, "t1")?.id).toBe("a");
     expect(todoForThread(todos, "w1")?.id).toBe("b");
+    expect(todoForThread(todos, "w0")?.id).toBe("b");
     expect(todoForThread(todos, "other")).toBeUndefined();
   });
 });

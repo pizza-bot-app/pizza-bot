@@ -1,5 +1,6 @@
 /** Owned Todos: check-in and snooze presets, timeline sentences, and threads waiting on the user. */
-import { TODO_GRAPH_OWNER_PREFIX, type Todo, type TodoEvent } from "@pizza-bot/core";
+import type { Todo, TodoEvent } from "@pizza-bot/core";
+import { formatArgumentLabel } from "./utils.js";
 
 export interface CheckInPreset {
   cron: string;
@@ -22,25 +23,6 @@ export function checkInChoice(cron: string | undefined): string | null | "custom
   return CHECK_IN_PRESETS.find((preset) => preset.cron === normalized)?.cron ?? "custom";
 }
 
-/** The owner value the assignment picker and PATCH use: an agent id or `graph:<id>`. */
-export function ownerValue(todo: Pick<Todo, "owner" | "ownerGraph">): string | undefined {
-  if (todo.ownerGraph) return `${TODO_GRAPH_OWNER_PREFIX}${todo.ownerGraph}`;
-  return todo.owner;
-}
-
-/** The graph id in a `graph:<id>` owner or actor, if it is one. */
-export function graphIdOf(id: string): string | undefined {
-  return id.startsWith(TODO_GRAPH_OWNER_PREFIX) ? id.slice(TODO_GRAPH_OWNER_PREFIX.length) : undefined;
-}
-
-/** A work thread to open: an agent's background thread or a graph's run. */
-export type WorkOwner = { agentId: string } | { graphId: string };
-
-export function workOwnerOf(id: string): WorkOwner {
-  const graphId = graphIdOf(id);
-  return graphId ? { graphId } : { agentId: id };
-}
-
 export interface TimelineEntry {
   id: string;
   at: string;
@@ -49,15 +31,16 @@ export interface TimelineEntry {
   threadId?: string;
   /** Set when `threadId` is this owner's work thread rather than a conversation. */
   workOwner?: string;
-  /** A subtask entry's child Todo. */
-  todoId?: string;
+  /** Why a check-in ran, as a short phrase. */
+  checkInReason?: string;
 }
 
 const CHECK_IN_REASONS: Record<NonNullable<TodoEvent["reason"]>, string> = {
   cron: "scheduled",
-  manual: "you asked",
-  handoff: "handed off",
-  subtask: "a subtask finished",
+  reopened: "you reopened it",
+  comment: "you commented",
+  assigned: "you assigned it",
+  "follow-up": "snooze ended",
 };
 
 /** "Tue 9:00 AM" style, in the viewer's zone. */
@@ -82,15 +65,7 @@ function snoozeSentence(actor: string, note: string | undefined): string {
   const match = note ? SNOOZE_NOTE.exec(note) : null;
   if (!match) return `${actor} lifted the snooze`;
   const reason = match[2]?.trim();
-  return `${actor} snoozed check-ins until ${whenLabel(match[1]!)}${reason ? ` — ${reason}` : ""}`;
-}
-
-function subtaskSentence(actor: string, event: TodoEvent, nameOf: (id: string) => string): string {
-  const child = event.agentId ? nameOf(event.agentId) : "another agent";
-  const note = event.note?.trim() ?? "";
-  if (note.startsWith("finished:")) return `${child} finished: ${note.slice("finished:".length).trim()}`;
-  const title = note.startsWith("requested:") ? note.slice("requested:".length).trim() : note;
-  return title ? `${actor} asked ${child} to: ${title}` : `${actor} asked ${child} for help`;
+  return `${actor} snoozed this until ${whenLabel(match[1]!)}${reason ? ` — ${reason}` : ""}`;
 }
 
 function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string {
@@ -98,42 +73,48 @@ function sentence(event: TodoEvent, nameOf: (agentId: string) => string): string
   const note = event.note?.trim();
   switch (event.kind) {
     case "assigned": {
-      const to = event.agentId
-        ? graphIdOf(event.agentId)
-          ? `the ${nameOf(event.agentId)} workflow`
-          : nameOf(event.agentId)
-        : "someone";
-      if (event.actor === "user") return `You assigned this to ${to}`;
-      return note ? `${actor} handed this to ${to}: ${note}` : `${actor} handed this to ${to}`;
+      return `${actor} assigned this to ${event.agentId ? nameOf(event.agentId) : "someone"}`;
     }
     case "unassigned":
       return event.actor === "user" ? "You took this back" : `${actor} gave this back to you`;
-    case "check-in":
-      return event.reason ? `${actor} checked in (${CHECK_IN_REASONS[event.reason]})` : `${actor} checked in`;
+    case "check-in": {
+      const why = event.reason ? (CHECK_IN_REASONS[event.reason] ?? event.reason) : undefined;
+      return why ? `${actor} checked in (${why})` : `${actor} checked in`;
+    }
     case "progress":
       return note ? `${actor} noted: ${note}` : `${actor} made progress`;
     case "completed":
       return note ? `${actor} completed this: ${note}` : `${actor} completed this`;
     case "reopened":
-      return `${actor} reopened this`;
+      return note ? `Reopened — ${note}` : `${actor} reopened this`;
     case "notified":
-      return `${actor} sent you an update`;
+      return note ? `${actor} posted an update: ${note}` : `${actor} posted an update`;
     case "asked":
-      return `${actor} asked you a question`;
+      return note ? `${actor} asked: ${note}` : `${actor} asked you a question`;
+    case "approval":
+      return note
+        ? `${actor} needs your approval to run ${note.split(", ").map(formatArgumentLabel).join(", ")}`
+        : `${actor} needs your approval`;
+    case "answered":
+      return `You ${note ?? "answered"}`;
     case "failed": {
       const whose = event.actor === "user" ? "The" : `${actor}'s`;
       return note ? `${whose} check-in failed: ${note}` : `${whose} check-in failed`;
     }
+    case "interrupted":
+      return note ? `${actor}'s check-in was cut off: ${note}` : `${actor}'s check-in was cut off`;
     case "snoozed":
       return snoozeSentence(actor, note);
-    case "subtask":
-      return subtaskSentence(actor, event, nameOf);
-    case "paused":
-      return note ? `Check-ins paused: ${note}` : "Check-ins paused";
+    case "comment":
+      return `${event.actor === "user" ? "You" : actor} commented: ${note ?? ""}`;
+    default:
+      // A kind this build does not know, from an older or newer server.
+      return note ? `${actor}: ${note}` : actor;
   }
 }
 
-const WORK_THREAD_KINDS = new Set<TodoEvent["kind"]>(["check-in", "asked", "failed"]);
+/** Events an owner writes from a work thread. */
+const WORK_EVENT_KINDS = new Set<TodoEvent["kind"]>(["check-in", "asked", "approval", "failed", "interrupted"]);
 
 /** The Todo's history as display sentences, newest first. */
 export function todoTimeline(
@@ -148,23 +129,50 @@ export function todoTimeline(
       kind: event.kind,
       text: sentence(event, nameOf),
       ...(event.threadId ? { threadId: event.threadId } : {}),
-      ...(event.threadId && event.actor !== "user" && WORK_THREAD_KINDS.has(event.kind)
+      ...(event.threadId && event.actor !== "user" && WORK_EVENT_KINDS.has(event.kind)
         ? { workOwner: event.actor }
         : {}),
-      ...(event.kind === "subtask" && event.todoId ? { todoId: event.todoId } : {}),
+      ...(event.kind === "check-in" && event.reason ? { checkInReason: CHECK_IN_REASONS[event.reason] ?? event.reason } : {}),
     }));
 }
 
-/** Todos whose owner's work thread is paused on the user. */
-export function todosAwaitingUser(
+/** A Todo the Inbox lists by its id: waiting on the user, or carrying unread news. */
+export interface InboxTodoItem {
+  todoId: string;
+  title: string;
+  /** What brought it, e.g. "Event Planner asked: …"; absent for an open Todo that needs nothing. */
+  need?: string;
+  unread: boolean;
+  waiting: boolean;
+  at: string;
+}
+
+const ATTENTION_FALLBACK: Record<NonNullable<Todo["attention"]>["kind"], string> = {
+  waiting: "Waiting on you",
+  update: "Posted an update",
+  failed: "A check-in failed",
+};
+
+/** The Inbox's Todo rows, from the server's `attention`; the active Todo stays listed while it is open. */
+export function inboxTodoItems(
   todos: readonly Todo[],
-  awaitingThreadIds: ReadonlySet<string>,
-): Set<string> {
-  const waiting = new Set<string>();
-  for (const todo of todos) {
-    if (todo.backgroundThreadId && awaitingThreadIds.has(todo.backgroundThreadId)) waiting.add(todo.id);
-  }
-  return waiting;
+  nameOf: (agentId: string) => string,
+  activeTodoId?: string | null,
+): InboxTodoItem[] {
+  return todos.flatMap((todo): InboxTodoItem[] => {
+    const attention = todo.attention;
+    if (!attention && todo.id !== activeTodoId) return [];
+    return [
+      {
+        todoId: todo.id,
+        title: todo.title,
+        unread: !!todo.unread,
+        waiting: attention?.kind === "waiting",
+        at: attention?.at ?? todo.updatedAt,
+        ...(attention ? { need: attention.event ? sentence(attention.event, nameOf) : ATTENTION_FALLBACK[attention.kind] } : {}),
+      },
+    ];
+  });
 }
 
 /** "in 40m", "in 5h", or a weekday and time beyond a day; empty when unknown or past. */
@@ -217,44 +225,20 @@ export function localDateTimeToIso(value: string): string | undefined {
   return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
 }
 
-/** A budget field's text as a limit: blank clears it; anything else must be 1-1000. */
-export function parseCheckInLimit(value: string): number | null | undefined {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (!/^\d+$/.test(trimmed)) return undefined;
-  const limit = Number(trimmed);
-  return limit >= 1 && limit <= 1000 ? limit : undefined;
-}
-
-export interface KnownWorkThreads {
-  agents: Array<{ threadId: string; agentId: string }>;
-  graphs: Array<{ threadId: string; graphId: string }>;
-}
-
-const WORK_EVENT_KINDS = new Set<TodoEvent["kind"]>(["check-in", "asked", "failed"]);
-
 /**
- * Every work thread the Todos name, current or from an earlier check-in, so one
- * opened from search or a link is still shown read-only.
+ * Every agent work thread the Todos name, current or from an earlier check-in, so
+ * one opened from search or a link is still shown read-only.
  */
-export function knownWorkThreads(todos: readonly Todo[]): KnownWorkThreads {
+export function knownWorkThreads(todos: readonly Todo[]): Array<{ threadId: string; agentId: string }> {
   const agents = new Map<string, string>();
-  const graphs = new Map<string, string>();
   const note = (threadId: string, owner: string) => {
-    const graphId = graphIdOf(owner);
-    if (graphId) graphs.set(threadId, graphId);
-    else if (owner !== "user") agents.set(threadId, owner);
+    if (owner !== "user") agents.set(threadId, owner);
   };
   for (const todo of todos) {
     for (const event of todo.history) {
       if (event.threadId && WORK_EVENT_KINDS.has(event.kind)) note(event.threadId, event.actor);
     }
-    const owner = ownerValue(todo);
-    if (todo.backgroundThreadId && owner) note(todo.backgroundThreadId, owner);
+    if (todo.backgroundThreadId && todo.owner) note(todo.backgroundThreadId, todo.owner);
   }
-  return {
-    agents: [...agents].map(([threadId, agentId]) => ({ threadId, agentId })),
-    graphs: [...graphs].map(([threadId, graphId]) => ({ threadId, graphId })),
-  };
+  return [...agents].map(([threadId, agentId]) => ({ threadId, agentId }));
 }
-

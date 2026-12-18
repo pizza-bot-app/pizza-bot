@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Todo, TodoAssignment, TodoCreateInput, TodoPatch } from "@pizza-bot/core";
 import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
 import {
@@ -12,7 +12,6 @@ import {
   MessageSquare,
   Plus,
   Star,
-  Workflow,
 } from "lucide-react";
 import { ModuleHeader } from "../ModuleHeader.js";
 import { useAppToast } from "../AppToast.js";
@@ -33,15 +32,13 @@ import {
   type TodoView,
 } from "../../lib/todo-views.js";
 import { L } from "../../lexicon.js";
-import { activeSnooze, graphIdOf, ownerValue, todosAwaitingUser, whenLabel } from "../../lib/todo-ownership.js";
+import { activeSnooze, whenLabel } from "../../lib/todo-ownership.js";
 import { TodoDetail, ownerDisplayName, type WorkThreadHint } from "./TodoDetail.js";
-import type { TodoGraphOption } from "./TodoAssignment.js";
 
 export interface TodosModuleProps {
   todos: Todo[];
   threadTitles: ReadonlyMap<string, string>;
   agents?: readonly AgentCatalogEntryInfo[];
-  graphs?: readonly TodoGraphOption[];
   automationsEnabled?: boolean;
   /** Threads currently paused on the user; marks the Todos whose work thread is among them. */
   awaitingThreadIds?: ReadonlySet<string>;
@@ -54,12 +51,11 @@ export interface TodosModuleProps {
   onUpdate: (id: string, patch: TodoPatch & TodoAssignment) => Promise<Todo>;
   onDelete: (id: string) => Promise<boolean>;
   onUnlinkThread: (id: string, threadId: string) => Promise<Todo>;
-  onCheckIn?: (id: string) => Promise<unknown>;
+  onComment?: (id: string, text: string) => Promise<unknown>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
 }
 
 const NO_AGENTS: readonly AgentCatalogEntryInfo[] = [];
-const NO_GRAPHS: readonly TodoGraphOption[] = [];
 const NO_THREADS: ReadonlySet<string> = new Set();
 
 const VIEW_LABELS: Record<TodoView, string> = {
@@ -89,7 +85,6 @@ export function TodosModule({
   todos,
   threadTitles,
   agents = NO_AGENTS,
-  graphs = NO_GRAPHS,
   automationsEnabled = true,
   awaitingThreadIds = NO_THREADS,
   threadActivity,
@@ -99,7 +94,7 @@ export function TodosModule({
   onUpdate,
   onDelete,
   onUnlinkThread,
-  onCheckIn,
+  onComment,
   onOpenThread,
 }: TodosModuleProps) {
   const notify = useAppToast();
@@ -118,9 +113,7 @@ export function TodosModule({
   const rows = useMemo(() => todosInView(todos, view, today), [todos, view, today]);
   const counts = useMemo(() => todoViewCounts(todos, today), [todos, today]);
   const selected = todos.find((todo) => todo.id === selectedId) ?? null;
-  const waiting = useMemo(() => todosAwaitingUser(todos, awaitingThreadIds), [todos, awaitingThreadIds]);
-  const ownerName = (id: string) => ownerDisplayName(id, agents, graphs);
-  const titleOf = (id: string) => todos.find((todo) => todo.id === id)?.title;
+  const ownerName = (id: string) => ownerDisplayName(id, agents);
 
   const listNavigation = useSelectableListNavigation({
     itemIds: rows.map((todo) => todo.id),
@@ -139,6 +132,13 @@ export function TodosModule({
       report("Could not update todo", error);
     }
   };
+
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
+  const openedUnread = selected?.unread ? selected.id : undefined;
+  useEffect(() => {
+    if (openedUnread) onUpdateRef.current(openedUnread, { unread: false }).catch(() => undefined);
+  }, [openedUnread]);
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
@@ -212,8 +212,7 @@ export function TodosModule({
                 ref={listNavigation.setListElement}
               >
                 {rows.map((todo) => {
-                  const owner = ownerValue(todo);
-                  const parentTitle = todo.parentTodoId ? titleOf(todo.parentTodoId) : undefined;
+                  const owner = todo.owner;
                   return (
                   <li
                     key={todo.id}
@@ -225,9 +224,8 @@ export function TodosModule({
                       todo={todo}
                       today={today}
                       active={todo.id === selectedId}
-                      {...(owner ? { ownerName: ownerName(owner), ownerIsGraph: graphIdOf(owner) !== undefined } : {})}
-                      {...(parentTitle ? { parentTitle } : {})}
-                      waiting={waiting.has(todo.id)}
+                      {...(owner ? { ownerName: ownerName(owner) } : {})}
+                      waiting={todo.work === "waiting"}
                       onToggleComplete={() => void update(todo.id, { completed: !todo.completed })}
                       onToggleImportant={() =>
                         void update(todo.id, {
@@ -253,14 +251,15 @@ export function TodosModule({
               awaitingThreadIds={awaitingThreadIds}
               {...(threadActivity ? { threadActivity } : {})}
               agents={agents}
-              graphs={graphs}
-              todos={todos}
               automationsEnabled={automationsEnabled}
-              onSelectTodo={setSelectedId}
               onUpdate={(patch) => update(selected.id, patch)}
-              onCheckIn={async () => {
-                await onCheckIn?.(selected.id);
-              }}
+              {...(onComment
+                ? {
+                    onComment: async (text: string) => {
+                      await onComment(selected.id, text);
+                    },
+                  }
+                : {})}
               onDelete={async () => {
                 await onDelete(selected.id);
                 setSelectedId(null);
@@ -292,8 +291,6 @@ function TodoRow({
   today,
   active,
   ownerName,
-  ownerIsGraph = false,
-  parentTitle,
   waiting,
   onSelect,
   onToggleComplete,
@@ -304,8 +301,6 @@ function TodoRow({
   today: string;
   active: boolean;
   ownerName?: string;
-  ownerIsGraph?: boolean;
-  parentTitle?: string;
   waiting: boolean;
   onToggleComplete: () => void;
   onToggleImportant: () => void;
@@ -321,7 +316,9 @@ function TodoRow({
     snoozed !== undefined ||
     waiting;
   return (
-    <div className={`resource-row todo-row${active ? " active" : ""}${todo.completed ? " completed" : ""}`}>
+    <div
+      className={`resource-row todo-row${active ? " active" : ""}${todo.completed ? " completed" : ""}${todo.unread ? " unread" : ""}`}
+    >
       <button
         type="button"
         role="checkbox"
@@ -341,13 +338,15 @@ function TodoRow({
         aria-current={active ? "true" : undefined}
         onClick={onSelect}
       >
-        <span className="resource-row-name todo-row-title">{todo.title}</span>
-        {parentTitle && <span className="todo-row-parent">↳ {parentTitle}</span>}
+        <span className="resource-row-name todo-row-title">
+          {todo.unread && <span className="todo-unread-dot" role="img" aria-label={L.todoUnread} />}
+          {todo.title}
+        </span>
         {hasMeta && (
           <span className="todo-row-meta">
             {ownerName && (
               <span className="todo-owner" title={`${L.todoAssignedTo} ${ownerName}`}>
-                {ownerIsGraph ? <Workflow size={11} aria-hidden="true" /> : <Bot size={11} aria-hidden="true" />}
+                <Bot size={11} aria-hidden="true" />
                 {ownerName}
               </span>
             )}

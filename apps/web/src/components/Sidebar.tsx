@@ -21,7 +21,6 @@ import {
   ListTodo,
   MessageSquare,
   Network,
-  Bot,
   Clock,
   type LucideIcon,
 } from "lucide-react";
@@ -51,10 +50,21 @@ import { ConfirmationDialog } from "./ConfirmationDialog.js";
 import { useAppToast } from "./AppToast.js";
 import { SwipeToDelete } from "./SwipeToDelete.js";
 import { FolderNameDialog } from "./FolderNameDialog.js";
-import { L } from "../lexicon.js";
 import { activeSnooze } from "../lib/todo-ownership.js";
 import { SnoozeMenu } from "./SnoozeMenu.js";
-import { formatSnoozeTime, inboxThreads, isListed, isWaiting, mergeThreadRows, nextWaitingThread, waitingReason, type InboxFilter } from "../lib/inbox-views.js";
+import {
+  formatSnoozeTime,
+  inboxThreads,
+  isListed,
+  isWaiting,
+  mergeThreadRows,
+  nextWaitingThread,
+  todoIdOfRow,
+  todoRow,
+  waitingReason,
+  type InboxFilter,
+} from "../lib/inbox-views.js";
+import type { InboxTodoItem } from "../lib/todo-ownership.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -67,8 +77,10 @@ import {
 export interface SidebarProps {
   client: ApiClient;
   openedThreads: ReadonlySet<string>;
+  /** The selected row: a thread id, or a Todo row's id (`todoRowId`). */
   activeThreadId: string | null;
   onSelect: (threadId: string) => void;
+  onSelectTodo?: (todoId: string) => void;
   onNewChat: (folderId?: string) => void | Promise<void>;
   onOpenThread: (threadId: string) => void;
   onOpenSearchHit?: (hit: SearchHit) => void;
@@ -79,6 +91,8 @@ export interface SidebarProps {
   threadTitles?: ReadonlyMap<string, string>;
   /** The open Todo each linked thread belongs to, shown as a chip on its row. */
   threadTodos?: ReadonlyMap<string, { title: string }>;
+  /** Todos the Inbox lists by their own row; their work threads are never listed. */
+  todoItems?: readonly InboxTodoItem[];
   /** Threads known to be waiting on the user, available before the sidebar finishes its first fetch. */
   awaitingThreadIds?: ReadonlySet<string>;
   /** Work threads known locally, including ones the server no longer lists. */
@@ -100,6 +114,7 @@ export function Sidebar({
   openedThreads,
   activeThreadId,
   onSelect,
+  onSelectTodo,
   onNewChat,
   onOpenThread,
   onOpenSearchHit,
@@ -108,6 +123,7 @@ export function Sidebar({
   onMetadataChanged,
   threadTitles,
   threadTodos,
+  todoItems,
   awaitingThreadIds,
   backgroundThreadIds,
   revealToken = 0,
@@ -338,9 +354,10 @@ export function Sidebar({
     const synthetic = new Set(openedThreads);
     for (const id of localKnown) synthetic.add(id);
     // A fresh chat can render before its store attachment effect runs.
-    if (activeThreadId) synthetic.add(activeThreadId);
-    return mergeThreadRows(threads, synthetic, threadTitles, backgroundThreadIds);
-  }, [threads, openedThreads, localKnown, activeThreadId, threadTitles, backgroundThreadIds]);
+    if (activeThreadId && !todoIdOfRow(activeThreadId)) synthetic.add(activeThreadId);
+    const conversations = mergeThreadRows(threads, synthetic, threadTitles, backgroundThreadIds).filter((t) => !t.background);
+    return [...conversations, ...(todoItems ?? []).map(todoRow)];
+  }, [threads, openedThreads, localKnown, activeThreadId, threadTitles, backgroundThreadIds, todoItems]);
 
   const isUnread = useCallback(
     (t: ThreadInfo) => t.unread && t.threadId !== activeThreadId,
@@ -374,7 +391,7 @@ export function Sidebar({
     [client, notify, refresh],
   );
 
-  const visibleRows = inboxThreads(rows, filter, isUnread, activeThreadId, now);
+  const visibleRows = inboxThreads(rows, filter, activeThreadId, now);
 
   // Opening a thread the Waiting queue does not list (a todo's conversation, a new chat) would leave it
   // unselected in the list, so switch to All. Auto-open on load and plain Inbox navigation keep revealToken 0.
@@ -390,8 +407,8 @@ export function Sidebar({
     }
   }, [activeThreadId, revealToken]);
   const listedRows = useMemo(
-    () => rows.filter((t) => isListed(t, isUnread, activeThreadId)),
-    [rows, isUnread, activeThreadId],
+    () => rows.filter((t) => isListed(t, activeThreadId)),
+    [rows, activeThreadId],
   );
   const actionCount = useMemo(
     () => rows.filter((t) => isWaiting(t, now)).length,
@@ -449,12 +466,19 @@ export function Sidebar({
 
   const searchActive = query.trim().length > 0;
 
+  const todoNeeds = useMemo(
+    () => new Map((todoItems ?? []).map((item) => [item.todoId, item.need])),
+    [todoItems],
+  );
+
   const openOrSelect = useCallback(
-    (t: ThreadInfo) =>
-      openedThreads.has(t.threadId) || t.threadId === activeThreadId
-        ? onSelect(t.threadId)
-        : onOpenThread(t.threadId),
-    [openedThreads, activeThreadId, onSelect, onOpenThread],
+    (t: ThreadInfo) => {
+      const todoId = todoIdOfRow(t.threadId);
+      if (todoId) onSelectTodo?.(todoId);
+      else if (openedThreads.has(t.threadId) || t.threadId === activeThreadId) onSelect(t.threadId);
+      else onOpenThread(t.threadId);
+    },
+    [openedThreads, activeThreadId, onSelect, onSelectTodo, onOpenThread],
   );
 
   const activeRow = rows.find((t) => t.threadId === activeThreadId);
@@ -551,7 +575,7 @@ export function Sidebar({
     refresh,
   ]);
   const requestDeleteActive = useCallback(() => {
-    if (!activeThreadId) return;
+    if (!activeThreadId || todoIdOfRow(activeThreadId)) return;
     const t = rows.find((r) => r.threadId === activeThreadId);
     if (t) setConfirmDelete(t);
   }, [activeThreadId, rows]);
@@ -783,7 +807,43 @@ export function Sidebar({
                         const snoozedUntil = t.awaitingAction ? activeSnooze(t.snoozedUntil, now) : undefined;
                         const needsAction = t.awaitingAction;
                         const reason = waitingReason(t);
+                        const rowTodoId = todoIdOfRow(t.threadId);
+                        if (rowTodoId) {
+                          const need = todoNeeds.get(rowTodoId);
+                          return (
+                            <li
+                              key={t.threadId}
+                              id={listNavigation.rowId(t.threadId)}
+                              ref={(element) => listNavigation.setRowElement(t.threadId, element)}
+                              role="option"
+                              aria-selected={t.threadId === activeThreadId}
+                              onClick={() => listNavigation.selectItem(t.threadId)}
+                            >
+                              <div className={`thread-row${t.threadId === activeThreadId ? " active" : ""}${unread ? " unread" : ""}`}>
+                                <span className="thread-main">
+                                  <span className="thread-line1">
+                                    <ListTodo size={13} aria-hidden="true" />
+                                    <span className="thread-title">{t.title}</span>
+                                    {unread && <span className="thread-unread-dot" aria-label="Unread" />}
+                                    <span className="thread-time">{relativeTime(t.lastActivityAt)}</span>
+                                  </span>
+                                  {need && (
+                                    <span className="thread-line2">
+                                      <span className="thread-reason">{need}</span>
+                                    </span>
+                                  )}
+                                </span>
+                                {needsAction && filter !== "waiting" && (
+                                  <span className="thread-action-pill" title="Waiting for your answer">
+                                    Waiting
+                                  </span>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        }
                         const todoLink = threadTodos?.get(t.threadId);
+                        const line2Reason = reason;
                         return (
                           <li
                             key={t.threadId}
@@ -820,31 +880,19 @@ export function Sidebar({
                                       {running ? "now" : relativeTime(t.lastActivityAt)}
                                     </span>
                                   </span>
-                                  {(t.agentId || t.lastMessage || t.background || reason || todoLink) && (
+                                  {(t.agentId || t.lastMessage || line2Reason || todoLink) && (
                                     <span className="thread-line2">
-                                      {reason && <span className="thread-reason">{reason}</span>}
-                                      {t.background ? (
-                                        <span className="thread-todo-marker" title={`${L.todoWorkThread}: ${t.title}`}>
+                                      {line2Reason && <span className="thread-reason">{line2Reason}</span>}
+                                      {todoLink && (
+                                        <span className="thread-todo-marker" title={`Todo: ${todoLink.title}`}>
                                           <ListTodo size={11} aria-hidden="true" />
-                                          {L.todoWorkThread}
+                                          <span className="thread-todo-title">{todoLink.title}</span>
                                         </span>
-                                      ) : (
-                                        todoLink && (
-                                          <span className="thread-todo-marker" title={`Todo: ${todoLink.title}`}>
-                                            <ListTodo size={11} aria-hidden="true" />
-                                            <span className="thread-todo-title">{todoLink.title}</span>
-                                          </span>
-                                        )
                                       )}
                                       {t.agentId && (
-                                        <span
-                                          className="thread-agent"
-                                          title={t.agentHome ? L.agentHomeThread : undefined}
-                                        >
-                                          {agentName(t.agentId)}
-                                        </span>
+                                        <span className="thread-agent">{agentName(t.agentId)}</span>
                                       )}
-                                      {t.lastMessage && !t.background && (
+                                      {t.lastMessage && (
                                         <span className="thread-preview">{t.lastMessage}</span>
                                       )}
                                     </span>
@@ -1004,14 +1052,13 @@ export function Sidebar({
   );
 }
 
-function kindOf(thread: Pick<ThreadInfo, "background" | "graphId" | "agentHome">): { Icon: LucideIcon; label: string } {
+function kindOf(thread: Pick<ThreadInfo, "background" | "graphId">): { Icon: LucideIcon; label: string } {
   if (thread.background) return { Icon: ListTodo, label: "An agent's work on a todo" };
   if (thread.graphId) return { Icon: Network, label: "Workflow run" };
-  if (thread.agentHome) return { Icon: Bot, label: "Agent conversation" };
   return { Icon: MessageSquare, label: "Conversation" };
 }
 
-function ThreadKindIcon({ thread }: { thread: Pick<ThreadInfo, "background" | "graphId" | "agentHome"> }) {
+function ThreadKindIcon({ thread }: { thread: Pick<ThreadInfo, "background" | "graphId"> }) {
   const { Icon, label } = kindOf(thread);
   return <Icon size={13} className="thread-kind-icon" role="img" aria-label={label} />;
 }

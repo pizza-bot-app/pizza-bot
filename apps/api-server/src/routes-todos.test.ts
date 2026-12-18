@@ -21,10 +21,7 @@ function testApp() {
     automationsEnabled: () => true,
     agentStatus: (id) => (id === "researcher" ? { name: "Researcher", description: "Finds sources.", ready: true } : undefined),
     readyAgents: () => [],
-    listGraphs: async () => [],
-    awaitsInput: async () => false,
-    postToThread: async () => {},
-    announce: async () => {},
+    announce: () => {},
     deleteThreads: () => {},
     timezone: "UTC",
   });
@@ -118,7 +115,7 @@ describe("todoRoutes", () => {
     const { routes, appDb } = testApp();
     const todo = appDb.todos.create({ title: "Compare flights" });
     const assigned = (await (
-      await routes.request(`/todos/${todo.id}`, json("PATCH", { owner: "researcher", importance: "high" }))
+      await routes.request(`/todos/${todo.id}`, json("PATCH", { owner: "researcher", importance: "high", checkIn: "0 9 * * *" }))
     ).json()) as Todo;
     expect(assigned).toMatchObject({ owner: "researcher", importance: "high", checkIn: { cron: "0 9 * * *" } });
     expect(assigned.history.map((event) => event.kind)).toEqual(["assigned"]);
@@ -136,23 +133,20 @@ describe("todoRoutes", () => {
     const todo = appDb.todos.create({ title: "a" });
     const refused = await routes.request(`/todos/${todo.id}`, json("PATCH", { owner: "ghost", title: "renamed" }));
     expect(refused.status).toBe(400);
-    expect(await refused.json()).toEqual({ error: "invalid", detail: 'There is no enabled agent "ghost". No agent or workflow is available.' });
+    expect(await refused.json()).toEqual({ error: "invalid", detail: 'There is no enabled agent "ghost". No agent is available.' });
     expect(appDb.todos.get(todo.id)?.title).toBe("a");
   });
 
-  it("answers a check-in it cannot start with 409 and the reason", async () => {
+  it("records a comment, and refuses an empty one or a missing Todo", async () => {
     const { routes, appDb } = testApp();
     const todo = appDb.todos.create({ title: "a" });
-    const refused = await routes.request(`/todos/${todo.id}/check-in`, { method: "POST" });
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toMatchObject({ detail: expect.stringContaining("Assign this Todo") });
-  });
-
-  it("answers a check-in on a missing Todo with 404", async () => {
-    const { routes } = testApp();
-    const missing = await routes.request("/todos/missing/check-in", { method: "POST" });
-    expect(missing.status).toBe(404);
-    expect(await missing.json()).toEqual({ error: "not_found" });
+    const posted = await routes.request(`/todos/${todo.id}/comments`, json("POST", { text: " Use the blue folder. " }));
+    expect(posted.status).toBe(201);
+    expect(await posted.json()).toMatchObject({
+      history: [expect.objectContaining({ kind: "comment", note: "Use the blue folder." })],
+    });
+    expect((await routes.request(`/todos/${todo.id}/comments`, json("POST", { text: "  " }))).status).toBe(400);
+    expect((await routes.request("/todos/missing/comments", json("POST", { text: "hi" }))).status).toBe(404);
   });
 });
 

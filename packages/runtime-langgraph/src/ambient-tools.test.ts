@@ -61,7 +61,6 @@ const todo: Todo = {
   threadIds: [],
   owner: "researcher",
   history: [],
-  notify: "immediate",
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
 };
@@ -74,21 +73,12 @@ function recordingAccess() {
       calls.push(["progress", threadId, update]);
       return { ...todo, completed: update.completed ?? false };
     },
-    notifyUser: async (threadId, message) => {
+    notifyUser: (threadId, message) => {
       calls.push(["notify", threadId, message]);
-      return "delivered";
-    },
-    reassign: async (threadId, toAgentId, note) => {
-      calls.push(["reassign", threadId, { toAgentId, note }]);
-      return { ...todo, owner: toAgentId };
     },
     snooze: (threadId, until, note) => {
       calls.push(["snooze", threadId, { until, note }]);
       return { ...todo, snoozedUntil: until };
-    },
-    requestTodo: async (threadId, toAgentId, title, note) => {
-      calls.push(["request", threadId, { toAgentId, title, note }]);
-      return { ...todo, id: "child", title, owner: toAgentId, parentTodoId: todo.id };
     },
   };
   return { access, calls };
@@ -117,8 +107,9 @@ describe("ambient check-in tools", () => {
     expect(model.systemPrompts[0]).toContain("You research.");
     expect(model.systemPrompts[0]).toContain("Nothing you write in this conversation reaches the user.");
     expect(model.boundToolSets[0]).toEqual(
-      expect.arrayContaining(["update_todo", "notify_user", "ask_user", "reassign_todo"]),
+      expect.arrayContaining(["update_todo", "notify_user", "ask_user", "snooze_until"]),
     );
+    expect(model.boundToolSets[0]).not.toContain("reassign_todo");
     expect(calls).toEqual([
       ["progress", "bg-1", { note: "Found three fares.", completed: true }],
       ["notify", "bg-1", "Fares are in; the cheapest is Tuesday."],
@@ -154,29 +145,16 @@ describe("ambient check-in tools", () => {
     expect(calls).toEqual([]);
   });
 
-  it("hands the Todo on through the host", async () => {
-    const model = new ScriptedModel([[{ name: "reassign_todo", args: { toAgent: "booker", note: "Book the Tuesday fare." } }]]);
-    const { access, calls } = recordingAccess();
-    const agent = await createAgentRootAgent(owner, { model, checkpointer: new MemorySaver() }, { ambient: access });
-    await drain(agent.streamProtocol(checkIn, { threadId: "bg-3" }));
-    expect(calls).toEqual([["reassign", "bg-3", { toAgentId: "booker", note: "Book the Tuesday fare." }]]);
-  });
-
-  it("snoozes and requests subtasks through the host", async () => {
+  it("snoozes through the host", async () => {
     const model = new ScriptedModel([
-      [
-        { name: "request_todo", args: { toAgent: "booker", title: "Hold the Tuesday fare", note: "Need a 24h hold." } },
-        { name: "snooze_until", args: { until: "2026-12-01T09:00:00-08:00", reason: "Fares update Monday." } },
-      ],
+      [{ name: "snooze_until", args: { until: "2026-12-01T09:00:00-08:00", reason: "Fares update Monday." } }],
     ]);
     const { access, calls } = recordingAccess();
     const agent = await createAgentRootAgent(owner, { model, checkpointer: new MemorySaver() }, { ambient: access });
     await drain(agent.streamProtocol(checkIn, { threadId: "bg-4" }));
-    expect(model.boundToolSets[0]).toEqual(expect.arrayContaining(["request_todo", "snooze_until"]));
-    expect(calls).toEqual([
-      ["request", "bg-4", { toAgentId: "booker", title: "Hold the Tuesday fare", note: "Need a 24h hold." }],
-      ["snooze", "bg-4", { until: "2026-12-01T09:00:00-08:00", note: "Fares update Monday." }],
-    ]);
+    expect(model.boundToolSets[0]).toContain("snooze_until");
+    expect(model.boundToolSets[0]).not.toContain("request_todo");
+    expect(calls).toEqual([["snooze", "bg-4", { until: "2026-12-01T09:00:00-08:00", note: "Fares update Monday." }]]);
   });
 
   it("is absent from an agent's ordinary conversations", async () => {
@@ -200,5 +178,26 @@ describe("updateStateAsFinished", () => {
     const state = await agent.getState("finished");
     expect(state.next).toEqual([]);
     expect((state.values as { messages?: unknown[] }).messages).toHaveLength(1);
+  });
+});
+
+describe("a run started from inside another run's tool", () => {
+  it("checkpoints at its own thread's root, not under the caller's tool call", async () => {
+    const checkpointer = new MemorySaver();
+    const nextOwner = await createAgentRootAgent(
+      { ...owner, id: "booker", name: "Booker" },
+      { model: new ScriptedModel([]), checkpointer },
+    );
+    // A host hook that starts a check-in from inside a tool, as assign_todo does.
+    let started: Promise<void> | undefined;
+    const { access } = recordingAccess();
+    access.notifyUser = () => {
+      started = drain(nextOwner.streamProtocol(checkIn, { threadId: "bg-next" }));
+    };
+    const model = new ScriptedModel([[{ name: "notify_user", args: { message: "Over to Booker." } }]]);
+    const agent = await createAgentRootAgent(owner, { model, checkpointer }, { ambient: access });
+    await drain(agent.streamProtocol(checkIn, { threadId: "bg-first" }));
+    await started;
+    expect((await nextOwner.getState("bg-next")).values.messages).toHaveLength(2);
   });
 });

@@ -112,6 +112,8 @@ export interface ThreadState {
    * Undefined when the runtime cannot expose interrupt tasks.
    */
   awaitingInput?: boolean;
+  /** Set by the HTTP state read: whether the server has a run in flight on this thread. */
+  running?: boolean;
   /**
    * Opaque pending interrupts used to reconstruct approval cards after reload.
    * Empty or undefined when the thread is not paused.

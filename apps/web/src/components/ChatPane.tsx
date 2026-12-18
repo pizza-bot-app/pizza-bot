@@ -11,7 +11,7 @@ import { BlankTurnNotice } from "./BlankTurnNotice.js";
 import { CutOffRetryNotice } from "./CutOffRetryNotice.js";
 import { useHotkey } from "../hotkeys/index.js";
 import { RecipientField } from "./RecipientField.js";
-import { messageAgentLabel, workThreadNotice } from "../lexicon.js";
+import { OPEN_TODO_LABEL, workThreadNotice } from "../lexicon.js";
 import type { RecipientOption, ThreadAgent } from "../lib/thread-agent.js";
 
 const INTERACTIVE_CHAT_SELECTOR =
@@ -43,8 +43,8 @@ export interface ChatPaneProps {
   headerActions?: ReactNode;
   searchTarget?: { messageId: string; token: number };
   onSearchTargetHandled?: (token: number) => void;
-  /** An agent's Todo work thread: read-only, with a way to the agent's own conversation. */
-  workThread?: { onOpenConversation: () => void };
+  /** An agent's Todo work thread: read-only, with a way to its Todo; `owned` is false once the Todo has passed to someone else. */
+  workThread?: { owned: boolean; onOpenTodo: () => void };
 }
 
 export function ChatPane({
@@ -133,7 +133,7 @@ export function ChatPane({
           searchTarget={searchTarget}
           onSearchTargetHandled={onSearchTargetHandled}
           onSurfacePointerDown={focusChatSurface}
-          foldFirstUserMessage={workThread !== undefined}
+          foldCheckInPrompts={workThread !== undefined}
         />
       )}
       {status === "error" && errorText && (
@@ -146,7 +146,11 @@ export function ChatPane({
       {status === "idle" && blankTurn && <BlankTurnNotice reason={blankTurn} />}
       {status === "streaming" && retryingCutOff && <CutOffRetryNotice />}
       {workThread ? (
-        <WorkThreadNotice agentName={agent?.name ?? "the agent"} onOpenConversation={workThread.onOpenConversation} />
+        <WorkThreadNotice
+          agentName={agent?.name ?? "the agent"}
+          owned={workThread.owned}
+          onOpenTodo={workThread.onOpenTodo}
+        />
       ) : (
         <>
       {recipient && (
@@ -185,16 +189,18 @@ export function ChatPane({
 
 export function WorkThreadNotice({
   agentName,
-  onOpenConversation,
+  owned,
+  onOpenTodo,
 }: {
   agentName: string;
-  onOpenConversation: () => void;
+  owned: boolean;
+  onOpenTodo: () => void;
 }) {
   return (
     <div className="work-thread-notice" role="note">
-      <span>{workThreadNotice(agentName)}</span>
-      <button type="button" className="btn-secondary" onClick={onOpenConversation}>
-        {messageAgentLabel(agentName)}
+      <span>{workThreadNotice(agentName, owned)}</span>
+      <button type="button" className="btn-secondary" onClick={onOpenTodo}>
+        {OPEN_TODO_LABEL}
       </button>
     </div>
   );

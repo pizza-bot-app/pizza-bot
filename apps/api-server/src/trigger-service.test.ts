@@ -697,17 +697,17 @@ describe("TriggerService: Todo check-ins", () => {
     svc.start();
     expect(m.starts).toHaveLength(0);
 
-    expect(svc.runNow("todo_t1", "handoff")?.handle.threadId).toBe("bg-1");
-    expect(seen).toEqual(["t1:handoff"]);
+    expect(svc.runNow("todo_t1", "comment")?.handle.threadId).toBe("bg-1");
+    expect(seen).toEqual(["t1:comment"]);
     const start = m.starts[0]!;
     expect(start.threadId).toBe("bg-1");
     expect(JSON.stringify(start.input)).toContain("Check in on t1.");
     expect(start.opts?.configurable).toMatchObject({ todo_id: "t1", source: "trigger" });
-    expect(store.occurrences("todo_t1")[0]).toMatchObject({ reason: "handoff", threadId: "bg-1" });
+    expect(store.occurrences("todo_t1")[0]).toMatchObject({ reason: "comment", threadId: "bg-1" });
     svc.stop();
   });
 
-  it("closes a skipped check-in with the reason and launches nothing", () => {
+  it("drops a skipped check-in without a trace and launches nothing", () => {
     const store = memStore();
     store.create({ id: "todo_t1", kind: "cron", enabled: true, todoId: "t1" });
     const m = mockLauncher();
@@ -717,7 +717,7 @@ describe("TriggerService: Todo check-ins", () => {
     });
     expect(svc.runNow("todo_t1")).toBeUndefined();
     expect(m.starts).toHaveLength(0);
-    expect(store.occurrences("todo_t1")[0]).toMatchObject({ status: "dead", lastError: "the Todo is complete" });
+    expect(store.occurrences("todo_t1")).toHaveLength(0);
   });
 
   it("arms ordinary schedules beside a Todo checked in on only when asked", () => {
@@ -733,22 +733,7 @@ describe("TriggerService: Todo check-ins", () => {
   });
 });
 
-describe("TriggerService: Todo check-ins owned by a graph", () => {
-  it("runs the graph with the Todo as input", () => {
-    const store = memStore();
-    store.create({ id: "todo_t1", kind: "cron", enabled: true, todoId: "t1" });
-    const m = mockLauncher();
-    const svc = new TriggerService(m.launcher, store, {
-      log: () => {},
-      todoCheckIn: () => ({ threadId: "run-1", graphId: "triage", input: { todo: { id: "t1" }, reason: "manual" } }),
-    });
-    svc.runNow("todo_t1");
-    const start = m.starts[0]!;
-    expect(start.threadId).toBe("run-1");
-    expect(start.input).toMatchObject({ graphInput: { todo: { id: "t1" }, reason: "manual", trigger: { id: "todo_t1" } } });
-    expect(start.opts?.configurable).toMatchObject({ graph_id: "triage", todo_id: "t1" });
-  });
-
+describe("TriggerService: Todo check-ins", () => {
   it("closes a check-in a restart interrupted instead of replaying it", () => {
     const store = memStore();
     store.create({ id: "todo_t1", kind: "cron", enabled: true, todoId: "t1" });
@@ -767,7 +752,7 @@ describe("TriggerService: Todo check-ins owned by a graph", () => {
     svc.start();
     expect(resolved).toBe(0);
     expect(m.starts).toHaveLength(0);
-    expect(store.getOccurrence("occ")).toMatchObject({ status: "dead", lastError: "interrupted by a restart; the next check-in continues" });
+    expect(store.getOccurrence("occ")).toMatchObject({ status: "dead", lastError: "interrupted by a restart" });
     svc.stop();
   });
 });

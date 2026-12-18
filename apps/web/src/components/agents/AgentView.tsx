@@ -1,6 +1,6 @@
 import type { AgentCatalogEntryInfo, AgentDefinition, ModelsInfo, SkillCatalogInfo, ToolCatalogInfo } from "@/api-client";
-import { useState, type ReactNode } from "react";
-import { BookOpen, Bot, Cable, Cpu, Hand, MessageSquare, ScrollText, Wrench } from "lucide-react";
+import type { ReactNode } from "react";
+import { BookOpen, Bot, Cable, Circle, CircleCheck, Cpu, Hand, ListTodo, MessageSquare, ScrollText, Wrench } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
 import { CapabilityStatusDot, type CapabilityVisualState } from "../CapabilityControls.js";
 import { EditAction, PluginLink, ResourceSection, ResourceView } from "../ResourceView.js";
@@ -9,6 +9,13 @@ import { L } from "../../lexicon.js";
 import { describeGrantedTool } from "../tools/tool-catalog.js";
 import { AgentNotes, type AgentNotesSource } from "./AgentNotes.js";
 import { ToolChip } from "../tools/ToolList.js";
+
+export interface AgentTodo {
+  id: string;
+  title: string;
+  completed: boolean;
+  waiting?: boolean;
+}
 
 export function AgentView({
   agent,
@@ -21,6 +28,8 @@ export function AgentView({
   enablement,
   onEdit,
   onMessage,
+  todos = [],
+  onOpenTodo,
   memory,
   onOpenPlugin,
   onBack,
@@ -34,7 +43,11 @@ export function AgentView({
   statusLabel: string;
   enablement?: ReactNode;
   onEdit: () => void;
-  onMessage?: () => Promise<void>;
+  /** Starts a new conversation with the agent. */
+  onMessage?: () => void;
+  /** The Todos this agent owns, open ones first. */
+  todos?: readonly AgentTodo[];
+  onOpenTodo?: (todoId: string) => void;
   memory?: AgentNotesSource;
   onOpenPlugin?: (pluginName: string) => void;
   onBack?: () => void;
@@ -81,6 +94,21 @@ export function AgentView({
     >
       <p className="resource-card-lede">{agent.description}</p>
       {enablement}
+      {todos.length > 0 && (
+        <ResourceSection title={L.agentTodos} icon={<ListTodo size={14} />}>
+          <ul className="agent-todos">
+            {todos.map((todo) => (
+              <li key={todo.id} className={`agent-todo${todo.completed ? " completed" : ""}`}>
+                {todo.completed ? <CircleCheck size={14} aria-hidden="true" /> : <Circle size={14} aria-hidden="true" />}
+                <button type="button" className="todo-timeline-link" onClick={() => onOpenTodo?.(todo.id)}>
+                  {todo.title}
+                </button>
+                {todo.waiting && <span className="todo-thread-meta waiting">{L.todoWaitingForYou}</span>}
+              </li>
+            ))}
+          </ul>
+        </ResourceSection>
+      )}
       <ResourceSection title="Instructions" icon={<ScrollText size={14} />}>
         {definition === undefined ? (
           <div className="skill-card-body pending">
@@ -145,30 +173,9 @@ export function AgentView({
   );
 }
 
-function MessageAgentAction({ onMessage }: { onMessage: () => Promise<void> }) {
-  const [opening, setOpening] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const open = async () => {
-    setOpening(true);
-    setFailed(false);
-    try {
-      await onMessage();
-    } catch (error) {
-      console.error("open agent conversation failed", error);
-      setFailed(true);
-    } finally {
-      setOpening(false);
-    }
-  };
+function MessageAgentAction({ onMessage }: { onMessage: () => void }) {
   return (
-    <button
-      type="button"
-      className="btn-secondary"
-      onClick={() => void open()}
-      disabled={opening}
-      title={failed ? "Couldn't open the conversation. Try again." : undefined}
-      aria-invalid={failed || undefined}
-    >
+    <button type="button" className="btn-secondary" onClick={onMessage}>
       <MessageSquare size={14} /> {L.messageAgent}
     </button>
   );

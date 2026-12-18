@@ -23,7 +23,6 @@ export function graphRoutes(host: AgentHost): Hono {
     const parsed = parseGraphSpec({ ...body, id });
     if (!parsed.ok) return c.json({ error: "invalid", detail: parsed.errors }, 400);
     await host.graphRegistry.put(parsed.spec);
-    void host.todoService.refreshGraphs().catch(() => undefined);
     return c.json(parsed.spec);
   });
 
@@ -32,10 +31,6 @@ export function graphRoutes(host: AgentHost): Hono {
     const targetedBy = host.triggers.list().filter((t) => t.graphId === id).map((t) => t.id);
     if (targetedBy.length > 0) {
       return c.json({ error: "in_use", detail: `triggers ${targetedBy.join(", ")} run this graph` }, 409);
-    }
-    const owns = host.todoService.list().filter((todo) => todo.ownerGraph === id).map((todo) => `"${todo.title}"`);
-    if (owns.length > 0) {
-      return c.json({ error: "in_use", detail: `this graph owns the Todo ${owns.join(", ")}; reassign it first` }, 409);
     }
     // A run that never pinned a spec resolves its state through this one.
     const runs = host.threadStore.listByGraph(id).length;
@@ -46,7 +41,6 @@ export function graphRoutes(host: AgentHost): Hono {
       return c.json({ error: "in_use", detail }, 409);
     }
     const deleted = await host.graphRegistry.delete(id);
-    if (deleted) void host.todoService.refreshGraphs().catch(() => undefined);
     return deleted
       ? c.json({ deleted: true })
       : c.json({ error: "not_found" }, 404);

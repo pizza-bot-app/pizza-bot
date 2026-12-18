@@ -129,6 +129,7 @@ function fakeHost(
         return { runId: "run-1", threadId };
       },
       cancel: () => false,
+      isRunning: () => false,
       cancelAndWait: async () => ({ accepted: false, settled: false }),
       async *observe() {},
     },
@@ -389,7 +390,7 @@ describe("api-server: checkpoint-shaped state surface", () => {
 
   it("GET /threads/:id/state returns snake_case state", async () => {
     const res = await buildApp(fakeHost()).request("/threads/t1/state");
-    expect(await res.json()).toMatchObject({ thread_id: "t1", checkpoint_id: "chk1", next: [] });
+    expect(await res.json()).toMatchObject({ thread_id: "t1", checkpoint_id: "chk1", next: [], running: false });
   });
 
   it("preserves HITL interrupts in live and historical state", async () => {
@@ -511,7 +512,7 @@ describe("api-server: checkpoint-shaped state surface", () => {
     });
 
     expect(res.status).toBe(200);
-    expect(clearThreadAwaitingAction).toHaveBeenCalledWith("t1");
+    expect(clearThreadAwaitingAction).toHaveBeenCalledWith("t1", { interruptId: "approval-1", decisions: [{ decision: "approve" }] });
   });
 
   const human = { interruptId: "i1", response: "yes" };

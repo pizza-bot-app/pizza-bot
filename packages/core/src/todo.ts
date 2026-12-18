@@ -18,34 +18,71 @@ export type TodoEventKind =
   | "reopened"
   | "notified"
   | "asked"
+  | "approval"
+  | "answered"
   | "failed"
+  | "interrupted"
   | "snoozed"
-  | "subtask"
-  | "paused";
+  | "comment";
 
-export type TodoCheckInReason = "cron" | "manual" | "handoff" | "subtask";
+export type TodoCheckInReason = "cron" | TodoWakeReason;
+/** What starts a Todo check-in outside its schedule. */
+export type TodoWakeReason = "comment" | "assigned" | "follow-up" | "reopened";
 
-/** One timeline entry. `actor` is "user" or the acting agent's id; an agent-acted `assigned` is a handoff. */
+/** One timeline entry. `actor` is "user" or the acting agent's id. */
 export interface TodoEvent {
   id: string;
   at: string;
   kind: TodoEventKind;
   actor: "user" | string;
-  /** For `assigned`: the new owner. For `subtask`: the child's owner. */
+  /** For `assigned`: the new owner. */
   agentId?: string;
-  /** For `subtask`: the child Todo. */
-  todoId?: string;
   note?: string;
   threadId?: string;
   reason?: TodoCheckInReason;
 }
 
-export type TodoNotifyMode = "immediate" | "digest";
+/**
+ * The events the owner has not seen: those after its latest check-in. A check-in that was
+ * cut off (an `interrupted` event follows it) saw nothing, so the window reaches past it,
+ * but past only one, so a wake that keeps failing to run is not retried forever.
+ */
+export function eventsSinceLastCheckIn(history: readonly TodoEvent[]): TodoEvent[] {
+  let skipped = false;
+  let cutOff = false;
+  for (let index = history.length - 1; index >= 0; index--) {
+    const event = history[index]!;
+    if (event.kind === "interrupted") cutOff = true;
+    if (event.kind !== "check-in") continue;
+    if (cutOff && !skipped) {
+      skipped = true;
+      cutOff = false;
+      continue;
+    }
+    return history.slice(index + 1);
+  }
+  return [...history];
+}
 
 export interface TodoCheckIn {
   cron: string;
   timezone: string;
   nextRunAt?: string;
+}
+
+export type TodoWorkState = "running" | "waiting";
+
+/**
+ * Why a Todo is in the Inbox: its owner waits on the user, or it carries unread news (an
+ * update or a failed check-in). The Inbox lists a Todo by its id while this is set.
+ */
+export interface TodoAttention {
+  kind: "waiting" | "update" | "failed";
+  /** The work thread it concerns, for opening the transcript. */
+  threadId?: string;
+  /** The timeline event that brought it, when there is one. */
+  event?: TodoEvent;
+  at: string;
 }
 
 export interface Todo {
@@ -62,22 +99,20 @@ export interface Todo {
   threadIds: string[];
   /** The agent that owns it; absent for the user's own to-do. */
   owner?: string;
-  /** The owner's check-in schedule; absent means check-ins only when asked or handed off. */
+  /** The owner's check-in schedule; absent means it wakes only for the user and its snooze. */
   checkIn?: TodoCheckIn;
-  /** A graph that owns it instead of an agent; each check-in is a run of that graph. */
-  ownerGraph?: string;
-  /** Where the current owner's check-ins run; hidden from the Inbox unless it awaits the user. */
+  /** Where the current owner's check-ins run; listed in the Inbox only while it needs the user. */
   backgroundThreadId?: string;
-  /** Scheduled check-ins are skipped until then; asked-for check-ins and handoffs still run. */
+  /** The owner's latest check-in is still running, or paused waiting on the user. */
+  work?: TodoWorkState;
+  /** The owner wakes then; scheduled check-ins are skipped until then. */
   snoozedUntil?: string;
-  /** `digest` batches the owner's notifications into one daily message. */
-  notify: TodoNotifyMode;
-  /** Check-ins allowed since the user last assigned it; `used` counts them. */
-  budget?: { maxCheckIns: number; used: number };
-  /** The Todo an agent split this one off from with `request_todo`. */
-  parentTodoId?: string;
+  /** The owner sent an update the user has not opened yet. */
+  unread?: boolean;
   /** Oldest first. */
   history: TodoEvent[];
+  /** Set while the Inbox lists this Todo; computed by the server. */
+  attention?: TodoAttention;
   createdAt: string;
   updatedAt: string;
 }
@@ -126,32 +161,21 @@ export const todoPatchSchema = z.object({
   importance: importance.optional(),
   completed: z.boolean().optional(),
   steps: steps.optional(),
+  /** `false` when the user opens the Todo. */
+  unread: z.literal(false).optional(),
 });
 
-export const TODO_DEFAULT_CHECK_IN = "0 9 * * *";
 export const TODO_NOTE_MAX = 2_000;
-/** Agent-to-agent handoffs allowed since the user last assigned the Todo. */
-export const TODO_MAX_HANDOFFS = 5;
 
-export const TODO_DIGEST_CRON = "0 17 * * *";
-/** Immediate notifications one agent may send the user in a rolling day. */
+export const todoCommentSchema = z.object({ text: z.string().trim().min(1).max(TODO_NOTES_MAX) });
+/** Updates one agent may send the user in a rolling day. */
 export const TODO_NOTIFY_LIMIT_PER_DAY = 5;
-export const TODO_MAX_OPEN_SUBTASKS = 10;
-/** Subtasks an agent may request since the user last assigned the Todo, so wake-request loops end. */
-export const TODO_MAX_SUBTASKS = 20;
-export const TODO_MAX_DEPTH = 3;
-export const TODO_GRAPH_OWNER_PREFIX = "graph:";
 
-/**
- * The user's assignment edits. `owner` is an agent id, or `graph:<id>` for a graph;
- * `checkIn: null` keeps the owner but stops scheduled check-ins.
- */
+/** The user's assignment edits. `checkIn: null` keeps the owner but stops scheduled check-ins. */
 export const todoAssignmentSchema = z.object({
   owner: z.string().min(1).max(200).nullable().optional(),
   checkIn: z.string().trim().min(1).max(200).nullable().optional(),
   snoozedUntil: z.iso.datetime({ offset: true }).nullable().optional(),
-  notify: z.enum(["immediate", "digest"]).optional(),
-  maxCheckIns: z.number().int().min(1).max(1000).nullable().optional(),
 });
 
 export type TodoAssignment = z.infer<typeof todoAssignmentSchema>;
@@ -163,17 +187,14 @@ export type TodoStepInput = z.infer<typeof stepInput>;
 /**
  * What an agent's background check-in may do to the Todo it owns. Every call names
  * the calling thread; the host refuses a thread that is not the Todo's current
- * background thread, so an agent that handed a Todo on can no longer change it.
+ * background thread, so a check-in the user took the Todo away from can no longer change it.
  */
 export interface AmbientTodoAccess {
   todoForThread(threadId: string): Todo | undefined;
   recordProgress(threadId: string, update: { note: string } & Pick<TodoPatch, "completed" | "steps">): Todo;
-  /** `queued` when the Todo batches notifications into the daily digest. */
-  notifyUser(threadId: string, message: string): Promise<"delivered" | "queued">;
-  /** `toAgentId` may be `graph:<id>`: a graph is a final destination. */
-  reassign(threadId: string, toAgentId: string, note: string): Promise<Todo>;
+  /** Posts the update on the Todo and marks it unread. */
+  notifyUser(threadId: string, message: string): void;
   snooze(threadId: string, until: string, note: string): Todo;
-  requestTodo(threadId: string, toAgentId: string, title: string, note: string): Promise<Todo>;
 }
 
 /** What an agent may do to the Todos it owns while the user talks to it; the host refuses any other Todo. */
@@ -189,6 +210,6 @@ export interface TodoAccess {
   create(input: TodoCreateInput): Todo;
   update(id: string, patch: TodoPatch): Todo | undefined;
   linkThread(id: string, threadId: string): Todo | undefined;
-  /** Acts as the user, so it restarts the Todo's handoff, subtask, and check-in limits. */
+  /** Acts as the user. */
   assign(id: string, assignment: TodoAssignment): Promise<Todo | undefined>;
 }

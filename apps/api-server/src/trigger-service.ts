@@ -8,6 +8,7 @@ import type {
   TriggerDef,
   TriggerOccurrence,
   TriggerOccurrenceReason,
+  TodoWakeReason,
 } from "@pizza-bot/core";
 import type { TriggerStore } from "@pizza-bot/storage";
 import type { Unsubscribe } from "./emitter.js";
@@ -46,8 +47,9 @@ export interface TriggerServiceOptions {
     occurrence: TriggerOccurrence,
   ) =>
     | { threadId: string; prompt: string }
-    | { threadId: string; graphId: string; input: Record<string, unknown> }
     | { skip: string };
+  /** A Todo check-in that will not run to its own end: it never launched, or a restart found it in flight. */
+  todoCheckInCutOff?: (todoId: string, threadId: string | undefined, note: string) => void;
   maxAttempts?: number;
   log?: (msg: string) => void;
 }
@@ -68,6 +70,7 @@ export class TriggerService {
   private readonly awaitsInput: ((threadId: string) => Promise<boolean>) | undefined;
   private readonly mintThreadId: () => string;
   private readonly todoCheckIn: TriggerServiceOptions["todoCheckIn"];
+  private readonly todoCheckInCutOff: TriggerServiceOptions["todoCheckInCutOff"];
   private readonly maxAttempts: number;
   private readonly log: (msg: string) => void;
   private active = false;
@@ -87,6 +90,7 @@ export class TriggerService {
     this.mintThreadId =
       opts.newThreadId ?? (() => `thread_trigger_${Date.now().toString(36)}_${threadCounter++}`);
     this.todoCheckIn = opts.todoCheckIn;
+    this.todoCheckInCutOff = opts.todoCheckInCutOff;
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.log = opts.log ?? ((message) => console.log(`[trigger-service] ${message}`));
   }
@@ -154,7 +158,7 @@ export class TriggerService {
     return handle ? { handle } : undefined;
   }
 
-  runNow(triggerId: string, reason: "manual" | "handoff" | "subtask" = "manual"): { handle: RunHandle } | undefined {
+  runNow(triggerId: string, reason: "manual" | TodoWakeReason = "manual"): { handle: RunHandle } | undefined {
     if (!this.isEnabled()) return undefined;
     const trigger = this.store.get(triggerId);
     if (!trigger || !trigger.enabled) return undefined;
@@ -367,17 +371,18 @@ export class TriggerService {
 
     let checkIn:
       | { threadId: string; prompt: string }
-      | { threadId: string; graphId: string; input: Record<string, unknown> }
       | undefined;
     if (trigger.todoId) {
       if (begun.attempt > 1) {
         // Replaying a check-in could repeat its side effects; the next check-in picks up instead.
-        this.store.killOccurrence(begun.id, "interrupted by a restart; the next check-in continues", this.nowIso());
+        this.store.killOccurrence(begun.id, "interrupted by a restart", this.nowIso());
+        this.todoCheckInCutOff?.(trigger.todoId, begun.threadId, "A restart cut this check-in off before it finished.");
         return undefined;
       }
       const resolved = this.todoCheckIn?.(trigger, begun) ?? { skip: "Todo check-ins are not available" };
       if ("skip" in resolved) {
-        this.store.killOccurrence(begun.id, resolved.skip, this.nowIso());
+        // A Todo waiting on its owner skips every tick; keeping each would grow the table without bound.
+        this.store.deleteOccurrence(begun.id);
         this.log(`skipped ${trigger.id} (${begun.reason}): ${resolved.skip}`);
         return undefined;
       }
@@ -386,18 +391,15 @@ export class TriggerService {
 
     // A recovered graph occurrence continues its own checkpoint rather than
     // re-running nodes (and their side effects) that already finished.
-    const graphId = checkIn && "graphId" in checkIn ? checkIn.graphId : trigger.graphId;
+    const graphId = checkIn ? undefined : trigger.graphId;
     const continuing = graphId !== undefined && begun.attempt > 1 && begun.threadId !== undefined;
     const threadId = continuing ? begun.threadId! : (checkIn?.threadId ?? this.mintThreadId());
     const input: RunInput = graphId
       ? {
-          graphInput: {
-            ...graphRunInput(trigger, begun),
-            ...(checkIn && "input" in checkIn ? checkIn.input : {}),
-          },
+          graphInput: graphRunInput(trigger, begun),
           ...(continuing ? { continueFromCheckpoint: true } : {}),
         }
-      : conversationInput(trigger, checkIn && "prompt" in checkIn ? { ...begun, promptOverride: checkIn.prompt } : begun);
+      : conversationInput(trigger, checkIn ? { ...begun, promptOverride: checkIn.prompt } : begun);
 
     try {
       // Reserve the run id and record it on the occurrence BEFORE launching, so a
@@ -425,6 +427,9 @@ export class TriggerService {
       return handle;
     } catch (error) {
       this.store.failOccurrence(begun.id, errorMessage(error), this.nowIso());
+      if (trigger.todoId && checkIn) {
+        this.todoCheckInCutOff?.(trigger.todoId, checkIn.threadId, `The check-in could not start: ${errorMessage(error)}`);
+      }
       throw error;
     }
   }
