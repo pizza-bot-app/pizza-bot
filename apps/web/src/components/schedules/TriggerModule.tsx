@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { TriggerDef, TriggerKind } from "@pizza-bot/core";
+import type { GraphSpec, TriggerDef, TriggerKind } from "@pizza-bot/core";
 import { CalendarClock, Webhook, Plus, Play } from "lucide-react";
 import { ScheduleEditor } from "./ScheduleEditor.js";
 import { TriggerView } from "./TriggerView.js";
@@ -29,6 +29,8 @@ export interface TriggerModuleProps {
   apiBase: string;
   defaultTimezone?: string;
   triggers: TriggerDef[];
+  graphs: GraphSpec[];
+  onOpenGraph: (graphId: string) => void;
   loading: boolean;
   onCreate: (def: Partial<TriggerDef>) => Promise<TriggerDef>;
   onUpdate: (id: string, patch: Partial<TriggerDef>) => Promise<TriggerDef>;
@@ -46,6 +48,8 @@ export function TriggerModule({
   apiBase,
   defaultTimezone,
   triggers,
+  graphs,
+  onOpenGraph,
   loading,
   onCreate,
   onUpdate,
@@ -243,6 +247,8 @@ export function TriggerModule({
               apiBase={apiBase}
               defaultTimezone={defaultTimezone}
               revealedWebhookSecret={revealedWebhookSecret}
+              graphs={graphs}
+              onOpenGraph={onOpenGraph}
               onEnabledChange={async (enabled) => {
                 await onUpdate(selectedTrigger.id, { enabled });
               }}
@@ -256,6 +262,7 @@ export function TriggerModule({
               key={selection.mode === "edit" ? selection.id : "new"}
               kind={kind}
               defaultTimezone={defaultTimezone}
+              graphs={graphs}
               trigger={selection.mode === "edit" ? selectedTrigger : null}
               onSave={handleSave}
               onDelete={

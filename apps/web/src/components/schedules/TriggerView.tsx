@@ -1,5 +1,5 @@
-import type { TriggerDef } from "@pizza-bot/core";
-import { CalendarClock, Copy, MessageSquareText, Play, Webhook } from "lucide-react";
+import type { GraphSpec, TriggerDef } from "@pizza-bot/core";
+import { CalendarClock, Copy, MessageSquareText, Network, Play, Webhook } from "lucide-react";
 import { CapabilityEnablement, CapabilityStatusDot } from "../CapabilityControls.js";
 import { EditAction, ResourceSection, ResourceView } from "../ResourceView.js";
 import { L } from "../../lexicon.js";
@@ -17,6 +17,8 @@ export function TriggerView({
   apiBase,
   defaultTimezone,
   revealedWebhookSecret,
+  graphs,
+  onOpenGraph,
   onEnabledChange,
   onRun,
   onEdit,
@@ -26,6 +28,8 @@ export function TriggerView({
   apiBase: string;
   defaultTimezone?: string;
   revealedWebhookSecret?: string;
+  graphs: GraphSpec[];
+  onOpenGraph: (graphId: string) => void;
   onEnabledChange: (enabled: boolean) => Promise<void>;
   onRun: () => void;
   onEdit: () => void;
@@ -37,6 +41,7 @@ export function TriggerView({
   const next = isCron && trigger.cron ? nextCronRun(trigger.cron, new Date(), timezone) : null;
   const lastRun = trigger.lastRunAt ? `Last ran ${relativeTime(trigger.lastRunAt)}` : "Never run";
   const invokeUrl = isCron ? null : webhookInvokeUrl(apiBase, trigger.id);
+  const graph = trigger.graphId ? graphs.find((g) => g.id === trigger.graphId) : undefined;
   const curl = invokeUrl
     ? webhookCurlExample(invokeUrl, revealedWebhookSecret ?? WEBHOOK_SECRET_PLACEHOLDER)
     : null;
@@ -76,24 +81,50 @@ export function TriggerView({
         <div className="resource-inline-action-copy">
           <div className="resource-inline-action-title">Run now</div>
           <div className="resource-inline-action-detail">
-            {trigger.enabled
-              ? `Start a conversation from this ${noun.toLowerCase()} immediately.`
-              : `Enable this ${noun.toLowerCase()} to run it.`}
+            {!trigger.enabled
+              ? `Enable this ${noun.toLowerCase()} to run it.`
+              : trigger.graphId
+                ? `Start a run of ${graph?.name ?? trigger.graphId} from this ${noun.toLowerCase()} immediately.`
+                : `Start a conversation from this ${noun.toLowerCase()} immediately.`}
           </div>
         </div>
         <button type="button" className="btn-secondary" onClick={onRun} disabled={!trigger.enabled}>
           <Play size={14} /> Run now
         </button>
       </section>
-      <ResourceSection title="Seed prompt" icon={<MessageSquareText size={14} />}>
-        {trigger.prompt ? (
-          <pre className="skill-card-body">{trigger.prompt}</pre>
-        ) : (
-          <p className="resource-card-empty">
-            No seed prompt. The request body must include a <code>prompt</code>.
-          </p>
-        )}
-      </ResourceSection>
+      {trigger.graphId ? (
+        <ResourceSection title="Runs graph" icon={<Network size={14} />}>
+          {graph ? (
+            <button type="button" className="resource-card-link trigger-graph-link" onClick={() => onOpenGraph(graph.id)}>
+              {graph.name}
+              <code>{graph.id}</code>
+            </button>
+          ) : graphs.length === 0 ? (
+            // The graph list may still be loading; only a loaded list can show the graph is gone.
+            <code>{trigger.graphId}</code>
+          ) : (
+            <p className="resource-card-empty">
+              Graph <code>{trigger.graphId}</code> doesn’t exist, so runs will fail. Choose another one from Edit.
+            </p>
+          )}
+          {!isCron && (
+            <p className="resource-card-empty">
+              The request body reaches the graph as <code>input.body</code>.
+            </p>
+          )}
+        </ResourceSection>
+      ) : null}
+      {trigger.graphId && !trigger.prompt ? null : (
+        <ResourceSection title="Seed prompt" icon={<MessageSquareText size={14} />}>
+          {trigger.prompt ? (
+            <pre className="skill-card-body">{trigger.prompt}</pre>
+          ) : (
+            <p className="resource-card-empty">
+              No seed prompt. The request body must include a <code>prompt</code>.
+            </p>
+          )}
+        </ResourceSection>
+      )}
       {invokeUrl && curl && (
         <ResourceSection
           title="How to trigger"
