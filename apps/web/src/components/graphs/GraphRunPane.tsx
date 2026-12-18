@@ -221,6 +221,9 @@ export function RequestCard({
         />
         {error && <div className="graph-request-error">{error}</div>}
         <div className="graph-request-actions">
+          <span className="graph-request-hint">
+            <kbd>Enter</kbd> sends · <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line
+          </span>
           <button type="submit" className="btn-primary" disabled={busy || !answer.trim()}>
             {busy ? "Sending…" : "Send answer"}
           </button>
@@ -295,7 +298,7 @@ function NodeDetail({
           {run?.result === undefined && output !== undefined && <Field label="Output" value={output} />}
         </>
       )}
-      {run?.input !== undefined && <Field label="Input" value={run.input} collapsed />}
+      {run?.input !== undefined && <InputField value={run.input} />}
     </section>
   );
 }
@@ -339,6 +342,39 @@ export function markdownText(value: unknown): string | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const entries = Object.values(value);
   return entries.length === 1 && typeof entries[0] === "string" ? entries[0] : undefined;
+}
+
+/** A node's input state, one row per key; prose reads as markdown, everything else as compact JSON. */
+export function InputField({ value }: { value: unknown }) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return <Field label="Input" value={value} collapsed />;
+  }
+  const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+  return (
+    <details className="graph-node-field">
+      <summary>Input</summary>
+      {entries.length === 0 ? (
+        <p className="graph-node-input-empty">No input.</p>
+      ) : (
+        <dl className="graph-node-input">
+          {entries.map(([key, v]) => (
+            <div key={key} className="graph-node-input-row">
+              <dt>{key}</dt>
+              <dd>
+                {typeof v === "string" ? (
+                  <MessageResponse className="graph-node-detail-md graph-markdown" literalHtml>
+                    {v}
+                  </MessageResponse>
+                ) : (
+                  <code className="graph-node-input-json">{JSON.stringify(v)}</code>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </details>
+  );
 }
 
 function Field({ label, value, collapsed = false }: { label: string; value: unknown; collapsed?: boolean }) {

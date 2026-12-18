@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { markdownText, RequestCard } from "./GraphRunPane.js";
+import { InputField, markdownText, RequestCard } from "./GraphRunPane.js";
 
 describe("graph run markdown", () => {
   it("renders a human step's prompt as markdown, not literal asterisks", () => {
@@ -25,5 +25,25 @@ describe("graph run markdown", () => {
     expect(markdownText({ ranked: "a", picks: "b" })).toBeUndefined();
     expect(markdownText({ count: 3 })).toBeUndefined();
     expect(markdownText(["a"])).toBeUndefined();
+  });
+
+  it("tells the user Enter sends and Shift+Enter adds a line", () => {
+    const html = renderToStaticMarkup(
+      <RequestCard
+        threadId="thread_graph_1"
+        nodeLabel="Pick Todos"
+        request={{ kind: "human", interruptId: "int-1", nodeId: "review", prompt: "Which?" }}
+      />,
+    );
+    expect(html).toContain("<kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line");
+  });
+
+  it("shows a node's input one key per row, prose as markdown and data as JSON", () => {
+    const html = renderToStaticMarkup(<InputField value={{ ranked: "**Now**", input: { trigger: { id: "t" } } }} />);
+    expect(html).toContain("<dt>ranked</dt>");
+    expect(html).toContain('data-streamdown="strong"');
+    expect(html).toContain("<dt>input</dt>");
+    expect(html).toContain("{&quot;trigger&quot;:{&quot;id&quot;:&quot;t&quot;}}");
+    expect(renderToStaticMarkup(<InputField value={{}} />)).toContain("No input.");
   });
 });
