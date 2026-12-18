@@ -43,11 +43,6 @@ export interface TodoEvent {
 }
 
 /**
- * The events the owner has not seen: those after its latest check-in. A check-in that was
- * cut off (an `interrupted` event follows it) saw nothing, so the window reaches past it,
- * but past only one, so a wake that keeps failing to run is not retried forever.
- */
-/**
  * The line a check-in's prompt ends with, so its session in the work thread is found by
  * id: a check-in that never reached the checkpoint would otherwise shift every later one.
  */
@@ -55,6 +50,11 @@ export function checkInMarker(eventId: string): string {
   return `[check-in ${eventId}]`;
 }
 
+/**
+ * The events the owner has not seen: those after its latest check-in. A check-in that was
+ * cut off (an `interrupted` event follows it) saw nothing, so the window reaches past it,
+ * but past only one, so a wake that keeps failing to run is not retried forever.
+ */
 export function eventsSinceLastCheckIn(history: readonly TodoEvent[]): TodoEvent[] {
   let skipped = false;
   let cutOff = false;

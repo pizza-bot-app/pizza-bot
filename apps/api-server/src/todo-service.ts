@@ -75,8 +75,8 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   private readonly newThreadId: () => string;
   private readonly now: () => number;
   private readonly startedAt: number;
-  /** Set while one user edit applies several changes, so only the end result wakes the owner. */
-  private deferWakes = false;
+  /** Todos whose user edit is applying several changes, so only the end result wakes the owner. */
+  private readonly deferWakes = new Set<string>();
 
   constructor(private readonly deps: TodoServiceDeps) {
     this.newThreadId =
@@ -138,12 +138,12 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
    */
   async edit(id: string, patch: TodoPatch, assignment: TodoAssignment): Promise<Todo | undefined> {
     this.validateAssignment(assignment);
-    this.deferWakes = true;
+    this.deferWakes.add(id);
     try {
       if (Object.keys(patch).length > 0) this.update(id, patch);
       if (Object.keys(assignment).length > 0) await this.assign(id, assignment);
     } finally {
-      this.deferWakes = false;
+      this.deferWakes.delete(id);
     }
     const todo = this.deps.todos.get(id);
     if (!todo) return undefined;
@@ -284,7 +284,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   }
 
   private deliverPendingWake(todo: StoredTodo): void {
-    if (this.deferWakes) return;
+    if (this.deferWakes.has(todo.id)) return;
     const reason = pendingWake(todo, this.now());
     if (!reason || !todo.owner || this.busyReason(todo)) return;
     // An unavailable owner would refuse on every sweep; the wake stays pending until it is ready.
