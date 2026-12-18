@@ -75,6 +75,8 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   private readonly newThreadId: () => string;
   private readonly now: () => number;
   private readonly startedAt: number;
+  /** Set while one user edit applies several changes, so only the end result wakes the owner. */
+  private deferWakes = false;
 
   constructor(private readonly deps: TodoServiceDeps) {
     this.newThreadId =
@@ -128,6 +130,25 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const workThreads = this.deps.threads.listByTodo(id).map((thread) => thread.threadId);
     if (workThreads.length > 0) this.deps.deleteThreads(workThreads);
     return this.deps.todos.delete(id);
+  }
+
+  /**
+   * The user's edit and assignment from one request, applied together: edits land first so a
+   * woken owner sees them, and one wake follows for the Todo as it ends up, never the old owner.
+   */
+  async edit(id: string, patch: TodoPatch, assignment: TodoAssignment): Promise<Todo | undefined> {
+    this.validateAssignment(assignment);
+    this.deferWakes = true;
+    try {
+      if (Object.keys(patch).length > 0) this.update(id, patch);
+      if (Object.keys(assignment).length > 0) await this.assign(id, assignment);
+    } finally {
+      this.deferWakes = false;
+    }
+    const todo = this.deps.todos.get(id);
+    if (!todo) return undefined;
+    if (!todo.completed && this.deps.automationsEnabled()) this.deliverPendingWake(todo);
+    return this.withCheckIn(this.deps.todos.get(id)!);
   }
 
   /** Throws the refusal `assign` would give, without changing anything. */
@@ -263,6 +284,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   }
 
   private deliverPendingWake(todo: StoredTodo): void {
+    if (this.deferWakes) return;
     const reason = pendingWake(todo, this.now());
     if (!reason || !todo.owner || this.busyReason(todo)) return;
     // An unavailable owner would refuse on every sweep; the wake stays pending until it is ready.
@@ -572,8 +594,8 @@ function pendingWake(todo: StoredTodo, now: number): WakeReason | undefined {
   for (const event of unseen) {
     if (event.actor !== "user") continue;
     if (event.kind === "assigned" && event.agentId === todo.owner) return "assigned";
-    if (event.kind === "reopened") return "reopened";
-    if (event.kind === "comment") reason = "comment";
+    if (event.kind === "reopened") reason = "reopened";
+    if (event.kind === "comment") reason ??= "comment";
   }
   if (reason) return reason;
   const seen = todo.history[todo.history.length - unseen.length - 1];

@@ -796,3 +796,35 @@ describe("TodoService after a Todo moves on", () => {
     expect(prompt(launch).endsWith(`[check-in ${checkIn.id}]`)).toBe(true);
   });
 });
+
+describe("TodoService.edit", () => {
+  it("wakes only the new owner when one edit reopens a Todo and reassigns it", async () => {
+    const h = harness();
+    const { todo } = await ownedTodo(h);
+    h.service.update(todo.id, { completed: true });
+    h.fired.length = 0;
+    const before = h.service.get(todo.id)!.history.length;
+    await h.service.edit(todo.id, { completed: false }, { owner: "booker" });
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "assigned"]]);
+    const checkIns = h.service.get(todo.id)!.history.slice(before).filter((e) => e.kind === "check-in");
+    expect(checkIns.map((e) => [e.actor, e.reason])).toEqual([["booker", "assigned"]]);
+  });
+
+  it("wakes no one when one edit reopens a Todo and takes it back", async () => {
+    const h = harness();
+    const { todo } = await ownedTodo(h);
+    h.service.update(todo.id, { completed: true });
+    h.fired.length = 0;
+    await h.service.edit(todo.id, { completed: false }, { owner: null });
+    expect(h.fired).toEqual([]);
+  });
+
+  it("wakes the owner once for a reopen with a title change", async () => {
+    const h = harness();
+    const { todo } = await ownedTodo(h);
+    h.service.update(todo.id, { completed: true });
+    h.fired.length = 0;
+    await h.service.edit(todo.id, { completed: false, title: "Compare flights and hotels" }, {});
+    expect(h.fired).toEqual([[`todo_${todo.id}`, "reopened"]]);
+  });
+});
