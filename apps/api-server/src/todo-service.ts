@@ -137,11 +137,13 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
    * woken owner sees them, and one wake follows for the Todo as it ends up, never the old owner.
    */
   async edit(id: string, patch: TodoPatch, assignment: TodoAssignment): Promise<Todo | undefined> {
-    this.validateAssignment(assignment);
+    // Validated once up front, so a snooze that comes due mid-edit cannot refuse after the patch landed.
+    const checked = this.checkAssignment(assignment);
     this.deferWakes.add(id);
     try {
       if (Object.keys(patch).length > 0) this.update(id, patch);
-      if (Object.keys(assignment).length > 0) await this.assign(id, assignment);
+      const current = this.deps.todos.get(id);
+      if (current && Object.keys(checked).length > 0) this.applyAssignment(current, checked);
     } finally {
       this.deferWakes.delete(id);
     }
@@ -151,19 +153,25 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return this.withCheckIn(this.deps.todos.get(id)!);
   }
 
-  /** Throws the refusal `assign` would give, without changing anything. */
-  validateAssignment(assignment: TodoAssignment): void {
-    if (assignment.owner) this.requireOwner(assignment.owner);
-    if (typeof assignment.checkIn === "string") this.requireCron(assignment.checkIn);
-    if (assignment.snoozedUntil) this.requireSnooze(assignment.snoozedUntil);
-  }
-
   /** The user's assignment edit; refuses an unknown or unready agent, an invalid schedule, and a snooze outside 90 days. */
   async assign(id: string, assignment: TodoAssignment): Promise<Todo | undefined> {
     const current = this.deps.todos.get(id);
     if (!current) return undefined;
-    this.validateAssignment(assignment);
-    const snoozedUntil = assignment.snoozedUntil ? this.requireSnooze(assignment.snoozedUntil) : assignment.snoozedUntil;
+    return this.applyAssignment(current, this.checkAssignment(assignment));
+  }
+
+  /** Throws the refusal an invalid assignment gets; returns it with the snooze normalized. */
+  private checkAssignment(assignment: TodoAssignment): TodoAssignment {
+    if (assignment.owner) this.requireOwner(assignment.owner);
+    if (typeof assignment.checkIn === "string") this.requireCron(assignment.checkIn);
+    return assignment.snoozedUntil
+      ? { ...assignment, snoozedUntil: this.requireSnooze(assignment.snoozedUntil) }
+      : assignment;
+  }
+
+  private applyAssignment(current: StoredTodo, assignment: TodoAssignment): Todo {
+    const id = current.id;
+    const snoozedUntil = assignment.snoozedUntil;
 
     const newOwner = assignment.owner !== undefined && assignment.owner !== (current.owner ?? null);
     if (newOwner) this.closeWorkThread(current);

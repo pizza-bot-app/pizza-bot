@@ -819,6 +819,21 @@ describe("TodoService.edit", () => {
     expect(h.fired).toEqual([]);
   });
 
+  it("applies a snooze that comes due while the patch lands instead of refusing after it", async () => {
+    const h = harness();
+    const { todo } = await ownedTodo(h);
+    const until = new Date(Date.now() + 1000).toISOString();
+    const update = h.appDb.todos.update.bind(h.appDb.todos);
+    vi.spyOn(h.appDb.todos, "update").mockImplementation((...args) => {
+      vi.setSystemTime(Date.now() + 5000);
+      return update(...args);
+    });
+    await h.service.edit(todo.id, { title: "Compare flights and hotels" }, { snoozedUntil: until });
+    const after = h.service.get(todo.id)!;
+    expect(after.title).toBe("Compare flights and hotels");
+    expect(after.snoozedUntil).toBe(until);
+  });
+
   it("wakes the owner once for a reopen with a title change", async () => {
     const h = harness();
     const { todo } = await ownedTodo(h);
