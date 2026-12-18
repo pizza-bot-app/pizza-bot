@@ -19,10 +19,12 @@ const matches = (g: GraphSpec, q: string) =>
 export function GraphsModule({
   client,
   listing,
+  focusId,
   onOpenRun,
 }: {
   client: ApiClient;
   listing: GraphListing;
+  focusId?: string;
   onOpenRun: (run: ThreadInfo) => void;
 }) {
   const graphs = listing.graphs;
@@ -30,6 +32,7 @@ export function GraphsModule({
     <ResourceModule
       items={graphs}
       getId={(g) => g.id}
+      {...(focusId ? { focusId } : {})}
       icon={<Network size={18} />}
       emptyIcon={<Network size={40} strokeWidth={1} />}
       title={L.graphsSection}
@@ -59,8 +62,8 @@ export function GraphsModule({
           emptyTitle="No graphs yet"
           emptySub={
             <>
-              Add a graph spec with <code>PUT /graphs/&lt;id&gt;</code>, then point a schedule or
-              webhook at it.
+              Add a graph spec with <code>PUT /graphs/&lt;id&gt;</code>, then choose it as what a
+              schedule or webhook runs under Automations.
             </>
           }
           noMatchSub={(q) => `No graphs match “${q}”`}

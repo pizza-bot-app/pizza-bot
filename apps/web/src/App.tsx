@@ -174,7 +174,8 @@ export function App() {
   );
 
   const triggers = useTriggers(client, 5_000, visibleAdmin.triggers);
-  const graphs = useGraphs(client, 5_000, visibleAdmin.graphs);
+  // Automations lists graphs too, so a schedule or webhook can name one.
+  const graphs = useGraphs(client, 5_000, visibleAdmin.graphs || visibleAdmin.triggers);
   const todos = useTodos(client);
   const refreshTodos = todos.refresh;
   const threadTodos = useMemo(() => flaggedThreadTodos(todos.todos), [todos.todos]);
@@ -182,6 +183,11 @@ export function App() {
   const openTodo = useCallback((todoId: string) => {
     setTodoFocus((prev) => ({ id: todoId, token: (prev?.token ?? 0) + 1 }));
     setView("todos");
+  }, []);
+  const [graphFocus, setGraphFocus] = useState<{ id: string; token: number } | null>(null);
+  const openGraph = useCallback((graphId: string) => {
+    setGraphFocus((prev) => ({ id: graphId, token: (prev?.token ?? 0) + 1 }));
+    setView("graphs");
   }, []);
 
   const { theme, persona, features, agent: agentSettings } = useSettings(client);
@@ -822,6 +828,8 @@ export function App() {
                 apiBase={apiBase}
                 defaultTimezone={serverStatus?.timezone}
                 triggers={triggers.triggers}
+                graphs={graphs.listing.graphs}
+                onOpenGraph={openGraph}
                 loading={triggers.loading}
                 onCreate={triggers.create}
                 onUpdate={triggers.update}
@@ -831,7 +839,13 @@ export function App() {
             </div>
           ) : view === "graphs" ? (
             <div className="module-hub">
-              <GraphsModule client={client} listing={graphs.listing} onOpenRun={onOpenGraphRun} />
+              <GraphsModule
+                key={graphFocus?.token ?? 0}
+                {...(graphFocus ? { focusId: graphFocus.id } : {})}
+                client={client}
+                listing={graphs.listing}
+                onOpenRun={onOpenGraphRun}
+              />
             </div>
           ) : view === "memories" ? (
             <div className="module-hub">

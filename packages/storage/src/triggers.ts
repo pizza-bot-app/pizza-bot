@@ -128,12 +128,12 @@ export class TriggerStore {
       id: def.id,
       kind: def.kind,
       name: blankToNull(def.name),
-      prompt: def.prompt ?? null,
+      prompt: def.prompt || null,
       graph_id: blankToNull(def.graphId),
       todo_id: blankToNull(def.todoId),
       enabled: def.enabled === false ? 0 : 1,
       cron: def.cron ?? null,
-      timezone: def.timezone ?? null,
+      timezone: blankToNull(def.timezone),
       webhook_secret: def.webhookSecret ? hashSecret(def.webhookSecret) : null,
       created_at: createdAt,
       last_run_at: def.lastRunAt ?? null,
@@ -206,11 +206,11 @@ export class TriggerStore {
         id,
         kind: merged.kind,
         name: blankToNull(merged.name),
-        prompt: merged.prompt ?? null,
+        prompt: merged.prompt || null,
         graph_id: blankToNull(merged.graphId),
         enabled: merged.enabled === false ? 0 : 1,
         cron: merged.cron ?? null,
-        timezone: merged.timezone ?? null,
+        timezone: blankToNull(merged.timezone),
         webhook_secret:
           patch.webhookSecret === undefined
             ? (currentSecret ?? null)

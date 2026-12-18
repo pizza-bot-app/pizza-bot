@@ -2508,3 +2508,6 @@ select:focus-visible,
 .agent-todo.completed .todo-timeline-link { text-decoration: line-through; color: var(--dim); }
 .todo-row.unread .todo-row-title { font-weight: 700; }
 .todo-unread-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--brand); vertical-align: middle; }
+
+.trigger-graph-link code { margin-left: 6px; color: var(--dim); font-weight: 400; }
+.schedule-runs { align-self: flex-start; }

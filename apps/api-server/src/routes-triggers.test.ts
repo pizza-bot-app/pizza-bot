@@ -403,6 +403,33 @@ describe("trigger routes: graph targets", () => {
     expect(restored.status).toBe(200);
     expect(store.get("g1")?.graphId).toBeUndefined();
   });
+
+  it("clears a graph trigger's seed prompt and timezone with empty strings", async () => {
+    const store = memStore();
+    const app = new Hono();
+    app.route("/", triggerRoutes(store, fakeService(store).service, async () => true));
+    store.create({
+      id: "g1",
+      kind: "cron",
+      cron: "0 9 * * *",
+      graphId: "digest",
+      prompt: "context",
+      timezone: "Europe/Berlin",
+      enabled: true,
+    });
+
+    const cleared = await app.request("/triggers/g1", { method: "PATCH", ...json({ prompt: "", timezone: "" }) });
+    expect(cleared.status).toBe(200);
+    expect(store.get("g1")?.prompt).toBeUndefined();
+    expect(store.get("g1")?.timezone).toBeUndefined();
+
+    const created = await app.request("/triggers", {
+      method: "POST",
+      ...json({ id: "g2", kind: "cron", cron: "0 9 * * *", graphId: "digest", timezone: "" }),
+    });
+    expect(created.status).toBe(201);
+    expect(store.get("g2")?.timezone).toBeUndefined();
+  });
 });
 
 describe("trigger routes: Todo check-in schedules", () => {

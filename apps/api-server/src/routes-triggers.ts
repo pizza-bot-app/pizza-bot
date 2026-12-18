@@ -14,10 +14,11 @@ const triggerFieldsSchema = z.object({
   enabled: z.boolean(),
   name: z.string().max(80).optional(),
   prompt: z.string().optional(),
-  // An empty string clears the graph target, returning the trigger to its prompt.
+  // An empty string clears the graph target, returning the trigger to its prompt;
+  // an empty prompt or timezone clears that field the same way.
   graphId: z.union([z.string().regex(GRAPH_ID_PATTERN), z.literal("")]).optional(),
   cron: z.string().trim().min(1).optional(),
-  timezone: z.string().trim().min(1).optional(),
+  timezone: z.union([z.string().trim().min(1), z.literal("")]).optional(),
   webhookSecret: z.string().min(16).optional(),
 });
 
@@ -106,7 +107,7 @@ export function triggerRoutes(
       ...(data.prompt !== undefined ? { prompt: data.prompt } : {}),
       ...(data.graphId ? { graphId: data.graphId } : {}),
       ...(data.cron !== undefined ? { cron: data.cron } : {}),
-      ...(data.timezone !== undefined ? { timezone: data.timezone } : {}),
+      ...(data.timezone ? { timezone: data.timezone } : {}),
       ...(data.webhookSecret !== undefined ? { webhookSecret: data.webhookSecret } : {}),
     };
     const invalid =
@@ -144,6 +145,8 @@ export function triggerRoutes(
     };
     const merged: TriggerDef = { ...existing, ...patch, id, createdAt: existing.createdAt };
     if (merged.graphId === "") delete merged.graphId;
+    if (merged.timezone === "") delete merged.timezone;
+    if (merged.prompt === "") delete merged.prompt;
     const invalid =
       validateTrigger(merged, defaultTimezone) ??
       (data.graphId ? await unknownGraph(data.graphId, graphExists) : undefined);
