@@ -90,7 +90,7 @@ export interface SidebarProps {
   /** The server reported a metadata change (threads, folders, or Todos), not a routine reload. */
   onMetadataChanged?: () => void;
   threadTitles?: ReadonlyMap<string, string>;
-  /** The open Todo each linked thread belongs to, shown as a chip on its row. */
+  /** The open Todo each thread was flagged into, shown as a chip on its row. */
   threadTodos?: ReadonlyMap<string, { title: string }>;
   /** Todos the Inbox lists by their own row; their work threads are never listed. */
   todoItems?: readonly InboxTodoItem[];

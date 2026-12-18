@@ -359,19 +359,11 @@ export function useTodos(client: ApiClient) {
     refresh,
   );
   const remove = refreshAfter((id: string) => client.deleteTodo(id), refresh);
-  const linkThread = refreshAfter(
-    (id: string, threadId: string) => client.linkTodoThread(id, threadId),
-    refresh,
-  );
-  const unlinkThread = refreshAfter(
-    (id: string, threadId: string) => client.unlinkTodoThread(id, threadId),
-    refresh,
-  );
   const comment = refreshAfter((id: string, text: string) => client.commentOnTodo(id, text), refresh);
 
   const load = useCallback((id: string) => client.getTodo(id), [client]);
 
-  return { todos, loading, refresh, load, create, update, remove, linkThread, unlinkThread, comment };
+  return { todos, loading, refresh, load, create, update, remove, comment };
 }
 
 export function useGraphs(client: ApiClient, intervalMs = 5_000, enabled = true) {

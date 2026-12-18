@@ -48,7 +48,6 @@ export interface TodoDetailProps {
   automationsEnabled: boolean;
   onUpdate: (patch: TodoPatch & TodoAssignmentPatch) => Promise<void>;
   onDelete: () => Promise<void>;
-  onUnlinkThread: (threadId: string) => Promise<void>;
   onComment?: (text: string) => Promise<void>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
   onBack?: () => void;
@@ -91,7 +90,6 @@ export function TodoDetail({
   automationsEnabled,
   onUpdate,
   onDelete,
-  onUnlinkThread,
   onComment,
   onOpenThread,
   onBack,
@@ -302,40 +300,25 @@ export function TodoDetail({
         </div>
       </section>
 
-      <section className="todo-detail-section">
-        <h3 className="todo-detail-section-title">
-          <MessageSquare size={14} /> Conversations
-        </h3>
-        {todo.threadIds.length === 0 ? (
-          <p className="field-hint">Use “{L.flagThread}” in a conversation’s header to link it here.</p>
-        ) : (
-          <ul className="todo-threads">
-            {todo.threadIds.map((threadId) => (
-              <li key={threadId} className="todo-thread">
-                <button type="button" className="todo-thread-open" onClick={() => onOpenThread(threadId)}>
-                  {threadTitles.get(threadId) ?? "Conversation"}
-                </button>
-                {awaitingThreadIds?.has(threadId) ? (
-                  <span className="todo-thread-meta waiting">{L.todoWaitingForYou}</span>
-                ) : (
-                  threadActivity?.get(threadId) && (
-                    <span className="todo-thread-meta">{relativeTime(threadActivity.get(threadId)!)}</span>
-                  )
-                )}
-                <button
-                  type="button"
-                  className="todo-icon-btn"
-                  aria-label={`Unlink “${threadTitles.get(threadId) ?? "conversation"}”`}
-                  title="Unlink"
-                  onClick={() => void onUnlinkThread(threadId)}
-                >
-                  <X size={14} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {todo.originThreadId && (
+        <section className="todo-detail-section">
+          <h3 className="todo-detail-section-title">
+            <MessageSquare size={14} /> From
+          </h3>
+          <div className="todo-thread">
+            <button type="button" className="todo-thread-open" onClick={() => onOpenThread(todo.originThreadId!)}>
+              {threadTitles.get(todo.originThreadId) ?? "Conversation"}
+            </button>
+            {awaitingThreadIds?.has(todo.originThreadId) ? (
+              <span className="todo-thread-meta waiting">{L.todoWaitingForYou}</span>
+            ) : (
+              threadActivity?.get(todo.originThreadId) && (
+                <span className="todo-thread-meta">{relativeTime(threadActivity.get(todo.originThreadId)!)}</span>
+              )
+            )}
+          </div>
+        </section>
+      )}
 
       <section className="todo-detail-section">
         <h3 className="todo-detail-section-title">

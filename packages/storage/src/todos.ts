@@ -1,7 +1,6 @@
-/** Durable Todos and their thread links, in the shared app.sqlite handle. */
+/** Durable Todos and their timelines, in the shared app.sqlite handle. */
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
-import { TODO_THREADS_MAX } from "@pizza-bot/core";
 import type {
   Todo,
   TodoAccess,
@@ -24,6 +23,7 @@ interface TodoRow {
   completed: number;
   completed_at: string | null;
   owner: string | null;
+  origin_thread_id: string | null;
   background_thread_id: string | null;
   snoozed_until: string | null;
   unread: number;
@@ -68,6 +68,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
         completed    INTEGER NOT NULL DEFAULT 0,
         completed_at TEXT,
         owner        TEXT,
+        origin_thread_id TEXT,
         background_thread_id TEXT,
         snoozed_until TEXT,
         unread       INTEGER NOT NULL DEFAULT 0,
@@ -76,14 +77,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       );
       CREATE INDEX IF NOT EXISTS idx_todos_order
         ON todos (completed, created_at DESC);
-      CREATE TABLE IF NOT EXISTS todo_threads (
-        todo_id   TEXT NOT NULL,
-        thread_id TEXT NOT NULL,
-        linked_at TEXT NOT NULL,
-        PRIMARY KEY (todo_id, thread_id)
-      );
-      CREATE INDEX IF NOT EXISTS idx_todo_threads_thread
-        ON todo_threads (thread_id);
       CREATE TABLE IF NOT EXISTS todo_events (
         event_id  TEXT PRIMARY KEY,
         todo_id   TEXT NOT NULL,
@@ -109,11 +102,10 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
         `SELECT * FROM todos ${where} ORDER BY completed, created_at DESC, todo_id`,
       )
       .all();
-    const links = this.linksByTodo();
     const events = this.recentEventsByTodo();
     const workThreads = this.workThreadsByTodo();
     return rows.map((row) =>
-      toTodo(row, links.get(row.todo_id) ?? [], events.get(row.todo_id) ?? [], workThreads.get(row.todo_id) ?? []),
+      toTodo(row, events.get(row.todo_id) ?? [], workThreads.get(row.todo_id) ?? []),
     );
   }
 
@@ -121,7 +113,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     const row = this.db
       .prepare<[string], TodoRow>("SELECT * FROM todos WHERE todo_id = ?")
       .get(id);
-    return row ? toTodo(row, this.threadIdsOf(id), this.eventsOf(id), this.workThreadsByTodo(id).get(id) ?? []) : undefined;
+    return row ? toTodo(row, this.eventsOf(id), this.workThreadsByTodo(id).get(id) ?? []) : undefined;
   }
 
   /** The Todo whose current owner checks in on this thread. */
@@ -145,23 +137,21 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       completed: 0,
       completed_at: null,
       owner: null,
+      origin_thread_id: input.originThreadId ?? null,
       background_thread_id: null,
       snoozed_until: null,
       unread: 0,
       created_at: now,
       updated_at: now,
     };
-    this.db.transaction(() => {
-      this.db
-        .prepare(
-          `INSERT INTO todos (todo_id, title, notes, due_date, importance, steps_json,
-             completed, completed_at, created_at, updated_at)
-           VALUES (@todo_id, @title, @notes, @due_date, @importance, @steps_json,
-             @completed, @completed_at, @created_at, @updated_at)`,
-        )
-        .run(row);
-      for (const threadId of new Set(input.threadIds ?? [])) this.insertLink(id, threadId, now);
-    })();
+    this.db
+      .prepare(
+        `INSERT INTO todos (todo_id, title, notes, due_date, importance, steps_json,
+           completed, completed_at, origin_thread_id, created_at, updated_at)
+         VALUES (@todo_id, @title, @notes, @due_date, @importance, @steps_json,
+           @completed, @completed_at, @origin_thread_id, @created_at, @updated_at)`,
+      )
+      .run(row);
     this.emit();
     return this.get(id)!;
   }
@@ -189,6 +179,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       completed: completed ? 1 : 0,
       completed_at: completedAt,
       owner: current.owner ?? null,
+      origin_thread_id: current.originThreadId ?? null,
       background_thread_id: current.backgroundThreadId ?? null,
       snoozed_until: current.snoozedUntil ?? null,
       unread: (patch.unread ?? current.unread) ? 1 : 0,
@@ -297,7 +288,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
 
   delete(id: string): boolean {
     const deleted = this.db.transaction(() => {
-      this.db.prepare("DELETE FROM todo_threads WHERE todo_id = ?").run(id);
       this.db.prepare("DELETE FROM todo_events WHERE todo_id = ?").run(id);
       return this.db.prepare("DELETE FROM todos WHERE todo_id = ?").run(id).changes > 0;
     })();
@@ -305,38 +295,12 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     return deleted;
   }
 
-  /** Refuses (returns the Todo unchanged) once it has `TODO_THREADS_MAX` links. */
-  linkThread(id: string, threadId: string): StoredTodo | undefined {
-    const current = this.get(id);
-    if (!current) return undefined;
-    if (current.threadIds.length >= TODO_THREADS_MAX && !current.threadIds.includes(threadId)) return current;
-    const now = this.now();
-    const inserted = this.db.transaction(() => {
-      const changes = this.insertLink(id, threadId, now);
-      if (changes > 0) this.touch(id, now);
-      return changes > 0;
-    })();
-    if (inserted) this.emit();
-    return this.get(id);
-  }
-
-  unlinkThread(id: string, threadId: string): StoredTodo | undefined {
-    if (!this.get(id)) return undefined;
-    const removed = this.db.transaction(() => {
-      const changes = this.db
-        .prepare("DELETE FROM todo_threads WHERE todo_id = ? AND thread_id = ?")
-        .run(id, threadId).changes;
-      if (changes > 0) this.touch(id, this.now());
-      return changes > 0;
-    })();
-    if (removed) this.emit();
-    return this.get(id);
-  }
-
-  /** Drops a deleted thread from every Todo; the Todos themselves remain. */
+  /** Drops a deleted thread from every Todo, its origin included; the Todos themselves remain. */
   forgetThread(threadId: string): void {
     const changes = this.db.transaction(() => {
-      const unlinked = this.db.prepare("DELETE FROM todo_threads WHERE thread_id = ?").run(threadId).changes;
+      const unlinked = this.db
+        .prepare("UPDATE todos SET origin_thread_id = NULL WHERE origin_thread_id = ?")
+        .run(threadId).changes;
       const unreferenced = this.db
         .prepare("UPDATE todo_events SET thread_id = NULL WHERE thread_id = ?")
         .run(threadId).changes;
@@ -351,14 +315,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
-  }
-
-  private insertLink(id: string, threadId: string, now: string): number {
-    return this.db
-      .prepare(
-        "INSERT OR IGNORE INTO todo_threads (todo_id, thread_id, linked_at) VALUES (?, ?, ?)",
-      )
-      .run(id, threadId, now).changes;
   }
 
   private insertEvent(id: string, event: NewTodoEvent, now: string): TodoEvent {
@@ -448,30 +404,6 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     this.db.prepare("UPDATE todos SET updated_at = ? WHERE todo_id = ?").run(now, id);
   }
 
-  private threadIdsOf(id: string): string[] {
-    return this.db
-      .prepare<[string], { thread_id: string }>(
-        "SELECT thread_id FROM todo_threads WHERE todo_id = ? ORDER BY linked_at, rowid",
-      )
-      .all(id)
-      .map((row) => row.thread_id);
-  }
-
-  private linksByTodo(): Map<string, string[]> {
-    const links = new Map<string, string[]>();
-    const rows = this.db
-      .prepare<[], { todo_id: string; thread_id: string }>(
-        "SELECT todo_id, thread_id FROM todo_threads ORDER BY linked_at, rowid",
-      )
-      .all();
-    for (const row of rows) {
-      const list = links.get(row.todo_id);
-      if (list) list.push(row.thread_id);
-      else links.set(row.todo_id, [row.thread_id]);
-    }
-    return links;
-  }
-
   private emit(): void {
     for (const listener of this.listeners) listener();
   }
@@ -503,7 +435,7 @@ function toEvent(row: EventRow): TodoEvent {
 
 const LIST_EVENTS = 100;
 
-function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[], workThreads: TodoWorkThread[]): StoredTodo {
+function toTodo(row: TodoRow, history: TodoEvent[], workThreads: TodoWorkThread[]): StoredTodo {
   return {
     id: row.todo_id,
     title: row.title,
@@ -513,7 +445,7 @@ function toTodo(row: TodoRow, threadIds: string[], history: TodoEvent[], workThr
     steps: parseSteps(row.steps_json),
     completed: row.completed === 1,
     ...(row.completed_at ? { completedAt: row.completed_at } : {}),
-    threadIds,
+    ...(row.origin_thread_id ? { originThreadId: row.origin_thread_id } : {}),
     ...(row.owner ? { owner: row.owner } : {}),
     ...(row.background_thread_id ? { backgroundThreadId: row.background_thread_id } : {}),
     ...(row.snoozed_until ? { snoozedUntil: row.snoozed_until } : {}),

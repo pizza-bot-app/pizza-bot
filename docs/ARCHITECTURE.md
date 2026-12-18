@@ -188,7 +188,9 @@ in `core/src/protocol-types.ts`:
 - **Todo tools** (`list_todos`, `create_todo`, `update_todo`, `assign_todo`,
   `runtime-langgraph/src/todo-tools.ts`) go to the assistant only, over the
   `TodoAccess` seam in `RuntimeDeps`; subagents never receive them. A Todo created
-  in a run is linked to that run's thread. `assign_todo` goes through the same
+  in a run records that run's thread as its read-only `originThreadId`, and
+  `create_todo` refuses a Todo without a brief in its notes, since the owner
+  cannot see the conversation's details. `assign_todo` goes through the same
   checks as the Todos view and counts as the user's own assignment. An agent that owns a Todo works on it
   in background check-ins (§7).
 - **Runaway-call limits** are per agent invocation, with no combined parent/child
@@ -390,7 +392,7 @@ Two systems, injected as `RuntimeDeps` (`packages/storage`):
   long-term memory; durable analog to the in-memory store).
 
 Everything the platform itself owns — thread metadata, user-defined thread
-folders, Todos and their thread links, triggers, terminal run activity, capability enablement preferences, the
+folders, Todos and their timelines, triggers, terminal run activity, capability enablement preferences, the
 FTS message index, and attachment metadata — lives in one
 `app.sqlite`, opened once via `openAppDatabase()`: a **single**
 `better-sqlite3` handle (one WAL lock) shared by the stores, rather than one
@@ -529,7 +531,11 @@ The work thread has the owner's `agentId` and `background: true`, and runs the
 agent with the ambient tools (`runtime-langgraph/src/ambient-tools.ts`):
 `update_todo` writes the timeline, `notify_user` posts an update on it,
 `ask_user` pauses through `HumanInTheLoopMiddleware` with only `respond`
-allowed, and `snooze_until` sets the Todo aside. The Todo's `work` field
+allowed, `snooze_until` sets the Todo aside, and `read_origin_conversation`
+returns the newest messages of the Todo's origin conversation (at most 30, each
+cut to 2,000 characters, within 16,000 in all), framed as a record like the
+check-in prompt. It reads no other thread, and deleting the origin thread clears
+`originThreadId` but keeps the Todo. The Todo's `work` field
 (`running` or `waiting`) reports its current check-in. A check-in that ends in an
 error is recorded as a `failed` event with the error's message. Forks write state
 with `updateStateAsFinished`, which writes as the graph's terminal node so the

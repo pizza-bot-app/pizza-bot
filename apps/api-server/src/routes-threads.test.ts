@@ -421,7 +421,7 @@ describe("threadRoutes: events", () => {
     const changed = await reader.read();
     expect(decoder.decode(changed.value)).toContain("event: changed");
 
-    host.todoStore.create({ title: "Follow up", threadIds: ["t1"] });
+    host.todoStore.create({ title: "Follow up", originThreadId: "t1" });
     const todoChanged = await reader.read();
     expect(decoder.decode(todoChanged.value)).toContain("event: changed");
 

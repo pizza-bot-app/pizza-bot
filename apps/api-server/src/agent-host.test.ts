@@ -922,13 +922,42 @@ describe("AgentHost.deleteThread", () => {
     expect(host.triggers.listWaitingOccurrences()).toEqual([]);
   });
 
-  it("unlinks the deleted thread from its Todos but keeps the Todos", async () => {
+  it("clears the deleted thread as its Todos' origin but keeps the Todos", async () => {
     host.threadStore.create({ threadId: "t1", title: "Order" });
     host.threadStore.create({ threadId: "t2", title: "Receipt" });
-    const todo = host.todoStore.create({ title: "Expense the order", threadIds: ["t1", "t2"] });
+    const todo = host.todoStore.create({ title: "Expense the order", notes: "Brief", originThreadId: "t1" });
+    const other = host.todoStore.create({ title: "File the receipt", originThreadId: "t2" });
 
     await host.deleteThread("t1");
-    expect(host.todoStore.get(todo.id)?.threadIds).toEqual(["t2"]);
+    expect(host.todoStore.get(todo.id)).toMatchObject({ title: "Expense the order", notes: "Brief" });
+    expect(host.todoStore.get(todo.id)?.originThreadId).toBeUndefined();
+    expect(host.todoStore.get(other.id)?.originThreadId).toBe("t2");
+  });
+
+  it("lets a Todo's owner read only its origin conversation's text, as a record", async () => {
+    await host.whenReady();
+    host.threadStore.create({ threadId: "origin", title: "Trip" });
+    await (await host.threadGraph("origin")).updateState("origin", {
+      messages: [
+        { role: "user", content: "Find me a fare to Lisbon under $400.", id: "m1" },
+        {
+          role: "assistant",
+          content: "",
+          id: "m2",
+          tool_calls: [{ id: "c1", name: "search", args: { q: "fares" }, type: "tool_call" }],
+        },
+        { role: "tool", content: "raw tool output", tool_call_id: "c1", id: "m3" },
+        { role: "assistant", content: "TAP has one at $380.", id: "m4" },
+      ],
+    });
+    const todo = host.todoStore.create({ title: "Book Lisbon", originThreadId: "origin" });
+    host.todoStore.setOwner(todo.id, "researcher", { actor: "user" });
+    host.todoStore.setBackgroundThread(todo.id, "bg");
+
+    const text = await host.todoService.readOrigin("bg");
+    expect(text).toContain("User: Find me a fare to Lisbon under $400.\nAssistant: TAP has one at $380.");
+    expect(text).not.toContain("raw tool output");
+    expect(text).toContain("<origin-conversation>");
   });
 
   it("reports deleted:false before the checkpoint schema has been initialized", async () => {

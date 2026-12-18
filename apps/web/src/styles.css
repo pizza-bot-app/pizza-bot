@@ -2330,7 +2330,7 @@ select:focus-visible,
 .todo-row.completed .todo-row-title { text-decoration: line-through; color: var(--dim); font-weight: 500; }
 .todo-row-title { white-space: normal; overflow-wrap: anywhere; }
 .todo-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 11.5px; color: var(--dim); }
-.todo-due, .todo-linked { display: inline-flex; align-items: center; gap: 4px; }
+.todo-due { display: inline-flex; align-items: center; gap: 4px; }
 .todo-due.overdue { color: var(--danger, #e5484d); font-weight: 600; }
 
 .todo-check, .todo-star, .todo-icon-btn {
@@ -2358,7 +2358,7 @@ select:focus-visible,
   display: flex; align-items: center; gap: 6px; margin: 0;
   font-size: 12px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .03em;
 }
-.todo-steps, .todo-threads { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.todo-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .todo-step, .todo-thread { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
 .todo-step-title {
   flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px;

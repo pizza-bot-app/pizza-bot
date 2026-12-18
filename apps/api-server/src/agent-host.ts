@@ -57,6 +57,8 @@ import {
   TITLE_SYSTEM_PROMPT,
   buildTitleUserMessage,
   isDefaultTitle,
+  messageRole,
+  messageText,
   type AppDatabase,
   type AttachmentStore,
   type IndexableMessage,
@@ -537,6 +539,17 @@ export class AgentHost {
           outcome: "message",
           interruptIds: [],
           threadTitle: threadActivityTitle(this.threadStore.get(threadId)),
+        });
+      },
+      readMessages: async (threadId) => {
+        await this.warmup;
+        const state = await (await this.threadGraph(threadId)).getState(threadId);
+        const messages = (state.values as { messages?: IndexableMessage[] } | undefined)?.messages ?? [];
+        return messages.flatMap((message) => {
+          const role = messageRole(message);
+          const text = messageText(message).trim();
+          if (!text || (role !== "human" && role !== "ai")) return [];
+          return [{ role: role === "human" ? ("user" as const) : ("assistant" as const), text }];
         });
       },
       deleteThreads: (threadIds) => {

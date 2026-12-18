@@ -171,7 +171,7 @@ describe("whenLabel dates", () => {
 
 describe("knownWorkThreads", () => {
   it("collects current and earlier work threads with their agent", () => {
-    const base = { notes: "", importance: "normal", steps: [], completed: false, threadIds: [], notify: "immediate", createdAt: "", updatedAt: "" } as const;
+    const base = { notes: "", importance: "normal", steps: [], completed: false, notify: "immediate", createdAt: "", updatedAt: "" } as const;
     const todos = [
       {
         ...base,
@@ -207,7 +207,7 @@ describe("mergedHistory", () => {
 
 
 describe("inboxTodoItems", () => {
-  const base = { notes: "", importance: "normal", steps: [], completed: false, threadIds: [], history: [], workThreads: [], createdAt: "", updatedAt: "2026-01-01T00:00:00.000Z" } as const;
+  const base = { notes: "", importance: "normal", steps: [], completed: false, history: [], workThreads: [], createdAt: "", updatedAt: "2026-01-01T00:00:00.000Z" } as const;
   it("lists Todos the server flags for attention, with the event that brought them", () => {
     const asked = { id: "4", at: "2026-01-02T00:00:00.000Z", kind: "asked", actor: "booker", threadId: "bg-2", note: "Which room?" } as const;
     const todos = [
