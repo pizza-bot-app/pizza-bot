@@ -97,13 +97,16 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     `);
     const eventColumns = this.db.prepare<[], { name: string }>("PRAGMA table_info(todo_events)").all();
     if (!eventColumns.some((column) => column.name === "session")) {
-      this.db.exec(`
-        ALTER TABLE todo_events ADD COLUMN session INTEGER;
-        UPDATE todo_events SET session = numbered.n FROM (
-          SELECT rowid AS r, ROW_NUMBER() OVER (PARTITION BY todo_id, thread_id ORDER BY rowid) - 1 AS n
-          FROM todo_events WHERE kind = 'check-in' AND thread_id IS NOT NULL
-        ) AS numbered WHERE todo_events.rowid = numbered.r;
-      `);
+      // One transaction: the column's presence is what says the backfill ran.
+      this.db.transaction(() => {
+        this.db.exec("ALTER TABLE todo_events ADD COLUMN session INTEGER");
+        this.db.exec(`
+          UPDATE todo_events SET session = numbered.n FROM (
+            SELECT rowid AS r, ROW_NUMBER() OVER (PARTITION BY todo_id, thread_id ORDER BY rowid) - 1 AS n
+            FROM todo_events WHERE kind = 'check-in' AND thread_id IS NOT NULL
+          ) AS numbered WHERE todo_events.rowid = numbered.r
+        `);
+      })();
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_todo_events_thread ON todo_events (thread_id, kind)");
     const columns = this.db.prepare<[], { name: string }>("PRAGMA table_info(todos)").all();
