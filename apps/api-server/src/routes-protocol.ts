@@ -36,6 +36,18 @@ export function protocolRoutes(host: AgentHost): Hono {
     const cmd = body as ProtocolCommand;
     // A Todo's work thread is the owner's log; the user steers it by commenting on the Todo.
     const thread = host.threadStore.get(threadId);
+    // A work thread whose Todo moved on keeps its pause in the checkpoint; answering it would run the old owner.
+    if (cmd.method === "input.respond" && thread?.background && !host.todoService.holdsWork(threadId)) {
+      return c.json(
+        {
+          type: "error",
+          id: cmd.id ?? null,
+          error: "work_thread",
+          message: "This Todo has moved on; its check-in no longer takes answers.",
+        },
+        409,
+      );
+    }
     if (cmd.method === "run.start" && thread?.background) {
       return c.json(
         {

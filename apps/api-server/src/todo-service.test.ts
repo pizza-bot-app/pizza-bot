@@ -751,3 +751,48 @@ describe("TodoService work threads and prompts", () => {
     expect(() => h.service.snooze(threadId, "December 1, 2026", "x")).toThrow(/with an offset/);
   });
 });
+
+describe("TodoService after a Todo moves on", () => {
+  it("leaves a check-in this process started alone when recovery cuts off an earlier one", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    h.service.recordCutOff(todo.id, threadId, "A restart cut this check-in off before it finished.", true);
+    expect(h.service.get(todo.id)!.history.some((e) => e.kind === "interrupted")).toBe(false);
+    h.service.recordCutOff(todo.id, threadId, "The app closed before this check-in finished.");
+    expect(h.service.get(todo.id)!.history.at(-1)?.kind).toBe("interrupted");
+  });
+
+  it("ends the check-in when the owner completes the Todo from a conversation, but not from its own check-in", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    h.running.add(threadId);
+    h.service.recordProgress(threadId, { note: "Done.", completed: true });
+    expect(h.cancelled).toEqual([]);
+
+    h.service.update(todo.id, { completed: false });
+    const reopened = h.service.get(todo.id)!.backgroundThreadId!;
+    h.running.add(reopened);
+    h.service.updateOwned("researcher", todo.id, { note: "Done from chat.", completed: true });
+    expect(h.cancelled).toEqual([reopened]);
+  });
+
+  it("records no answer or failure on a thread whose Todo moved on", async () => {
+    const h = harness();
+    const { todo, threadId } = await ownedTodo(h);
+    await h.service.assign(todo.id, { owner: "booker" });
+    h.service.recordAnswer(threadId, { type: "respond", message: "Aisle." });
+    h.service.recordFailure(threadId, "The model is unavailable.");
+    const kinds = h.service.get(todo.id)!.history.map((e) => e.kind);
+    expect(kinds).not.toContain("answered");
+    expect(kinds).not.toContain("failed");
+    expect(h.service.get(todo.id)!.unread).toBeFalsy();
+  });
+
+  it("ends each check-in prompt with its check-in's marker", async () => {
+    const h = harness();
+    const { todo } = await ownedTodo(h);
+    const launch = h.service.resolveCheckIn(h.appDb.triggers.forTodo(todo.id)!, occurrence("cron"));
+    const checkIn = h.service.get(todo.id)!.history.at(-1)!;
+    expect(prompt(launch).endsWith(`[check-in ${checkIn.id}]`)).toBe(true);
+  });
+});

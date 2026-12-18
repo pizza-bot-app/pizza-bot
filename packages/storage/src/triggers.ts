@@ -111,6 +111,8 @@ export class TriggerStore {
     if (!columns.some((column) => column.name === "todo_id")) {
       this.db.exec("ALTER TABLE triggers ADD COLUMN todo_id TEXT");
     }
+    // A Todo's check-in runs its owner agent, never a graph; a graph here would misroute recovery.
+    this.db.exec("UPDATE triggers SET graph_id = NULL WHERE todo_id IS NOT NULL AND graph_id IS NOT NULL");
     const occurrenceColumns = this.db
       .prepare<[], { name: string }>("PRAGMA table_info(trigger_occurrences)")
       .all();
@@ -474,8 +476,9 @@ export class TriggerStore {
       .run(error, now, threadId);
   }
 
+  /** Deletes an occurrence that never produced a run; one with a run keeps its record. */
   deleteOccurrence(id: string): void {
-    this.db.prepare("DELETE FROM trigger_occurrences WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM trigger_occurrences WHERE id = ? AND status IN ('pending', 'running')").run(id);
   }
 
   killOccurrence(id: string, error: string, now: string): void {

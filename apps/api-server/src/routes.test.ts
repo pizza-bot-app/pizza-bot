@@ -107,6 +107,7 @@ function fakeHost(
       delete: () => true,
     },
     search: { deleteThread: () => {} },
+    todoService: { holdsWork: () => false },
     triggers: {
       get: () => undefined,
     },
@@ -417,6 +418,17 @@ describe("api-server: checkpoint-shaped state surface", () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ error: "work_thread" });
     expect(starts).toEqual([]);
+  });
+
+  it("refuses an answer on a work thread whose Todo moved on", async () => {
+    const app = buildApp(fakeHost("ready"));
+    const res = await app.request("/threads/work-thread/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: 1, method: "input.respond", params: { interrupt_id: "i1", response: "Aisle." } }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "work_thread" });
   });
 
   it("rejects a configurable thread ID that disagrees with the URL", async () => {

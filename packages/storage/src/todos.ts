@@ -109,6 +109,8 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_todo_events_actor ON todo_events (kind, actor, at);
     `);
+    // Only agents own Todos; an owner naming a graph is returned to the user.
+    this.db.exec("UPDATE todos SET owner = NULL, background_thread_id = NULL WHERE owner LIKE 'graph:%'");
   }
 
   /** Incomplete first, newest first within each group. */
@@ -198,7 +200,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
       owner: current.owner ?? null,
       background_thread_id: current.backgroundThreadId ?? null,
       snoozed_until: current.snoozedUntil ?? null,
-      unread: current.unread ? 1 : 0,
+      unread: (patch.unread ?? current.unread) ? 1 : 0,
       created_at: current.createdAt,
       updated_at: now,
     };
@@ -207,7 +209,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
         .prepare(
           `UPDATE todos SET title = @title, notes = @notes, due_date = @due_date,
              importance = @importance, steps_json = @steps_json, completed = @completed,
-             completed_at = @completed_at, updated_at = @updated_at
+             completed_at = @completed_at, unread = @unread, updated_at = @updated_at
            WHERE todo_id = @todo_id`,
         )
         .run(row);
@@ -235,7 +237,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     this.db.transaction(() => {
       this.db
         .prepare(
-          "UPDATE todos SET owner = ?, background_thread_id = NULL, snoozed_until = NULL, updated_at = ? WHERE todo_id = ?",
+          "UPDATE todos SET owner = ?, background_thread_id = NULL, snoozed_until = NULL, unread = 0, updated_at = ? WHERE todo_id = ?",
         )
         .run(owner, now, id);
       this.insertEvent(
@@ -252,7 +254,9 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
 
   /** Records the snooze on the timeline; `until: null` lifts it. */
   setSnooze(id: string, until: string | null, event: { actor: string; note?: string }): StoredTodo | undefined {
-    if (!this.get(id)) return undefined;
+    const current = this.get(id);
+    if (!current) return undefined;
+    if (until === null && current.snoozedUntil === undefined) return current;
     const now = this.now();
     this.db.transaction(() => {
       this.db.prepare("UPDATE todos SET snoozed_until = ?, updated_at = ? WHERE todo_id = ?").run(until, now, id);
@@ -340,11 +344,17 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
 
   /** Drops a deleted thread from every Todo; the Todos themselves remain. */
   forgetThread(threadId: string): void {
-    const unlinked = this.db.prepare("DELETE FROM todo_threads WHERE thread_id = ?").run(threadId).changes;
-    const unreferenced = this.db
-      .prepare("UPDATE todo_events SET thread_id = NULL WHERE thread_id = ?")
-      .run(threadId).changes;
-    if (unlinked + unreferenced > 0) this.emit();
+    const changes = this.db.transaction(() => {
+      const unlinked = this.db.prepare("DELETE FROM todo_threads WHERE thread_id = ?").run(threadId).changes;
+      const unreferenced = this.db
+        .prepare("UPDATE todo_events SET thread_id = NULL WHERE thread_id = ?")
+        .run(threadId).changes;
+      const unowned = this.db
+        .prepare("UPDATE todos SET background_thread_id = NULL WHERE background_thread_id = ?")
+        .run(threadId).changes;
+      return unlinked + unreferenced + unowned;
+    })();
+    if (changes > 0) this.emit();
   }
 
   subscribe(listener: () => void): () => void {

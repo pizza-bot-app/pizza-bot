@@ -33,16 +33,19 @@ export function todoRoutes(host: Pick<AgentHost, "todoService" | "todoStore" | "
     if (!parsed.success) return c.json({ error: "invalid", detail: describe(parsed.error) }, 400);
     const { owner, checkIn, snoozedUntil, ...patch } = parsed.data;
     if (!todos.get(id)) return c.json({ error: "not_found" }, 404);
+    const assignment = Object.fromEntries(
+      Object.entries({ owner, checkIn, snoozedUntil }).filter(([, value]) => value !== undefined),
+    );
     try {
-      const assignment = Object.fromEntries(
-        Object.entries({ owner, checkIn, snoozedUntil }).filter(([, value]) => value !== undefined),
-      );
+      todos.validateAssignment(assignment);
+      // Edits land first, so an owner this wakes sees them and a completion in the same patch wakes no one.
+      if (Object.keys(patch).length > 0) todos.update(id, patch);
       if (Object.keys(assignment).length > 0) await todos.assign(id, assignment);
     } catch (error) {
       if (error instanceof TodoRefusal) return c.json({ error: "invalid", detail: error.message }, 400);
       throw error;
     }
-    const todo = Object.keys(patch).length > 0 ? todos.update(id, patch) : todos.get(id);
+    const todo = todos.get(id);
     return todo ? c.json(todo) : c.json({ error: "not_found" }, 404);
   });
 

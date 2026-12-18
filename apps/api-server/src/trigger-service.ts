@@ -49,7 +49,8 @@ export interface TriggerServiceOptions {
     | { threadId: string; prompt: string }
     | { skip: string };
   /** A Todo check-in that will not run to its own end: it never launched, or a restart found it in flight. */
-  todoCheckInCutOff?: (todoId: string, threadId: string | undefined, note: string) => void;
+  /** `earlierProcess` marks a check-in a previous process started, so a newer one on its thread is left alone. */
+  todoCheckInCutOff?: (todoId: string, threadId: string | undefined, note: string, earlierProcess?: boolean) => void;
   maxAttempts?: number;
   log?: (msg: string) => void;
 }
@@ -289,9 +290,13 @@ export class TriggerService {
     if (paused || this.launcher.isRunning?.(occurrence.threadId)) return;
     const now = this.nowIso();
     if (!this.store.reopenWaitingOccurrence(occurrence.id, now)) return;
-    if (!this.store.get(occurrence.triggerId)?.graphId) {
+    const trigger = this.store.get(occurrence.triggerId);
+    if (!trigger?.graphId) {
       // A conversation has no checkpoint to continue from; relaunching would re-run its prompt.
       this.store.failOccurrence(occurrence.id, "the server stopped during the resumed run", now);
+      if (trigger?.todoId) {
+        this.todoCheckInCutOff?.(trigger.todoId, occurrence.threadId, "A restart cut this check-in off before it finished.", true);
+      }
       return;
     }
     try {
@@ -376,7 +381,7 @@ export class TriggerService {
       if (begun.attempt > 1) {
         // Replaying a check-in could repeat its side effects; the next check-in picks up instead.
         this.store.killOccurrence(begun.id, "interrupted by a restart", this.nowIso());
-        this.todoCheckInCutOff?.(trigger.todoId, begun.threadId, "A restart cut this check-in off before it finished.");
+        this.todoCheckInCutOff?.(trigger.todoId, begun.threadId, "A restart cut this check-in off before it finished.", true);
         return undefined;
       }
       const resolved = this.todoCheckIn?.(trigger, begun) ?? { skip: "Todo check-ins are not available" };

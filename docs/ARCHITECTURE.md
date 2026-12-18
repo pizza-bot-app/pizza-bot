@@ -548,7 +548,9 @@ Invariants (`apps/api-server/src/todo-service.ts`; the randomized sequences in
 - **A check-in claims, its end acknowledges.** A check-in sees everything before
   it. One cut off by a restart, a quit, or a failed launch is followed by an
   `interrupted` event, and the wakes it claimed are pending again, once; a second
-  cut-off in a row gives up on them. A user Stop counts as seen.
+  cut-off in a row gives up on them. Startup recovery marks only a check-in an
+  earlier process started, since a new one can begin on the same thread while
+  MCP servers connect. A user Stop counts as seen.
 - **Busy owners are not woken.** While the current work thread runs or waits on
   the user, wakes stay pending and scheduled check-ins are skipped; while it
   waits, a comment is refused (`409`), so the question is the one place to reply.
@@ -559,8 +561,10 @@ Invariants (`apps/api-server/src/todo-service.ts`; the randomized sequences in
   it before seeing a comment, the web says so on the completion, and reopening
   the Todo wakes the owner.
 - **Changing hands stops the check-in.** Taking a Todo back, reassigning it,
-  completing it yourself, or deleting it cancels its running check-in and closes
-  a paused one; a pause that arrives afterwards is released, not recorded.
+  completing it (anywhere but from its own check-in), or deleting it cancels its
+  running check-in and closes a paused one. Afterwards the old work thread
+  records no pause, answer, or failure, and `input.respond` on it is refused
+  (`409 work_thread`).
 - **The Todo carries the only unread flag.** An update or a failed check-in marks
   the Todo unread until the user opens or completes it, and the Inbox lists the
   Todo while it is unread or waits on the user. A pause or a finished check-in is
@@ -584,7 +588,9 @@ Refinements on top of check-ins:
   thread. Background threads stay out of the activity stream unless they wait on
   the user.
 - **Full timeline.** A Todo carries its whole history; the web renders each
-  check-in as a session card read from the checkpoint rather than a stream.
+  check-in as a session card read from the checkpoint rather than a stream. Each
+  check-in prompt ends with `[check-in <event id>]`, which the card matches its
+  session by, so a check-in that never reached the checkpoint shifts no others.
 - **Work-thread retention.** Deleting a Todo removes its work threads through the
   host's thread delete path (checkpoints, search, activity).
 

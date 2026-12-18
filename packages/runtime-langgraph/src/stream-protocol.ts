@@ -139,7 +139,7 @@ export async function* streamProtocolEvents(
       yield next.value;
     }
   } finally {
-    await events.return?.();
+    await detached.run(undefined, () => events.return?.());
   }
 }
 

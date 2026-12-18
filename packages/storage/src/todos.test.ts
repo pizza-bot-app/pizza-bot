@@ -134,6 +134,17 @@ describe("TodoStore", () => {
     expect(changes).toBe(4);
   });
 
+  it("returns a Todo owned by a graph to the user when it opens", () => {
+    const appDb = openAppDatabase(":memory:");
+    open.push(appDb);
+    const todo = appDb.todos.create({ title: "File expenses" });
+    appDb.db.prepare("UPDATE todos SET owner = 'graph:filer', background_thread_id = 'run-1' WHERE todo_id = ?").run(todo.id);
+    const reopened = new TodoStore(appDb.db);
+    expect(reopened.get(todo.id)).toMatchObject({ title: "File expenses" });
+    expect(reopened.get(todo.id)!.owner).toBeUndefined();
+    expect(reopened.get(todo.id)!.backgroundThreadId).toBeUndefined();
+  });
+
   it("returns undefined when updating a missing Todo", () => {
     expect(store().update("missing", { title: "x" })).toBeUndefined();
   });
@@ -221,6 +232,31 @@ describe("TodoStore", () => {
       expect(s.get(a.id)!.unread).toBe(true);
       s.setUnread(a.id, false);
       expect(s.get(a.id)!.unread).toBeUndefined();
+    });
+
+    it("clears unread when the Todo changes hands, and when a patch says so", () => {
+      const s = store();
+      const todo = s.create({ title: "a" });
+      s.setOwner(todo.id, "researcher", { actor: "user" });
+      s.setUnread(todo.id, true);
+      expect(s.update(todo.id, { unread: false })!.unread).toBeFalsy();
+      s.setUnread(todo.id, true);
+      expect(s.setOwner(todo.id, "booker", { actor: "user" })!.unread).toBeFalsy();
+    });
+
+    it("forgets a deleted work thread as the Todo's current one", () => {
+      const s = store();
+      const todo = s.create({ title: "a" });
+      s.setOwner(todo.id, "researcher", { actor: "user" });
+      s.setBackgroundThread(todo.id, "bg-1");
+      s.forgetThread("bg-1");
+      expect(s.get(todo.id)!.backgroundThreadId).toBeUndefined();
+    });
+
+    it("records no event for lifting a snooze that is not set", () => {
+      const s = store();
+      const todo = s.create({ title: "a" });
+      expect(s.setSnooze(todo.id, null, { actor: "user" })!.history).toEqual([]);
     });
 
     it("counts notifications by actor since a time", () => {

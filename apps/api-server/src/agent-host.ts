@@ -507,7 +507,8 @@ export class AgentHost {
       isEnabled: () => this.settings.get().enableAutomations,
       awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
       todoCheckIn: (trigger, occurrence) => this.todoService.resolveCheckIn(trigger, occurrence),
-      todoCheckInCutOff: (todoId, threadId, note) => this.todoService.recordCutOff(todoId, threadId, note),
+      todoCheckInCutOff: (todoId, threadId, note, earlierProcess) =>
+        this.todoService.recordCutOff(todoId, threadId, note, earlierProcess),
     });
     this.todoService = new TodoService({
       todos: this.todoStore,
@@ -616,10 +617,11 @@ export class AgentHost {
             }
           }
           await this.runMaintenance.onRunEnd(threadId);
-          const awaitingAction = await this.readThreadAwaitingAction(
-            threadId,
-            inputType === "resume",
-          );
+          // A work thread whose Todo moved on keeps no pause the user could answer.
+          const awaitingAction =
+            ended?.background && !this.todoService.holdsWork(threadId)
+              ? false
+              : await this.readThreadAwaitingAction(threadId, inputType === "resume");
           // Maintenance creates a missing thread row; unread marking must follow it.
           // Cancelled runs produce no result worth marking unread. A check-in's news is
           // its Todo's unread mark (notify_user, or a recorded failure), not its thread's.

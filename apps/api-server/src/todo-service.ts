@@ -3,6 +3,7 @@ import { CronTime } from "cron";
 import {
   TODO_NOTE_MAX,
   TODO_NOTIFY_LIMIT_PER_DAY,
+  checkInMarker,
   eventsSinceLastCheckIn,
   type AmbientTodoAccess,
   type OwnedTodoAccess,
@@ -73,11 +74,13 @@ type WakeReason = Exclude<TodoCheckInReason, "cron">;
 export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAccess {
   private readonly newThreadId: () => string;
   private readonly now: () => number;
+  private readonly startedAt: number;
 
   constructor(private readonly deps: TodoServiceDeps) {
     this.newThreadId =
       deps.newThreadId ?? (() => `thread_todo_${Date.now().toString(36)}_${threadCounter++}`);
     this.now = deps.now ?? (() => Date.now());
+    this.startedAt = this.now();
   }
 
   list(options?: { includeCompleted?: boolean }): Todo[] {
@@ -93,15 +96,16 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return this.withCheckIn(this.deps.todos.create(input));
   }
 
-  update(id: string, patch: TodoPatch, actor = "user"): Todo | undefined {
+  /** `fromWorkThread` marks the owner completing the Todo from its own check-in, which ends on its own. */
+  update(id: string, patch: TodoPatch, actor = "user", fromWorkThread = false): Todo | undefined {
     const before = this.deps.todos.get(id);
     const { unread, ...edits } = patch;
     if (unread === false && before?.unread) this.deps.todos.setUnread(id, false);
-    // The user finishing a Todo ends its owner's work on it, so a running check-in can't undo that;
-    // it also settles any news the Todo carried.
-    if (patch.completed === true && actor === "user" && before && !before.completed) {
-      this.closeWorkThread(before, "the user completed the Todo");
-      if (before.unread) this.deps.todos.setUnread(id, false);
+    // Finishing a Todo from anywhere but its check-in ends that check-in, so it can't undo the completion.
+    if (patch.completed === true && !fromWorkThread && before && !before.completed) {
+      this.closeWorkThread(before, actor === "user" ? "the user completed the Todo" : "the Todo was completed");
+      // The user finishing it also settles any news it carried.
+      if (actor === "user" && before.unread) this.deps.todos.setUnread(id, false);
     }
     const todo = Object.keys(edits).length > 0 ? this.deps.todos.update(id, edits, actor) : this.deps.todos.get(id);
     if (!todo) return undefined;
@@ -126,12 +130,18 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return this.deps.todos.delete(id);
   }
 
+  /** Throws the refusal `assign` would give, without changing anything. */
+  validateAssignment(assignment: TodoAssignment): void {
+    if (assignment.owner) this.requireOwner(assignment.owner);
+    if (typeof assignment.checkIn === "string") this.requireCron(assignment.checkIn);
+    if (assignment.snoozedUntil) this.requireSnooze(assignment.snoozedUntil);
+  }
+
   /** The user's assignment edit; refuses an unknown or unready agent, an invalid schedule, and a snooze outside 90 days. */
   async assign(id: string, assignment: TodoAssignment): Promise<Todo | undefined> {
     const current = this.deps.todos.get(id);
     if (!current) return undefined;
-    if (assignment.owner) this.requireOwner(assignment.owner);
-    if (typeof assignment.checkIn === "string") this.requireCron(assignment.checkIn);
+    this.validateAssignment(assignment);
     const snoozedUntil = assignment.snoozedUntil ? this.requireSnooze(assignment.snoozedUntil) : assignment.snoozedUntil;
 
     const newOwner = assignment.owner !== undefined && assignment.owner !== (current.owner ?? null);
@@ -198,8 +208,9 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
 
     const owner = todo.owner;
     const threadId = this.backgroundThread(todo, owner);
-    this.deps.todos.appendEvent(todo.id, { kind: "check-in", actor: owner, threadId, reason });
-    return { threadId, prompt: this.checkInPrompt(this.deps.todos.get(todo.id)!, reason) };
+    const event = this.deps.todos.appendEvent(todo.id, { kind: "check-in", actor: owner, threadId, reason })!;
+    const prompt = `${this.checkInPrompt(this.deps.todos.get(todo.id)!, reason)}\n\n${checkInMarker(event.id)}`;
+    return { threadId, prompt };
   }
 
   /** Whether the thread is its open Todo's current work thread, not one the user took back, reassigned, or finished. */
@@ -226,19 +237,21 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   }
 
   /** A check-in ended before it finished: the app closed, a restart found it in flight, or it never launched. */
-  recordCutOff(todoId: string, threadId: string | undefined, note: string): void {
+  recordCutOff(todoId: string, threadId: string | undefined, note: string, earlierProcess = false): void {
     const todo = this.deps.todos.get(todoId);
     const index = todo ? todo.history.findLastIndex((event) => event.kind === "check-in") : -1;
     const checkIn = todo?.history[index];
     if (!todo || !checkIn || (threadId && checkIn.threadId !== threadId)) return;
+    // All of an owner's check-ins share a thread; one this process started is not the crashed one.
+    if (earlierProcess && Date.parse(checkIn.at) >= this.startedAt) return;
     if (todo.history.slice(index + 1).some((event) => event.kind === "interrupted")) return;
     this.deps.todos.appendEvent(todo.id, { kind: "interrupted", actor: checkIn.actor, ...(threadId ? { threadId } : {}), note });
   }
 
   /** The user answered a check-in's question or approval from the Todo or its work thread. */
   recordAnswer(threadId: string, answer: unknown): void {
-    const todo = this.deps.todos.forBackgroundThread(threadId);
-    if (!todo) return;
+    if (!this.holdsWork(threadId)) return;
+    const todo = this.deps.todos.forBackgroundThread(threadId)!;
     this.deps.todos.appendEvent(todo.id, { kind: "answered", actor: "user", threadId, note: answerNote(answer).slice(0, TODO_NOTE_MAX) });
   }
 
@@ -259,7 +272,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
 
   /** A background check-in ended in an error; the next check-in still runs. */
   recordFailure(threadId: string, message: string): void {
-    const todo = this.deps.todos.forBackgroundThread(threadId);
+    const todo = this.holdsWork(threadId) ? this.deps.todos.forBackgroundThread(threadId) : undefined;
     if (todo?.owner) {
       this.deps.todos.appendEvent(todo.id, { kind: "failed", actor: todo.owner, threadId, note: message.slice(0, 500) });
       this.deps.todos.setUnread(todo.id, true);
@@ -275,7 +288,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     threadId: string,
     update: { note: string } & Pick<TodoPatch, "completed" | "steps">,
   ): Todo {
-    return this.progress(this.ownedBy(threadId), update);
+    return this.progress(this.ownedBy(threadId), update, true);
   }
 
   listOwned(agentId: string, options?: { includeCompleted?: boolean }): Todo[] {
@@ -294,10 +307,14 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     return this.progress(todo as AgentOwned, update);
   }
 
-  private progress(todo: AgentOwned, update: { note: string } & Pick<TodoPatch, "completed" | "steps">): Todo {
+  private progress(
+    todo: AgentOwned,
+    update: { note: string } & Pick<TodoPatch, "completed" | "steps">,
+    fromWorkThread = false,
+  ): Todo {
     const { note, ...patch } = update;
     this.deps.todos.appendEvent(todo.id, { kind: "progress", actor: todo.owner, note });
-    const updated = Object.keys(patch).length > 0 ? this.update(todo.id, patch, todo.owner) : undefined;
+    const updated = Object.keys(patch).length > 0 ? this.update(todo.id, patch, todo.owner, fromWorkThread) : undefined;
     return updated ?? this.get(todo.id)!;
   }
 

@@ -137,6 +137,15 @@ describe("todoRoutes", () => {
     expect(appDb.todos.get(todo.id)?.title).toBe("a");
   });
 
+  it("applies a patch's edits before its assignment, so a completion in it wakes no one", async () => {
+    const { routes, appDb } = testApp();
+    const todo = appDb.todos.create({ title: "a" });
+    const res = await routes.request(`/todos/${todo.id}`, json("PATCH", { owner: "researcher", completed: true, title: "renamed" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ owner: "researcher", completed: true, title: "renamed" });
+    expect(appDb.todos.get(todo.id)!.history.map((e) => e.kind)).toEqual(["completed", "assigned"]);
+  });
+
   it("records a comment, and refuses an empty one or a missing Todo", async () => {
     const { routes, appDb } = testApp();
     const todo = appDb.todos.create({ title: "a" });
