@@ -20,6 +20,19 @@ afterEach(() => {
 });
 
 describe("TodoStore", () => {
+  it("numbers the check-ins of a database that predates the session column", () => {
+    const appDb = openAppDatabase(":memory:");
+    open.push(appDb);
+    const todos = new TodoStore(appDb.db, ticking());
+    const todo = todos.create({ title: "Old" });
+    for (const threadId of ["bg-1", "bg-2", "bg-1"]) {
+      todos.appendEvent(todo.id, { kind: "check-in", actor: "researcher", threadId, reason: "cron" });
+    }
+    appDb.db.exec("ALTER TABLE todo_events DROP COLUMN session");
+    const reopened = new TodoStore(appDb.db, ticking());
+    expect(reopened.get(todo.id)!.history.map((e) => e.session)).toEqual([0, 0, 1]);
+  });
+
   it("numbers each check-in on its thread past the history window", () => {
     const todos = store(ticking());
     const todo = todos.create({ title: "Weekly" });
@@ -239,7 +252,7 @@ describe("TodoStore", () => {
       const todo = s.create({ title: "a" });
       const event = s.appendEvent(todo.id, { kind: "check-in", actor: "researcher", threadId: "bg", reason: "cron" });
       expect(event).toMatchObject({ kind: "check-in", threadId: "bg", reason: "cron" });
-      expect(s.get(todo.id)!.history).toEqual([{ ...event, session: 0 }]);
+      expect(s.get(todo.id)!.history).toEqual([event]);
       expect(s.appendEvent("missing", { kind: "progress", actor: "user" })).toBeUndefined();
       s.delete(todo.id);
       const again = s.create({ title: "b" });

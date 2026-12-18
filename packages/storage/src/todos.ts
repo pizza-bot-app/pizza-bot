@@ -40,16 +40,11 @@ interface EventRow {
   note: string | null;
   thread_id: string | null;
   reason: string | null;
-  session?: number | null;
+  session: number | null;
 }
 
 export type NewTodoEvent = Omit<TodoEvent, "id" | "at" | "session">;
 
-/** Event columns plus a check-in's position on its thread, for rows read `FROM todo_events e`. */
-const EVENT_COLUMNS = `e.*, CASE WHEN e.kind = 'check-in' AND e.thread_id IS NOT NULL THEN (
-  SELECT COUNT(*) FROM todo_events p
-  WHERE p.todo_id = e.todo_id AND p.thread_id = e.thread_id AND p.kind = 'check-in' AND p.rowid < e.rowid
-) END AS session`;
 
 /** The Todo as stored; the host adds `checkIn` from its trigger. */
 export type StoredTodo = Omit<Todo, "checkIn" | "work" | "attention">;
@@ -94,11 +89,23 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
         agent_id  TEXT,
         note      TEXT,
         thread_id TEXT,
-        reason    TEXT
+        reason    TEXT,
+        session   INTEGER
       );
       CREATE INDEX IF NOT EXISTS idx_todo_events_todo
         ON todo_events (todo_id, at);
     `);
+    const eventColumns = this.db.prepare<[], { name: string }>("PRAGMA table_info(todo_events)").all();
+    if (!eventColumns.some((column) => column.name === "session")) {
+      this.db.exec(`
+        ALTER TABLE todo_events ADD COLUMN session INTEGER;
+        UPDATE todo_events SET session = numbered.n FROM (
+          SELECT rowid AS r, ROW_NUMBER() OVER (PARTITION BY todo_id, thread_id ORDER BY rowid) - 1 AS n
+          FROM todo_events WHERE kind = 'check-in' AND thread_id IS NOT NULL
+        ) AS numbered WHERE todo_events.rowid = numbered.r;
+      `);
+    }
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_todo_events_thread ON todo_events (thread_id, kind)");
     const columns = this.db.prepare<[], { name: string }>("PRAGMA table_info(todos)").all();
     if (!columns.some((column) => column.name === "owner")) {
       this.db.exec("ALTER TABLE todos ADD COLUMN owner TEXT");
@@ -373,11 +380,19 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
   }
 
   private insertEvent(id: string, event: NewTodoEvent, now: string): TodoEvent {
-    const created: TodoEvent = { id: randomUUID(), at: now, ...event };
+    const session =
+      event.kind === "check-in" && event.threadId
+        ? this.db
+            .prepare<[string], { n: number }>(
+              "SELECT COUNT(*) AS n FROM todo_events WHERE thread_id = ? AND kind = 'check-in'",
+            )
+            .get(event.threadId)!.n
+        : undefined;
+    const created: TodoEvent = { id: randomUUID(), at: now, ...event, ...(session !== undefined ? { session } : {}) };
     this.db
       .prepare(
-        `INSERT INTO todo_events (event_id, todo_id, at, kind, actor, agent_id, note, thread_id, reason)
-         VALUES (@event_id, @todo_id, @at, @kind, @actor, @agent_id, @note, @thread_id, @reason)`,
+        `INSERT INTO todo_events (event_id, todo_id, at, kind, actor, agent_id, note, thread_id, reason, session)
+         VALUES (@event_id, @todo_id, @at, @kind, @actor, @agent_id, @note, @thread_id, @reason, @session)`,
       )
       .run({
         event_id: created.id,
@@ -389,6 +404,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
         note: created.note ?? null,
         thread_id: created.threadId ?? null,
         reason: created.reason ?? null,
+        session: created.session ?? null,
       });
     return created;
   }
@@ -401,7 +417,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     if (!anchor) return undefined;
     const rows = this.db
       .prepare<[string, number, number], EventRow>(
-        `SELECT ${EVENT_COLUMNS} FROM todo_events e WHERE e.todo_id = ? AND e.rowid < ? ORDER BY e.rowid DESC LIMIT ?`,
+        "SELECT * FROM todo_events WHERE todo_id = ? AND rowid < ? ORDER BY rowid DESC LIMIT ?",
       )
       .all(id, anchor.rowid, limit + 1);
     return { events: rows.slice(0, limit).reverse().map(toEvent), more: rows.length > limit };
@@ -421,9 +437,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
 
   private eventsOf(id: string): { events: TodoEvent[]; more: boolean } {
     const rows = this.db
-      .prepare<[string, number], EventRow>(
-        `SELECT ${EVENT_COLUMNS} FROM todo_events e WHERE e.todo_id = ? ORDER BY e.rowid DESC LIMIT ?`,
-      )
+      .prepare<[string, number], EventRow>("SELECT * FROM todo_events WHERE todo_id = ? ORDER BY rowid DESC LIMIT ?")
       .all(id, TODO_HISTORY_WINDOW + 1);
     return { events: rows.slice(0, TODO_HISTORY_WINDOW).reverse().map(toEvent), more: rows.length > TODO_HISTORY_WINDOW };
   }
@@ -433,8 +447,7 @@ export class TodoStore implements Omit<TodoAccess, "assign"> {
     const rows = this.db
       .prepare<[number], EventRow & { rn: number }>(
         `SELECT * FROM (
-           SELECT ${EVENT_COLUMNS}, e.rowid AS seq, ROW_NUMBER() OVER (PARTITION BY e.todo_id ORDER BY e.rowid DESC) AS rn
-           FROM todo_events e
+           SELECT *, rowid AS seq, ROW_NUMBER() OVER (PARTITION BY todo_id ORDER BY rowid DESC) AS rn FROM todo_events
          ) WHERE rn <= ? ORDER BY seq`,
       )
       .all(TODO_HISTORY_WINDOW + 1);
