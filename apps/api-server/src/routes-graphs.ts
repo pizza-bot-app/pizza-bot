@@ -46,14 +46,7 @@ export function graphRoutes(host: AgentHost): Hono {
     if (targetedBy.length > 0) {
       return c.json({ error: "in_use", detail: `triggers ${targetedBy.join(", ")} run this graph` }, 409);
     }
-    // A run that never pinned a spec resolves its state through this one.
-    const runs = host.threadStore.listByGraph(id).length;
-    if (runs > 0) {
-      const detail = runs === 1
-        ? "1 run of this graph still exists; delete it first"
-        : `${runs} runs of this graph still exist; delete them first`;
-      return c.json({ error: "in_use", detail }, 409);
-    }
+    // Runs keep their pinned spec, so deleting the file leaves them readable and resumable.
     const deleted = await host.graphRegistry.delete(id);
     return deleted
       ? c.json({ deleted: true })

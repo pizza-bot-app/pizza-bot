@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { RunInput, RunOptions } from "@pizza-bot/core";
+import type { GraphSpec, RunInput, RunOptions } from "@pizza-bot/core";
 import { openAppDatabase, type AppDatabase } from "@pizza-bot/storage";
 import { graphRoutes } from "./routes-graphs.js";
 import { GraphRegistry } from "./graph-registry.js";
@@ -72,7 +72,7 @@ describe("graph routes", () => {
     expect((await app.request("/graphs/..%2Fescape")).status).toBe(404);
   });
 
-  it("starts a manual run on a fresh thread and refuses to delete a graph a trigger or a run still uses", async () => {
+  it("starts a manual run on a fresh thread and refuses to delete a graph a trigger still uses", async () => {
     const { app, host, starts } = setup();
     await app.request("/graphs/digest", put(spec));
     const run = await app.request("/graphs/digest/runs", {
@@ -91,15 +91,20 @@ describe("graph routes", () => {
     expect((await app.request("/graphs/digest", { method: "DELETE" })).status).toBe(409);
     host.triggers.delete("t");
 
+    expect((await app.request("/graphs/digest", { method: "DELETE" })).status).toBe(200);
+    expect((await app.request("/graphs/digest")).status).toBe(404);
+  });
+
+  it("deletes a graph that still has runs, which keep their pinned spec", async () => {
+    const { app, host } = setup();
+    const saved = (await (await app.request("/graphs/digest", put(spec))).json()) as GraphSpec;
     host.threadStore.create({ threadId: "thread_graph_1", graphId: "digest" });
-    const stranded = await app.request("/graphs/digest", { method: "DELETE" });
-    expect(stranded.status).toBe(409);
-    expect(await stranded.json()).toMatchObject({ error: "in_use", detail: "1 run of this graph still exists; delete it first" });
-    expect(await (await app.request("/graphs/digest/runs")).json()).toMatchObject([{ threadId: "thread_graph_1" }]);
-    host.threadStore.delete("thread_graph_1");
+    host.threadStore.pinGraphSpec("thread_graph_1", saved);
 
     expect((await app.request("/graphs/digest", { method: "DELETE" })).status).toBe(200);
     expect((await app.request("/graphs/digest")).status).toBe(404);
+    expect(await (await app.request("/graphs/digest/runs")).json()).toMatchObject([{ threadId: "thread_graph_1" }]);
+    expect(host.threadStore.graphSpec("thread_graph_1")).toEqual(saved);
   });
 
   it.each([
