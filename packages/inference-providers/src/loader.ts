@@ -14,6 +14,7 @@ import { TrustedRouterLangChainModelProvider } from "./providers/trustedrouter.j
 import { LlmtrLangChainModelProvider } from "./providers/llmtr.js";
 import { MorseLangChainModelProvider } from "./providers/morse.js";
 import { AtlaraLangChainModelProvider } from "./providers/atlara.js";
+import { InferLangChainModelProvider } from "./providers/infer.js";
 import { LiteLLMLangChainModelProvider } from "./providers/litellm.js";
 import { OllamaLangChainModelProvider } from "./providers/ollama.js";
 
@@ -33,6 +34,7 @@ const FACTORIES: readonly ProviderFactory[] = [
   () => new LlmtrLangChainModelProvider(),
   () => new MorseLangChainModelProvider(),
   () => new AtlaraLangChainModelProvider(),
+  () => new InferLangChainModelProvider(),
   () => new LiteLLMLangChainModelProvider(),
   () => new OllamaLangChainModelProvider(),
 ];
