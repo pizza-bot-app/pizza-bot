@@ -189,7 +189,10 @@ export function TodosModule({
     setDeleting(true);
     setDeleteError(null);
     try {
-      await onDelete(target.id);
+      if (!(await onDelete(target.id))) {
+        setDeleteError("The todo could not be deleted.");
+        return;
+      }
       if (target.id === selectedId) setSelectedId(replacement?.id ?? null);
       setConfirmDelete(null);
       notify({ title: "Todo deleted", tone: "success" });

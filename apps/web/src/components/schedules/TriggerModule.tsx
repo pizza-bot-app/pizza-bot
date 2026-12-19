@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { GraphSpec, TriggerDef, TriggerKind } from "@pizza-bot/core";
 import { CalendarClock, Play, Webhook, Workflow } from "lucide-react";
 import { ScheduleEditor } from "./ScheduleEditor.js";
@@ -115,10 +115,7 @@ export function TriggerModule({
           items={ofKind}
           getId={(t) => t.id}
           selectedId={selectedId}
-          onSelect={(id) => {
-            if (revealedSecret && revealedSecret.id !== id) setRevealedSecret(null);
-            onSelect(id);
-          }}
+          onSelect={onSelect}
           matches={matchesTrigger}
           label={ui.section}
           searchPlaceholder={`Search ${ui.section.toLowerCase()}...`}
@@ -230,8 +227,13 @@ function TriggerDetail({
   onRun: (t: TriggerDef) => Promise<void>;
   onOpenGraph: (graphId: string) => void;
 }) {
-  const revealedWebhookSecret =
-    selected && revealedSecret?.id === selected.id ? revealedSecret.secret : undefined;
+  const showsRevealedSecret =
+    revealedSecret !== null && selection?.mode === "view" && selection.id === revealedSecret.id;
+  // The secret is shown once: leaving that webhook's view (back, edit, new, another row) discards it.
+  useEffect(() => {
+    if (revealedSecret && !showsRevealedSecret) setRevealedSecret(null);
+  }, [revealedSecret, showsRevealedSecret, setRevealedSecret]);
+  const revealedWebhookSecret = showsRevealedSecret ? revealedSecret.secret : undefined;
   const selectedTrigger =
     selected && revealedWebhookSecret
       ? { ...selected, webhookSecret: revealedWebhookSecret }
