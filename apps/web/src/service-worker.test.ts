@@ -44,6 +44,7 @@ describe("service worker", () => {
         navigate: "https://pizza.example.test/?thread=t-1",
         tag: "thread:t-1",
         icon: "https://pizza.example.test/icons/icon-192.png",
+        badge: "https://pizza.example.test/icons/badge-96.png",
         data: { threadId: "t-1" },
         app_badge: "2",
       },
@@ -52,6 +53,7 @@ describe("service worker", () => {
     expect(self.registration.showNotification).toHaveBeenCalledWith("Action required", {
       body: "Report is waiting.",
       icon: "https://pizza.example.test/icons/icon-192.png",
+      badge: "https://pizza.example.test/icons/badge-96.png",
       tag: "thread:t-1",
       renotify: true,
       data: { threadId: "t-1" },
@@ -80,6 +82,7 @@ describe("service worker", () => {
     expect(self.registration.showNotification).toHaveBeenCalledWith("Pizza Bot", {
       body: "plain text",
       icon: "icons/icon-192.png",
+      badge: "icons/badge-96.png",
       data: { threadId: null },
     });
   });

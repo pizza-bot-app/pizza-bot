@@ -82,6 +82,7 @@ export function declarativeMessage(
       tag: content.tag,
       renotify: true,
       icon: new URL("/icons/icon-192.png", origin).href,
+      badge: new URL("/icons/badge-96.png", origin).href,
       data: content.threadId ? { threadId: content.threadId } : {},
       ...(badge === undefined ? {} : { app_badge: String(badge) }),
     },

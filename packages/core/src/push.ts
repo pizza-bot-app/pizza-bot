@@ -63,6 +63,8 @@ export interface DeclarativePushMessage {
     tag?: string;
     renotify?: boolean;
     icon?: string;
+    /** Monochrome status-bar icon; Android draws it in place of a generic one. */
+    badge?: string;
     data?: { threadId?: string };
     /** WebKit reads the Home Screen badge from here, as a decimal string; "0" clears it. */
     app_badge?: string;

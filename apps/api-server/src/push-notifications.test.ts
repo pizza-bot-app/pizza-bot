@@ -76,6 +76,7 @@ describe("PushNotifier", () => {
         tag: "thread:thread-1",
         renotify: true,
         icon: "https://pizza.example.test/icons/icon-192.png",
+        badge: "https://pizza.example.test/icons/badge-96.png",
         data: { threadId: "thread-1" },
       },
     });

@@ -32,6 +32,7 @@ self.addEventListener("push", (event) => {
         {
           body: typeof notification.body === "string" ? notification.body : "",
           icon: typeof notification.icon === "string" ? notification.icon : "icons/icon-192.png",
+          badge: typeof notification.badge === "string" ? notification.badge : "icons/badge-96.png",
           ...(tag ? { tag, renotify: true } : {}),
           data: { threadId: typeof data.threadId === "string" ? data.threadId : null },
         },
