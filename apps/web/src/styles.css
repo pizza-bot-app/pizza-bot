@@ -218,7 +218,7 @@ button.sidebar-folder-row:hover,
 
 .thread-groups { display: flex; flex-direction: column; outline: none; }
 .thread-group-head {
-  position: sticky; top: 0; z-index: 1;
+  position: sticky; top: 0; z-index: 2;
   height: 33px;
   width: 100%; display: flex; align-items: center; gap: 6px;
   padding: 0 10px; border: 0; cursor: pointer;
@@ -244,13 +244,14 @@ button.sidebar-folder-row:hover,
 .thread-row.active { background: var(--panel-2); border-right-color: var(--brand); }
 
 .thread-swipe {
-  position: relative; overflow: hidden;
+  position: relative; overflow: hidden; isolation: isolate;
   background: transparent;
 }
 .thread-swipe-content {
   position: relative; z-index: 1; background: var(--sidebar-bg);
   border-radius: 8px; overflow: hidden;
   touch-action: pan-y; transition: transform .18s ease-out;
+  -webkit-user-select: none; user-select: none;
 }
 .thread-swipe .thread-row { border-radius: 0; }
 .thread-swipe.dragging .thread-swipe-content { transition: none; }
@@ -271,10 +272,20 @@ button.sidebar-folder-row:hover,
 .thread-actions {
   position: absolute; top: 6px; right: 10px;
   display: flex; gap: 2px; flex: 0 0 auto;
-  opacity: 0; transition: opacity .12s;
+  opacity: 0; pointer-events: none; transition: opacity .12s;
 }
 .thread-row:hover .thread-actions,
-.thread-row:focus-within .thread-actions { opacity: 1; }
+.thread-row:focus-within .thread-actions { opacity: 1; pointer-events: auto; }
+.thread-menu-trigger {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 auto; align-self: center;
+  width: 36px; height: 36px; margin: -6px -8px -6px 0; padding: 0;
+  border: 0; border-radius: 8px; cursor: pointer;
+  background: transparent; color: var(--dim);
+}
+.thread-menu-trigger:active,
+.thread-menu-trigger[data-state="open"] { background: var(--panel); color: var(--text); }
+.thread-row-menu { min-width: 200px; max-height: min(70vh, 480px); overflow-y: auto; }
 .thread-row .thread-action.pinned { opacity: 1; }
 .thread-action {
   display: inline-flex; align-items: center; justify-content: center;
