@@ -43,9 +43,10 @@ runs:
           exit 0
         fi
         caption() {
-          jq -r --arg k "$1" 'if type == "object" then (.[$k] // "") else "" end | tostring' \
+          # jq truncates by character; `cut -c` counts bytes and can split UTF-8.
+          jq -r --arg k "$1" 'if type == "object" then (.[$k] // "") else "" end | tostring | .[:500]' \
             "$shots/captions.json" 2>/dev/null |
-            tr -d '\000-\037' | tr -d '@<>|[]`\\' | sed -E 's#https?://##g' | cut -c1-200
+            tr -d '\000-\037' | tr -d '@<>|[]`\\' | sed -E 's#https?://##g'
         }
 
         head_sha=$(git rev-parse HEAD)
