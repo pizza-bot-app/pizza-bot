@@ -2040,6 +2040,16 @@ textarea.field-input { resize: vertical; line-height: 1.5; }
   .inbox-module.mobile-chat > .module-header { display: none; }
   .inbox-module.mobile-list .content { display: none; }
   .inbox-module.mobile-chat .sidebar { display: none; }
+  /* Swiping back lays the list out exactly as it lands, header included, under the floated conversation. */
+  .inbox-module:has(.content.swipe-back-active) { position: relative; }
+  .inbox-module:has(.content.swipe-back-active) > .module-header { display: flex; }
+  .inbox-module:has(.content.swipe-back-active) .inbox-body { position: static; }
+  /* Isolated so the list's sticky date headers stay under the pane. */
+  .inbox-module:has(.content.swipe-back-active) .sidebar { display: flex; isolation: isolate; }
+  .content.swipe-back-active {
+    position: absolute; inset: 0; z-index: 1; background: var(--bg);
+    box-shadow: -8px 0 24px rgba(0, 0, 0, .35); will-change: transform;
+  }
 
   .has-sidebar .sidebar { width: 100%; flex: 1 1 auto; border-right: 0; }
 

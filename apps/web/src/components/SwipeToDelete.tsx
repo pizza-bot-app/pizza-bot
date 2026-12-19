@@ -5,6 +5,7 @@ import {
   type ReactNode,
 } from "react";
 import { Trash2 } from "lucide-react";
+import { releaseVelocity, type SwipeSample } from "../lib/swipe-gesture.js";
 
 const ACTION_WIDTH = 76;
 const OPEN_THRESHOLD = 32;
@@ -17,7 +18,6 @@ const DIRECTION_THRESHOLD = 10;
 const HORIZONTAL_RATIO = 1.5;
 /** px/ms: a release at least this fast counts as a flick regardless of distance. */
 const FLICK_VELOCITY = 0.3;
-const VELOCITY_WINDOW_MS = 100;
 
 export type SwipeDeleteOutcome = "closed" | "open" | "delete";
 
@@ -50,26 +50,13 @@ export function swipeDeleteOutcome(
   return "closed";
 }
 
-interface Sample {
-  x: number;
-  t: number;
-}
-
-export function releaseVelocity(samples: readonly Sample[]): number {
-  const last = samples.at(-1);
-  if (!last) return 0;
-  const first = samples.find((sample) => last.t - sample.t <= VELOCITY_WINDOW_MS) ?? last;
-  const elapsed = last.t - first.t;
-  return elapsed > 0 ? (last.x - first.x) / elapsed : 0;
-}
-
 interface SwipeState {
   pointerId: number;
   startX: number;
   startY: number;
   startOffset: number;
   rowWidth: number;
-  samples: Sample[];
+  samples: SwipeSample[];
   direction: "pending" | "horizontal" | "vertical";
 }
 
