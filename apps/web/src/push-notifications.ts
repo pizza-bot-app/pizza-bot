@@ -80,6 +80,8 @@ export function registerPushServiceWorker(env: PushEnvironment = readPushEnviron
     console.error("service worker registration failed", error);
   });
   serviceWorkerRegistration = registering.then(() => navigator.serviceWorker.ready);
+  // Callers handle the rejection when they need the worker; with permission denied none ever asks.
+  serviceWorkerRegistration.catch(() => {});
 }
 
 /** Rejects when registration failed; `serviceWorker.ready` alone would wait forever. */
