@@ -416,15 +416,19 @@ export function Sidebar({
     () => rows.filter((t) => isListed(t, activeThreadId)),
     [rows, activeThreadId],
   );
+  // Counted as the server counts the pushed badge: a Todo row by its `attention`
+  // (present exactly when `need` is), a conversation by unread or waiting.
   useAppBadge(
     useMemo(
       () =>
         attentionCount(
-          rows.map((t) => (t.threadId === activeThreadId ? { ...t, unread: false } : t)),
-          [],
+          rows
+            .filter((t) => todoIdOfRow(t.threadId) === undefined)
+            .map((t) => (t.threadId === activeThreadId ? { ...t, unread: false } : t)),
+          (todoItems ?? []).map((item) => ({ completed: false, attention: item.need })),
           now,
         ),
-      [rows, activeThreadId, now],
+      [rows, todoItems, activeThreadId, now],
     ),
   );
   const actionCount = useMemo(
