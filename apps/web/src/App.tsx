@@ -54,6 +54,7 @@ import { useChatFocus } from "./use-chat-focus.js";
 import { usePromptHistory } from "./use-prompt-history.js";
 import { useHotkey, HotkeyHelp } from "./hotkeys/index.js";
 import { useIsMobile } from "./use-is-mobile.js";
+import { useSwipeBack } from "./use-swipe-back.js";
 import { availableModels, configuredModels } from "./model-options.js";
 import { composerDraftStore } from "./composer-draft-store.js";
 import { adminVisibility, type AppView } from "./admin-visibility.js";
@@ -775,6 +776,8 @@ export function App() {
     (threadTitles.has(activeThreadId) || threadAgentIds.has(activeThreadId));
   const active = useThreadSliceReadOnly(activeGraphId ? null : activeThreadId);
   const railVisible = showRail && !activeGraphId;
+  const contentRef = useRef<HTMLElement>(null);
+  useSwipeBack(contentRef, { enabled: isMobile && !showMobileList && !railVisible, onBack: onBackToList });
   const delegations = active.delegations;
   const status = active.status;
   const isRunning = status === "streaming";
@@ -1031,7 +1034,7 @@ export function App() {
                   onFocusComposer={focusComposer}
                 />
 
-                <main className="content">
+                <main className="content" ref={contentRef}>
                   <div className={panesClass(railVisible)}>
                     <section className="chat-pane">
                       {activeThreadId && activeTodo && (

@@ -2040,6 +2040,14 @@ textarea.field-input { resize: vertical; line-height: 1.5; }
   .inbox-module.mobile-chat > .module-header { display: none; }
   .inbox-module.mobile-list .content { display: none; }
   .inbox-module.mobile-chat .sidebar { display: none; }
+  /* Swiping a conversation back reveals the list underneath it. */
+  .inbox-body:has(> .content.swipe-back-active) .sidebar {
+    display: flex; position: absolute; inset: 0; z-index: 0;
+  }
+  .content.swipe-back-active {
+    position: relative; z-index: 1; background: var(--bg);
+    box-shadow: -8px 0 24px rgba(0, 0, 0, .35); will-change: transform;
+  }
 
   .has-sidebar .sidebar { width: 100%; flex: 1 1 auto; border-right: 0; }
 

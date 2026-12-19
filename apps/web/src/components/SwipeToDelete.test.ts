@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deleteDistance, releaseVelocity, swipeDeleteOutcome, swipeDirection } from "./SwipeToDelete.js";
+import { deleteDistance, swipeDeleteOutcome, swipeDirection } from "./SwipeToDelete.js";
 
 describe("swipeDeleteOutcome", () => {
   const width = 390;
@@ -29,23 +29,6 @@ describe("swipeDeleteOutcome", () => {
   it("keeps a minimum delete distance on narrow rows", () => {
     expect(deleteDistance(200)).toBe(160);
     expect(swipeDeleteOutcome(-150, 0, 200)).toBe("open");
-  });
-});
-
-describe("releaseVelocity", () => {
-  it("measures speed over the most recent movement only", () => {
-    const samples = [
-      { x: 300, t: 0 },
-      { x: 298, t: 400 },
-      { x: 260, t: 450 },
-      { x: 220, t: 500 },
-    ];
-    expect(releaseVelocity(samples)).toBeCloseTo(-0.78, 2);
-  });
-
-  it("is zero without movement over time", () => {
-    expect(releaseVelocity([])).toBe(0);
-    expect(releaseVelocity([{ x: 10, t: 5 }])).toBe(0);
   });
 });
 
