@@ -2236,7 +2236,9 @@ select:focus-visible,
 }
 
 /* Composite widgets provide one localized focus cue instead of nested outlines. */
-.composer textarea:focus-visible {
+.composer textarea:focus-visible,
+.todo-quick-add-input:focus-visible,
+.logs-search input:focus-visible {
   outline: none !important;
 }
 [data-hotkey-zone="selectable-list"]:focus-visible {
