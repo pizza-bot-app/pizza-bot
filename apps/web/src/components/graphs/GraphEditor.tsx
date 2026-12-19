@@ -104,18 +104,15 @@ export function GraphEditor({ graph, takenIds, onSave, onGenerate, onDelete, onC
     }
   };
 
-  const editorTitle = isNew ? "New graph" : `Edit ${graph.name}`;
-
   return (
     <div className="resource-editor graph-editor">
       <DetailHeader
         inline
-        title={editorTitle}
-        backLabel={`Back to ${L.graphsSection.toLowerCase()}`}
+        backLabel={L.graphsSection}
         onBack={onCancel}
       />
       <header className="resource-editor-head">
-        <h2 className="resource-editor-title">{editorTitle}</h2>
+        <h2 className="resource-editor-title">{isNew ? "New graph" : `Edit ${graph.name}`}</h2>
       </header>
 
       <div className="resource-editor-body">
