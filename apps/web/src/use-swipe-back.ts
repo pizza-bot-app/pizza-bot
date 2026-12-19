@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent } from "react";
+import { flushSync } from "react-dom";
 import { releaseVelocity, type SwipeSample } from "./lib/swipe-gesture.js";
 
 const DIRECTION_THRESHOLD = 10;
@@ -135,7 +136,8 @@ export function useSwipeBack(
       swipe = null;
       if (direction !== "horizontal") return;
       const velocity = releaseVelocity([...samples, { x: touch.clientX, t: event.timeStamp }]);
-      if (swipeBackCommits(offset, velocity, width)) settle(width, goBack);
+      // Committing the list synchronously keeps the pane from painting back at 0 for a frame.
+      if (swipeBackCommits(offset, velocity, width)) settle(width, () => flushSync(goBack));
       else settle(0);
     };
 
