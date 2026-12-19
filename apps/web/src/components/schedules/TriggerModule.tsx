@@ -11,6 +11,7 @@ import { L } from "../../lexicon.js";
 import { formatCronRun, nextCronRun } from "../../lib/cron.js";
 import { relativeTime } from "../../lib/conversation.js";
 import { useIsMobile } from "../../use-is-mobile.js";
+import { popsOnReselect, useTabReselect } from "../../use-tab-reselect.js";
 import {
   SELECTABLE_LIST_ZONE,
   useSelectableListNavigation,
@@ -65,6 +66,10 @@ export function TriggerModule({
   const ui = KIND_UI[kind];
   const HeaderIcon = kind === "cron" ? CalendarClock : Webhook;
   const mobileDetailOpen = selection !== null;
+
+  useTabReselect(() => {
+    if (isMobile && popsOnReselect(selection)) setSelection(null);
+  });
 
   const ofKind = useMemo(() => triggers.filter((t) => t.kind === kind), [triggers, kind]);
 

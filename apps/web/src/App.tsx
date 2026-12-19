@@ -59,6 +59,7 @@ import { composerDraftStore } from "./composer-draft-store.js";
 import { adminVisibility, type AppView } from "./admin-visibility.js";
 import { AppNavigation } from "./components/AppNavigation.js";
 import { LogsModule } from "./components/logs/LogsModule.js";
+import { TabReselectContext } from "./use-tab-reselect.js";
 import { useDesktopConnection } from "./use-desktop-connection.js";
 import { useDesktopNotifications } from "./desktop-notifications.js";
 import { initialThreadId } from "./initial-thread-selection.js";
@@ -386,6 +387,7 @@ export function App() {
 
   const isMobile = useIsMobile();
   const [mobileListVisible, setMobileListVisible] = useState(true);
+  const [tabReselectToken, setTabReselectToken] = useState(0);
 
   const focus = useChatFocus();
   const { composerRef, listRef, focusComposer, focusList } = focus;
@@ -780,6 +782,7 @@ export function App() {
   return (
     <TooltipProvider>
       <AgentNamesContext.Provider value={agentNames}>
+      <TabReselectContext.Provider value={tabReselectToken}>
       <div className="app has-sidebar">
         <div className="body">
           <AppNavigation
@@ -787,6 +790,12 @@ export function App() {
             enableAutomations={features.enableAutomations}
             enableMemories={features.enableMemories}
             onViewChange={(nextView) => {
+              if (nextView === view) {
+                if (!isMobile) return;
+                if (view === "inbox") onBackToList();
+                setTabReselectToken((n) => n + 1);
+                return;
+              }
               setRevealToken(0);
               setView(nextView);
             }}
@@ -1199,6 +1208,7 @@ export function App() {
           onOpenShortcuts={() => setHelpOpen(true)}
         />
       </div>
+      </TabReselectContext.Provider>
       </AgentNamesContext.Provider>
     </TooltipProvider>
   );

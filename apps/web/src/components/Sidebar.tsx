@@ -25,6 +25,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useAgentName } from "./agent-names.js";
+import { ThreadRowMenu } from "./ThreadRowMenu.js";
+import { useIsMobile } from "../use-is-mobile.js";
 import type { ApiClient, FolderInfo, ThreadInfo, SearchHit } from "@/api-client";
 import { useKnownThreadIds, useRunningThreadIds } from "../use-thread-slice.js";
 import { datePeriod, PERIOD_ORDER, relativeTime, type DatePeriod } from "../lib/conversation.js";
@@ -151,6 +153,7 @@ export function Sidebar({
   const [folderBusy, setFolderBusy] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [swipedThreadId, setSwipedThreadId] = useState<string | null>(null);
+  const isMobile = useIsMobile();
   const threadListRef = useRef<HTMLDivElement | null>(null);
   const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
   const deleteDialogWasOpen = useRef(false);
@@ -474,6 +477,7 @@ export function Sidebar({
 
   const openOrSelect = useCallback(
     (t: ThreadInfo) => {
+      setSwipedThreadId(null);
       const todoId = todoIdOfRow(t.threadId);
       if (todoId) onSelectTodo?.(todoId);
       else if (openedThreads.has(t.threadId) || t.threadId === activeThreadId) onSelect(t.threadId);
@@ -546,8 +550,9 @@ export function Sidebar({
     const t = confirmDelete;
     if (!t) return;
     const deletedIndex = visibleOrder.findIndex((row) => row.threadId === t.threadId);
+    // On mobile the list is what's on screen, so opening the neighbor would yank the user into a chat.
     const replacement =
-      t.threadId === activeThreadId
+      t.threadId === activeThreadId && !isMobile
         ? selectionAfterDelete(visibleOrder, deletedIndex)
         : undefined;
     setConfirmDelete(null);
@@ -569,6 +574,7 @@ export function Sidebar({
     confirmDelete,
     visibleOrder,
     activeThreadId,
+    isMobile,
     client,
     onDeleted,
     openOrSelect,
@@ -729,7 +735,11 @@ export function Sidebar({
         </button>
       )}
 
-      <div className="sidebar-scroll" ref={sidebarScrollRef}>
+      <div
+        className="sidebar-scroll"
+        ref={sidebarScrollRef}
+        onScroll={swipedThreadId ? () => setSwipedThreadId(null) : undefined}
+      >
         {searchActive ? (
           hits.length === 0 ? (
             <div className="sidebar-empty">
@@ -910,72 +920,87 @@ export function Sidebar({
                                   </span>
                                 )}
                                 {t.source === "fork" && <span className="thread-badge">⑂</span>}
-                                <span className="thread-actions">
-                                  {needsAction && <SnoozeMenu onSnooze={(until) => void onSnooze(t, until)} />}
-                                  <DropdownMenu>
-                                    <DropdownMenuTrigger asChild>
-                                      <button
-                                        className="thread-action"
-                                        aria-label="Move conversation"
-                                        title="Move to folder"
+                                {isMobile ? (
+                                  <ThreadRowMenu
+                                    thread={t}
+                                    folders={folders}
+                                    canSnooze={needsAction}
+                                    onSnooze={(until) => void onSnooze(t, until)}
+                                    onMove={(folderId) => void onMoveThread(t, folderId)}
+                                    onPinToggle={() => void onPinToggle(t)}
+                                    onDelete={() => setConfirmDelete(t)}
+                                    onMenuOpenChange={(menuOpen) => {
+                                      if (menuOpen) setSwipedThreadId(null);
+                                    }}
+                                  />
+                                ) : (
+                                  <span className="thread-actions">
+                                    {needsAction && <SnoozeMenu onSnooze={(until) => void onSnooze(t, until)} />}
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <button
+                                          className="thread-action"
+                                          aria-label="Move conversation"
+                                          title="Move to folder"
+                                          onClick={(event) => event.stopPropagation()}
+                                        >
+                                          <FolderInput size={14} />
+                                        </button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent
+                                        align="end"
+                                        className="thread-folder-menu"
                                         onClick={(event) => event.stopPropagation()}
                                       >
-                                        <FolderInput size={14} />
-                                      </button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent
-                                      align="end"
-                                      className="thread-folder-menu"
-                                      onClick={(event) => event.stopPropagation()}
-                                    >
-                                      <DropdownMenuLabel>Move to</DropdownMenuLabel>
-                                      <DropdownMenuItem
-                                        onSelect={() => void onMoveThread(t, null)}
-                                      >
-                                        {!t.folderId ? <Check /> : <FolderOpen />}
-                                        Unfiled
-                                      </DropdownMenuItem>
-                                      {folders.length > 0 && <DropdownMenuSeparator />}
-                                      {folders.map((folder) => (
+                                        <DropdownMenuLabel>Move to</DropdownMenuLabel>
                                         <DropdownMenuItem
-                                          key={folder.folderId}
-                                          onSelect={() =>
-                                            void onMoveThread(t, folder.folderId)
-                                          }
+                                          onSelect={() => void onMoveThread(t, null)}
                                         >
-                                          {t.folderId === folder.folderId ? (
-                                            <Check />
-                                          ) : (
-                                            <Folder />
-                                          )}
-                                          {folder.name}
+                                          {!t.folderId ? <Check /> : <FolderOpen />}
+                                          Unfiled
                                         </DropdownMenuItem>
-                                      ))}
-                                    </DropdownMenuContent>
-                                  </DropdownMenu>
-                                  <button
-                                    className={`thread-action${t.pinned ? " pinned" : ""}`}
-                                    aria-label={t.pinned ? "Unpin conversation" : "Pin conversation"}
-                                    title={t.pinned ? "Unpin" : "Pin"}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void onPinToggle(t);
-                                    }}
-                                  >
-                                    {t.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-                                  </button>
-                                  <button
-                                    className="thread-action danger"
-                                    aria-label="Delete conversation"
-                                    title="Delete"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setConfirmDelete(t);
-                                    }}
-                                  >
-                                    <Trash2 size={14} />
-                                  </button>
-                                </span>
+                                        {folders.length > 0 && <DropdownMenuSeparator />}
+                                        {folders.map((folder) => (
+                                          <DropdownMenuItem
+                                            key={folder.folderId}
+                                            onSelect={() =>
+                                              void onMoveThread(t, folder.folderId)
+                                            }
+                                          >
+                                            {t.folderId === folder.folderId ? (
+                                              <Check />
+                                            ) : (
+                                              <Folder />
+                                            )}
+                                            {folder.name}
+                                          </DropdownMenuItem>
+                                        ))}
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                    <button
+                                      className={`thread-action${t.pinned ? " pinned" : ""}`}
+                                      aria-label={t.pinned ? "Unpin conversation" : "Pin conversation"}
+                                      title={t.pinned ? "Unpin" : "Pin"}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void onPinToggle(t);
+                                      }}
+                                    >
+                                      {t.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                                    </button>
+                                    <button
+                                      className="thread-action danger"
+                                      aria-label="Delete conversation"
+                                      title="Delete"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setConfirmDelete(t);
+                                      }}
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  </span>
+                                )}
                               </div>
                             </SwipeToDelete>
                           </li>
