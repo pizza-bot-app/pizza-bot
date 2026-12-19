@@ -620,8 +620,8 @@ with no expressions, so a graph without `llm`/`agent` nodes is deterministic.
   thread to the compiled graph, never to the assistant. `/commands` refuses a
   chat message on a graph thread (`409 graph_thread`) and a `graph_id` the thread
   does not run (`409 graph_mismatch`) before any run starts; forks are refused
-  too. A spec that a trigger targets or any run still uses
-  can't be deleted (`409 in_use`). A file that does not parse can be.
+  too. A spec that a trigger targets can't be deleted (`409 in_use`); one with
+  runs can, since each run keeps its pinned copy. A file that does not parse can be.
 - **A run keeps the spec it started with.** Starting a run pins the spec to its
   thread (`threads.graph_spec`, written once), and every state read, resume,
   crash recovery, and Todo settlement compiles from that copy, so editing a graph

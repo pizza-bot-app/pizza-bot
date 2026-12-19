@@ -119,7 +119,7 @@ export function GraphsModule({
               onGenerate={onGenerate}
               onDelete={() =>
                 void confirmAction(
-                  `Delete “${selected.name}”? Its spec file is removed. A graph that a trigger runs, or that still has runs, can't be deleted until those are removed.`,
+                  `Delete “${selected.name}”? Its spec file is removed; existing runs keep the version they started with. A graph that a trigger runs can't be deleted until the trigger is removed.`,
                   async () => {
                     try {
                       await onDelete(selected.id);
