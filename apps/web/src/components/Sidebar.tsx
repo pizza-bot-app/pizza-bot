@@ -477,6 +477,7 @@ export function Sidebar({
 
   const openOrSelect = useCallback(
     (t: ThreadInfo) => {
+      setSwipedThreadId(null);
       const todoId = todoIdOfRow(t.threadId);
       if (todoId) onSelectTodo?.(todoId);
       else if (openedThreads.has(t.threadId) || t.threadId === activeThreadId) onSelect(t.threadId);
@@ -928,6 +929,9 @@ export function Sidebar({
                                     onMove={(folderId) => void onMoveThread(t, folderId)}
                                     onPinToggle={() => void onPinToggle(t)}
                                     onDelete={() => setConfirmDelete(t)}
+                                    onMenuOpenChange={(menuOpen) => {
+                                      if (menuOpen) setSwipedThreadId(null);
+                                    }}
                                   />
                                 ) : (
                                   <span className="thread-actions">

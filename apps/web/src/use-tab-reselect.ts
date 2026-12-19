@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useRef } from "react";
 
 /** Increments each time the user taps the navigation destination already in view. */
 export const TabReselectContext = createContext(0);
@@ -15,10 +15,11 @@ export function popsOnReselect(selection: { mode: string } | null): boolean {
 export function useTabReselect(onReselect: () => void): void {
   const token = useContext(TabReselectContext);
   const seen = useRef(token);
+  const reselect = useEffectEvent(onReselect);
 
   useEffect(() => {
     if (token === seen.current) return;
     seen.current = token;
-    onReselect();
-  }, [token, onReselect]);
+    reselect();
+  }, [token]);
 }

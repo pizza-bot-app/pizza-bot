@@ -51,14 +51,19 @@ describe("releaseVelocity", () => {
 
 describe("swipeDirection", () => {
   it("waits until the finger has moved past the slop", () => {
-    expect(swipeDirection(6, 4)).toBe("pending");
+    expect(swipeDirection(6, 4, false)).toBe("pending");
   });
 
   it("locks to horizontal only for a clearly sideways drag", () => {
-    expect(swipeDirection(-30, 10)).toBe("horizontal");
+    expect(swipeDirection(-30, 10, false)).toBe("horizontal");
   });
 
   it("treats a diagonal drag as a scroll", () => {
-    expect(swipeDirection(-14, 12)).toBe("vertical");
+    expect(swipeDirection(-14, 12, false)).toBe("vertical");
+  });
+
+  it("leaves a rightward drag on a closed row alone, but lets it close an open one", () => {
+    expect(swipeDirection(30, 0, false)).toBe("vertical");
+    expect(swipeDirection(30, 0, true)).toBe("horizontal");
   });
 });

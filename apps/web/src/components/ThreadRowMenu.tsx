@@ -19,6 +19,7 @@ export function ThreadRowMenu({
   onMove,
   onPinToggle,
   onDelete,
+  onMenuOpenChange,
 }: {
   thread: ThreadInfo;
   folders: FolderInfo[];
@@ -27,9 +28,10 @@ export function ThreadRowMenu({
   onMove: (folderId: string | null) => void;
   onPinToggle: () => void;
   onDelete: () => void;
+  onMenuOpenChange: (open: boolean) => void;
 }) {
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onMenuOpenChange}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"

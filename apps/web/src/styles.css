@@ -262,8 +262,9 @@ button.sidebar-folder-row:hover,
   border-radius: 0 8px 8px 0;
   background: transparent; color: var(--destructive-foreground);
   font: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
-  visibility: hidden;
+  visibility: hidden; transition: width .18s ease-out;
 }
+.thread-swipe.dragging .thread-swipe-delete { transition: none; }
 .thread-swipe.open .thread-swipe-delete,
 .thread-swipe.dragging .thread-swipe-delete {
   visibility: visible; background: var(--danger);
@@ -288,7 +289,10 @@ button.sidebar-folder-row:hover,
 }
 .thread-menu-trigger:active,
 .thread-menu-trigger[data-state="open"] { background: var(--panel); color: var(--text); }
-.thread-row-menu { min-width: 200px; max-height: min(70vh, 480px); overflow-y: auto; }
+.thread-row-menu {
+  min-width: 200px; overflow-y: auto;
+  max-height: min(var(--radix-dropdown-menu-content-available-height, 70vh), 70vh, 480px);
+}
 .thread-row .thread-action.pinned { opacity: 1; }
 .thread-action {
   display: inline-flex; align-items: center; justify-content: center;

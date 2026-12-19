@@ -21,10 +21,16 @@ const VELOCITY_WINDOW_MS = 100;
 
 export type SwipeDeleteOutcome = "closed" | "open" | "delete";
 
-export function swipeDirection(deltaX: number, deltaY: number): "pending" | "horizontal" | "vertical" {
+export function swipeDirection(
+  deltaX: number,
+  deltaY: number,
+  rowOpen: boolean,
+): "pending" | "horizontal" | "vertical" {
   if (Math.abs(deltaX) < DIRECTION_THRESHOLD && Math.abs(deltaY) < DIRECTION_THRESHOLD) {
     return "pending";
   }
+  // A closed row has nothing to reveal on its left, so a rightward drag (or iOS edge-back) stays a scroll.
+  if (!rowOpen && deltaX > 0) return "vertical";
   return Math.abs(deltaX) > HORIZONTAL_RATIO * Math.abs(deltaY) ? "horizontal" : "vertical";
 }
 
@@ -119,7 +125,7 @@ export function SwipeToDelete({
     const deltaX = event.clientX - current.startX;
     const deltaY = event.clientY - current.startY;
     if (current.direction === "pending") {
-      current.direction = swipeDirection(deltaX, deltaY);
+      current.direction = swipeDirection(deltaX, deltaY, current.startOffset !== 0);
       if (current.direction === "pending") return;
       // Capturing only once the drag is sideways keeps taps on the row's buttons reaching them.
       if (current.direction === "horizontal") {
@@ -170,13 +176,22 @@ export function SwipeToDelete({
         dragOffset !== null ? " dragging" : ""
       }${armed ? " armed" : ""}`}
       onClickCapture={(event) => {
+        if (suppressClick.current) {
+          event.preventDefault();
+          event.stopPropagation();
+          suppressClick.current = false;
+          return;
+        }
+        // React bubbles clicks from portaled menus through this row; only real taps on the row close it.
+        const target = event.target as Node;
         const tapClosesOpenRow =
-          open && !(event.target as Element).closest(".thread-swipe-delete");
-        if (!suppressClick.current && !tapClosesOpenRow) return;
+          open &&
+          event.currentTarget.contains(target) &&
+          !(target instanceof Element && target.closest(".thread-swipe-delete"));
+        if (!tapClosesOpenRow) return;
         event.preventDefault();
         event.stopPropagation();
-        suppressClick.current = false;
-        if (tapClosesOpenRow) onOpenChange(false);
+        onOpenChange(false);
       }}
     >
       <button
