@@ -3,7 +3,6 @@ import type { Todo, TodoAssignment as TodoAssignmentPatch, TodoEvent, TodoPatch 
 import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
 import {
   CalendarDays,
-  ChevronLeft,
   Circle,
   CircleCheck,
   ListChecks,
@@ -50,7 +49,6 @@ export interface TodoDetailProps {
   onDelete: () => Promise<void>;
   onComment?: (text: string) => Promise<void>;
   onOpenThread: (threadId: string, workThread?: WorkThreadHint) => void;
-  onBack?: () => void;
   /** Reads the Todo with its whole timeline; a listed Todo carries only its recent events. */
   loadTodo?: (id: string) => Promise<Todo>;
 }
@@ -92,7 +90,6 @@ export function TodoDetail({
   onDelete,
   onComment,
   onOpenThread,
-  onBack,
   loadTodo,
 }: TodoDetailProps) {
   const nameOf = (id: string) => ownerDisplayName(id, agents);
@@ -184,12 +181,6 @@ export function TodoDetail({
 
   return (
     <div className="todo-detail">
-      {onBack && (
-        <button className="module-detail-back" onClick={onBack}>
-          <ChevronLeft size={18} /> {L.todosSection}
-        </button>
-      )}
-
       <header className="todo-detail-head">
         <button
           type="button"

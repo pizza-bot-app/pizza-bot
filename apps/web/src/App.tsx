@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiClient, type SearchHit, type ThreadInfo } from "@/api-client";
 import {
   Activity,
-  ArrowLeft,
+  ChevronLeft,
   Inbox,
   MessageCircle,
 } from "lucide-react";
@@ -47,7 +47,7 @@ import {
 } from "./components/settings/SettingsModule.js";
 import { PluginsModule } from "./components/plugins/PluginsModule.js";
 import { ModuleHeader } from "./components/ModuleHeader.js";
-import { ModuleTabs } from "./components/ModuleTabs.js";
+import { MasterDetailLayout } from "./components/MasterDetailLayout.js";
 import { useSettings } from "./use-settings.js";
 import { L } from "./lexicon.js";
 import { useChatFocus } from "./use-chat-focus.js";
@@ -776,9 +776,11 @@ export function App() {
     (threadTitles.has(activeThreadId) || threadAgentIds.has(activeThreadId));
   const active = useThreadSliceReadOnly(activeGraphId ? null : activeThreadId);
   const railVisible = showRail && !activeGraphId;
-  // State rather than a ref, so the gesture re-attaches whenever <main> remounts (e.g. after another tab).
-  const [contentElement, setContentElement] = useState<HTMLElement | null>(null);
-  useSwipeBack(contentElement, { enabled: isMobile && !showMobileList && !railVisible, onBack: onBackToList });
+  const [railElement, setRailElement] = useState<HTMLElement | null>(null);
+  useSwipeBack(railElement, {
+    enabled: isMobile && railVisible,
+    onBack: () => setShowRail(false),
+  });
   const delegations = active.delegations;
   const status = active.status;
   const isRunning = status === "streaming";
@@ -826,18 +828,10 @@ export function App() {
             </div>
           ) : view === "automations" ? (
             <div className="module-hub">
-              <ModuleTabs
-                ariaLabel={L.automationsSection}
-                active={automationsTab}
-                onSelect={setAutomationsTab}
-                tabs={[
-                  { key: "cron", label: L.schedulesSection },
-                  { key: "webhook", label: L.webhooksSection },
-                ]}
-              />
               <TriggerModule
                 key={automationsTab}
                 kind={automationsTab}
+                onKindChange={setAutomationsTab}
                 apiBase={apiBase}
                 defaultTimezone={serverStatus?.timezone}
                 triggers={triggers.triggers}
@@ -993,29 +987,34 @@ export function App() {
               />
             </div>
           ) : (
-            <div
-              className={`module inbox-module${
-                isMobile ? (showMobileList ? " mobile-list" : " mobile-chat") : ""
-              }`}
-            >
-              <ModuleHeader icon={<Inbox size={18} />} title={L.inboxSection} count={waitingCount}>
-                <span className="module-header-spacer" />
-                {!activeGraphId && !isMobile && (
-                  <button
-                    className={`rail-toggle${showRail ? " active" : ""}`}
-                    title={showRail ? "Hide activity" : "Show activity"}
-                    aria-pressed={showRail}
-                    onClick={() => setShowRail((v) => !v)}
-                  >
-                    <Activity size={15} /> Activity
-                    {Object.keys(delegations).length > 0 && (
-                      <span className="rail-toggle-indicator" aria-hidden="true" />
-                    )}
-                  </button>
-                )}
-              </ModuleHeader>
-
-              <div className="inbox-body">
+            <MasterDetailLayout
+              className="inbox-module"
+              bodyClassName="inbox-body"
+              detailAs="main"
+              detailClassName="content"
+              detailScroll={false}
+              detailOpen={!showMobileList}
+              canSwipeBack={!railVisible}
+              onBack={onBackToList}
+              header={
+                <ModuleHeader icon={<Inbox size={18} />} title={L.inboxSection} count={waitingCount}>
+                  <span className="module-header-spacer" />
+                  {!activeGraphId && !isMobile && (
+                    <button
+                      className={`rail-toggle${showRail ? " active" : ""}`}
+                      title={showRail ? "Hide activity" : "Show activity"}
+                      aria-pressed={showRail}
+                      onClick={() => setShowRail((v) => !v)}
+                    >
+                      <Activity size={15} /> Activity
+                      {Object.keys(delegations).length > 0 && (
+                        <span className="rail-toggle-indicator" aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                </ModuleHeader>
+              }
+              list={
                 <Sidebar
                   client={client}
                   openedThreads={openedThreads}
@@ -1037,164 +1036,163 @@ export function App() {
                   listRef={listRef}
                   onFocusComposer={focusComposer}
                 />
-
-                <main className="content" ref={setContentElement}>
-                  <div className={panesClass(railVisible)}>
-                    <section className="chat-pane">
-                      {activeThreadId && activeTodo && (
-                        <button
-                          type="button"
-                          className="thread-back-to-todo"
-                          onClick={() => onSelectTodo(activeTodo.id)}
-                        >
-                          <ArrowLeft size={13} aria-hidden="true" />
-                          Back to todo: {activeTodo.title}
-                        </button>
-                      )}
-                      <div className="pane-slot" style={{ display: "flex" }}>
-                        {inboxTodo ? (
-                          <InboxTodoPane
-                            key={inboxTodo.id}
-                            todo={inboxTodo}
-                            threadTitles={threadTitles}
-                            agents={catalogAgents}
-                            automationsEnabled={features.enableAutomations}
-                            awaitingThreadIds={awaitingThreadIds}
-                            threadActivity={threadActivity}
-                            onUpdate={todos.update}
-                            onDelete={async (id) => {
-                              const deleted = await todos.remove(id);
-                              if (deleted) setActiveTodoId((active) => (active === id ? null : active));
-                              return deleted;
-                            }}
-                            onComment={todos.comment}
-                            loadTodo={todos.load}
-                            onOpenThread={openTodoThread}
-                            {...(isMobile ? { onBack: onBackToList } : {})}
-                          />
-                        ) : activeThreadId && activeGraphId ? (
-                          <GraphRunPane
-                            key={activeThreadId}
-                            client={client}
-                            threadId={activeThreadId}
-                            graphId={activeGraphId}
-                            title={activeThreadTitle ?? activeGraphId}
-                            onRename={(title) => onRename(activeThreadId, title)}
-                            {...(isMobile ? { onBack: onBackToList } : {})}
-                            headerActions={
-                              awaitingThreadIds.has(activeThreadId) ? (
-                                <SnoozeMenu labeled={!isMobile} onSnooze={(until) => void snoozeActive(until)} />
-                              ) : undefined
-                            }
-                          />
-                        ) : activeThreadId ? (
-                          <ChatPane
-                            key={activeThreadId}
-                            threadId={activeThreadId}
-                            hydrateOnMount={openedThreads.has(activeThreadId)}
-                            onFork={onFork}
-                            agent={activeAgent}
-                            {...(!activePersisted
-                              ? {
-                                  recipient: {
-                                    options: recipients,
-                                    ...(activeDraft?.agentId ? { value: activeDraft.agentId } : {}),
-                                    onChange: (agentId: string | undefined) =>
-                                      setDraftRecipient(activeThreadId, agentId),
-                                  },
-                                  beforeFirstSend: () => createDraftedThread(activeThreadId),
-                                }
-                              : activeAgentId
-                                ? { recipient: {} }
-                                : {})}
-                            onRename={(title) => onRename(activeThreadId, title)}
-                            models={selectableModels}
-                            initialModel={activeModelId}
-                            onModelChange={(modelId) => {
-                              setSelectedThreadModels((prev) => {
-                                if (prev.get(activeThreadId) === modelId) return prev;
-                                return new Map(prev).set(activeThreadId, modelId);
-                              });
-                            }}
-                            client={client}
-                            title={activeThreadTitle}
-                            composerRef={composerRef}
-                            onComposerEscape={focusList}
-                            history={history}
-                            onBack={isMobile ? onBackToList : undefined}
-                            searchTarget={
-                              searchTarget?.threadId === activeThreadId ? searchTarget : undefined
-                            }
-                            onSearchTargetHandled={onSearchTargetHandled}
-                            {...(backgroundThreadIds.has(activeThreadId)
-                              ? {
-                                  workThread: {
-                                    owned: workThreadOwned(todoForThread(todos.todos, activeThreadId), activeThreadId, activeAgentId, todos.loading),
-                                    onOpenTodo: () => {
-                                      const todo = todoForThread(todos.todos, activeThreadId);
-                                      if (todo) onSelectTodo(todo.id);
-                                      else setView("todos");
-                                    },
-                                  },
-                                }
-                              : {})}
-                            headerActions={
-                              <>
-                                {awaitingThreadIds.has(activeThreadId) && !backgroundThreadIds.has(activeThreadId) && (
-                                  <SnoozeMenu labeled={!isMobile} onSnooze={(until) => void snoozeActive(until)} />
-                                )}
-                                {threadTitles.has(activeThreadId) &&
-                                  !backgroundThreadIds.has(activeThreadId) && (
-                                  <FlagThreadButton
-                                    todo={openTodoForThread(todos.todos, activeThreadId)}
-                                    compact={isMobile}
-                                    onFlag={() => todos.create(flagThreadInput(activeThreadId, activeThreadTitle))}
-                                    onOpenTodo={openTodo}
-                                  />
-                                )}
-                                {isMobile && (
-                                  <button
-                                    className={`rail-toggle icon-only${showRail ? " active" : ""}`}
-                                    title={showRail ? "Hide activity" : "Show activity"}
-                                    aria-label={showRail ? "Hide activity" : "Show activity"}
-                                    aria-pressed={showRail}
-                                    onClick={() => setShowRail((v) => !v)}
-                                  >
-                                    <Activity size={16} />
-                                    {Object.keys(delegations).length > 0 && (
-                                      <span className="rail-toggle-indicator" aria-hidden="true" />
-                                    )}
-                                  </button>
-                                )}
-                              </>
-                            }
-                          />
-                        ) : (
-                          <NoConversation />
-                        )}
-                      </div>
-                    </section>
-                    {isMobile && railVisible && (
-                      <div
-                        className="pane-drawer-backdrop"
-                        aria-hidden="true"
-                        onClick={() => setShowRail(false)}
-                      />
+              }
+              detail={
+                <div className={panesClass(railVisible)}>
+                  <section className="chat-pane">
+                    {activeThreadId && activeTodo && (
+                      <button
+                        type="button"
+                        className="thread-back-to-todo"
+                        onClick={() => onSelectTodo(activeTodo.id)}
+                      >
+                        <ChevronLeft size={14} aria-hidden="true" />
+                        Back to todo: {activeTodo.title}
+                      </button>
                     )}
-                    {railVisible && (
-                      <aside className="rail-pane">
-                        <ActivityRail
-                          delegations={delegations}
-                          isRunning={isRunning}
-                          threadId={activeThreadId}
-                          onClose={() => setShowRail(false)}
+                    <div className="pane-slot" style={{ display: "flex" }}>
+                      {inboxTodo ? (
+                        <InboxTodoPane
+                          key={inboxTodo.id}
+                          todo={inboxTodo}
+                          threadTitles={threadTitles}
+                          agents={catalogAgents}
+                          automationsEnabled={features.enableAutomations}
+                          awaitingThreadIds={awaitingThreadIds}
+                          threadActivity={threadActivity}
+                          onUpdate={todos.update}
+                          onDelete={async (id) => {
+                            const deleted = await todos.remove(id);
+                            if (deleted) setActiveTodoId((active) => (active === id ? null : active));
+                            return deleted;
+                          }}
+                          onComment={todos.comment}
+                          loadTodo={todos.load}
+                          onOpenThread={openTodoThread}
+                          {...(isMobile ? { onBack: onBackToList } : {})}
                         />
-                      </aside>
-                    )}
-                  </div>
-                </main>
-              </div>
-            </div>
+                      ) : activeThreadId && activeGraphId ? (
+                        <GraphRunPane
+                          key={activeThreadId}
+                          client={client}
+                          threadId={activeThreadId}
+                          graphId={activeGraphId}
+                          title={activeThreadTitle ?? activeGraphId}
+                          onRename={(title) => onRename(activeThreadId, title)}
+                          {...(isMobile ? { onBack: onBackToList } : {})}
+                          headerActions={
+                            awaitingThreadIds.has(activeThreadId) ? (
+                              <SnoozeMenu labeled={!isMobile} onSnooze={(until) => void snoozeActive(until)} />
+                            ) : undefined
+                          }
+                        />
+                      ) : activeThreadId ? (
+                        <ChatPane
+                          key={activeThreadId}
+                          threadId={activeThreadId}
+                          hydrateOnMount={openedThreads.has(activeThreadId)}
+                          onFork={onFork}
+                          agent={activeAgent}
+                          {...(!activePersisted
+                            ? {
+                                recipient: {
+                                  options: recipients,
+                                  ...(activeDraft?.agentId ? { value: activeDraft.agentId } : {}),
+                                  onChange: (agentId: string | undefined) =>
+                                    setDraftRecipient(activeThreadId, agentId),
+                                },
+                                beforeFirstSend: () => createDraftedThread(activeThreadId),
+                              }
+                            : activeAgentId
+                              ? { recipient: {} }
+                              : {})}
+                          onRename={(title) => onRename(activeThreadId, title)}
+                          models={selectableModels}
+                          initialModel={activeModelId}
+                          onModelChange={(modelId) => {
+                            setSelectedThreadModels((prev) => {
+                              if (prev.get(activeThreadId) === modelId) return prev;
+                              return new Map(prev).set(activeThreadId, modelId);
+                            });
+                          }}
+                          client={client}
+                          title={activeThreadTitle}
+                          composerRef={composerRef}
+                          onComposerEscape={focusList}
+                          history={history}
+                          onBack={isMobile ? onBackToList : undefined}
+                          searchTarget={
+                            searchTarget?.threadId === activeThreadId ? searchTarget : undefined
+                          }
+                          onSearchTargetHandled={onSearchTargetHandled}
+                          {...(backgroundThreadIds.has(activeThreadId)
+                            ? {
+                                workThread: {
+                                  owned: workThreadOwned(todoForThread(todos.todos, activeThreadId), activeThreadId, activeAgentId, todos.loading),
+                                  onOpenTodo: () => {
+                                    const todo = todoForThread(todos.todos, activeThreadId);
+                                    if (todo) onSelectTodo(todo.id);
+                                    else setView("todos");
+                                  },
+                                },
+                              }
+                            : {})}
+                          headerActions={
+                            <>
+                              {awaitingThreadIds.has(activeThreadId) && !backgroundThreadIds.has(activeThreadId) && (
+                                <SnoozeMenu labeled={!isMobile} onSnooze={(until) => void snoozeActive(until)} />
+                              )}
+                              {threadTitles.has(activeThreadId) &&
+                                !backgroundThreadIds.has(activeThreadId) && (
+                                <FlagThreadButton
+                                  todo={openTodoForThread(todos.todos, activeThreadId)}
+                                  compact={isMobile}
+                                  onFlag={() => todos.create(flagThreadInput(activeThreadId, activeThreadTitle))}
+                                  onOpenTodo={openTodo}
+                                />
+                              )}
+                              {isMobile && (
+                                <button
+                                  className={`rail-toggle icon-only${showRail ? " active" : ""}`}
+                                  title={showRail ? "Hide activity" : "Show activity"}
+                                  aria-label={showRail ? "Hide activity" : "Show activity"}
+                                  aria-pressed={showRail}
+                                  onClick={() => setShowRail((v) => !v)}
+                                >
+                                  <Activity size={16} />
+                                  {Object.keys(delegations).length > 0 && (
+                                    <span className="rail-toggle-indicator" aria-hidden="true" />
+                                  )}
+                                </button>
+                              )}
+                            </>
+                          }
+                        />
+                      ) : (
+                        <NoConversation />
+                      )}
+                    </div>
+                  </section>
+                  {isMobile && railVisible && (
+                    <div
+                      className="pane-drawer-backdrop"
+                      aria-hidden="true"
+                      onClick={() => setShowRail(false)}
+                    />
+                  )}
+                  {railVisible && (
+                    <aside className="rail-pane" ref={setRailElement}>
+                      <ActivityRail
+                        delegations={delegations}
+                        isRunning={isRunning}
+                        threadId={activeThreadId}
+                        onClose={() => setShowRail(false)}
+                      />
+                    </aside>
+                  )}
+                </div>
+              }
+            />
           )}
         </div>
 

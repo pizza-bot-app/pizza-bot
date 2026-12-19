@@ -92,8 +92,9 @@ export function SwipeToDelete({
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== "touch" || event.button !== 0) return;
-    // A row's own controls (its action menu) must get their tap, not start a swipe.
-    if ((event.target as Element).closest("button, a, [role='menuitem']")) return;
+    // Auxiliary row buttons (checkbox, star, action menu) must get their tap, not start a swipe.
+    const interactive = (event.target as Element).closest("button, a, [role='menuitem']");
+    if (interactive && !interactive.hasAttribute("data-swipe-row-select")) return;
     swipe.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -159,7 +160,7 @@ export function SwipeToDelete({
 
   return (
     <div
-      className={`thread-swipe${open ? " open" : ""}${
+      className={`swipe-row${open ? " open" : ""}${
         dragOffset !== null ? " dragging" : ""
       }${armed ? " armed" : ""}`}
       onClickCapture={(event) => {
@@ -174,7 +175,7 @@ export function SwipeToDelete({
         const tapClosesOpenRow =
           open &&
           event.currentTarget.contains(target) &&
-          !(target instanceof Element && target.closest(".thread-swipe-delete"));
+          !(target instanceof Element && target.closest(".swipe-row-delete"));
         if (!tapClosesOpenRow) return;
         event.preventDefault();
         event.stopPropagation();
@@ -183,7 +184,7 @@ export function SwipeToDelete({
     >
       <button
         type="button"
-        className="thread-swipe-delete"
+        className="swipe-row-delete"
         style={{ width: Math.max(ACTION_WIDTH, -offset) }}
         aria-label={`Delete ${label}`}
         aria-hidden={!open}
@@ -198,7 +199,7 @@ export function SwipeToDelete({
         <span>Delete</span>
       </button>
       <div
-        className="thread-swipe-content"
+        className="swipe-row-content"
         style={{ transform: `translate3d(${offset}px, 0, 0)` }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

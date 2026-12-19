@@ -10,9 +10,15 @@ import {
   Hourglass,
   ListTodo,
   Plus,
+  Search,
   Star,
+  X,
 } from "lucide-react";
 import { ModuleHeader } from "../ModuleHeader.js";
+import { DetailHeader } from "../DetailHeader.js";
+import { MasterDetailLayout } from "../MasterDetailLayout.js";
+import { SwipeToDelete } from "../SwipeToDelete.js";
+import { ConfirmationDialog } from "../ConfirmationDialog.js";
 import { useAppToast } from "../AppToast.js";
 import { useIsMobile } from "../../use-is-mobile.js";
 import { useTabReselect } from "../../use-tab-reselect.js";
@@ -31,6 +37,7 @@ import {
   todosInView,
   type TodoView,
 } from "../../lib/todo-views.js";
+import { selectionAfterDelete } from "../../lib/list-nav.js";
 import { L } from "../../lexicon.js";
 import { activeSnooze, whenLabel } from "../../lib/todo-ownership.js";
 import { TodoDetail, ownerDisplayName, type WorkThreadHint } from "./TodoDetail.js";
@@ -107,20 +114,42 @@ export function TodosModule({
   }, [clockToday]);
   const today = todayOverride ?? clockToday;
   const [view, setView] = useState<TodoView>("all");
+  const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(focusId ?? null);
   const [draft, setDraft] = useState("");
   const [adding, setAdding] = useState(false);
+  const [swipedTodoId, setSwipedTodoId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<Todo | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const rows = useMemo(() => todosInView(todos, view, today), [todos, view, today]);
+  const viewRows = useMemo(() => todosInView(todos, view, today), [todos, view, today]);
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return viewRows;
+    return viewRows.filter(
+      (todo) =>
+        todo.title.toLowerCase().includes(q) ||
+        todo.notes.toLowerCase().includes(q) ||
+        todo.steps.some((step) => step.title.toLowerCase().includes(q)),
+    );
+  }, [viewRows, query]);
   const counts = useMemo(() => todoViewCounts(todos, today), [todos, today]);
   const selected = todos.find((todo) => todo.id === selectedId) ?? null;
   const ownerName = (id: string) => ownerDisplayName(id, agents);
 
+  useEffect(() => {
+    if (selectedId !== null || isMobile || rows.length === 0) return;
+    setSelectedId(rows[0]!.id);
+  }, [selectedId, isMobile, rows]);
+
   const listNavigation = useSelectableListNavigation({
     itemIds: rows.map((todo) => todo.id),
     selectedId,
-    onSelect: setSelectedId,
-    searchEnabled: false,
+    onSelect: (id) => {
+      setSwipedTodoId(null);
+      setSelectedId(id);
+    },
   });
 
   const report = (title: string, error: unknown) =>
@@ -151,98 +180,173 @@ export function TodosModule({
     }
   };
 
-  const mobileDetailOpen = selected !== null;
+  const confirmSwipeDelete = async () => {
+    const target = confirmDelete;
+    if (!target || deleting) return;
+    const deletedIndex = rows.findIndex((row) => row.id === target.id);
+    const replacement =
+      target.id === selectedId && !isMobile ? selectionAfterDelete(rows, deletedIndex) : undefined;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (!(await onDelete(target.id))) {
+        setDeleteError("The todo could not be deleted.");
+        return;
+      }
+      if (target.id === selectedId) setSelectedId(replacement?.id ?? null);
+      setConfirmDelete(null);
+      notify({ title: "Todo deleted", tone: "success" });
+    } catch (error) {
+      setDeleteError(errorMessage(error) ?? "The todo could not be deleted.");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   useTabReselect(() => {
     if (isMobile) setSelectedId(null);
   });
 
   return (
-    <div className="module todos-module">
-      <ModuleHeader icon={<ListTodo size={18} />} title={L.todosSection} count={counts.all} />
-      <div
-        className={`module-body${isMobile ? (mobileDetailOpen ? " mobile-detail" : " mobile-list") : ""}`}
-      >
-        <div className="resource-list todo-list">
-          <div className="resource-list-header todo-list-header">
-            <div className="segmented todo-views" role="group" aria-label={`${L.todos} views`}>
-              {TODO_VIEWS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={view === key}
-                  className={`segmented-btn${view === key ? " active" : ""}`}
-                  onClick={() => setView(key)}
-                >
-                  {VIEW_LABELS[key]}
-                  {key !== "completed" && counts[key] > 0 && (
-                    <span className="segmented-count">{counts[key]}</span>
+    <>
+      <MasterDetailLayout
+        className="todos-module"
+        detailOpen={selected !== null}
+        canSwipeBack={selected !== null}
+        onBack={() => setSelectedId(null)}
+        header={<ModuleHeader icon={<ListTodo size={18} />} title={L.todosSection} count={counts.all} />}
+        mobileHeader={
+          selected ? (
+            <DetailHeader
+              backLabel={L.todosSection}
+              onBack={() => setSelectedId(null)}
+            />
+          ) : undefined
+        }
+        list={
+          <div className="resource-list todo-list">
+            <div className="resource-list-header todo-list-header">
+              {view !== "completed" && (
+                <form className="todo-quick-add" onSubmit={(event) => void add(event)}>
+                  <Plus size={16} className="todo-quick-add-icon" aria-hidden="true" />
+                  <input
+                    className="todo-quick-add-input"
+                    aria-label={L.addTodoPlaceholder}
+                    placeholder={L.addTodoPlaceholder}
+                    value={draft}
+                    maxLength={200}
+                    disabled={adding}
+                    onChange={(event) => setDraft(event.target.value)}
+                  />
+                  {draft.trim().length > 0 && (
+                    <button type="submit" className="todo-quick-add-submit" disabled={adding}>
+                      Add
+                    </button>
                   )}
-                </button>
-              ))}
-            </div>
-            {view !== "completed" && (
-              <form className="todo-quick-add" onSubmit={(event) => void add(event)}>
-                <Plus size={16} className="todo-quick-add-icon" aria-hidden="true" />
+                </form>
+              )}
+              <div className="sidebar-search-wrap">
+                <Search size={16} className="sidebar-search-icon" />
                 <input
+                  ref={listNavigation.searchInputRef}
                   className="sidebar-search"
-                  aria-label={L.addTodoPlaceholder}
-                  placeholder={L.addTodoPlaceholder}
-                  value={draft}
-                  maxLength={200}
-                  disabled={adding}
-                  onChange={(event) => setDraft(event.target.value)}
+                  placeholder={`Search ${L.todos.toLowerCase()}...`}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
                 />
-              </form>
-            )}
-          </div>
-
-          <div className="resource-list-scroll">
-            {rows.length === 0 ? (
-              <div className="sidebar-empty">
-                <div className="sidebar-empty-title">{L.noTodos}</div>
-                <div className="sidebar-empty-sub">{EMPTY_SUB[view]}</div>
-              </div>
-            ) : (
-              <ul
-                className="resource-rows"
-                aria-label={`${VIEW_LABELS[view]} ${L.todos.toLowerCase()}`}
-                data-hotkey-zone={SELECTABLE_LIST_ZONE}
-                tabIndex={-1}
-                ref={listNavigation.setListElement}
-              >
-                {rows.map((todo) => {
-                  const owner = todo.owner;
-                  return (
-                  <li
-                    key={todo.id}
-                    id={listNavigation.rowId(todo.id)}
-                    ref={(element) => listNavigation.setRowElement(todo.id, element)}
+                {query && (
+                  <button
+                    type="button"
+                    className="sidebar-search-clear"
+                    aria-label="Clear search"
+                    onClick={() => setQuery("")}
                   >
-                    <TodoRow
-                      onSelect={() => listNavigation.selectItem(todo.id)}
-                      todo={todo}
-                      today={today}
-                      active={todo.id === selectedId}
-                      {...(owner ? { ownerName: ownerName(owner) } : {})}
-                      waiting={todo.work === "waiting"}
-                      onToggleComplete={() => void update(todo.id, { completed: !todo.completed })}
-                      onToggleImportant={() =>
-                        void update(todo.id, {
-                          importance: todo.importance === "high" ? "normal" : "high",
-                        })
-                      }
-                    />
-                  </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </div>
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
 
-        <div className="module-detail">
-          {selected ? (
+            <div className="todo-filter">
+              <div className="todo-views" role="group" aria-label={`${L.todos} views`}>
+                {TODO_VIEWS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={view === key}
+                    className={`todo-view-pill${view === key ? " active" : ""}`}
+                    onClick={() => setView(key)}
+                  >
+                    {VIEW_LABELS[key]}
+                    {key !== "completed" && counts[key] > 0 && (
+                      <span className="segmented-count">{counts[key]}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div
+              className="resource-list-scroll"
+              onScroll={swipedTodoId ? () => setSwipedTodoId(null) : undefined}
+            >
+              {rows.length === 0 ? (
+                <div className="sidebar-empty">
+                  <div className="sidebar-empty-title">{query ? "No matches" : L.noTodos}</div>
+                  <div className="sidebar-empty-sub">
+                    {query ? `No ${L.todos.toLowerCase()} match “${query}”` : EMPTY_SUB[view]}
+                  </div>
+                </div>
+              ) : (
+                <ul
+                  className="resource-rows"
+                  aria-label={`${VIEW_LABELS[view]} ${L.todos.toLowerCase()}`}
+                  data-hotkey-zone={SELECTABLE_LIST_ZONE}
+                  tabIndex={-1}
+                  ref={listNavigation.setListElement}
+                >
+                  {rows.map((todo) => {
+                    const owner = todo.owner;
+                    return (
+                      <li
+                        key={todo.id}
+                        id={listNavigation.rowId(todo.id)}
+                        ref={(element) => listNavigation.setRowElement(todo.id, element)}
+                      >
+                        <SwipeToDelete
+                          open={swipedTodoId === todo.id}
+                          label={todo.title}
+                          onOpenChange={(open) => setSwipedTodoId(open ? todo.id : null)}
+                          onDelete={() => {
+                            setDeleteError(null);
+                            setConfirmDelete(todo);
+                          }}
+                        >
+                          <TodoRow
+                            onSelect={() => listNavigation.selectItem(todo.id)}
+                            todo={todo}
+                            today={today}
+                            active={todo.id === selectedId}
+                            {...(owner ? { ownerName: ownerName(owner) } : {})}
+                            waiting={todo.work === "waiting"}
+                            onToggleComplete={() => void update(todo.id, { completed: !todo.completed })}
+                            onToggleImportant={() =>
+                              void update(todo.id, {
+                                importance: todo.importance === "high" ? "normal" : "high",
+                              })
+                            }
+                          />
+                        </SwipeToDelete>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        }
+        detail={
+          selected ? (
             <TodoDetail
               key={selected.id}
               todo={selected}
@@ -266,17 +370,32 @@ export function TodosModule({
                 setSelectedId(null);
               }}
               onOpenThread={onOpenThread}
-              {...(isMobile ? { onBack: () => setSelectedId(null) } : {})}
             />
           ) : (
             <div className="module-detail-empty">
               <ListTodo size={40} strokeWidth={1} />
               <p>Select a {L.todo.toLowerCase()} to see its details, or add a new one.</p>
             </div>
-          )}
-        </div>
-      </div>
-    </div>
+          )
+        }
+      />
+
+      {confirmDelete && (
+        <ConfirmationDialog
+          title={`Delete ${L.todo.toLowerCase()}?`}
+          message={`Delete “${confirmDelete.title}”? This can’t be undone.`}
+          confirmLabel="Delete"
+          destructive
+          busy={deleting}
+          error={deleteError}
+          onCancel={() => {
+            setConfirmDelete(null);
+            setDeleteError(null);
+          }}
+          onConfirm={() => void confirmSwipeDelete()}
+        />
+      )}
+    </>
   );
 }
 
@@ -329,6 +448,7 @@ function TodoRow({
         type="button"
         className="resource-row-main todo-row-select"
         aria-current={active ? "true" : undefined}
+        data-swipe-row-select
         onClick={onSelect}
       >
         <span className="resource-row-name todo-row-title">

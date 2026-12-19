@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { errorMessage } from "@/api-client";
 import type { SkillBundle, SkillDraft, SkillSiblingFile } from "@/api-client";
-import { ChevronLeft, Plus, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { Plus, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { L } from "../../lexicon.js";
 import { slugify } from "../../lib/utils.js";
 import { prepareSkillFiles } from "./skill-editor-files.js";
 import { useAppToast } from "../AppToast.js";
+import { DetailHeader } from "../DetailHeader.js";
 
 export interface SkillEditorProps {
   skill: SkillBundle | null;
@@ -85,9 +86,11 @@ export function SkillEditor({ skill, onSave, onGenerate, removalAction, customiz
 
   return (
     <div className="resource-editor">
-      <button className="module-detail-back" onClick={onCancel}>
-        <ChevronLeft size={18} /> {L.skillsSection}
-      </button>
+      <DetailHeader
+        inline
+        backLabel={L.skillsSection}
+        onBack={onCancel}
+      />
       <header className="resource-editor-head">
         <h2 className="resource-editor-title">{isNew ? `New ${L.skill}` : `${customizing ? "Customize" : "Edit"} ${skill?.name}`}</h2>
       </header>

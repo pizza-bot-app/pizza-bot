@@ -22,7 +22,6 @@ export function TriggerView({
   onEnabledChange,
   onRun,
   onEdit,
-  onBack,
 }: {
   trigger: TriggerDef;
   apiBase: string;
@@ -33,7 +32,6 @@ export function TriggerView({
   onEnabledChange: (enabled: boolean) => Promise<void>;
   onRun: () => void;
   onEdit: () => void;
-  onBack: () => void;
 }) {
   const isCron = trigger.kind === "cron";
   const noun = isCron ? L.schedule : L.webhook;
@@ -73,8 +71,6 @@ export function TriggerView({
         )
       }
       headerAction={<EditAction onEdit={onEdit} />}
-      backLabel={isCron ? L.schedulesSection : L.webhooksSection}
-      onBack={onBack}
     >
       <CapabilityEnablement enabled={trigger.enabled} noun={noun} onChange={onEnabledChange} />
       <section className="resource-inline-action">

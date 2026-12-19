@@ -91,7 +91,7 @@ export function GraphsModule({
           )}
         />
       )}
-      renderDetail={({ selection, selected, setSelection, backToList, confirmAction }) => {
+      renderDetail={({ selection, selected, setSelection, confirmAction }) => {
         const save = async (spec: GraphSpec) => {
           await onSave(spec);
           setSelection({ mode: "view", id: spec.id });
@@ -142,7 +142,6 @@ export function GraphsModule({
             graph={selected}
             onOpenRun={onOpenRun}
             onEdit={() => setSelection({ mode: "edit", id: selected.id })}
-            {...(backToList ? { onBack: backToList } : {})}
           />
         );
       }}
@@ -155,13 +154,11 @@ function GraphDetail({
   graph,
   onOpenRun,
   onEdit,
-  onBack,
 }: {
   client: ApiClient;
   graph: GraphSpec;
   onOpenRun: (run: ThreadInfo) => void;
   onEdit: () => void;
-  onBack?: () => void;
 }) {
   const layout = useMemo(() => graphLayout(graph), [graph]);
   const [runs, setRuns] = useState<ThreadInfo[] | null>(null);
@@ -191,8 +188,6 @@ function GraphDetail({
       status={graph.description}
       provenance={<code>{graph.id}</code>}
       headerAction={<EditAction onEdit={onEdit} />}
-      backLabel={L.graphsSection}
-      {...(onBack ? { onBack } : {})}
     >
       <ResourceSection title="Steps" icon={<Waypoints size={14} />}>
         <div className="graph-preview">

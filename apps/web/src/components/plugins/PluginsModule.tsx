@@ -90,11 +90,10 @@ export function PluginsModule({
           )}
         />
       )}
-      renderDetail={({ selected, backToList, confirmAction }) =>
+      renderDetail={({ selected, confirmAction }) =>
         selected ? (
           <PluginView
             plugin={selected}
-            onBack={backToList}
             onRefresh={onRefresh}
             onOpenAgents={onOpenAgents}
             onOpenSkills={onOpenSkills}
@@ -122,7 +121,6 @@ export function PluginsModule({
 
 function PluginView({
   plugin,
-  onBack,
   onRefresh,
   onRemove,
   onOpenAgents,
@@ -130,7 +128,6 @@ function PluginView({
   onOpenMcpServers,
 }: {
   plugin: PluginInfo;
-  onBack?: () => void;
   onRefresh: (name: string) => Promise<void>;
   onRemove: () => void;
   onOpenAgents?: () => void;
@@ -195,8 +192,6 @@ function PluginView({
           <span>Bundled with Pizza Bot</span>
         )
       }
-      backLabel={L.pluginsSection}
-      onBack={onBack}
       footer={
         plugin.removable ? (
           <button type="button" className="btn-secondary resource-editor-delete" onClick={onRemove}>

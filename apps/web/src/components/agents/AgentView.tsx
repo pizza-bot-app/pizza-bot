@@ -32,7 +32,6 @@ export function AgentView({
   onOpenTodo,
   memory,
   onOpenPlugin,
-  onBack,
 }: {
   agent: AgentCatalogEntryInfo;
   definition: AgentDefinition | null | undefined;
@@ -50,7 +49,6 @@ export function AgentView({
   onOpenTodo?: (todoId: string) => void;
   memory?: AgentNotesSource;
   onOpenPlugin?: (pluginName: string) => void;
-  onBack?: () => void;
 }) {
   const shipped = agent.source !== "user";
   const shippedFrom = agent.overrides ?? (shipped ? agent.source : undefined);
@@ -89,8 +87,6 @@ export function AgentView({
           <EditAction label={shipped ? "Customize" : "Edit"} onEdit={onEdit} />
         </>
       }
-      backLabel={L.agentsSection}
-      onBack={onBack}
     >
       <p className="resource-card-lede">{agent.description}</p>
       {enablement}

@@ -184,7 +184,6 @@ function SkillDetail({
   selection,
   selected,
   setSelection,
-  backToList,
   confirmAction,
   onCreate,
   onUpdate,
@@ -299,7 +298,6 @@ function SkillDetail({
       onEdit={() => setSelection({ mode: "edit", id: selected.id })}
       onUnlink={skillUnlinkAction(selected, confirmAction, onDelete)}
       onOpenPlugin={onOpenPlugin}
-      onBack={backToList}
     />
   );
 }

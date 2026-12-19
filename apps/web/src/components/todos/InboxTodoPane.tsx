@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Todo, TodoAssignment, TodoPatch } from "@pizza-bot/core";
 import { errorMessage, type AgentCatalogEntryInfo } from "@/api-client";
 import { useAppToast } from "../AppToast.js";
+import { DetailHeader } from "../DetailHeader.js";
+import { L } from "../../lexicon.js";
 import { localToday } from "../../lib/todo-views.js";
 import { TodoDetail, type WorkThreadHint } from "./TodoDetail.js";
 
@@ -62,27 +64,34 @@ export function InboxTodoPane({
 
   return (
     <div className="inbox-todo-pane">
-      <TodoDetail
-        key={todo.id}
-        todo={todo}
-        today={today}
-        {...rest}
-        {...(threadActivity ? { threadActivity } : {})}
-        onUpdate={async (patch) => {
-          try {
-            await onUpdate(todo.id, patch);
-          } catch (error) {
-            report("Could not update todo", error);
-          }
-        }}
-        onComment={async (text) => {
-          await onComment(todo.id, text);
-        }}
-        onDelete={async () => {
-          await onDelete(todo.id);
-        }}
-        {...(onBack ? { onBack } : {})}
-      />
+      {onBack && (
+        <DetailHeader
+          backLabel={L.inboxSection}
+          onBack={onBack}
+        />
+      )}
+      <div className="inbox-todo-scroll">
+        <TodoDetail
+          key={todo.id}
+          todo={todo}
+          today={today}
+          {...rest}
+          {...(threadActivity ? { threadActivity } : {})}
+          onUpdate={async (patch) => {
+            try {
+              await onUpdate(todo.id, patch);
+            } catch (error) {
+              report("Could not update todo", error);
+            }
+          }}
+          onComment={async (text) => {
+            await onComment(todo.id, text);
+          }}
+          onDelete={async () => {
+            await onDelete(todo.id);
+          }}
+        />
+      </div>
     </div>
   );
 }

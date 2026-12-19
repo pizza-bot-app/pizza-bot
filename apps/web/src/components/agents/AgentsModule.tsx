@@ -118,7 +118,6 @@ function AgentDetail({
   selection,
   selected,
   setSelection,
-  backToList,
   confirmAction,
   tools,
   models,
@@ -252,7 +251,6 @@ function AgentDetail({
         ? { memory: { load: () => onGetMemory(selected.id), save: (content: string) => onSaveMemory(selected.id, content) } }
         : {})}
       onOpenPlugin={onOpenPlugin}
-      onBack={backToList}
     />
   );
 }

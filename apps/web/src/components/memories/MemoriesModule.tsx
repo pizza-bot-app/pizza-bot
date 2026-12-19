@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { errorMessage } from "@/api-client";
 import type { MemoryInfo, MemoryDoc } from "@/api-client";
-import { Brain, ChevronLeft, FileText, Trash2 } from "lucide-react";
+import { Brain, FileText, Trash2 } from "lucide-react";
 import { ResourceModule, type ResourceDetailArgs } from "../ResourceModule.js";
+import { DetailHeader } from "../DetailHeader.js";
 import { EditAction, ResourceSection, ResourceView } from "../ResourceView.js";
 import { SkeletonLines } from "../ResourceDetailSkeleton.js";
 import { useKeyedDoc } from "../../use-keyed-doc.js";
@@ -73,7 +74,6 @@ function MemoryDetail({
   selection,
   selected,
   setSelection,
-  backToList,
   confirmAction,
   existingIds,
   onCreate,
@@ -143,8 +143,6 @@ function MemoryDetail({
       status={`Updated ${relativeTime(selected.updatedAt)} · ${selected.size.toLocaleString()} bytes`}
       provenance={<code>memories/{id}.md</code>}
       headerAction={<EditAction onEdit={() => setSelection({ mode: "edit", id })} />}
-      backLabel={L.memoriesSection}
-      onBack={backToList}
     >
       <p className="resource-card-lede">The assistant reads this across every conversation.</p>
       <ResourceSection title="Content" icon={<FileText size={14} />}>
@@ -226,9 +224,11 @@ function MemoryEditor({
 
   return (
     <div className="resource-editor">
-      <button className="module-detail-back" onClick={onCancel}>
-        <ChevronLeft size={18} /> {L.memoriesSection}
-      </button>
+      <DetailHeader
+        inline
+        backLabel={L.memoriesSection}
+        onBack={onCancel}
+      />
       <header className="resource-editor-head">
         <h2 className="resource-editor-title">{isNew ? `New ${L.memory}` : `Edit ${id}`}</h2>
       </header>

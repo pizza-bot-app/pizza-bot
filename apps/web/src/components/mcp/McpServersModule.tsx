@@ -102,7 +102,6 @@ function McpServerDetail({
   selection,
   selected,
   setSelection,
-  backToList,
   confirmAction,
   onCreate,
   onUpdate,
@@ -227,7 +226,6 @@ function McpServerDetail({
         enablement={enablement}
         reconnectControl={reconnectControl}
         dependents={dependents}
-        onBack={backToList}
         headerAction={
           selected.source === "plugin" && selected.pluginName ? (
             <PluginLink

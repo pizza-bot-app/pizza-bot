@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, Sparkles, Trash2 } from "lucide-react";
+import { Sparkles, Trash2 } from "lucide-react";
 import type { GraphSpec } from "@pizza-bot/core";
 import { errorMessage, type GraphDraft } from "@/api-client";
 import { graphLayout } from "@/projection";
 import { L } from "../../lexicon.js";
 import { useAppToast } from "../AppToast.js";
+import { DetailHeader } from "../DetailHeader.js";
 import { GraphCanvas } from "./GraphCanvas.js";
 import { checkGraphText, formatGraphJson } from "./graph-editor.js";
 
@@ -105,9 +106,11 @@ export function GraphEditor({ graph, takenIds, onSave, onGenerate, onDelete, onC
 
   return (
     <div className="resource-editor graph-editor">
-      <button className="module-detail-back" onClick={onCancel}>
-        <ChevronLeft size={18} /> {L.graphsSection}
-      </button>
+      <DetailHeader
+        inline
+        backLabel={L.graphsSection}
+        onBack={onCancel}
+      />
       <header className="resource-editor-head">
         <h2 className="resource-editor-title">{isNew ? "New graph" : `Edit ${graph.name}`}</h2>
       </header>
