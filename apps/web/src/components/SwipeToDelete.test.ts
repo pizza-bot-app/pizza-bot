@@ -1,18 +1,51 @@
 import { describe, expect, it } from "vitest";
-import { swipeDeleteOutcome, swipeDirection } from "./SwipeToDelete.js";
+import { deleteDistance, releaseVelocity, swipeDeleteOutcome, swipeDirection } from "./SwipeToDelete.js";
 
 describe("swipeDeleteOutcome", () => {
-  it("ignores short drags", () => {
-    expect(swipeDeleteOutcome(-31)).toBe("closed");
+  const width = 390;
+
+  it("ignores short, slow drags", () => {
+    expect(swipeDeleteOutcome(-31, 0, width)).toBe("closed");
   });
 
   it("reveals the delete action after a partial swipe", () => {
-    expect(swipeDeleteOutcome(-32)).toBe("open");
-    expect(swipeDeleteOutcome(-95)).toBe("open");
+    expect(swipeDeleteOutcome(-32, 0, width)).toBe("open");
+    expect(swipeDeleteOutcome(-200, 0, width)).toBe("open");
   });
 
-  it("requests deletion after a deliberate full swipe", () => {
-    expect(swipeDeleteOutcome(-96)).toBe("delete");
+  it("opens on a quick leftward flick even when the drag was short", () => {
+    expect(swipeDeleteOutcome(-20, -0.5, width)).toBe("open");
+  });
+
+  it("closes on a rightward flick, even from a long drag", () => {
+    expect(swipeDeleteOutcome(-300, 0.5, width)).toBe("closed");
+  });
+
+  it("deletes only past most of the row, never from a flick alone", () => {
+    expect(swipeDeleteOutcome(-233, -2, width)).toBe("open");
+    expect(swipeDeleteOutcome(-234, 0, width)).toBe("delete");
+  });
+
+  it("keeps a minimum delete distance on narrow rows", () => {
+    expect(deleteDistance(200)).toBe(160);
+    expect(swipeDeleteOutcome(-150, 0, 200)).toBe("open");
+  });
+});
+
+describe("releaseVelocity", () => {
+  it("measures speed over the most recent movement only", () => {
+    const samples = [
+      { x: 300, t: 0 },
+      { x: 298, t: 400 },
+      { x: 260, t: 450 },
+      { x: 220, t: 500 },
+    ];
+    expect(releaseVelocity(samples)).toBeCloseTo(-0.78, 2);
+  });
+
+  it("is zero without movement over time", () => {
+    expect(releaseVelocity([])).toBe(0);
+    expect(releaseVelocity([{ x: 10, t: 5 }])).toBe(0);
   });
 });
 
