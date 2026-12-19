@@ -2044,7 +2044,8 @@ textarea.field-input { resize: vertical; line-height: 1.5; }
   .inbox-module:has(.content.swipe-back-active) { position: relative; }
   .inbox-module:has(.content.swipe-back-active) > .module-header { display: flex; }
   .inbox-module:has(.content.swipe-back-active) .inbox-body { position: static; }
-  .inbox-module:has(.content.swipe-back-active) .sidebar { display: flex; }
+  /* Isolated so the list's sticky date headers stay under the pane. */
+  .inbox-module:has(.content.swipe-back-active) .sidebar { display: flex; isolation: isolate; }
   .content.swipe-back-active {
     position: absolute; inset: 0; z-index: 1; background: var(--bg);
     box-shadow: -8px 0 24px rgba(0, 0, 0, .35); will-change: transform;
