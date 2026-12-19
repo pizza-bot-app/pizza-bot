@@ -16,8 +16,8 @@ outputs:
     description: '"true" when both apps are serving'
     value: ${{ steps.diff.outputs.ui == 'true' && 'true' || 'false' }}
   mcp_config:
-    description: Path to the Playwright MCP config for claude_args
-    value: ${{ runner.temp }}/playwright-mcp.json
+    description: Playwright MCP config as one-line JSON for claude_args
+    value: ${{ steps.start.outputs.mcp_config }}
 runs:
   using: composite
   steps:
@@ -34,7 +34,8 @@ runs:
           echo "ui=true" >> "$GITHUB_OUTPUT"
         fi
 
-    - if: steps.diff.outputs.ui == 'true'
+    - id: start
+      if: steps.diff.outputs.ui == 'true'
       shell: bash
       env:
         BASE_SHA: ${{ steps.diff.outputs.base }}
@@ -72,6 +73,8 @@ runs:
         # them under the action's edit permissions; keep them out of commits.
         mkdir -p .ui-shots && echo ".ui-shots/" >> .git/info/exclude
         mcp_cli=$(node -p "require('path').join(require('path').dirname(require.resolve('@playwright/mcp/package.json', { paths: ['plugins/playwright-mcp'] })), 'cli.js')")
-        jq -n --arg cli "$mcp_cli" --arg out "$GITHUB_WORKSPACE/.ui-shots" \
-          '{mcpServers: {playwright: {command: "node", args: [$cli, "--headless", "--isolated", "--viewport-size", "1440x900", "--output-dir", $out]}}}' \
-          > "$RUNNER_TEMP/playwright-mcp.json"
+        # Inline JSON, not a file path: claude-code-action merges inline
+        # --mcp-config values with its own servers but drops a file path.
+        config=$(jq -nc --arg cli "$mcp_cli" --arg out "$GITHUB_WORKSPACE/.ui-shots" \
+          '{mcpServers: {playwright: {command: "node", args: [$cli, "--headless", "--isolated", "--viewport-size", "1440x900", "--output-dir", $out]}}}')
+        echo "mcp_config=$config" >> "$GITHUB_OUTPUT"
