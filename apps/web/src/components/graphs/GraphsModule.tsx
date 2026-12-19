@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, History, Network, Waypoints } from "lucide-react";
 import type { GraphSpec } from "@pizza-bot/core";
 import { graphLayout } from "@/projection";
-import type { ApiClient, GraphListing, ThreadInfo } from "@/api-client";
+import { errorMessage, type ApiClient, type GraphDraft, type GraphListing, type ThreadInfo } from "@/api-client";
 import { ResourceModule } from "../ResourceModule.js";
 import { ResourceList } from "../ResourceList.js";
-import { ResourceSection, ResourceView } from "../ResourceView.js";
+import { EditAction, ResourceSection, ResourceView } from "../ResourceView.js";
 import { L } from "../../lexicon.js";
 import { GraphCanvas } from "./GraphCanvas.js";
+import { GraphEditor } from "./GraphEditor.js";
 
 const RUNS_POLL_MS = 5_000;
 
@@ -21,13 +22,24 @@ export function GraphsModule({
   listing,
   focusId,
   onOpenRun,
+  onSave,
+  onDelete,
+  onGenerate,
 }: {
   client: ApiClient;
   listing: GraphListing;
   focusId?: string;
   onOpenRun: (run: ThreadInfo) => void;
+  onSave: (spec: GraphSpec) => Promise<unknown>;
+  onDelete: (id: string) => Promise<unknown>;
+  onGenerate: (prompt: string) => Promise<GraphDraft>;
 }) {
   const graphs = listing.graphs;
+  // An unparseable file still owns its id, so a new graph must not overwrite it.
+  const takenIds = useMemo(
+    () => new Set([...graphs.map((g) => g.id), ...listing.invalid.map((f) => f.file.replace(/\.json$/, ""))]),
+    [graphs, listing.invalid],
+  );
   return (
     <ResourceModule
       items={graphs}
@@ -36,8 +48,7 @@ export function GraphsModule({
       icon={<Network size={18} />}
       emptyIcon={<Network size={40} strokeWidth={1} />}
       title={L.graphsSection}
-      newLabel=""
-      canCreate={false}
+      newLabel="New graph"
       emptyText="Select a graph to see its steps and runs."
       renderHeaderActions={() =>
         listing.invalid.length > 0 ? (
@@ -62,8 +73,8 @@ export function GraphsModule({
           emptyTitle="No graphs yet"
           emptySub={
             <>
-              Add a graph spec with <code>PUT /graphs/&lt;id&gt;</code>, then choose it as what a
-              schedule or webhook runs under Automations.
+              Create one with <strong>New graph</strong>, then choose it as what a schedule or
+              webhook runs under Automations.
             </>
           }
           noMatchSub={(q) => `No graphs match “${q}”`}
@@ -80,17 +91,61 @@ export function GraphsModule({
           )}
         />
       )}
-      renderDetail={({ selected, backToList }) =>
-        selected ? (
+      renderDetail={({ selection, selected, setSelection, backToList, confirmAction }) => {
+        const save = async (spec: GraphSpec) => {
+          await onSave(spec);
+          setSelection({ mode: "view", id: spec.id });
+        };
+        if (selection?.mode === "new") {
+          return (
+            <GraphEditor
+              key="new"
+              graph={null}
+              takenIds={takenIds}
+              onSave={save}
+              onGenerate={onGenerate}
+              onCancel={() => setSelection(null)}
+            />
+          );
+        }
+        if (!selected) return null;
+        if (selection?.mode === "edit") {
+          return (
+            <GraphEditor
+              key={selected.id}
+              graph={selected}
+              takenIds={takenIds}
+              onSave={save}
+              onGenerate={onGenerate}
+              onDelete={() =>
+                void confirmAction(
+                  `Delete “${selected.name}”? Its spec file is removed. A graph that a trigger runs, or that still has runs, can't be deleted until those are removed.`,
+                  async () => {
+                    try {
+                      await onDelete(selected.id);
+                    } catch (e) {
+                      // The dialog shows the thrown message; prefer the server's sentence over the request summary.
+                      throw new Error(errorMessage(e) ?? "The graph could not be deleted.", { cause: e });
+                    }
+                  },
+                  { title: "Delete graph?", confirmLabel: "Delete", destructive: true, successMessage: "Graph deleted" },
+                )
+              }
+              onCancel={() => setSelection({ mode: "view", id: selected.id })}
+            />
+          );
+        }
+        return (
           <GraphDetail
             key={selected.id}
             client={client}
             graph={selected}
             onOpenRun={onOpenRun}
+            onEdit={() => setSelection({ mode: "edit", id: selected.id })}
             {...(backToList ? { onBack: backToList } : {})}
           />
-        ) : null
-      }
+        );
+      }}
     />
   );
 }
@@ -99,11 +154,13 @@ function GraphDetail({
   client,
   graph,
   onOpenRun,
+  onEdit,
   onBack,
 }: {
   client: ApiClient;
   graph: GraphSpec;
   onOpenRun: (run: ThreadInfo) => void;
+  onEdit: () => void;
   onBack?: () => void;
 }) {
   const layout = useMemo(() => graphLayout(graph), [graph]);
@@ -133,6 +190,7 @@ function GraphDetail({
       name={graph.name}
       status={graph.description}
       provenance={<code>{graph.id}</code>}
+      headerAction={<EditAction onEdit={onEdit} />}
       backLabel={L.graphsSection}
       {...(onBack ? { onBack } : {})}
     >

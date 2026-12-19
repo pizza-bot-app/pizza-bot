@@ -15,7 +15,7 @@ import type {
   ProviderView,
   PluginInfo,
 } from "@/api-client";
-import type { Todo, TodoAssignment, TodoCreateInput, TodoPatch, TriggerDef } from "@pizza-bot/core";
+import type { GraphSpec, Todo, TodoAssignment, TodoCreateInput, TodoPatch, TriggerDef } from "@pizza-bot/core";
 
 function useAdminData<D>(
   load: () => Promise<D>,
@@ -373,7 +373,10 @@ export function useGraphs(client: ApiClient, intervalMs = 5_000, enabled = true)
     intervalMs,
     enabled,
   );
-  return { listing, loading, refresh };
+  const save = refreshAfter((spec: GraphSpec) => client.saveGraph(spec), refresh);
+  const remove = refreshAfter((id: string) => client.deleteGraph(id), refresh);
+  const generate = useCallback((prompt: string) => client.generateGraph(prompt), [client]);
+  return { listing, loading, refresh, save, remove, generate };
 }
 
 const EMPTY_GRAPH_LISTING: GraphListing = { graphs: [], invalid: [] };

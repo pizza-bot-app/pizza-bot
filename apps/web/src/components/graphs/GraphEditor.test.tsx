@@ -1,0 +1,84 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { GraphSpec } from "@pizza-bot/core";
+import { AppToastProvider } from "../AppToast.js";
+import { GraphEditor } from "./GraphEditor.js";
+import { checkGraphText, formatGraphJson } from "./graph-editor.js";
+
+const spec: GraphSpec = {
+  id: "digest",
+  name: "Digest",
+  nodes: [{ id: "summarize", type: "llm", prompt: "Summarize {{input.text}}", output: "summary" }],
+  edges: [
+    { from: "start", to: "summarize" },
+    { from: "summarize", to: "end" },
+  ],
+};
+const none = new Set<string>();
+
+describe("checkGraphText", () => {
+  it("accepts a valid spec and says nothing about empty text", () => {
+    expect(checkGraphText(formatGraphJson(spec), { takenIds: none })).toEqual({ spec, errors: [] });
+    expect(checkGraphText("  ", { takenIds: none })).toEqual({ spec: null, errors: [] });
+  });
+
+  it("reports malformed JSON and the server's own validation errors", () => {
+    expect(checkGraphText("{", { takenIds: none }).errors[0]).toMatch(/^Not valid JSON/);
+    const dangling = { ...spec, edges: [spec.edges[0]] };
+    expect(checkGraphText(JSON.stringify(dangling), { takenIds: none }).errors).toEqual([
+      'node "summarize" has no outgoing edge',
+    ]);
+  });
+
+  it("refuses a new graph that would overwrite a saved one", () => {
+    expect(checkGraphText(JSON.stringify(spec), { takenIds: new Set(["digest"]) }).errors).toEqual([
+      'a graph with id "digest" already exists',
+    ]);
+  });
+
+  it("keeps an edited graph's id, which names its file", () => {
+    const taken = new Set(["digest"]);
+    expect(checkGraphText(JSON.stringify(spec), { fixedId: "digest", takenIds: taken }).spec).toEqual(spec);
+    expect(checkGraphText(JSON.stringify({ ...spec, id: "other" }), { fixedId: "digest", takenIds: taken }).errors)
+      .toEqual(['id must stay "digest"']);
+  });
+});
+
+describe("GraphEditor", () => {
+  const render = (graph: GraphSpec | null, onDelete?: () => void) =>
+    renderToStaticMarkup(
+      <AppToastProvider>
+        <div style={{ width: 800, height: 600 }}>
+          <GraphEditor
+            graph={graph}
+            takenIds={none}
+            onSave={vi.fn()}
+            onGenerate={vi.fn()}
+            {...(onDelete ? { onDelete } : {})}
+            onCancel={vi.fn()}
+          />
+        </div>
+      </AppToastProvider>,
+    );
+
+  it("offers generation for a new graph and has nothing to preview yet", () => {
+    const html = render(null);
+    expect(html).toContain("New graph");
+    expect(html).toContain("Generate with AI");
+    expect(html).toContain("Generate a draft or write a spec to see its steps.");
+  });
+
+  it("edits an existing graph's spec with a preview and no generator", () => {
+    const html = render(spec);
+    expect(html).toContain("Edit Digest");
+    expect(html).not.toContain("Generate with AI");
+    expect(html).toContain("&quot;id&quot;: &quot;digest&quot;");
+    expect(html).not.toContain("Generate a draft or write a spec");
+  });
+
+  it("offers Delete only for a saved graph", () => {
+    expect(render(spec, vi.fn())).toContain("resource-editor-delete");
+    expect(render(null, vi.fn())).not.toContain("resource-editor-delete");
+    expect(render(spec)).not.toContain("resource-editor-delete");
+  });
+});

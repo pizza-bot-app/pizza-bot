@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { parseGraphSpec } from "@pizza-bot/core";
+import { redactDiagnosticText } from "@pizza-bot/logging";
 import type { AgentHost } from "./agent-host.js";
 import { readJsonObject } from "./request-body.js";
 
@@ -8,6 +9,19 @@ export function graphRoutes(host: AgentHost): Hono {
   const app = new Hono();
 
   app.get("/graphs", async (c) => c.json(await host.graphRegistry.list()));
+
+  app.post("/graphs/generate", async (c) => {
+    const body = (await readJsonObject(c)) as { prompt?: unknown };
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+    if (prompt.length === 0) return c.json({ error: "invalid", detail: "prompt is required" }, 400);
+    try {
+      return c.json(await host.generateGraphDraft(prompt));
+    } catch (err) {
+      const detail = redactDiagnosticText(err instanceof Error ? err.message : String(err));
+      console.error("[graphs] generate failed:", detail);
+      return c.json({ error: "generate_failed", detail }, 500);
+    }
+  });
 
   app.get("/graphs/:id", async (c) => {
     const spec = await host.graphRegistry.get(c.req.param("id"));
