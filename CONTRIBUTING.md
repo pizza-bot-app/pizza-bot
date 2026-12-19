@@ -50,8 +50,10 @@ the code builds and tests pass, but live runs fail at the first model call.
 
 ## How code ships
 
-Four workflows ship code, and only one of them publishes anything. Three more
-review it and publish nothing — see [Claude review](#claude-review).
+Five workflows ship code: [`release.yml`](.github/workflows/release.yml)
+publishes releases, and [`next-image.yml`](.github/workflows/next-image.yml)
+publishes pre-release container images for `next`. Three more review code and
+publish nothing — see [Claude review](#claude-review).
 
 ```
 PULL REQUEST ────────────────────────────────────────────────────────────────
@@ -77,6 +79,16 @@ PULL REQUEST ──────────────────────�
 
 MERGE TO main ───────────────────────────────────────────────────────────────
   ci.yml, again. Nothing is published: no installers, no image, no release.
+
+MERGE TO next ───────────────────────────────────────────────────────────────
+  ci.yml, then on success:
+       next-image.yml        also runnable on demand via workflow_dispatch
+         resolve             tip of next (skips stale CI completions)
+               ▼
+         image               amd64 · arm64 runners, push by digest
+               ▼
+         publish             ghcr.io :next :next-<sha>
+                               one index for linux/amd64 · linux/arm64
 
 CUT A RELEASE ───────────────────────────────────────────────────────────────
   ① npm run release:prepare -- 1.1.0    bumps every manifest + both lockfiles
@@ -110,13 +122,13 @@ BUILD SOMETHING TO TEST ──────────────────�
 The two reused pieces are [`package.yml`](.github/workflows/package.yml) (desktop
 installers, called by a release and by an on-demand build) and the
 [`backend-image`](.github/actions/backend-image/action.yml) composite action
-(container images, used by CI and by a release). Each artifact is therefore
-defined once, and a release ships what CI already exercised.
+(container images, used by CI, releases, and `next`). Each artifact is therefore
+defined once, and published images ship what CI already exercised.
 
 ## CI checks
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs for pushes to
-`main` and for pull requests, as five jobs named for what they cover:
+`main` and `next`, and for pull requests, as five jobs named for what they cover:
 
 | Job | Covers | Reproduce locally |
 | --- | --- | --- |
@@ -432,9 +444,9 @@ order:
 
 The registry push is last because it is the one step that cannot be undone:
 nothing reaches GHCR until signing has succeeded, its reviewer has approved, and
-the draft exists. A release is also the only thing that publishes either
-distribution, so `latest` only ever moves for a release that produced
-installers.
+the draft exists. Only a release moves `latest` or publishes release tags and
+installers; [`next-image.yml`](.github/workflows/next-image.yml) publishes only
+`:next` and `:next-<sha>` from the `next` branch after CI succeeds.
 
 Do not move a release tag after pushing it; fix the release in a new version.
 

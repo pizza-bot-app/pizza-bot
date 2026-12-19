@@ -1,0 +1,212 @@
+name: Next image
+
+# Publishes a multi-architecture backend image for the `next` branch to GHCR
+# (`:next` and `:next-<short-sha>`) after CI succeeds on a push to `next`, or on
+# demand via workflow_dispatch. Never touches `latest` or release tags.
+# No dependency or image caches: claude.yml runs pull request code in main's
+# cache scope, and published images must not restore anything it could have
+# written.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [next]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: next-image
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'next' &&
+        github.event.workflow_run.head_repository.full_name == github.repository
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should-publish: ${{ steps.target.outputs.should_publish }}
+      sha: ${{ steps.target.outputs.sha }}
+      short-sha: ${{ steps.target.outputs.short_sha }}
+    steps:
+      - name: Resolve target commit on next
+        id: target
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if ! tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/next" --jq .object.sha)"; then
+            echo "::error::Could not resolve refs/heads/next in ${GITHUB_REPOSITORY}"
+            exit 1
+          fi
+          if [[ ! "$tip" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Unexpected SHA for refs/heads/next: $tip"
+            exit 1
+          fi
+
+          # Ignore stale CI completions (e.g., an older run re-executed later)
+          # so `:next` never moves backwards.
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            sha="$WORKFLOW_RUN_SHA"
+            if [[ "$sha" != "$tip" ]]; then
+              echo "Skipping stale CI run for ${sha:0:7}; next is at ${tip:0:7}" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "should_publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            sha="$tip"
+          fi
+
+          short_sha="${sha:0:7}"
+          echo "Publishing next image for ${short_sha} (${sha})" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "should_publish=true"
+            echo "sha=$sha"
+            echo "short_sha=$short_sha"
+          } >> "$GITHUB_OUTPUT"
+
+  # Each architecture is built, smoked, and pushed by digest on its own runner,
+  # so neither tag moves unless both legs pass; `publish` then names the index.
+  image:
+    needs: resolve
+    if: success() && needs.resolve.outputs.should-publish == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+
+      # workflow_run executes in the default branch's context, so override the
+      # revision and version labels to match the checked-out `next` commit.
+      - name: Resolve image labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.resolve.outputs.sha }}
+            org.opencontainers.image.version=next-${{ needs.resolve.outputs.short-sha }}
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: image
+        uses: ./.github/actions/backend-image
+        with:
+          use-cache: "false"
+          push-image: ghcr.io/${{ github.repository }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Record digest
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          if [[ -z "$DIGEST" ]]; then
+            echo "::error::The backend image was not pushed"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [resolve, image]
+    if: success() && needs.resolve.outputs.should-publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      SHORT_SHA: ${{ needs.resolve.outputs.short-sha }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Resolve published tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=next
+            type=raw,value=next-${{ needs.resolve.outputs.short-sha }}
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push multi-architecture index
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          sources=()
+          for digest in "$RUNNER_TEMP"/digests/*; do
+            sources+=("$IMAGE@sha256:$(basename "$digest")")
+          done
+          if (( ${#sources[@]} != 2 )); then
+            echo "::error::Expected 2 architecture digests, found ${#sources[@]}"
+            exit 1
+          fi
+
+          tags=()
+          while IFS= read -r tag; do
+            [[ -n "$tag" ]] && tags+=(--tag "$tag")
+          done <<<"$TAGS"
+
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+
+      - name: Verify published platforms
+        run: |
+          tag="next-$SHORT_SHA"
+          platforms="$(
+            docker buildx imagetools inspect --raw "$IMAGE:$tag" |
+              jq -r '.manifests[].platform | "\(.os)/\(.architecture)"' | sort -u
+          )"
+          for expected in linux/amd64 linux/arm64; do
+            if ! grep -qx "$expected" <<<"$platforms"; then
+              echo "::error::$IMAGE:$tag is missing $expected"
+              exit 1
+            fi
+          done
+          echo "published $IMAGE:next and $IMAGE:$tag for $(paste -sd' ' - <<<"$platforms")" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
