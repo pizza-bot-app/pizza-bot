@@ -49,7 +49,6 @@ export function McpServersModule({
     <ResourceModule
       items={servers}
       getId={(s) => s.id}
-      getItemTitle={(s) => s.id}
       icon={<Cable size={18} />}
       emptyIcon={<Cable size={40} strokeWidth={1} />}
       title={L.mcpSection}

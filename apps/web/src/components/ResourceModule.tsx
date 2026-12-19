@@ -48,7 +48,6 @@ interface PendingConfirmation {
 export interface ResourceModuleProps<T> {
   items: T[];
   getId: (item: T) => string;
-  getItemTitle?: (item: T) => string;
   /** Opens on this item instead of the first one. */
   focusId?: string;
   icon: ReactNode;
@@ -81,7 +80,6 @@ export function initialResourceSelection<T>(
 export function ResourceModule<T>({
   items,
   getId,
-  getItemTitle,
   focusId,
   icon,
   emptyIcon,
@@ -200,8 +198,7 @@ export function ResourceModule<T>({
         mobileHeader={
           viewing ? (
             <DetailHeader
-              title={getItemTitle ? getItemTitle(selected) : title}
-              backLabel={`Back to ${(backSectionLabel ?? title).toLowerCase()}`}
+              backLabel={backSectionLabel ?? title}
               onBack={() => setSelection(null)}
             />
           ) : undefined

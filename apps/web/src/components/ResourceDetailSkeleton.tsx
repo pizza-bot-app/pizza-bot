@@ -35,8 +35,7 @@ export function ResourceEditorSkeleton({
     <div className="resource-editor">
       <DetailHeader
         inline
-        title={title}
-        backLabel={`Back to ${sectionLabel.toLowerCase()}`}
+        backLabel={sectionLabel}
         onBack={onCancel}
       />
       <header className="resource-editor-head">

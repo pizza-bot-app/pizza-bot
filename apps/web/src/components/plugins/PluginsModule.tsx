@@ -53,7 +53,6 @@ export function PluginsModule({
     <ResourceModule
       items={plugins}
       getId={(plugin) => plugin.name}
-      getItemTitle={(plugin) => plugin.displayName ?? plugin.name}
       focusId={focusName}
       icon={<Puzzle size={18} />}
       emptyIcon={<Puzzle size={40} strokeWidth={1} />}

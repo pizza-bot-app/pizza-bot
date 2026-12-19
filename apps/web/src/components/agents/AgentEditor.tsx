@@ -114,14 +114,11 @@ export function AgentEditor({
     }
   };
 
-  const editorTitle = isNew ? `New ${L.agent}` : `${customizing ? "Customize" : "Edit"} ${agent?.name}`;
-
   return (
     <div className="resource-editor">
       <DetailHeader
         inline
-        title={editorTitle}
-        backLabel={`Back to ${L.agentsSection.toLowerCase()}`}
+        backLabel={L.agentsSection}
         onBack={onCancel}
       />
       <header className="resource-editor-head">

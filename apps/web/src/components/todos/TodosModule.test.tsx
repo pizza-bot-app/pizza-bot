@@ -134,7 +134,8 @@ describe("InboxTodoPane", () => {
         onBack={vi.fn()}
       />,
     );
-    expect(html).toContain('aria-label="Back to inbox"');
+    expect(html).toContain(">Inbox</span>");
+    expect(html).not.toContain(">Todos</span>");
     expect(html).toContain("Follow up with vendor");
   });
 });

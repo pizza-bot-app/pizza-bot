@@ -81,7 +81,6 @@ export function TriggerModule({
     <ResourceModule
       items={ofKind}
       getId={(t) => t.id}
-      getItemTitle={triggerLabel}
       icon={<Workflow size={18} />}
       emptyIcon={<EmptyIcon size={40} strokeWidth={1} />}
       title={L.automationsSection}

@@ -126,8 +126,7 @@ export function ProvidersSettings({
         >
           <DetailHeader
             inline
-            title={p.label}
-            backLabel={`Back to ${L.providersTitle.toLowerCase()}`}
+            backLabel={L.settingsProvidersCategory}
             onBack={() => onSelectProvider(null)}
             className="settings-provider-header"
           />

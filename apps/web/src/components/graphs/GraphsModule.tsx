@@ -44,7 +44,6 @@ export function GraphsModule({
     <ResourceModule
       items={graphs}
       getId={(g) => g.id}
-      getItemTitle={(g) => g.name}
       {...(focusId ? { focusId } : {})}
       icon={<Network size={18} />}
       emptyIcon={<Network size={40} strokeWidth={1} />}

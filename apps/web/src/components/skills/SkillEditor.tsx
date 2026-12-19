@@ -84,18 +84,15 @@ export function SkillEditor({ skill, onSave, onGenerate, removalAction, customiz
     }
   };
 
-  const editorTitle = isNew ? `New ${L.skill}` : `${customizing ? "Customize" : "Edit"} ${skill?.name}`;
-
   return (
     <div className="resource-editor">
       <DetailHeader
         inline
-        title={editorTitle}
-        backLabel={`Back to ${L.skillsSection.toLowerCase()}`}
+        backLabel={L.skillsSection}
         onBack={onCancel}
       />
       <header className="resource-editor-head">
-        <h2 className="resource-editor-title">{editorTitle}</h2>
+        <h2 className="resource-editor-title">{isNew ? `New ${L.skill}` : `${customizing ? "Customize" : "Edit"} ${skill?.name}`}</h2>
       </header>
 
       <div className="resource-editor-body">

@@ -29,7 +29,6 @@ export function MemoriesModule({ memories, onCreate, onUpdate, onDelete, onGetCo
     <ResourceModule
       items={memories}
       getId={(m) => m.id}
-      getItemTitle={(m) => m.id}
       icon={<Brain size={18} />}
       emptyIcon={<Brain size={40} strokeWidth={1} />}
       title={L.memoriesSection}
@@ -223,18 +222,15 @@ function MemoryEditor({
     }
   };
 
-  const editorTitle = isNew ? `New ${L.memory}` : `Edit ${id}`;
-
   return (
     <div className="resource-editor">
       <DetailHeader
         inline
-        title={editorTitle}
-        backLabel={`Back to ${L.memoriesSection.toLowerCase()}`}
+        backLabel={L.memoriesSection}
         onBack={onCancel}
       />
       <header className="resource-editor-head">
-        <h2 className="resource-editor-title">{editorTitle}</h2>
+        <h2 className="resource-editor-title">{isNew ? `New ${L.memory}` : `Edit ${id}`}</h2>
       </header>
 
       <div className="resource-editor-body">

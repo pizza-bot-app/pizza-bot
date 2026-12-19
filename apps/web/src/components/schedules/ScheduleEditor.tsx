@@ -114,19 +114,21 @@ export function ScheduleEditor({
     }
   };
 
-  const editorTitle = isNew ? `New ${noun.toLowerCase()}` : `Edit ${noun.toLowerCase()}`;
   const sectionLabel = kind === "cron" ? L.schedulesSection : L.webhooksSection;
 
   return (
     <div className="schedule-editor">
       <DetailHeader
         inline
-        title={editorTitle}
-        backLabel={`Back to ${sectionLabel.toLowerCase()}`}
+        backLabel={sectionLabel}
         onBack={onCancel}
       />
       <header className="schedule-editor-head">
-        <h2 className="schedule-editor-title">{editorTitle}</h2>
+        <h2 className="schedule-editor-title">
+          {isNew
+            ? `New ${noun.toLowerCase()}`
+            : `Edit ${noun.toLowerCase()}`}
+        </h2>
       </header>
 
       <div className="schedule-editor-body">

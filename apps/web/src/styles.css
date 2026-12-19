@@ -1986,6 +1986,17 @@ textarea.field-input { resize: vertical; line-height: 1.5; }
   border-radius: 8px; transition: background .15s, color .15s;
 }
 .chat-header-back:hover { background: var(--panel-2); color: var(--text); }
+.detail-header-back {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 36px; padding: 0 10px 0 4px; margin-left: -6px; min-width: 0;
+  border: 0; border-radius: 8px; background: transparent;
+  color: var(--text); font-size: 15px; font-weight: 600; cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.detail-header-back > svg { flex: 0 0 auto; color: var(--dim); }
+.detail-header-back > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail-header-back:hover { background: var(--panel-2); }
+.detail-header-back:hover > svg { color: var(--text); }
 .detail-header-mobile { display: none; }
 
 .pane-drawer-backdrop {
@@ -2061,8 +2072,6 @@ textarea.field-input { resize: vertical; line-height: 1.5; }
     position: sticky; top: 0; z-index: 2;
     margin: calc(-1 * var(--detail-pad)) calc(-1 * var(--detail-pad)) 16px;
   }
-  .resource-editor:has(.detail-header-inline) > .resource-editor-head,
-  .schedule-editor:has(.detail-header-inline) > .schedule-editor-head { display: none; }
 
   .has-sidebar .sidebar,
   .resource-list { border-right: 0; }

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { ChevronLeft } from "lucide-react";
 
 export interface DetailHeaderProps {
-  title: string;
+  /** Destination shown beside the back chevron (e.g. "Inbox", "Todos", "Schedules"). */
   backLabel: string;
   onBack: () => void;
   actions?: ReactNode;
@@ -14,7 +14,6 @@ export interface DetailHeaderProps {
 }
 
 export function DetailHeader({
-  title,
   backLabel,
   onBack,
   actions,
@@ -28,19 +27,10 @@ export function DetailHeader({
         inline ? " detail-header-inline" : ""
       }${className ? ` ${className}` : ""}`}
     >
-      <button
-        type="button"
-        className="chat-header-back"
-        onClick={onBack}
-        aria-label={backLabel}
-      >
-        <ChevronLeft size={22} />
+      <button type="button" className="detail-header-back" onClick={onBack}>
+        <ChevronLeft size={20} aria-hidden="true" />
+        <span>{backLabel}</span>
       </button>
-      <div className="chat-header-text">
-        <div className="chat-header-title">
-          <span className="chat-header-title-label">{title}</span>
-        </div>
-      </div>
       {actions && <div className="chat-header-actions">{actions}</div>}
     </header>
   );

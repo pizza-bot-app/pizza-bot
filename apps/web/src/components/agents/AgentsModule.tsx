@@ -72,7 +72,6 @@ export function AgentsModule(props: AgentsModuleProps) {
     <ResourceModule
       items={catalog}
       getId={(a) => a.id}
-      getItemTitle={(a) => a.name}
       icon={<Bot size={18} />}
       emptyIcon={<Bot size={40} strokeWidth={1} />}
       title={L.agentsSection}

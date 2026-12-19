@@ -66,8 +66,7 @@ export function InboxTodoPane({
     <div className="inbox-todo-pane">
       {onBack && (
         <DetailHeader
-          title={todo.title || L.todo}
-          backLabel={`Back to ${L.inboxSection.toLowerCase()}`}
+          backLabel={L.inboxSection}
           onBack={onBack}
         />
       )}

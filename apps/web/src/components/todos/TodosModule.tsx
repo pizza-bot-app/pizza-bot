@@ -215,8 +215,7 @@ export function TodosModule({
         mobileHeader={
           selected ? (
             <DetailHeader
-              title={selected.title || L.todo}
-              backLabel={`Back to ${L.todosSection.toLowerCase()}`}
+              backLabel={L.todosSection}
               onBack={() => setSelectedId(null)}
             />
           ) : undefined

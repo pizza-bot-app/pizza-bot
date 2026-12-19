@@ -146,18 +146,18 @@ export function McpServerEditor({
   };
 
   const cancel = () => onCancel(dirty);
-  const editorTitle = isNew ? `New ${L.mcpServer}` : `Edit ${server?.id}`;
 
   return (
     <div className="resource-editor">
       <DetailHeader
         inline
-        title={editorTitle}
-        backLabel={`Back to ${L.mcpSection.toLowerCase()}`}
+        backLabel={L.mcpSection}
         onBack={cancel}
       />
       <header className="resource-editor-head">
-        <h2 className="resource-editor-title">{editorTitle}</h2>
+        <h2 className="resource-editor-title">
+          {isNew ? `New ${L.mcpServer}` : `Edit ${server?.id}`}
+        </h2>
       </header>
 
       <div className="resource-editor-body">
