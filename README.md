@@ -126,6 +126,7 @@ configuration persists only environment-variable references.
 | OpenRouter | `openrouter` | — |
 | Opper | `opper` | — |
 | Requesty | `requesty` | Optional base URL, such as `https://router.eu.requesty.ai/v1` for the EU. |
+| Scrokroad | `scrokroad` | — |
 | TrustedRouter | `trustedrouter` | Privacy presets such as `trustedrouter/zdr`, or `{"min_privacy": 2}` in **Advanced request JSON**. |
 | UberLLM | `uberllm` | — |
 
