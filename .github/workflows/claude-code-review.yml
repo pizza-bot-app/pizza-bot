@@ -140,7 +140,7 @@ jobs:
             --model global.anthropic.claude-opus-5-5
             --max-turns 120
             --allowedTools "Agent,Task,Skill,Glob,Grep,LS,Read,Write,mcp__playwright,mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(npx vitest:*),Bash(npx tsx:*),Bash(npx tsc:*),Bash(npm test:*),Bash(npm run:*)"
-            ${{ steps.ui.outputs.started == 'true' && format('--mcp-config {0} --append-system-prompt-file .github/prompts/ui-screenshots.md', steps.ui.outputs.mcp_config) || '' }}
+            ${{ steps.ui.outputs.started == 'true' && format('--mcp-config ''{0}'' --append-system-prompt-file .github/prompts/ui-screenshots.md', steps.ui.outputs.mcp_config) || '' }}
             --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["ship","block"]},"blocking_findings":{"type":"integer","minimum":0},"summary":{"type":"string"},"files_reviewed":{"type":"array","items":{"type":"string"}}},"required":["verdict","blocking_findings","summary","files_reviewed"],"additionalProperties":false}'
 
       - if: always() && steps.ui.outputs.started == 'true'
