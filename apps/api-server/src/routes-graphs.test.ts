@@ -134,4 +134,35 @@ describe("graph routes", () => {
     expect(await (await app.request("/threads/run/graph")).json()).toMatchObject({ id: "digest" });
     expect((await app.request("/threads/chat/graph")).status).toBe(404);
   });
+
+  it("returns a generated draft, rejects an empty prompt, and redacts failures", async () => {
+    const { host } = setup();
+    const draft = { spec: { ...spec, id: "digest" }, errors: [] };
+    let fail = false;
+    Object.assign(host, {
+      generateGraphDraft: async (prompt: string) => {
+        if (fail) throw new Error("upstream failed with Authorization: Bearer sk-secret-123");
+        return { ...draft, prompt };
+      },
+    });
+    const app = graphRoutes(host);
+    const post = (body: unknown) => app.request("/graphs/generate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    const ok = await post({ prompt: "  greet someone  " });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ ...draft, prompt: "greet someone" });
+
+    expect((await post({ prompt: " " })).status).toBe(400);
+
+    fail = true;
+    const failed = await post({ prompt: "greet" });
+    expect(failed.status).toBe(500);
+    const payload = (await failed.json()) as { error: string; detail: string };
+    expect(payload.error).toBe("generate_failed");
+    expect(payload.detail).not.toContain("sk-secret-123");
+  });
 });

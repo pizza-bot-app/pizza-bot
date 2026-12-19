@@ -858,6 +858,9 @@ export function App() {
                 client={client}
                 listing={graphs.listing}
                 onOpenRun={onOpenGraphRun}
+                onSave={graphs.save}
+                onDelete={graphs.remove}
+                onGenerate={graphs.generate}
               />
             </div>
           ) : view === "memories" ? (

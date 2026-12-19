@@ -1,0 +1,217 @@
+/** Drafts a graph spec from a description, feeding validation errors back to the model until it parses. */
+import { AIMessage, HumanMessage, SystemMessage, type BaseMessage } from "@langchain/core/messages";
+import { GRAPH_ID_PATTERN, parseGraphSpec } from "@pizza-bot/core";
+import { parseSkillDraftJson } from "./skill-generator.js";
+
+export interface GraphGeneratorTool {
+  ref: string;
+  description: string;
+  inputSchema?: unknown;
+}
+
+export interface GraphGeneratorAgent {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface GraphGeneratorContext {
+  tools: readonly GraphGeneratorTool[];
+  agents: readonly GraphGeneratorAgent[];
+  /** Ids already on disk, which a new draft must not overwrite. */
+  takenIds: ReadonlySet<string>;
+}
+
+/** `errors` is empty when `spec` is valid; otherwise it is the last attempt, left for the user to fix. */
+export interface GraphDraft {
+  spec: Record<string, unknown>;
+  errors: string[];
+}
+
+export type GraphCompletion = (messages: BaseMessage[]) => Promise<string>;
+
+const MAX_REPAIRS = 2;
+const MAX_SCHEMA_CHARS = 2_000;
+
+export function buildGraphGeneratorPrompt(
+  tools: readonly GraphGeneratorTool[],
+  agents: readonly GraphGeneratorAgent[],
+): string {
+  const toolList =
+    tools.length > 0
+      ? tools.map(toolLine).join("\n")
+      : '(no tools are connected — do not use "tool" steps; use "agent" steps for work that needs tools)';
+  const agentList =
+    agents.length > 0
+      ? agents.map(({ id, name, description }) => `- ${id} (${name}): ${description}`).join("\n")
+      : '(none — omit "agentId" so the step runs the assistant)';
+
+  return [
+    "You design automation graphs for a chat app called Pizza Bot. A graph is a",
+    "fixed workflow: steps run along edges, each reading from and writing to one",
+    "shared state object. A schedule, a webhook, or the user starts a run with an",
+    "`input` object. Given a description of the workflow the user wants, produce a",
+    "complete graph spec.",
+    "",
+    "Return ONLY a single JSON object — no markdown, no prose, no code fences —",
+    "with exactly these fields:",
+    "",
+    '- "id": lowercase letters, digits, - or _ (for example "daily-digest").',
+    '- "name": a short, human-friendly name (2–5 words).',
+    '- "description": one or two sentences: what the graph does and which `input`',
+    "  fields a run expects.",
+    '- "nodes": the steps, described below.',
+    '- "edges": an array of {"from": ..., "to": ...}.',
+    "",
+    "Run input:",
+    '- A schedule or webhook starts the run with input {"trigger": {"id", "name",',
+    '  "reason", "scheduledAt"}, "prompt": <the trigger\'s text, if set>, "body": <a',
+    '  webhook\'s JSON payload, if any>}. A run started by hand gets whatever object',
+    "  the user passes.",
+    "- Use input fields exactly as the user names them. Otherwise read a scheduled",
+    "  workflow's instructions from {{input.prompt}} and a webhook's data from",
+    "  {{input.body}} or {{input.body.<field>}}.",
+    "",
+    "State and templates:",
+    '- State starts as {"input": <run input>}. Each step writes one state key, its',
+    '  "output"; a "transform" writes each key of its "set" instead.',
+    "- Any string in a step's prompt, system, args, or set may hold {{path}}",
+    "  placeholders: a dot path into state such as {{input.topic}} or {{summary.title}}.",
+    "  A string that is exactly one placeholder passes the value through unchanged (an",
+    "  object stays an object); otherwise the value is inserted as text. There are no",
+    "  expressions, filters, or functions.",
+    "- Step ids and state keys start with a letter and use only letters, digits, and _.",
+    '  None may be "input", "start", "end", or "messages", and no step id may equal a',
+    "  state key: name steps after actions (fetch_news) and outputs after values (news).",
+    "",
+    'Step types. Every step has "id", "type", and optionally a short "label":',
+    '- "llm": one model call. "prompt", optional "system", and "output". The reply is',
+    '  text. Add "schema" (a JSON Schema with "type": "object") only when a later step',
+    "  needs specific fields of the reply; prefer text otherwise.",
+    '- "agent": the assistant works on "prompt" with its own tools and judgment and',
+    '  writes its report to "output". Set "agentId" to hand the step to one of the',
+    "  specialists listed below instead. Use this for open-ended work.",
+    '- "tool": calls one tool directly. "tool" is a ref from the list below, "args" an',
+    "  object matching that tool's input schema (values may use placeholders), and",
+    '  "output" receives the result.',
+    '- "human": pauses the run until the user answers "prompt"; the answer goes to',
+    '  "output". With "choices" (a state path to an array) the user picks from that',
+    '  list, and "multiple": true lets them pick several.',
+    '- "transform": "set" maps state keys to values (placeholders allowed), to copy or',
+    "  reshape values without a model call.",
+    '- "branch": routes the run. "cases" is [{"when": {"path", "op", "value"}, "to"}],',
+    '  checked in order, and "default" is where the run goes when none matches. "to"',
+    '  and "default" name a step id or "end". ops: eq, neq, gt, gte, lt, lte, contains',
+    "  (substring or array member), and exists, truthy, empty (these take no value). A",
+    '  branch writes no state and never appears as an edge\'s "from".',
+    "",
+    "Edges:",
+    '- {"from": "start", "to": <first step>} begins the run; route to "end" to finish.',
+    "- Every step except a branch needs an outgoing edge, and every step must be",
+    "  reachable from start. A loop must pass through a branch so it can exit.",
+    "- Keep the graph as small as the workflow allows, usually 2–8 steps.",
+    "",
+    'Available tools (for "tool" steps):',
+    toolList,
+    "",
+    'Available specialists (for an "agent" step\'s "agentId"):',
+    agentList,
+    "",
+    "Use only those tool refs and specialist ids. Output must be valid JSON",
+    "parseable by JSON.parse.",
+  ].join("\n");
+}
+
+function toolLine({ ref, description, inputSchema }: GraphGeneratorTool): string {
+  const line = `- ${ref}: ${description}`;
+  if (inputSchema === undefined) return line;
+  const schema = JSON.stringify(inputSchema);
+  return schema.length <= MAX_SCHEMA_CHARS
+    ? `${line}\n  input schema: ${schema}`
+    : `${line}\n  (input schema too large to list; infer args from the description)`;
+}
+
+export function buildGraphRepairPrompt(errors: readonly string[]): string {
+  return [
+    "That graph spec is invalid:",
+    ...errors.map((error) => `- ${error}`),
+    "",
+    "Return the complete corrected graph spec as a single JSON object, following",
+    "the same rules.",
+  ].join("\n");
+}
+
+/** Gives the draft a usable id that no saved graph has, and a name. */
+export function normalizeGraphDraft(
+  raw: Record<string, unknown>,
+  takenIds: ReadonlySet<string>,
+): Record<string, unknown> {
+  const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : "New Graph";
+  const proposed = typeof raw.id === "string" && GRAPH_ID_PATTERN.test(raw.id) ? raw.id : slugifyId(name);
+  return { ...raw, id: uniqueId(proposed, takenIds), name };
+}
+
+/** Errors a run would hit that the spec schema cannot see: refs to tools or specialists that do not exist. */
+export function graphReferenceErrors(
+  spec: Record<string, unknown>,
+  context: Pick<GraphGeneratorContext, "tools" | "agents">,
+): string[] {
+  if (!Array.isArray(spec.nodes)) return [];
+  const tools = new Set(context.tools.map(({ ref }) => ref));
+  const agents = new Set(context.agents.map(({ id }) => id));
+  const errors: string[] = [];
+  for (const node of spec.nodes as Array<Record<string, unknown>>) {
+    if (node?.type === "tool" && typeof node.tool === "string" && !tools.has(node.tool)) {
+      errors.push(`node "${String(node.id)}" uses tool "${node.tool}", which is not in the available tools`);
+    }
+    if (node?.type === "agent" && typeof node.agentId === "string" && !agents.has(node.agentId)) {
+      errors.push(`node "${String(node.id)}" uses specialist "${node.agentId}", which is not available`);
+    }
+  }
+  return errors;
+}
+
+export async function generateGraphDraft(
+  complete: GraphCompletion,
+  prompt: string,
+  context: GraphGeneratorContext,
+): Promise<GraphDraft> {
+  const messages: BaseMessage[] = [
+    new SystemMessage(buildGraphGeneratorPrompt(context.tools, context.agents)),
+    new HumanMessage(prompt),
+  ];
+  let draft: GraphDraft | undefined;
+  for (let attempt = 0; attempt <= MAX_REPAIRS; attempt++) {
+    const reply = await complete(messages);
+    let errors: string[];
+    try {
+      const spec = normalizeGraphDraft(parseSkillDraftJson(reply), context.takenIds);
+      const parsed = parseGraphSpec(spec);
+      errors = parsed.ok ? graphReferenceErrors(spec, context) : parsed.errors;
+      draft = { spec, errors };
+    } catch {
+      errors = ["the reply did not contain a JSON object"];
+    }
+    if (draft && draft.errors.length === 0) return draft;
+    messages.push(new AIMessage(reply), new HumanMessage(buildGraphRepairPrompt(errors)));
+  }
+  if (!draft) throw new Error("model reply did not contain a JSON object");
+  return draft;
+}
+
+function slugifyId(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 56);
+  return slug || "graph";
+}
+
+function uniqueId(id: string, takenIds: ReadonlySet<string>): string {
+  if (!takenIds.has(id)) return id;
+  for (let n = 2; ; n++) {
+    const candidate = `${id.slice(0, 60)}-${n}`;
+    if (!takenIds.has(candidate)) return candidate;
+  }
+}

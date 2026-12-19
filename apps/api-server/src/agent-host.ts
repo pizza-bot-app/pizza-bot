@@ -123,6 +123,12 @@ import {
   type GeneratorTool,
   type SkillDraft,
 } from "./skill-generator.js";
+import {
+  generateGraphDraft,
+  type GraphDraft,
+  type GraphGeneratorTool,
+} from "./graph-generator.js";
+import { toJsonSchema } from "@langchain/core/utils/json_schema";
 import { getLogger, redactDiagnosticText } from "@pizza-bot/logging";
 
 const mcpLog = getLogger("mcp");
@@ -414,6 +420,15 @@ function toolDescription(tool: unknown, fallback: string): string {
   return typeof description === "string" && description.trim()
     ? description.trim()
     : fallback;
+}
+
+function toolInputSchema(tool: unknown): unknown {
+  if (!tool || typeof tool !== "object" || !("schema" in tool)) return undefined;
+  try {
+    return toJsonSchema((tool as { schema: Parameters<typeof toJsonSchema>[0] }).schema);
+  } catch {
+    return undefined;
+  }
 }
 
 export class AgentHost {
@@ -974,6 +989,42 @@ export class AgentHost {
     ])) as AIMessage;
 
     return normalizeAgentDraft(parseSkillDraftJson(aiMessageText(reply)), tools);
+  }
+
+  async generateGraphDraft(prompt: string): Promise<GraphDraft> {
+    await this.warmup;
+    await this.initialMcpStartup;
+    const model = await this.graphs!.buildDefaultModel();
+
+    const catalog = await this.toolCatalog();
+    const tools: GraphGeneratorTool[] = Object.entries(catalog).flatMap(([server, names]) =>
+      names.map((name) => {
+        const ref = `mcp:${server}:${name}`;
+        const inputSchema = toolInputSchema(this.mcpTools[ref]);
+        return {
+          ref,
+          description: toolDescription(this.mcpTools[ref], name),
+          ...(inputSchema === undefined ? {} : { inputSchema }),
+        };
+      }),
+    );
+    const ready = new Set(
+      (this.graphs?.agentAvailability() ?? []).filter((s) => s.status === "ready").map((s) => s.id),
+    );
+    const agents = [...this.agentInventory.values()]
+      .filter((agent) => this.agentEnabled(agent) && ready.has(agent.id))
+      .map(({ id, name, description }) => ({ id, name, description }));
+    const listing = await this.graphRegistry.list();
+    const takenIds = new Set([
+      ...listing.graphs.map((graph) => graph.id),
+      ...listing.invalid.map(({ file }) => file.replace(/\.json$/, "")),
+    ]);
+
+    return generateGraphDraft(
+      async (messages) => aiMessageText((await model.invoke(messages)) as AIMessage),
+      prompt,
+      { tools, agents, takenIds },
+    );
   }
 
   get plugins(): LoadedPlugins | undefined {

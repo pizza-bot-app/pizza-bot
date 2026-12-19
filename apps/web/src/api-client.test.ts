@@ -797,6 +797,21 @@ describe("ApiClient", () => {
     });
   });
 
+  it("joins a list of validation problems into one detail", async () => {
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({ error: "invalid", detail: ["no edge leaves start", 'node "a" has no outgoing edge'] }),
+          { status: 400 },
+        )) as unknown as typeof fetch,
+    });
+    const error = await client
+      .saveGraph({ id: "g", name: "G", nodes: [], edges: [] })
+      .catch((cause: unknown) => cause);
+    expect(errorMessage(error)).toBe('no edge leaves start; node "a" has no outgoing edge');
+  });
+
   it("shows a rejected request's own sentence as the user message", () => {
     const rejected = new ApiError(
       "update provider",

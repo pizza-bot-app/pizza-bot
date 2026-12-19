@@ -646,6 +646,12 @@ with no expressions, so a graph without `llm`/`agent` nodes is deterministic.
   list a later `human` step picks from. The `empty` condition op matches an
   absent value, `""`, `[]`, or `{}`, so a branch can skip work when nothing was
   picked.
+- **Authoring.** The Graphs view edits a spec as JSON, checked by
+  `parseGraphSpec` as you type, beside a live preview. `POST /graphs/generate`
+  drafts one with the default model from the connected MCP tools (with their
+  input schemas) and the ready agents. It sends validation errors, and refs to
+  tools or agents that don't exist, back to the model for up to two repairs, then
+  returns `{ spec, errors }` without saving. A draft never takes an id already on disk.
 - **Recovery** replays a crashed graph occurrence on its own thread with
   `continueFromCheckpoint`. If the thread has a checkpoint, the run resumes it
   instead of re-running finished nodes. If it has none, the run starts from the

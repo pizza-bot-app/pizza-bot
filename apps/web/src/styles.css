@@ -2262,6 +2262,20 @@ select:focus-visible,
 .graph-canvas { position: relative; width: 100%; height: 100%; min-height: 0; }
 .graph-canvas-loading { display: flex; align-items: center; justify-content: center; color: var(--dim); }
 .graph-preview { height: 280px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.graph-editor-empty { display: flex; align-items: center; justify-content: center; height: 100%; margin: 0; font-size: 13px; color: var(--dim); }
+.graph-editor-spec { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.resource-editor.graph-editor { max-width: 1400px; }
+.graph-editor-split { display: flex; flex-direction: column; gap: 18px; }
+.graph-editor-spec-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* Keep the breakpoint in sync with SPLIT_QUERY in GraphEditor.tsx. */
+@media (min-width: 1200px) {
+  .graph-editor-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  /* The diagram stays in view while a long spec scrolls beside it. */
+  .graph-editor-preview { position: sticky; top: 0; }
+  .graph-editor-preview .graph-preview { height: 560px; }
+  .graph-editor-spec { min-height: 560px; }
+}
+.graph-editor-errors { margin: 0; padding-left: 18px; font-size: 13px; color: var(--danger, #e5484d); }
 .graph-canvas .react-flow {
   --xy-background-color: var(--bg);
   --xy-background-pattern-color: var(--border);

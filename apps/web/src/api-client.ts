@@ -548,6 +548,21 @@ export class ApiClient {
     return this.optional("get run graph", `/threads/${encodeURIComponent(threadId)}/graph`);
   }
 
+  /** Replaces any graph saved under the spec's id. */
+  async saveGraph(spec: GraphSpec): Promise<GraphSpec> {
+    return this.json("save graph", `/graphs/${encodeURIComponent(spec.id)}`, { method: "PUT", body: spec });
+  }
+
+  /** Refused (409) while a trigger targets the graph or any of its runs exist. */
+  async deleteGraph(id: string): Promise<boolean> {
+    return deletedFlag(await this.json("delete graph", `/graphs/${encodeURIComponent(id)}`, { method: "DELETE" }));
+  }
+
+  /** Drafts a graph from a description; a draft the model could not make valid carries its errors. */
+  async generateGraph(prompt: string): Promise<GraphDraft> {
+    return this.json("generate graph", "/graphs/generate", { method: "POST", body: { prompt } });
+  }
+
   async listGraphRuns(id: string): Promise<ThreadInfo[]> {
     return this.json("list graph runs", `/graphs/${encodeURIComponent(id)}/runs`);
   }
@@ -813,9 +828,11 @@ async function apiError(action: string, res: Response): Promise<ApiError> {
     .json()
     .then((body: unknown) => {
       if (body && typeof body === "object") {
-        const b = body as { detail?: string; error?: string; message?: string };
+        const b = body as { detail?: string | string[]; error?: string; message?: string };
+        // Validation routes answer with a list of problems.
+        const detail = Array.isArray(b.detail) ? b.detail.join("; ") : b.detail;
         return {
-          detail: b.detail ?? b.message ?? b.error,
+          detail: detail ?? b.message ?? b.error,
           code: b.error,
         };
       }
@@ -891,6 +908,11 @@ export interface AgentMemory {
 export interface GraphListing {
   graphs: GraphSpec[];
   invalid: Array<{ file: string; errors: string[] }>;
+}
+
+export interface GraphDraft {
+  spec: Record<string, unknown>;
+  errors: string[];
 }
 
 export interface FolderInfo {
