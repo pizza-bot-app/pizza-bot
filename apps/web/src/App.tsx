@@ -776,8 +776,9 @@ export function App() {
     (threadTitles.has(activeThreadId) || threadAgentIds.has(activeThreadId));
   const active = useThreadSliceReadOnly(activeGraphId ? null : activeThreadId);
   const railVisible = showRail && !activeGraphId;
-  const contentRef = useRef<HTMLElement>(null);
-  useSwipeBack(contentRef, { enabled: isMobile && !showMobileList && !railVisible, onBack: onBackToList });
+  // State rather than a ref, so the gesture re-attaches whenever <main> remounts (e.g. after another tab).
+  const [contentElement, setContentElement] = useState<HTMLElement | null>(null);
+  useSwipeBack(contentElement, { enabled: isMobile && !showMobileList && !railVisible, onBack: onBackToList });
   const delegations = active.delegations;
   const status = active.status;
   const isRunning = status === "streaming";
@@ -1034,7 +1035,7 @@ export function App() {
                   onFocusComposer={focusComposer}
                 />
 
-                <main className="content" ref={contentRef}>
+                <main className="content" ref={setContentElement}>
                   <div className={panesClass(railVisible)}>
                     <section className="chat-pane">
                       {activeThreadId && activeTodo && (

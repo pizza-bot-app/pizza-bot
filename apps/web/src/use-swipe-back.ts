@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, type RefObject } from "react";
+import { useEffect, useEffectEvent } from "react";
 import { releaseVelocity, type SwipeSample } from "./lib/swipe-gesture.js";
 
 const DIRECTION_THRESHOLD = 10;
@@ -48,17 +48,16 @@ interface SwipeBackState {
 }
 
 /**
- * Drags `ref`'s element right to go back. Writes the transform straight to the DOM so a
+ * Drags `element` right to go back. Writes the transform straight to the DOM so a
  * drag never re-renders the host; while active the element carries `swipe-back-active`.
  */
 export function useSwipeBack(
-  ref: RefObject<HTMLElement | null>,
+  element: HTMLElement | null,
   { enabled, onBack }: { enabled: boolean; onBack: () => void },
 ): void {
   const goBack = useEffectEvent(onBack);
 
   useEffect(() => {
-    const element = ref.current;
     if (!enabled || !element) return;
 
     let swipe: SwipeBackState | null = null;
@@ -84,6 +83,12 @@ export function useSwipeBack(
       swipe ? Array.from(event.changedTouches).find((touch) => touch.identifier === swipe?.touchId) : undefined;
 
     const onTouchStart = (event: TouchEvent) => {
+      // A second finger mid-drag abandons the swipe; nothing else would put the pane back.
+      if (swipe?.direction === "horizontal") {
+        swipe = null;
+        settle(0);
+        return;
+      }
       swipe = null;
       if (settleTimer !== undefined || event.touches.length !== 1) return;
       const target = event.target;
@@ -153,5 +158,5 @@ export function useSwipeBack(
       window.clearTimeout(settleTimer);
       clearStyles();
     };
-  }, [enabled, ref]);
+  }, [enabled, element]);
 }
