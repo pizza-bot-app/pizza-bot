@@ -32,6 +32,7 @@ import { todoRoutes } from "./routes-todos.js";
 import { logRoutes } from "./routes-logs.js";
 import { localFolderRoutes } from "./routes-local-folders.js";
 import { mountWebApp } from "./routes-web.js";
+import { pushRoutes } from "./routes-push.js";
 import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from "./request-limits.js";
 import {
   configureLogging,
@@ -247,6 +248,7 @@ export function buildApp(
   app.route("/", mcpRoutes(host));
   app.route("/", memoryRoutes(host));
   app.route("/", settingsRoutes(host));
+  app.route("/", pushRoutes(host));
   app.route(
     "/",
     localFolderRoutes(host, {

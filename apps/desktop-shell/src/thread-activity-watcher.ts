@@ -2,6 +2,7 @@ import { createParser } from "eventsource-parser";
 import {
   threadActivityEventSchema,
   threadActivityReadySchema,
+  threadNotificationForActivity,
   type ThreadActivityEvent,
 } from "@pizza-bot/core";
 import type { NativeNotificationRequest } from "./native-notifications.js";
@@ -31,28 +32,6 @@ const DEFAULT_RECONNECT_DELAY_MS = 1_000;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 30_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 45_000;
-
-export function notificationForThreadActivity(
-  event: ThreadActivityEvent,
-): NativeNotificationRequest | undefined {
-  const base = {
-    threadId: event.threadId,
-    threadTitle: event.threadTitle,
-  };
-  switch (event.outcome) {
-    case "success":
-      return { ...base, kind: "run-complete" };
-    case "error":
-    case "timeout":
-      return { ...base, kind: "run-failed", reason: event.outcome };
-    case "interrupted":
-      return { ...base, kind: "action-required" };
-    case "message":
-      return { ...base, kind: "message" };
-    case "cancelled":
-      return undefined;
-  }
-}
 
 export class ThreadActivityWatcher {
   private connection: ThreadActivityConnection | undefined;
@@ -168,7 +147,7 @@ export class ThreadActivityWatcher {
     }
     if (event.seq <= this.cursor) return;
     this.cursor = event.seq;
-    const notification = notificationForThreadActivity(event);
+    const notification = threadNotificationForActivity(event);
     if (!notification) return;
     try {
       this.options.notify(notification);

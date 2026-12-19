@@ -8,6 +8,7 @@ import { SettingsStore } from "./settings.js";
 import { ProviderConfigStore } from "./provider-configs.js";
 import { AttachmentStore } from "./attachments.js";
 import { ThreadActivityStore } from "./thread-activity.js";
+import { PushSubscriptionStore } from "./push-subscriptions.js";
 import { CapabilityPreferencesStore } from "./capability-preferences.js";
 import { LocalFolderStore } from "./local-folders.js";
 import { ensurePrivateDirectory, ensurePrivateFile } from "./private-files.js";
@@ -25,6 +26,7 @@ export interface AppDatabase {
   settings: SettingsStore;
   providerConfigs: ProviderConfigStore;
   threadActivity: ThreadActivityStore;
+  pushSubscriptions: PushSubscriptionStore;
   capabilityPreferences: CapabilityPreferencesStore;
   localFolders: LocalFolderStore;
   /** Attachment metadata is in SQLite; bytes remain in `attachmentsDir`. */
@@ -55,6 +57,7 @@ export function openAppDatabase(dbPath: string, attachmentsDir?: string): AppDat
     settings: new SettingsStore(db),
     providerConfigs: new ProviderConfigStore(db),
     threadActivity: new ThreadActivityStore(db),
+    pushSubscriptions: new PushSubscriptionStore(db),
     capabilityPreferences: new CapabilityPreferencesStore(db),
     localFolders: new LocalFolderStore(db),
     ...(attachmentsDir ? { attachments: new AttachmentStore(db, attachmentsDir) } : {}),

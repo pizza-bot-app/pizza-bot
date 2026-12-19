@@ -21,8 +21,10 @@ import { useTabReselect } from "../../use-tab-reselect.js";
 import type { ToolCallLimitKey } from "../../use-settings.js";
 import { ConnectionSettings } from "./ConnectionSettings.js";
 import { LocalFoldersSettings } from "./LocalFoldersSettings.js";
+import { PushNotificationSettings } from "./PushNotificationSettings.js";
 import { resolveToolCallLimitEdit, toolCallLimitDraft } from "./tool-call-limit.js";
 import type { ApiClient } from "@/api-client";
+import type { PushNotifications } from "@/push-notifications";
 
 export interface SettingsModuleProps {
   client: ApiClient;
@@ -59,6 +61,7 @@ export interface SettingsModuleProps {
     key: "notifyOnRunCompletion" | "notifyOnActionRequired",
     value: boolean,
   ) => void;
+  pushNotifications?: PushNotifications;
   category: SettingsCategory;
   onCategoryChange: (category: SettingsCategory) => void;
   connection?: DesktopConnection;
@@ -173,6 +176,7 @@ export function SettingsModule({
   notifyOnRunCompletion,
   notifyOnActionRequired,
   onNotificationToggle,
+  pushNotifications,
   category,
   onCategoryChange,
   connection,
@@ -362,6 +366,12 @@ export function SettingsModule({
                   onChange={(value) => onToolCallLimitChange("maxSubagentToolCalls", value)}
                 />
               </section>
+
+              {!notificationsAvailable &&
+                pushNotifications &&
+                pushNotifications.status !== "unsupported" && (
+                  <PushNotificationSettings push={pushNotifications} />
+                )}
 
               {notificationsAvailable && (
                 <section className="settings-group settings-stack">

@@ -13,5 +13,6 @@ export * from "./app-db.js";
 export * from "./title.js";
 export * from "./run-maintenance.js";
 export * from "./thread-activity.js";
+export * from "./push-subscriptions.js";
 export * from "./capability-preferences.js";
 export * from "./local-folders.js";

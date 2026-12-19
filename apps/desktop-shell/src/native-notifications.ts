@@ -1,3 +1,8 @@
+import {
+  threadNotificationNeedsAction,
+  type ThreadNotification,
+} from "@pizza-bot/core";
+
 export const NATIVE_NOTIFICATION_CHANNELS = {
   activeThread: "pizza:notifications:active-thread",
   openThread: "pizza:notifications:open-thread",
@@ -5,24 +10,7 @@ export const NATIVE_NOTIFICATION_CHANNELS = {
   updateSettings: "pizza:notifications:update-settings",
 } as const;
 
-interface NativeNotificationBase {
-  threadId: string;
-  threadTitle: string;
-}
-
-export type NativeNotificationRequest =
-  | (NativeNotificationBase & {
-      kind: "run-complete" | "action-required" | "message";
-    })
-  | (NativeNotificationBase & {
-      kind: "run-failed";
-      reason: "error" | "timeout";
-    });
-
-export interface NativeNotificationCopy {
-  title: string;
-  body: string;
-}
+export type NativeNotificationRequest = ThreadNotification;
 
 export interface NativeNotificationPreferences {
   notifyOnRunCompletion: boolean;
@@ -33,8 +21,6 @@ export interface NativeNotificationContext {
   windowFocused: boolean;
   activeThreadId: string | null;
 }
-
-const MAX_TITLE_CODE_POINTS = 48;
 
 export class BoundedRetention<T> {
   private readonly values = new Set<T>();
@@ -73,45 +59,7 @@ export function nativeNotificationEnabled(
   ) {
     return false;
   }
-  return request.kind === "action-required"
+  return threadNotificationNeedsAction(request)
     ? preferences.notifyOnActionRequired
     : preferences.notifyOnRunCompletion;
-}
-
-export function nativeNotificationCopy(
-  request: NativeNotificationRequest,
-): NativeNotificationCopy {
-  const normalizedTitle = request.threadTitle.trim().replace(/\s+/g, " ");
-  const codePoints = Array.from(normalizedTitle || "Conversation");
-  const shortened =
-    codePoints.length > MAX_TITLE_CODE_POINTS
-      ? `${codePoints.slice(0, MAX_TITLE_CODE_POINTS - 3).join("")}...`
-      : codePoints.join("");
-  switch (request.kind) {
-    case "action-required":
-      return {
-        title: "Action required",
-        body: `${shortened} is waiting for your input.`,
-      };
-    case "run-failed":
-      return request.reason === "timeout"
-        ? {
-            title: "Run timed out",
-            body: `${shortened} did not finish in time.`,
-          }
-        : {
-            title: "Run failed",
-            body: `${shortened} stopped before finishing.`,
-          };
-    case "run-complete":
-      return {
-        title: "Run finished",
-        body: `${shortened} has finished.`,
-      };
-    case "message":
-      return {
-        title: "New message",
-        body: `${shortened} sent you a message.`,
-      };
-  }
 }

@@ -25,7 +25,7 @@ import {
 } from "./connection-store.js";
 import { probeRemoteConnection } from "./connection-probe.js";
 import { findMcpNode } from "@pizza-bot/plugin-sdk/runtime-resolver";
-import { PROTOCOL_VERSION } from "@pizza-bot/core";
+import { PROTOCOL_VERSION, threadNotificationCopy } from "@pizza-bot/core";
 import { isAllowedRendererNavigation } from "./navigation-policy.js";
 import {
   createRendererProtocolHandler,
@@ -41,7 +41,6 @@ import { type LoginShellPathResult, mergePath, readLoginShellPath } from "./logi
 import {
   BoundedRetention,
   NATIVE_NOTIFICATION_CHANNELS,
-  nativeNotificationCopy,
   nativeNotificationEnabled,
   type NativeNotificationRequest,
 } from "./native-notifications.js";
@@ -768,7 +767,7 @@ function showNativeNotification(request: NativeNotificationRequest): boolean {
     return false;
   }
 
-  const notification = new Notification(nativeNotificationCopy(request));
+  const notification = new Notification(threadNotificationCopy(request));
   const release = activeNotifications.retain(notification);
   notification.once("close", release);
   notification.once("failed", (_event, error) => {

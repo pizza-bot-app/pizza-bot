@@ -63,6 +63,7 @@ import { LogsModule } from "./components/logs/LogsModule.js";
 import { TabReselectContext } from "./use-tab-reselect.js";
 import { useDesktopConnection } from "./use-desktop-connection.js";
 import { useDesktopNotifications } from "./desktop-notifications.js";
+import { usePushNotifications } from "./push-notifications.js";
 import { initialThreadId } from "./initial-thread-selection.js";
 import { activeSelectionAfterDelete } from "./lib/list-nav.js";
 
@@ -514,6 +515,7 @@ export function App() {
     openNotifiedThread,
     shownThreadId,
   );
+  const pushNotifications = usePushNotifications(client, openNotifiedThread, shownThreadId);
 
   const onSelectThread = useCallback((threadId: string) => {
     setSearchTarget(null);
@@ -980,6 +982,7 @@ export function App() {
                 onNotificationToggle={(key, value) =>
                   desktopNotifications?.setPreference(key, value)
                 }
+                pushNotifications={pushNotifications}
                 category={settingsCategory}
                 onCategoryChange={setSettingsCategory}
                 connection={desktopConnection}

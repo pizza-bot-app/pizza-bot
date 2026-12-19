@@ -54,8 +54,8 @@ Pizza Bot was developed at Amazon and is released under the Apache 2.0 license.
   OpenAI, Ollama, and OpenAI-compatible gateways are supported; see
   [Model providers](#model-providers).
 - **Keep control of consequential actions.** Human-in-the-loop approvals,
-  long-term memory, file attachments, and desktop notifications are built into
-  the workflow.
+  long-term memory, file attachments, and desktop and mobile push notifications
+  are built into the workflow.
 - **Grant local access explicitly.** Add individual read-only or writable folders
   under **Settings > Files**; Pizza Bot receives no default home-directory access.
 

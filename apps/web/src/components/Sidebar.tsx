@@ -68,6 +68,8 @@ import {
   type InboxFilter,
 } from "../lib/inbox-views.js";
 import type { InboxTodoItem } from "../lib/todo-ownership.js";
+import { attentionCount } from "@pizza-bot/core";
+import { useAppBadge } from "../push-notifications.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -413,6 +415,17 @@ export function Sidebar({
   const listedRows = useMemo(
     () => rows.filter((t) => isListed(t, activeThreadId)),
     [rows, activeThreadId],
+  );
+  useAppBadge(
+    useMemo(
+      () =>
+        attentionCount(
+          rows.map((t) => (t.threadId === activeThreadId ? { ...t, unread: false } : t)),
+          [],
+          now,
+        ),
+      [rows, activeThreadId, now],
+    ),
   );
   const actionCount = useMemo(
     () => rows.filter((t) => isWaiting(t, now)).length,

@@ -31,14 +31,15 @@
     "@langchain/core": "^1.5.5",
     "@langchain/langgraph-sdk": "~1.18.3",
     "@pizza-bot/core": "*",
+    "@pizza-bot/inference-providers": "*",
     "@pizza-bot/logging": "*",
     "@pizza-bot/plugin-api": "*",
     "@pizza-bot/plugin-sdk": "*",
-    "@pizza-bot/inference-providers": "*",
     "@pizza-bot/runtime-langgraph": "*",
     "@pizza-bot/storage": "*",
     "cron": "^4.4.2",
     "hono": "^4.13.23",
+    "web-push": "^4.0.0",
     "yauzl": "^3.4.0",
     "zod": "^4.0.0"
   }

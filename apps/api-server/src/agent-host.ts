@@ -28,6 +28,7 @@ import {
   type SkillCatalogEntry,
   type SkillInfo,
   type ThreadActivityOutcome,
+  attentionCount,
   type GraphSpec,
 } from "@pizza-bot/core";
 import { createBuiltinProvider, registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
@@ -51,6 +52,7 @@ import {
   SettingsStore,
   ProviderConfigStore,
   ThreadActivityStore,
+  PushSubscriptionStore,
   CapabilityPreferencesStore,
   LocalFolderStore,
   RunMaintenance,
@@ -113,6 +115,7 @@ import { TodoService, type AgentStatus, type CheckInPause } from "./todo-service
 import { SystemMessage, HumanMessage, type AIMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { GraphManager } from "./graph-manager.js";
+import { isValidVapidSubject, PushNotifier, type PushSend } from "./push-notifications.js";
 import {
   buildAgentGeneratorPrompt,
   buildSkillGeneratorPrompt,
@@ -202,6 +205,15 @@ export interface AgentHostOptions {
   dataRoot: string;
   modelId?: string;
   pluginsDir?: string | false;
+  pushSend?: PushSend;
+}
+
+function resolveVapidSubject(env: NodeJS.ProcessEnv = process.env): { subject?: string } {
+  const subject = env.PIZZA_VAPID_SUBJECT?.trim();
+  if (!subject) return {};
+  if (isValidVapidSubject(subject)) return { subject };
+  console.warn("[push] ignoring PIZZA_VAPID_SUBJECT: expected a mailto: or https: URL");
+  return {};
 }
 
 export interface McpServerListEntry {
@@ -449,6 +461,8 @@ export class AgentHost {
   readonly settings: SettingsStore;
   readonly providerConfigs: ProviderConfigStore;
   readonly threadActivity: ThreadActivityStore;
+  readonly pushNotifications: PushNotifier;
+  readonly pushSubscriptions: PushSubscriptionStore;
   readonly capabilityPreferences: CapabilityPreferencesStore;
   readonly localFolders: LocalFolderStore;
   modelId: string;
@@ -501,6 +515,7 @@ export class AgentHost {
     appDbPath: string,
     attachmentsDir: string | false,
     warm: (host: AgentHost) => Promise<GraphManager>,
+    pushSend: PushSend | undefined,
   ) {
     this.protocolRuns = new ProtocolRunManager((input, opts) => this.streamProtocolReady(input, opts));
     // All app stores share one SQLite handle and one close owner.
@@ -513,6 +528,15 @@ export class AgentHost {
     this.settings = this.appDb.settings;
     this.providerConfigs = this.appDb.providerConfigs;
     this.threadActivity = this.appDb.threadActivity;
+    this.pushSubscriptions = this.appDb.pushSubscriptions;
+    this.pushNotifications = new PushNotifier({
+      subscriptions: this.pushSubscriptions,
+      activity: this.threadActivity,
+      ...(pushSend ? { send: pushSend } : {}),
+      ...resolveVapidSubject(),
+      badgeCount: () => attentionCount(this.threadStore.list(1000), this.todoService.list()),
+    });
+    this.pushNotifications.start();
     this.capabilityPreferences = this.appDb.capabilityPreferences;
     this.localFolders = this.appDb.localFolders;
     this.explicitModelId = explicitModelId ?? process.env.PIZZA_MODEL ?? null;
@@ -2402,6 +2426,7 @@ export class AgentHost {
       appDbPath,
       attachmentsDir,
       warm,
+      opts.pushSend,
     );
   }
 
@@ -2420,6 +2445,7 @@ export class AgentHost {
     // Run-end and pending-delete maintenance write through the app stores, so let
     // them settle before any store closes.
     await this.drainMaintenance();
+    await this.pushNotifications.stop();
     await this.mcpReloads.catch(() => {});
     await Promise.allSettled(this.mcpRetirements);
     // Disarm before closing transports because their onclose hooks also fire here.
