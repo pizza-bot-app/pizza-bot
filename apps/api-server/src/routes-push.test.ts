@@ -17,7 +17,7 @@ function setup(sendTest = vi.fn(async () => undefined)) {
       headers: { "content-type": "application/json", origin: "https://pizza.example.test" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  return { app, call, sendTest };
+  return { app, call, sendTest, routes };
 }
 
 describe("push routes", () => {
@@ -40,6 +40,19 @@ describe("push routes", () => {
     await ctx.call("PUT", "/push/subscription", { subscription, notifyOnUnread: false });
     const reread = await ctx.call("PUT", "/push/subscription", { subscription });
     expect(await reread.json()).toMatchObject({ notifyOnUnread: false, notifyOnActionRequired: true });
+  });
+
+  it("stores the request's own origin when Origin is opaque or not a web URL", async () => {
+    const ctx = setup();
+    app = ctx.app;
+    for (const origin of ["null", "app://pizza-bot"]) {
+      await ctx.routes.request("http://pizza.internal:8080/push/subscription", {
+        method: "PUT",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ subscription }),
+      });
+      expect(app.pushSubscriptions.get(endpoint)?.origin).toBe("http://pizza.internal:8080");
+    }
   });
 
   it("rejects non-https endpoints and malformed keys", async () => {

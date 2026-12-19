@@ -68,8 +68,6 @@ import {
   type InboxFilter,
 } from "../lib/inbox-views.js";
 import type { InboxTodoItem } from "../lib/todo-ownership.js";
-import { attentionCount } from "@pizza-bot/core";
-import { useAppBadge } from "../push-notifications.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -415,21 +413,6 @@ export function Sidebar({
   const listedRows = useMemo(
     () => rows.filter((t) => isListed(t, activeThreadId)),
     [rows, activeThreadId],
-  );
-  // Counted as the server counts the pushed badge: a Todo row by its `attention`
-  // (present exactly when `need` is), a conversation by unread or waiting.
-  useAppBadge(
-    useMemo(
-      () =>
-        attentionCount(
-          rows
-            .filter((t) => todoIdOfRow(t.threadId) === undefined)
-            .map((t) => (t.threadId === activeThreadId ? { ...t, unread: false } : t)),
-          (todoItems ?? []).map((item) => ({ completed: false, attention: item.need })),
-          now,
-        ),
-      [rows, todoItems, activeThreadId, now],
-    ),
   );
   const actionCount = useMemo(
     () => rows.filter((t) => isWaiting(t, now)).length,

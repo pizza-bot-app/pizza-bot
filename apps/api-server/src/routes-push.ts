@@ -77,9 +77,21 @@ function readJson(c: Context): Promise<unknown> {
   return c.req.json().catch(() => undefined);
 }
 
-/** Browsers send Origin on every fetch with a body; the request URL is a proxy's view of it. */
-function requestOrigin(c: Context): string {
-  return c.req.header("origin") ?? new URL(c.req.url).origin;
+/**
+ * Browsers send Origin on every fetch with a body; the request URL is a proxy's view
+ * of it. An opaque `null` origin, or one that is not http(s), falls back to that view.
+ */
+export function requestOrigin(c: Context): string {
+  const header = c.req.header("origin");
+  if (header) {
+    try {
+      const url = new URL(header);
+      if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
+    } catch {
+      // Not a URL; use the request's own origin.
+    }
+  }
+  return new URL(c.req.url).origin;
 }
 
 function toView(record: PushSubscriptionRecord): PushSubscriptionView {

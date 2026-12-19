@@ -60,7 +60,7 @@ export const L = {
   pushSendTest: "Send test",
   pushTestSent: "Test notification sent",
   pushEnableFailed: "Couldn't turn on notifications",
-  pushNotReady: "Pizza Bot couldn't reach the server's push settings. Reload and try again.",
+  pushNotReady: "Pizza Bot couldn't set up notifications on this device. Reload and try again.",
   pushSaveFailed: "Couldn't save notification settings",
   pushTestFailed: "Couldn't send a test notification",
   notifyOnUnreadLabel: "Unread results",

@@ -110,6 +110,29 @@ describe("PushNotifier", () => {
     expect(app.pushSubscriptions.list().map((s) => s.endpoint)).toEqual(["https://push.example.test/flaky"]);
   });
 
+  it("keeps delivering to other devices when one stored origin is not a URL", async () => {
+    app = openAppDatabase(":memory:");
+    app.pushSubscriptions.upsert({
+      endpoint: "https://push.example.test/broken",
+      p256dh: "p256dh",
+      auth: "auth",
+      origin: "null",
+    });
+    subscribe(app, "healthy");
+    const send = vi.fn<PushSend>(async () => undefined);
+    const notifier = new PushNotifier({
+      subscriptions: app.pushSubscriptions,
+      activity: app.threadActivity,
+      send,
+      generateKeys: keys,
+      vapidHeaders,
+    });
+    notifier.start();
+    append(app, "run-1", "success");
+    await notifier.stop();
+    expect(send.mock.calls.map(([s]) => s.endpoint)).toEqual(["https://push.example.test/healthy"]);
+  });
+
   it("stops listening once stopped", async () => {
     app = openAppDatabase(":memory:");
     subscribe(app, "device");

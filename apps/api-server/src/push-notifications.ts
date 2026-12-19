@@ -171,7 +171,7 @@ export class PushNotifier {
         .list()
         .filter((subscription) => wantsNotification(subscription, notification))
         .map((subscription) =>
-          this.deliver(subscription, declarativeMessage(content, subscription.origin, badge), {
+          this.deliver(subscription, () => declarativeMessage(content, subscription.origin, badge), {
             urgency: urgent ? "high" : "normal",
             topic: topicFor(notification.threadId),
           }),
@@ -212,19 +212,24 @@ export class PushNotifier {
   private onActivity(event: ThreadActivityEvent): void {
     const notification = threadNotificationForActivity(event);
     if (!notification) return;
-    const pending = this.notify(notification).finally(() => this.inFlight.delete(pending));
+    const pending = this.notify(notification)
+      .catch((error: unknown) => {
+        pushLog.error("Push fan-out failed", error, { event: "push.fanout_failed" });
+      })
+      .finally(() => this.inFlight.delete(pending));
     this.inFlight.add(pending);
   }
 
+  /** Everything per device runs inside the catch, so one bad row cannot stop the rest. */
   private async deliver(
     subscription: PushSubscriptionRecord,
-    message: DeclarativePushMessage,
+    message: () => DeclarativePushMessage,
     options: Pick<webPush.RequestOptions, "urgency" | "topic">,
   ): Promise<void> {
     try {
       await this.send(
         toWebPushSubscription(subscription),
-        JSON.stringify(message),
+        JSON.stringify(message()),
         this.requestOptions(subscription, options),
       );
     } catch (error) {
@@ -232,13 +237,13 @@ export class PushNotifier {
         this.options.subscriptions.delete(subscription.endpoint);
         pushLog.info("Removed expired push subscription", {
           event: "push.subscription_expired",
-          pushService: new URL(subscription.endpoint).host,
+          pushService: pushServiceHost(subscription.endpoint),
         });
         return;
       }
       pushLog.warn("Push delivery failed", {
         event: "push.delivery_failed",
-        pushService: new URL(subscription.endpoint).host,
+        pushService: pushServiceHost(subscription.endpoint),
         statusCode: (error as { statusCode?: unknown } | null)?.statusCode,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -275,6 +280,14 @@ export class PushNotifier {
     );
     this.tokens.set(key, { authorization: Authorization, mintedAt: now });
     return Authorization;
+  }
+}
+
+function pushServiceHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return "invalid endpoint";
   }
 }
 

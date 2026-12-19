@@ -19,7 +19,7 @@ import {
 import { protocolStreamStore } from "./protocol-stream-store.js";
 import { resolveApiBase, resolveApiHeaders } from "./api-config.js";
 import { useAgentsAdmin, useGraphs, useSkillsAdmin, useMcpServersAdmin, useMemoriesAdmin, useModels, usePluginsAdmin, useProvidersAdmin, useStatus, useTodos, useTriggers } from "./use-app-data.js";
-import { PIZZA_BOT_AGENT } from "@pizza-bot/core";
+import { attentionCount, PIZZA_BOT_AGENT } from "@pizza-bot/core";
 import { SkillsModule } from "./components/skills/SkillsModule.js";
 import { AgentsModule } from "./components/agents/AgentsModule.js";
 import { AgentNamesContext } from "./components/agent-names.js";
@@ -63,7 +63,7 @@ import { LogsModule } from "./components/logs/LogsModule.js";
 import { TabReselectContext } from "./use-tab-reselect.js";
 import { useDesktopConnection } from "./use-desktop-connection.js";
 import { useDesktopNotifications } from "./desktop-notifications.js";
-import { usePushNotifications } from "./push-notifications.js";
+import { useAppBadge, usePushNotifications } from "./push-notifications.js";
 import { initialThreadId } from "./initial-thread-selection.js";
 import { activeSelectionAfterDelete } from "./lib/list-nav.js";
 
@@ -246,8 +246,11 @@ export function App() {
 
   const mountedRef = useRef(true);
   const snoozeWakeRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Undefined until the first thread list lands, so the badge is never cleared by an empty first render.
+  const [badgeThreads, setBadgeThreads] = useState<ThreadInfo[]>();
   const seedThreadMetadataRef = useRef<(rows: ThreadInfo[]) => void>(() => {});
   const seedThreadMetadata = useCallback((rows: ThreadInfo[]) => {
+    setBadgeThreads(rows);
     // A waiting work thread is counted by its Todo's row instead.
     setThreadCount(rows.filter((row) => isWaiting(row) && !row.background).length);
     clearTimeout(snoozeWakeRef.current);
@@ -516,6 +519,16 @@ export function App() {
     shownThreadId,
   );
   const pushNotifications = usePushNotifications(client, openNotifiedThread, shownThreadId);
+  // Counted from the same inputs as the pushed badge, and kept here because App outlives every view.
+  useAppBadge(
+    useMemo(() => {
+      if (badgeThreads === undefined || (todos.loading && todos.todos.length === 0)) return undefined;
+      return attentionCount(
+        badgeThreads.map((t) => (t.threadId === shownThreadId ? { ...t, unread: false } : t)),
+        todos.todos,
+      );
+    }, [badgeThreads, todos.loading, todos.todos, shownThreadId]),
+  );
 
   const onSelectThread = useCallback((threadId: string) => {
     setSearchTarget(null);

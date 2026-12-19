@@ -64,16 +64,27 @@ export function readPushEnvironment(): PushEnvironment {
 /** The status before any subscription is consulted; `undefined` means push may be offered. */
 export function environmentStatus(env: PushEnvironment): PushStatus | undefined {
   if (env.hasDesktopBridge) return "unsupported";
-  if (env.hasPush) return env.isSecureContext ? undefined : "insecure";
+  // Browsers hide the Push API itself from insecure pages, so this precedes the feature test.
+  if (!env.isSecureContext) return "insecure";
+  if (env.hasPush) return undefined;
   if (env.isIos && !env.isStandalone) return "install-required";
   return "unsupported";
 }
 
+let serviceWorkerRegistration: Promise<ServiceWorkerRegistration> | undefined;
+
 export function registerPushServiceWorker(env: PushEnvironment = readPushEnvironment()): void {
   if (environmentStatus(env) !== undefined) return;
-  void navigator.serviceWorker.register("./sw.js").catch((error) => {
+  const registering = navigator.serviceWorker.register("./sw.js");
+  registering.catch((error: unknown) => {
     console.error("service worker registration failed", error);
   });
+  serviceWorkerRegistration = registering.then(() => navigator.serviceWorker.ready);
+}
+
+/** Rejects when registration failed; `serviceWorker.ready` alone would wait forever. */
+function pushRegistration(): Promise<ServiceWorkerRegistration> {
+  return serviceWorkerRegistration ?? Promise.reject(new Error("The push service worker is not registered."));
 }
 
 export function applicationServerKey(publicKey: string): Uint8Array<ArrayBuffer> {
@@ -120,9 +131,9 @@ export function consumeOpenThreadParam(): string | undefined {
 }
 
 /** Mirrors the Inbox's attention count onto an installed app's icon; the desktop shell badges natively. */
-export function useAppBadge(count: number): void {
+export function useAppBadge(count: number | undefined): void {
   useEffect(() => {
-    if (window.__PIZZA_NOTIFICATIONS__ || !("setAppBadge" in navigator)) return;
+    if (count === undefined || window.__PIZZA_NOTIFICATIONS__ || !("setAppBadge" in navigator)) return;
     const update = count > 0 ? navigator.setAppBadge(count) : navigator.clearAppBadge();
     void update.catch(() => {});
   }, [count]);
@@ -158,7 +169,7 @@ export function usePushNotifications(
           return;
         }
         const [registration, { publicKey }] = await Promise.all([
-          navigator.serviceWorker.ready,
+          pushRegistration(),
           client.getPushConfig(),
         ]);
         registrationRef.current = registration;
@@ -208,7 +219,7 @@ export function usePushNotifications(
     if (!pushSupported || activeThreadId === null) return;
     const clear = () => {
       if (document.visibilityState !== "visible") return;
-      void navigator.serviceWorker.ready
+      void pushRegistration()
         .then((registration) =>
           registration.getNotifications({ tag: threadNotificationTag(activeThreadId) }),
         )
@@ -269,17 +280,28 @@ export function usePushNotifications(
 
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
+  // Each response settles only its own switch, and only if no newer toggle of it is in flight.
+  const requestVersionsRef = useRef<Record<PushPreferenceKey, number>>({
+    notifyOnUnread: 0,
+    notifyOnActionRequired: 0,
+  });
   const setPreference = useCallback(
     (key: PushPreferenceKey, value: boolean) => {
       const subscription = subscriptionRef.current;
       if (!subscription) return;
       const previous = preferencesRef.current[key];
+      const version = ++requestVersionsRef.current[key];
+      const settle = (saved: boolean) => {
+        if (requestVersionsRef.current[key] === version) {
+          setPreferences((current) => ({ ...current, [key]: saved }));
+        }
+      };
       setPreferences((current) => ({ ...current, [key]: value }));
       void client
         .savePushSubscription({ ...upsertBody(subscription), [key]: value })
-        .then((view) => setPreferences(toPreferences(view)))
+        .then((view) => settle(view[key]))
         .catch((error) => {
-          setPreferences((current) => ({ ...current, [key]: previous }));
+          settle(previous);
           toast({ title: L.pushSaveFailed, description: errorMessage(error), tone: "error" });
         });
     },

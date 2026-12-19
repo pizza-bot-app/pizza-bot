@@ -12,7 +12,11 @@ const browser = {
 describe("environmentStatus", () => {
   it("offers push only in a secure browser with the Push API and no desktop bridge", () => {
     expect(environmentStatus(browser)).toBeUndefined();
-    expect(environmentStatus({ ...browser, isSecureContext: false })).toBe("insecure");
+    // An insecure page has no Push API at all, so the secure-context test must come first.
+    expect(environmentStatus({ ...browser, isSecureContext: false, hasPush: false })).toBe("insecure");
+    expect(
+      environmentStatus({ ...browser, isSecureContext: false, hasPush: false, isIos: true }),
+    ).toBe("insecure");
     expect(environmentStatus({ ...browser, hasDesktopBridge: true })).toBe("unsupported");
     expect(environmentStatus({ ...browser, hasPush: false })).toBe("unsupported");
   });
