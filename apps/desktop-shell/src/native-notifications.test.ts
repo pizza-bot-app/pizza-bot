@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   BoundedRetention,
-  nativeNotificationCopy,
   nativeNotificationEnabled,
   type NativeNotificationRequest,
 } from "./native-notifications.js";
@@ -12,72 +11,6 @@ const backgroundContext = {
 };
 
 describe("native notifications", () => {
-  it("builds concise platform copy for each notification kind", () => {
-    expect(
-      nativeNotificationCopy({
-        kind: "run-complete",
-        threadId: "thread-1",
-        threadTitle: "  Daily   digest  ",
-      }),
-    ).toEqual({
-      title: "Run finished",
-      body: "Daily digest has finished.",
-    });
-    expect(
-      nativeNotificationCopy({
-        kind: "action-required",
-        threadId: "thread-1",
-        threadTitle: "Send report",
-      }),
-    ).toEqual({
-      title: "Action required",
-      body: "Send report is waiting for your input.",
-    });
-    expect(
-      nativeNotificationCopy({
-        kind: "message",
-        threadId: "thread-1",
-        threadTitle: "Researcher",
-      }),
-    ).toEqual({
-      title: "New message",
-      body: "Researcher sent you a message.",
-    });
-    expect(
-      nativeNotificationCopy({
-        kind: "run-failed",
-        reason: "error",
-        threadId: "thread-1",
-        threadTitle: "Send report",
-      }),
-    ).toEqual({
-      title: "Run failed",
-      body: "Send report stopped before finishing.",
-    });
-    expect(
-      nativeNotificationCopy({
-        kind: "run-failed",
-        reason: "timeout",
-        threadId: "thread-1",
-        threadTitle: "Send report",
-      }),
-    ).toEqual({
-      title: "Run timed out",
-      body: "Send report did not finish in time.",
-    });
-  });
-
-  it("bounds long Unicode thread titles", () => {
-    const copy = nativeNotificationCopy({
-      kind: "run-complete",
-      threadId: "thread-1",
-      threadTitle: "🍕".repeat(80),
-    });
-
-    expect(Array.from(copy.body).length).toBeLessThan(80);
-    expect(copy.body).toContain("...");
-  });
-
   it("applies the finished-run preference to failures and timeouts", () => {
     const disabled = {
       notifyOnRunCompletion: false,
@@ -103,6 +36,28 @@ describe("native notifications", () => {
           threadTitle: "Research",
         },
         disabled,
+        backgroundContext,
+      ),
+    ).toBe(true);
+  });
+
+  it("applies the action-required preference to notify_user messages", () => {
+    const message: NativeNotificationRequest = {
+      kind: "message",
+      threadId: "thread-1",
+      threadTitle: "Research",
+    };
+    expect(
+      nativeNotificationEnabled(
+        message,
+        { notifyOnRunCompletion: true, notifyOnActionRequired: false },
+        backgroundContext,
+      ),
+    ).toBe(false);
+    expect(
+      nativeNotificationEnabled(
+        message,
+        { notifyOnRunCompletion: false, notifyOnActionRequired: true },
         backgroundContext,
       ),
     ).toBe(true);

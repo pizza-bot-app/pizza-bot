@@ -198,7 +198,8 @@ Notification preferences live only on the current device at
 `<PIZZA_DATA_ROOT>/desktop-notifications.json`; both finished-run and
 action-required alerts default on and can be changed under **Settings >
 General**. Finished-run alerts include errors and timeouts but not explicit
-cancellation. Browser builds do not expose these settings. Native delivery
+cancellation. Action-required alerts include Todo `notify_user` messages.
+Browser builds show Web Push settings here instead. Native delivery
 follows the operating system's notification policy; macOS production builds
 must be signed for reliable delivery.
 

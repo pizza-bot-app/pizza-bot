@@ -20,6 +20,9 @@ import type {
   TodoAssignment,
   TodoCreateInput,
   TodoPatch,
+  PushConfig,
+  PushSubscriptionUpsert,
+  PushSubscriptionView,
 } from "@pizza-bot/core";
 import type { ResumeCommand, ThreadStateValues } from "@pizza-bot/core";
 import {
@@ -249,6 +252,29 @@ export class ApiClient {
     return this.json("comment on todo", `/todos/${encodeURIComponent(todoId)}/comments`, {
       method: "POST",
       body: { text },
+    });
+  }
+
+  async getPushConfig(): Promise<PushConfig> {
+    return this.json("read push configuration", "/push");
+  }
+
+  /** Without preferences this registers or refreshes the device and returns its stored ones. */
+  async savePushSubscription(input: PushSubscriptionUpsert): Promise<PushSubscriptionView> {
+    return this.json("save push subscription", "/push/subscription", { method: "PUT", body: input });
+  }
+
+  async removePushSubscription(endpoint: string): Promise<void> {
+    await this.send("remove push subscription", "/push/subscription/remove", {
+      method: "POST",
+      body: { endpoint },
+    });
+  }
+
+  async sendTestPush(endpoint: string): Promise<void> {
+    await this.send("send test notification", "/push/subscription/test", {
+      method: "POST",
+      body: { endpoint },
     });
   }
 

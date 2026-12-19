@@ -472,7 +472,9 @@ cap, so a future provider adapter declares its own without touching the store.
 is the `GET` above). `routes-threads.ts` adds `GET /threads/events`, the SSE
 ready/heartbeat/changed stream that refreshes the inbox, plus
 `GET /threads/activity/events`, a cursor-based stream of durable terminal run
-outcomes used by desktop notifications. This is not the LangGraph Agent Server
+outcomes used by desktop notifications. `routes-push.ts` registers Web Push
+subscriptions (`GET /push`, `PUT /push/subscription`, and `remove`/`test`
+under it). This is not the LangGraph Agent Server
 API: assistants, standard runs, stores, and crons are absent, and standard
 Agent Server clients are not a compatibility target. Platform routes provide
 thread list/search/fork/PATCH/DELETE behavior plus folder CRUD, and `GET /ping`
@@ -584,8 +586,8 @@ Refinements on top of check-ins:
   still wake the owner during a snooze. The field stays on the Todo after it
   comes due, as the record the wake rule compares with the newest check-in.
 - **Notifications.** An agent may send at most `TODO_NOTIFY_LIMIT_PER_DAY`
-  updates in a rolling day, and each also appends a `message` thread activity
-  (a desktop notification).
+  updates in a rolling day, and each also appends a `message` thread activity.
+  Desktop and push alerts count it as action required.
 - **Work threads stay work logs.** `run.start` on a work thread is refused
   (`409 work_thread`); the user steers the owner by commenting on the Todo, and
   search leaves work threads out. The check-in prompt carries the Todo and its
@@ -832,9 +834,19 @@ scope, independently of BrowserWindow lifetime. Its initial cursor is a silent
 baseline; later successes, errors, timeouts, and interrupted runs map directly
 to native notifications, while explicit cancellation stays silent. Preload
 exposes device-local preferences and buffers click navigation until React is
-ready; browser builds omit the controls. App-level SSE readers enforce an idle
-deadline longer than the server heartbeat cadence so sidebar and notification
-subscriptions recover after sleep or a half-open remote connection.
+ready; browser builds show Web Push controls instead. App-level SSE readers
+enforce an idle deadline longer than the server heartbeat cadence so sidebar and
+notification subscriptions recover after sleep or a half-open remote connection.
+
+Browsers and installed PWAs get the same outcomes over Web Push. The
+api-server's `PushNotifier` subscribes to `ThreadActivityStore` in process and
+sends each event to every registered subscription whose device-local preference
+matches it. `@pizza-bot/core`'s `threadNotificationForActivity` and
+`threadNotificationNeedsAction` drive both this sender and the Electron shell.
+A push service's 404 or 410 deletes the subscription. `apps/web/public/sw.js`
+has no fetch handler. It shows every push it receives, because Safari revokes
+subscriptions whose pushes show nothing. Each conversation keeps a single
+replaceable notification, and opening that conversation closes it.
 
 ---
 

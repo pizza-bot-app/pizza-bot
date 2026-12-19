@@ -458,6 +458,28 @@ The API has no rate limiting, account model, or per-user authorization. Do not
 expose it directly to the public internet. Put it behind TLS on a VPN or trusted
 private network, or use an SSH tunnel. See [SECURITY.md](../SECURITY.md).
 
+## Push notifications
+
+A browser or installed web app served by the backend can receive Web Push alerts
+while Pizza Bot is closed. Each device turns them on under **Settings > General**
+and keeps its own **Unread results** and **Action required** switches. Action
+required covers pending approvals and questions as well as `notify_user`
+messages from Todos.
+
+- The app must be served over HTTPS. `localhost` also works for development.
+- On iPhone and iPad (iOS 16.4 or later), open the app in Safari, choose
+  **Share > Add to Home Screen**, and turn notifications on from the Home Screen
+  app. Safari tabs on iOS do not expose Web Push.
+- The backend sends each alert itself. It needs outbound HTTPS to the push
+  services browsers use, such as `web.push.apple.com` and
+  `fcm.googleapis.com`.
+- The VAPID key pair is generated on first start and stored in `app.sqlite`.
+  Restoring a different data root invalidates every subscription. Devices then
+  turn notifications on again.
+- Push services require a contact in each request. By default it is the https
+  origin a device subscribed from. Set `PIZZA_VAPID_SUBJECT` to a `mailto:` or
+  `https:` URL to choose another. Apple rejects `localhost` contacts.
+
 ## Operations and backups
 
 - Run exactly one backend process per local data root. Do not share the SQLite
