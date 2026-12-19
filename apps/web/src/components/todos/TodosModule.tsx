@@ -15,6 +15,7 @@ import {
 import { ModuleHeader } from "../ModuleHeader.js";
 import { useAppToast } from "../AppToast.js";
 import { useIsMobile } from "../../use-is-mobile.js";
+import { useTabReselect } from "../../use-tab-reselect.js";
 import {
   SELECTABLE_LIST_ZONE,
   useSelectableListNavigation,
@@ -151,6 +152,10 @@ export function TodosModule({
   };
 
   const mobileDetailOpen = selected !== null;
+
+  useTabReselect(() => {
+    if (isMobile) setSelectedId(null);
+  });
 
   return (
     <div className="module todos-module">

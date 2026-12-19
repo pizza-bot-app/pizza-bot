@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { ModuleHeader } from "./ModuleHeader.js";
 import { useIsMobile } from "../use-is-mobile.js";
+import { popsOnReselect, useTabReselect } from "../use-tab-reselect.js";
 import { ConfirmationDialog } from "./ConfirmationDialog.js";
 import { useAppToast } from "./AppToast.js";
 
@@ -95,6 +96,10 @@ export function ResourceModule<T>({
   const confirmationInFlight = useRef(false);
   const isMobile = useIsMobile();
   const mobileDetailOpen = selection !== null;
+
+  useTabReselect(() => {
+    if (isMobile && popsOnReselect(selection)) setSelection(null);
+  });
 
   useEffect(() => {
     const initial = initialResourceSelection(selection, items, getId, isMobile);
