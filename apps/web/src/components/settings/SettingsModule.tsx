@@ -16,6 +16,8 @@ import { getProviderStatus, ProvidersSettings, type LoadFieldOptions } from "./P
 import { L } from "../../lexicon.js";
 import type { ThemePreference } from "../../theme-storage.js";
 import type { DesktopConnection } from "../../use-desktop-connection.js";
+import { useIsMobile } from "../../use-is-mobile.js";
+import { useTabReselect } from "../../use-tab-reselect.js";
 import type { ToolCallLimitKey } from "../../use-settings.js";
 import { ConnectionSettings } from "./ConnectionSettings.js";
 import { LocalFoldersSettings } from "./LocalFoldersSettings.js";
@@ -176,10 +178,17 @@ export function SettingsModule({
   connection,
   runningCount,
 }: SettingsModuleProps) {
+  const isMobile = useIsMobile();
   const [providerId, setProviderId] = useState<string | null>(null);
   const selectedProviderId = providers.some((provider) => provider.id === providerId)
     ? providerId
     : null;
+
+  useTabReselect(() => {
+    if (isMobile && category === "providers" && selectedProviderId !== null) {
+      setProviderId(null);
+    }
+  });
 
   const showProviders = (nextProviderId: string | null) => {
     onCategoryChange("providers");
@@ -193,7 +202,13 @@ export function SettingsModule({
     : SETTINGS_CATEGORIES;
 
   return (
-    <div className="module">
+    <div
+      className={`module settings-module${
+        isMobile && category === "providers" && selectedProviderId !== null
+          ? " mobile-provider-detail"
+          : ""
+      }`}
+    >
       <ModuleHeader icon={<SlidersHorizontal size={18} />} title={L.settingsSection} />
       <div className="module-body settings-module-body">
         <nav className="settings-nav" aria-label={L.settingsCategoriesLabel}>

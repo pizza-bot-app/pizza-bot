@@ -1,8 +1,9 @@
 import { errorMessage } from "@/api-client";
 import { useMemo, useState } from "react";
 import type { GraphSpec, TriggerDef, TriggerKind } from "@pizza-bot/core";
-import { Copy, RefreshCw, ChevronLeft, Trash2 } from "lucide-react";
+import { Copy, RefreshCw, Trash2 } from "lucide-react";
 import { L } from "../../lexicon.js";
+import { DetailHeader } from "../DetailHeader.js";
 import {
   CRON_PRESETS,
   describeCron,
@@ -113,17 +114,19 @@ export function ScheduleEditor({
     }
   };
 
+  const editorTitle = isNew ? `New ${noun.toLowerCase()}` : `Edit ${noun.toLowerCase()}`;
+  const sectionLabel = kind === "cron" ? L.schedulesSection : L.webhooksSection;
+
   return (
     <div className="schedule-editor">
-      <button className="module-detail-back" onClick={onCancel}>
-        <ChevronLeft size={18} /> {kind === "cron" ? L.schedulesSection : L.webhooksSection}
-      </button>
+      <DetailHeader
+        inline
+        title={editorTitle}
+        backLabel={`Back to ${sectionLabel.toLowerCase()}`}
+        onBack={onCancel}
+      />
       <header className="schedule-editor-head">
-        <h2 className="schedule-editor-title">
-          {isNew
-            ? `New ${noun.toLowerCase()}`
-            : `Edit ${noun.toLowerCase()}`}
-        </h2>
+        <h2 className="schedule-editor-title">{editorTitle}</h2>
       </header>
 
       <div className="schedule-editor-body">

@@ -62,6 +62,7 @@ export function SkillsModule({
     <ResourceModule
       items={catalog}
       getId={(s) => s.id}
+      getItemTitle={(s) => s.name}
       icon={<BookOpen size={18} />}
       emptyIcon={<BookOpen size={40} strokeWidth={1} />}
       title={L.skillsSection}
@@ -184,7 +185,6 @@ function SkillDetail({
   selection,
   selected,
   setSelection,
-  backToList,
   confirmAction,
   onCreate,
   onUpdate,
@@ -299,7 +299,6 @@ function SkillDetail({
       onEdit={() => setSelection({ mode: "edit", id: selected.id })}
       onUnlink={skillUnlinkAction(selected, confirmAction, onDelete)}
       onOpenPlugin={onOpenPlugin}
-      onBack={backToList}
     />
   );
 }

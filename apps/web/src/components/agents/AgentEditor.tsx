@@ -8,10 +8,11 @@ import type {
   ToolCatalogInfo,
 } from "@/api-client";
 import type { InterruptOnPolicy } from "@pizza-bot/core";
-import { ChevronLeft, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
+import { RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 import { L } from "../../lexicon.js";
 import { slugify } from "../../lib/utils.js";
 import { useAppToast } from "../AppToast.js";
+import { DetailHeader } from "../DetailHeader.js";
 import { ModelCombobox } from "../ModelCombobox.js";
 import { ToolGrantsField } from "../tools/ToolGrantsField.js";
 
@@ -113,11 +114,16 @@ export function AgentEditor({
     }
   };
 
+  const editorTitle = isNew ? `New ${L.agent}` : `${customizing ? "Customize" : "Edit"} ${agent?.name}`;
+
   return (
     <div className="resource-editor">
-      <button className="module-detail-back" onClick={onCancel}>
-        <ChevronLeft size={18} /> {L.agentsSection}
-      </button>
+      <DetailHeader
+        inline
+        title={editorTitle}
+        backLabel={`Back to ${L.agentsSection.toLowerCase()}`}
+        onBack={onCancel}
+      />
       <header className="resource-editor-head">
         <h2 className="resource-editor-title">
           {isNew ? `New ${L.agent}` : `${customizing ? "Customize" : "Edit"} ${agent?.name}`}

@@ -49,6 +49,7 @@ export function McpServersModule({
     <ResourceModule
       items={servers}
       getId={(s) => s.id}
+      getItemTitle={(s) => s.id}
       icon={<Cable size={18} />}
       emptyIcon={<Cable size={40} strokeWidth={1} />}
       title={L.mcpSection}
@@ -102,7 +103,6 @@ function McpServerDetail({
   selection,
   selected,
   setSelection,
-  backToList,
   confirmAction,
   onCreate,
   onUpdate,
@@ -227,7 +227,6 @@ function McpServerDetail({
         enablement={enablement}
         reconnectControl={reconnectControl}
         dependents={dependents}
-        onBack={backToList}
         headerAction={
           selected.source === "plugin" && selected.pluginName ? (
             <PluginLink

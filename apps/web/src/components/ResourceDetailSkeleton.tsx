@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronLeft } from "lucide-react";
+import { DetailHeader } from "./DetailHeader.js";
 
 /** Placeholder for prose whose length is unknown until it loads. */
 export function SkeletonLines({ count = 3 }: { count?: number }) {
@@ -33,9 +33,12 @@ export function ResourceEditorSkeleton({
 }) {
   return (
     <div className="resource-editor">
-      <button className="module-detail-back" onClick={onCancel}>
-        <ChevronLeft size={18} /> {sectionLabel}
-      </button>
+      <DetailHeader
+        inline
+        title={title}
+        backLabel={`Back to ${sectionLabel.toLowerCase()}`}
+        onBack={onCancel}
+      />
       <header className="resource-editor-head">
         <h2 className="resource-editor-title">{title}</h2>
       </header>

@@ -6,6 +6,7 @@ import { AppToastProvider } from "../AppToast.js";
 import { HotkeyProvider } from "../../hotkeys/index.js";
 import { TodosModule } from "./TodosModule.js";
 import { TodoDetail } from "./TodoDetail.js";
+import { InboxTodoPane } from "./InboxTodoPane.js";
 import { FlagThreadButton } from "./FlagThreadButton.js";
 import { TodoCommentBox } from "./TodoCommentBox.js";
 
@@ -89,7 +90,9 @@ describe("TodosModule", () => {
     expect(html).not.toContain('role="tab"');
     expect(html).not.toContain('role="listbox"');
     expect(html).not.toContain('role="option"');
-    expect(html).toMatch(/<button type="button" class="resource-row-main todo-row-select" aria-current="true">/);
+    expect(html).toMatch(
+      /<button type="button" class="resource-row-main todo-row-select" aria-current="true"[^>]*>/,
+    );
   });
 
   it("opens on a focused todo", () => {
@@ -104,6 +107,35 @@ describe("TodosModule", () => {
     );
     expect(html).toContain('aria-label="Title" maxLength="200" value="Send the deck"');
     expect(html).toContain("Q4 planning");
+  });
+
+  it("includes a search field and swipe-to-delete row controls", () => {
+    const html = wrap(
+      <TodosModule todos={todos} threadTitles={new Map()} today={TODAY} {...handlers} />,
+    );
+    expect(html).toContain('placeholder="Search todos..."');
+    expect(html).toContain('aria-label="Delete Send the deck"');
+  });
+});
+
+describe("InboxTodoPane", () => {
+  it("labels the mobile back button for the inbox rather than todos", () => {
+    const html = wrap(
+      <InboxTodoPane
+        todo={todo("Follow up with vendor")}
+        threadTitles={new Map()}
+        awaitingThreadIds={new Set()}
+        agents={[]}
+        automationsEnabled
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        onComment={vi.fn()}
+        onOpenThread={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    expect(html).toContain('aria-label="Back to inbox"');
+    expect(html).toContain("Follow up with vendor");
   });
 });
 

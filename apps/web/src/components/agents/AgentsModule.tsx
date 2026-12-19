@@ -72,6 +72,7 @@ export function AgentsModule(props: AgentsModuleProps) {
     <ResourceModule
       items={catalog}
       getId={(a) => a.id}
+      getItemTitle={(a) => a.name}
       icon={<Bot size={18} />}
       emptyIcon={<Bot size={40} strokeWidth={1} />}
       title={L.agentsSection}
@@ -118,7 +119,6 @@ function AgentDetail({
   selection,
   selected,
   setSelection,
-  backToList,
   confirmAction,
   tools,
   models,
@@ -252,7 +252,6 @@ function AgentDetail({
         ? { memory: { load: () => onGetMemory(selected.id), save: (content: string) => onSaveMemory(selected.id, content) } }
         : {})}
       onOpenPlugin={onOpenPlugin}
-      onBack={backToList}
     />
   );
 }

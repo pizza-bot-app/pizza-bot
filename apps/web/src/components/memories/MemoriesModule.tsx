@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { errorMessage } from "@/api-client";
 import type { MemoryInfo, MemoryDoc } from "@/api-client";
-import { Brain, ChevronLeft, FileText, Trash2 } from "lucide-react";
+import { Brain, FileText, Trash2 } from "lucide-react";
 import { ResourceModule, type ResourceDetailArgs } from "../ResourceModule.js";
+import { DetailHeader } from "../DetailHeader.js";
 import { EditAction, ResourceSection, ResourceView } from "../ResourceView.js";
 import { SkeletonLines } from "../ResourceDetailSkeleton.js";
 import { useKeyedDoc } from "../../use-keyed-doc.js";
@@ -28,6 +29,7 @@ export function MemoriesModule({ memories, onCreate, onUpdate, onDelete, onGetCo
     <ResourceModule
       items={memories}
       getId={(m) => m.id}
+      getItemTitle={(m) => m.id}
       icon={<Brain size={18} />}
       emptyIcon={<Brain size={40} strokeWidth={1} />}
       title={L.memoriesSection}
@@ -73,7 +75,6 @@ function MemoryDetail({
   selection,
   selected,
   setSelection,
-  backToList,
   confirmAction,
   existingIds,
   onCreate,
@@ -143,8 +144,6 @@ function MemoryDetail({
       status={`Updated ${relativeTime(selected.updatedAt)} · ${selected.size.toLocaleString()} bytes`}
       provenance={<code>memories/{id}.md</code>}
       headerAction={<EditAction onEdit={() => setSelection({ mode: "edit", id })} />}
-      backLabel={L.memoriesSection}
-      onBack={backToList}
     >
       <p className="resource-card-lede">The assistant reads this across every conversation.</p>
       <ResourceSection title="Content" icon={<FileText size={14} />}>
@@ -224,13 +223,18 @@ function MemoryEditor({
     }
   };
 
+  const editorTitle = isNew ? `New ${L.memory}` : `Edit ${id}`;
+
   return (
     <div className="resource-editor">
-      <button className="module-detail-back" onClick={onCancel}>
-        <ChevronLeft size={18} /> {L.memoriesSection}
-      </button>
+      <DetailHeader
+        inline
+        title={editorTitle}
+        backLabel={`Back to ${L.memoriesSection.toLowerCase()}`}
+        onBack={onCancel}
+      />
       <header className="resource-editor-head">
-        <h2 className="resource-editor-title">{isNew ? `New ${L.memory}` : `Edit ${id}`}</h2>
+        <h2 className="resource-editor-title">{editorTitle}</h2>
       </header>
 
       <div className="resource-editor-body">

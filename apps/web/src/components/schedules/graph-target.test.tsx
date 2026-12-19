@@ -49,7 +49,6 @@ const view = (t: TriggerDef, graphs = [digest]) =>
         onEnabledChange={vi.fn()}
         onRun={vi.fn()}
         onEdit={vi.fn()}
-        onBack={vi.fn()}
       />
     </AppToastProvider>,
   );

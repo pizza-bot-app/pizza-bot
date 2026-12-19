@@ -5,7 +5,6 @@ import { ProvenanceBadge } from "../ProvenanceBadge.js";
 import { CapabilityStatusDot, type CapabilityVisualState } from "../CapabilityControls.js";
 import { EditAction, PluginLink, ResourceSection, ResourceView } from "../ResourceView.js";
 import { SkeletonLines } from "../ResourceDetailSkeleton.js";
-import { L } from "../../lexicon.js";
 import { useAgentName } from "../agent-names.js";
 
 export function SkillView({
@@ -17,7 +16,6 @@ export function SkillView({
   onEdit,
   onUnlink,
   onOpenPlugin,
-  onBack,
 }: {
   skill: SkillCatalogEntryInfo;
   bundle: SkillBundle | null | undefined;
@@ -27,7 +25,6 @@ export function SkillView({
   onEdit: () => void;
   onUnlink?: () => void;
   onOpenPlugin?: (pluginName: string) => void;
-  onBack?: () => void;
 }) {
   const shipped = skill.source !== "user";
   const shippedFrom = skill.overrides ?? (shipped ? skill.source : undefined);
@@ -66,8 +63,6 @@ export function SkillView({
           </button>
         ) : undefined
       }
-      backLabel={L.skillsSection}
-      onBack={onBack}
     >
       <p className="resource-card-lede">{skill.description}</p>
       {enablement}

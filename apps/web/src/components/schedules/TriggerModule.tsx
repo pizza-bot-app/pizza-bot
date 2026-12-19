@@ -1,21 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { GraphSpec, TriggerDef, TriggerKind } from "@pizza-bot/core";
-import { CalendarClock, Webhook, Plus, Play } from "lucide-react";
+import { CalendarClock, Play, Webhook, Workflow } from "lucide-react";
 import { ScheduleEditor } from "./ScheduleEditor.js";
 import { TriggerView } from "./TriggerView.js";
 import { triggerLabel } from "./trigger-label.js";
-import { ModuleHeader } from "../ModuleHeader.js";
-import { ConfirmationDialog } from "../ConfirmationDialog.js";
+import { ResourceModule, type ResourceDetailArgs } from "../ResourceModule.js";
+import { ResourceList } from "../ResourceList.js";
+import { ModuleTabs } from "../ModuleTabs.js";
 import { useAppToast } from "../AppToast.js";
 import { L } from "../../lexicon.js";
 import { formatCronRun, nextCronRun } from "../../lib/cron.js";
 import { relativeTime } from "../../lib/conversation.js";
-import { useIsMobile } from "../../use-is-mobile.js";
-import { popsOnReselect, useTabReselect } from "../../use-tab-reselect.js";
-import {
-  SELECTABLE_LIST_ZONE,
-  useSelectableListNavigation,
-} from "../../use-selectable-list-navigation.js";
 import { CapabilityStatusDot } from "../CapabilityControls.js";
 
 type HostedKind = Extract<TriggerKind, "cron" | "webhook">;
@@ -27,6 +22,7 @@ const KIND_UI: Record<HostedKind, { section: string; noun: string; empty: string
 
 export interface TriggerModuleProps {
   kind: HostedKind;
+  onKindChange: (kind: HostedKind) => void;
   apiBase: string;
   defaultTimezone?: string;
   triggers: TriggerDef[];
@@ -39,13 +35,15 @@ export interface TriggerModuleProps {
   onRun: (id: string) => Promise<{ threadId: string }>;
 }
 
-type Selection =
-  | { mode: "view" | "edit"; id: string; revealedWebhookSecret?: string }
-  | { mode: "new" }
-  | null;
+const matchesTrigger = (trigger: TriggerDef, query: string) =>
+  triggerLabel(trigger).toLowerCase().includes(query) ||
+  trigger.id.toLowerCase().includes(query) ||
+  (trigger.prompt ?? "").toLowerCase().includes(query) ||
+  (trigger.graphId ?? "").toLowerCase().includes(query);
 
 export function TriggerModule({
   kind,
+  onKindChange,
   apiBase,
   defaultTimezone,
   triggers,
@@ -58,59 +56,12 @@ export function TriggerModule({
   onRun,
 }: TriggerModuleProps) {
   const notify = useAppToast();
-  const [selection, setSelection] = useState<Selection>(null);
-  const [pendingDelete, setPendingDelete] = useState<TriggerDef | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const isMobile = useIsMobile();
+  const [revealedSecret, setRevealedSecret] = useState<{ id: string; secret: string } | null>(null);
   const ui = KIND_UI[kind];
-  const HeaderIcon = kind === "cron" ? CalendarClock : Webhook;
-  const mobileDetailOpen = selection !== null;
-
-  useTabReselect(() => {
-    if (isMobile && popsOnReselect(selection)) setSelection(null);
-  });
-
+  const EmptyIcon = kind === "cron" ? CalendarClock : Webhook;
   const ofKind = useMemo(() => triggers.filter((t) => t.kind === kind), [triggers, kind]);
-
-  useEffect(() => {
-    if (selection && selection.mode !== "new" && !ofKind.some((t) => t.id === selection.id)) {
-      setSelection(null);
-    }
-  }, [ofKind, selection]);
-
-  const selectedId = selection && selection.mode !== "new" ? selection.id : null;
-  const revealedWebhookSecret =
-    selection && selection.mode !== "new" ? selection.revealedWebhookSecret : undefined;
-  const storedSelectedTrigger = selectedId ? ofKind.find((t) => t.id === selectedId) ?? null : null;
-  const selectedTrigger =
-    storedSelectedTrigger && revealedWebhookSecret
-      ? { ...storedSelectedTrigger, webhookSecret: revealedWebhookSecret }
-      : storedSelectedTrigger;
-  const listNavigation = useSelectableListNavigation({
-    itemIds: ofKind.map((trigger) => trigger.id),
-    selectedId,
-    onSelect: (id) => setSelection({ mode: "view", id }),
-    searchEnabled: false,
-  });
-
-  const handleSave = async (patch: Partial<TriggerDef>) => {
-    if (selection?.mode === "edit") {
-      await onUpdate(selection.id, patch);
-      setSelection({
-        mode: "view",
-        id: selection.id,
-        ...(patch.webhookSecret ? { revealedWebhookSecret: patch.webhookSecret } : {}),
-      });
-    } else {
-      const created = await onCreate({ ...patch, kind });
-      setSelection({
-        mode: "view",
-        id: created.id,
-        ...(patch.webhookSecret ? { revealedWebhookSecret: patch.webhookSecret } : {}),
-      });
-    }
-  };
+  const cronCount = useMemo(() => triggers.filter((t) => t.kind === "cron").length, [triggers]);
+  const webhookCount = useMemo(() => triggers.filter((t) => t.kind === "webhook").length, [triggers]);
 
   const handleRun = async (t: TriggerDef) => {
     if (!t.enabled) return;
@@ -126,186 +77,237 @@ export function TriggerModule({
     }
   };
 
-  const handleDelete = async () => {
-    if (!pendingDelete || deleting) return;
-    setDeleting(true);
-    setDeleteError(null);
-    try {
-      const deleted = await onDelete(pendingDelete.id);
-      if (!deleted) {
-        setDeleteError(`This ${ui.noun.toLowerCase()} could not be deleted.`);
-        return;
+  return (
+    <ResourceModule
+      items={ofKind}
+      getId={(t) => t.id}
+      getItemTitle={triggerLabel}
+      icon={<Workflow size={18} />}
+      emptyIcon={<EmptyIcon size={40} strokeWidth={1} />}
+      title={L.automationsSection}
+      headerCount={cronCount + webhookCount}
+      backSectionLabel={ui.section}
+      subHeader={
+        <ModuleTabs
+          ariaLabel={L.automationsSection}
+          active={kind}
+          onSelect={onKindChange}
+          tabs={[
+            {
+              key: "cron",
+              label: L.schedulesSection,
+              icon: <CalendarClock size={16} />,
+              count: cronCount,
+            },
+            {
+              key: "webhook",
+              label: L.webhooksSection,
+              icon: <Webhook size={16} />,
+              count: webhookCount,
+            },
+          ]}
+        />
       }
-      setPendingDelete(null);
-      setSelection(null);
-      notify({ title: "Delete complete", tone: "success" });
-    } catch (error) {
-      setDeleteError(error instanceof Error ? error.message : "Delete failed");
-    } finally {
-      setDeleting(false);
+      newLabel={`New ${ui.noun}`}
+      emptyText={`Select a ${ui.noun.toLowerCase()} to see it, or create a new one.`}
+      moduleClassName="schedules-module"
+      renderList={({ selectedId, onSelect }) => (
+        <ResourceList
+          items={ofKind}
+          getId={(t) => t.id}
+          selectedId={selectedId}
+          onSelect={(id) => {
+            if (revealedSecret && revealedSecret.id !== id) setRevealedSecret(null);
+            onSelect(id);
+          }}
+          matches={matchesTrigger}
+          label={ui.section}
+          searchPlaceholder={`Search ${ui.section.toLowerCase()}...`}
+          emptyTitle={loading && triggers.length === 0 ? "Loading…" : ui.empty}
+          emptySub={
+            loading && triggers.length === 0
+              ? ""
+              : kind === "cron"
+                ? "Create one to run Pizza Bot on a schedule."
+                : "Create one to run Pizza Bot from an inbound HTTP request."
+          }
+          noMatchSub={(q) => `No ${ui.section.toLowerCase()} match “${q}”`}
+          getRowClassName={(t) => (t.enabled ? undefined : "disabled")}
+          renderRow={(t) => {
+            const effectiveTimezone = t.timezone ?? defaultTimezone;
+            const next =
+              kind === "cron" && t.cron
+                ? nextCronRun(t.cron, new Date(), effectiveTimezone)
+                : null;
+            return (
+              <>
+                <span className="resource-row-main">
+                  <span className="resource-row-line1">
+                    <span className="resource-row-name">{triggerLabel(t)}</span>
+                    <span className="resource-row-badges">
+                      <CapabilityStatusDot
+                        state={t.enabled ? "active" : "disabled"}
+                        label={t.enabled ? "Enabled" : "Disabled"}
+                      />
+                    </span>
+                  </span>
+                  <span className="schedule-row-line2">
+                    {next && <span>Next {formatCronRun(next, effectiveTimezone)}</span>}
+                    <span>
+                      {t.lastRunAt ? `Last ran ${relativeTime(t.lastRunAt)}` : "Never run"}
+                    </span>
+                  </span>
+                </span>
+                <span className="schedule-row-actions">
+                  {t.enabled && (
+                    <button
+                      type="button"
+                      className="thread-action"
+                      aria-label="Run now"
+                      title={`Run this ${ui.noun.toLowerCase()} now`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleRun(t);
+                      }}
+                    >
+                      <Play size={14} />
+                    </button>
+                  )}
+                </span>
+              </>
+            );
+          }}
+        />
+      )}
+      renderDetail={(args) => (
+        <TriggerDetail
+          {...args}
+          kind={kind}
+          noun={ui.noun}
+          apiBase={apiBase}
+          defaultTimezone={defaultTimezone}
+          graphs={graphs}
+          revealedSecret={revealedSecret}
+          setRevealedSecret={setRevealedSecret}
+          onCreate={onCreate}
+          onUpdate={onUpdate}
+          onDelete={onDelete}
+          onRun={handleRun}
+          onOpenGraph={onOpenGraph}
+        />
+      )}
+    />
+  );
+}
+
+function TriggerDetail({
+  selection,
+  selected,
+  setSelection,
+  confirmAction,
+  kind,
+  noun,
+  apiBase,
+  defaultTimezone,
+  graphs,
+  revealedSecret,
+  setRevealedSecret,
+  onCreate,
+  onUpdate,
+  onDelete,
+  onRun,
+  onOpenGraph,
+}: ResourceDetailArgs<TriggerDef> & {
+  kind: HostedKind;
+  noun: string;
+  apiBase: string;
+  defaultTimezone?: string;
+  graphs: GraphSpec[];
+  revealedSecret: { id: string; secret: string } | null;
+  setRevealedSecret: (next: { id: string; secret: string } | null) => void;
+  onCreate: (def: Partial<TriggerDef>) => Promise<TriggerDef>;
+  onUpdate: (id: string, patch: Partial<TriggerDef>) => Promise<TriggerDef>;
+  onDelete: (id: string) => Promise<boolean>;
+  onRun: (t: TriggerDef) => Promise<void>;
+  onOpenGraph: (graphId: string) => void;
+}) {
+  const revealedWebhookSecret =
+    selected && revealedSecret?.id === selected.id ? revealedSecret.secret : undefined;
+  const selectedTrigger =
+    selected && revealedWebhookSecret
+      ? { ...selected, webhookSecret: revealedWebhookSecret }
+      : selected;
+
+  const handleSave = async (patch: Partial<TriggerDef>) => {
+    if (selection?.mode === "edit" && selected) {
+      await onUpdate(selected.id, patch);
+      setRevealedSecret(
+        patch.webhookSecret ? { id: selected.id, secret: patch.webhookSecret } : null,
+      );
+      setSelection({ mode: "view", id: selected.id });
+    } else {
+      const created = await onCreate({ ...patch, kind });
+      setRevealedSecret(
+        patch.webhookSecret ? { id: created.id, secret: patch.webhookSecret } : null,
+      );
+      setSelection({ mode: "view", id: created.id });
     }
   };
 
-  return (
-    <div className="module schedules-module">
-      <ModuleHeader icon={<HeaderIcon size={18} />} title={ui.section} count={ofKind.length}>
-        <span className="module-header-spacer" />
-        <button className="btn-primary" onClick={() => setSelection({ mode: "new" })}>
-          <Plus size={15} /> New {ui.noun}
-        </button>
-      </ModuleHeader>
+  if (selection?.mode === "view" && selectedTrigger) {
+    return (
+      <TriggerView
+        trigger={selectedTrigger}
+        apiBase={apiBase}
+        defaultTimezone={defaultTimezone}
+        revealedWebhookSecret={revealedWebhookSecret}
+        graphs={graphs}
+        onOpenGraph={onOpenGraph}
+        onEnabledChange={async (enabled) => {
+          await onUpdate(selectedTrigger.id, { enabled });
+        }}
+        onRun={() => void onRun(selectedTrigger)}
+        onEdit={() => setSelection({ mode: "edit", id: selectedTrigger.id })}
+      />
+    );
+  }
 
-      <div
-        className={`module-body${
-          isMobile ? (mobileDetailOpen ? " mobile-detail" : " mobile-list") : ""
-        }`}
-      >
-        <div
-          className="schedules-list"
-          role="listbox"
-          aria-label={ui.section}
-          aria-activedescendant={listNavigation.activeDescendant}
-          data-hotkey-zone={SELECTABLE_LIST_ZONE}
-          tabIndex={0}
-          ref={listNavigation.setListElement}
-        >
-          {loading && triggers.length === 0 ? (
-            <div className="sidebar-empty">
-              <div className="sidebar-empty-title">Loading…</div>
-            </div>
-          ) : ofKind.length === 0 ? (
-            <div className="sidebar-empty">
-              <div className="sidebar-empty-title">{ui.empty}</div>
-              <div className="sidebar-empty-sub">
-                {kind === "cron"
-                  ? "Create one to run Pizza Bot on a schedule."
-                  : "Create one to run Pizza Bot from an inbound HTTP request."}
-              </div>
-            </div>
-          ) : (
-            <ul className="schedules-rows">
-              {ofKind.map((t) => {
-                      const effectiveTimezone = t.timezone ?? defaultTimezone;
-                      const next =
-                        kind === "cron" && t.cron
-                          ? nextCronRun(t.cron, new Date(), effectiveTimezone)
-                          : null;
-                      const active = selectedId === t.id;
-                      return (
-                        <li
-                          key={t.id}
-                          id={listNavigation.rowId(t.id)}
-                          ref={(element) => listNavigation.setRowElement(t.id, element)}
-                          role="option"
-                          aria-selected={active}
-                          onClick={() => listNavigation.selectItem(t.id)}
-                        >
-                          <div
-                            className={`schedule-row${active ? " active" : ""}${t.enabled ? "" : " disabled"}`}
-                          >
-                            <span className="schedule-row-main">
-                              <span className="schedule-row-line1">
-                                <span className="schedule-row-detail">
-                                  {triggerLabel(t)}
-                                </span>
-                                <CapabilityStatusDot
-                                  state={t.enabled ? "active" : "disabled"}
-                                  label={t.enabled ? "Enabled" : "Disabled"}
-                                />
-                              </span>
-                              <span className="schedule-row-line2">
-                                {next && (
-                                  <span>Next {formatCronRun(next, effectiveTimezone)}</span>
-                                )}
-                                <span>
-                                  {t.lastRunAt ? `Last ran ${relativeTime(t.lastRunAt)}` : "Never run"}
-                                </span>
-                              </span>
-                            </span>
-                            <span className="schedule-row-actions">
-                              {t.enabled && (
-                                <button
-                                  className="thread-action"
-                                  aria-label="Run now"
-                                  title={`Run this ${ui.noun.toLowerCase()} now`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleRun(t);
-                                  }}
-                                >
-                                  <Play size={14} />
-                                </button>
-                              )}
-                            </span>
-                          </div>
-                        </li>
-                      );
-              })}
-            </ul>
-          )}
-        </div>
-
-        <div className="module-detail">
-          {selection?.mode === "view" && selectedTrigger ? (
-            <TriggerView
-              trigger={selectedTrigger}
-              apiBase={apiBase}
-              defaultTimezone={defaultTimezone}
-              revealedWebhookSecret={revealedWebhookSecret}
-              graphs={graphs}
-              onOpenGraph={onOpenGraph}
-              onEnabledChange={async (enabled) => {
-                await onUpdate(selectedTrigger.id, { enabled });
-              }}
-              onRun={() => void handleRun(selectedTrigger)}
-              onEdit={() => setSelection({ mode: "edit", id: selectedTrigger.id })}
-              onBack={() => setSelection(null)}
-            />
-          ) : selection?.mode === "new" || (selection?.mode === "edit" && selectedTrigger) ? (
-            <ScheduleEditor
-              // Remount for a new selection, not for each fresh object from polling.
-              key={selection.mode === "edit" ? selection.id : "new"}
-              kind={kind}
-              defaultTimezone={defaultTimezone}
-              graphs={graphs}
-              trigger={selection.mode === "edit" ? selectedTrigger : null}
-              onSave={handleSave}
-              onDelete={
-                selectedTrigger
-                  ? () => {
-                      setDeleteError(null);
-                      setPendingDelete(selectedTrigger);
+  if (selection?.mode === "new" || (selection?.mode === "edit" && selectedTrigger)) {
+    return (
+      <ScheduleEditor
+        // Remount for a new selection, not for each fresh object from polling.
+        key={selection.mode === "edit" ? selection.id : "new"}
+        kind={kind}
+        defaultTimezone={defaultTimezone}
+        graphs={graphs}
+        trigger={selection.mode === "edit" ? selectedTrigger : null}
+        onSave={handleSave}
+        onDelete={
+          selectedTrigger
+            ? () =>
+                void confirmAction(
+                  `This ${noun.toLowerCase()} will be permanently deleted. This can’t be undone.`,
+                  async () => {
+                    const deleted = await onDelete(selectedTrigger.id);
+                    if (!deleted) {
+                      throw new Error(`This ${noun.toLowerCase()} could not be deleted.`);
                     }
-                  : undefined
-              }
-              onCancel={() =>
-                setSelection(selectedId ? { mode: "view", id: selectedId } : null)
-              }
-            />
-          ) : (
-            <div className="module-detail-empty">
-              <HeaderIcon size={40} strokeWidth={1} />
-              <p>Select a {ui.noun.toLowerCase()} to see it, or create a new one.</p>
-            </div>
-          )}
-        </div>
-      </div>
+                    setRevealedSecret(null);
+                  },
+                  {
+                    title: `Delete ${noun.toLowerCase()}?`,
+                    confirmLabel: "Delete",
+                    destructive: true,
+                  },
+                )
+            : undefined
+        }
+        onCancel={() =>
+          setSelection(selected ? { mode: "view", id: selected.id } : null)
+        }
+      />
+    );
+  }
 
-      {pendingDelete && (
-        <ConfirmationDialog
-          title={`Delete ${ui.noun.toLowerCase()}?`}
-          message={`This ${ui.noun.toLowerCase()} will be permanently deleted. This can’t be undone.`}
-          confirmLabel="Delete"
-          destructive
-          busy={deleting}
-          error={deleteError}
-          onCancel={() => {
-            setPendingDelete(null);
-            setDeleteError(null);
-          }}
-          onConfirm={() => void handleDelete()}
-        />
-      )}
-    </div>
-  );
+  return null;
 }
