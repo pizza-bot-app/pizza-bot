@@ -14,7 +14,7 @@ import {
 } from "../../lib/cron.js";
 import { useAppToast } from "../AppToast.js";
 import { initialWebhookSecret } from "./webhook-secret.js";
-import { recipientOptions } from "../../lib/thread-agent.js";
+import { recipientOptions, savedRecipient } from "../../lib/thread-agent.js";
 
 export interface ScheduleEditorProps {
   kind: Extract<TriggerKind, "cron" | "webhook">;
@@ -73,10 +73,8 @@ export function ScheduleEditor({
     const options = recipientOptions(agents, PIZZA_BOT_AGENT.name);
     // A saved agent that is gone or off stays selectable so editing other fields keeps it.
     if (agentId && !options.some((option) => option.id === agentId)) {
-      const entry = agents.find((agent) => agent.id === agentId);
-      // recipientOptions drops only turned-off agents, so a catalog entry here is one.
-      const disabledReason = entry ? "Disabled" : agents.length > 0 ? L.agentUnavailable : undefined;
-      options.push({ id: agentId, name: entry?.name ?? agentId, ...(disabledReason ? { disabledReason } : {}) });
+      // The agent list may still be loading; only a loaded list can show the agent is gone.
+      options.push(agents.length > 0 ? savedRecipient(agents, agentId) : { id: agentId, name: agentId });
     }
     return options;
   }, [agents, agentId]);

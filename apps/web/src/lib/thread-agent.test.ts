@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentCatalogEntryInfo, AgentInfo } from "@/api-client";
-import { recipientOptions, threadAgent } from "./thread-agent.js";
+import { recipientOptions, savedRecipient, threadAgent } from "./thread-agent.js";
+import { L } from "../lexicon.js";
 
 const assistant: AgentInfo = {
   id: "pizza-bot",
@@ -79,5 +80,24 @@ describe("recipientOptions", () => {
       { id: "browser", name: "Browser", disabledReason: "playwright crashed" },
       { id: "writer", name: "Writer" },
     ]);
+  });
+});
+
+describe("savedRecipient", () => {
+  it("names a turned-off agent from the catalog and marks it disabled", () => {
+    const off = entry("researcher", { enabled: false, status: "disabled" });
+    expect(savedRecipient([off], "researcher")).toEqual({
+      id: "researcher",
+      name: "Researcher",
+      disabledReason: "Disabled",
+    });
+  });
+
+  it("names an agent missing from the catalog by id and marks it unavailable", () => {
+    expect(savedRecipient([entry("researcher")], "gone")).toEqual({
+      id: "gone",
+      name: "gone",
+      disabledReason: L.agentUnavailable,
+    });
   });
 });

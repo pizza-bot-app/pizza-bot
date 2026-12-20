@@ -66,3 +66,14 @@ export function recipientOptions(
     });
   return [{ name: assistantName }, ...agents];
 }
+
+/**
+ * The option for a saved agent that `recipientOptions` leaves out: a catalog entry
+ * there is turned off, and one missing from the catalog is gone.
+ */
+export function savedRecipient(catalog: readonly AgentCatalogEntryInfo[], agentId: string): RecipientOption {
+  const entry = catalog.find((agent) => agent.id === agentId);
+  return entry
+    ? { id: agentId, name: entry.name, disabledReason: unavailableReason(entry) ?? "Disabled" }
+    : { id: agentId, name: agentId, disabledReason: L.agentUnavailable };
+}
