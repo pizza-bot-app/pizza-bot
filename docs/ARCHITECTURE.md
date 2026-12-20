@@ -564,8 +564,8 @@ Invariants (`apps/api-server/src/todo-service.ts`; the randomized sequences in
   the user, wakes stay pending and scheduled check-ins are skipped; while it
   waits, a comment is refused (`409`), so the question is the one place to reply.
   A pending wake is delivered when the run ends and by a host sweep every 30
-  seconds, which also covers a restart and Automations being turned back on. It
-  waits while the owner agent is unavailable.
+  seconds, which also covers a restart. It waits while the owner agent is
+  unavailable.
 - **A completed Todo wakes no one.** Its schedule pauses; if the owner completed
   it before seeing a comment, the web says so on the completion, and reopening
   the Todo wakes the owner.
@@ -1020,7 +1020,7 @@ adopts a partial result as the last-good baseline. Automatic default selection
 goes through `automaticModelCatalog`, and an incomplete or empty catalog keeps
 the remembered pick (`automatic_model` in `app_defaults`) at the head of the
 candidate list rather than re-resolving, so a degraded warm-up cannot re-point
-scheduled automations at a different model. Most installations leave providers
+scheduled routines at a different model. Most installations leave providers
 unconfigured, so one listing nothing is normal — but the remembered pick's own
 provider is stricter: only a ready listing, or an unconfigured one that voids the
 pick outright, may resolve a different default, since a failed listing may simply

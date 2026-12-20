@@ -49,8 +49,7 @@ export interface SettingsModuleProps {
   onRetryModels: () => Promise<unknown>;
   onSetDefaultModel: (model: string | null) => Promise<unknown>;
   enableMemories: boolean;
-  enableAutomations: boolean;
-  onFeatureToggle: (key: "enableMemories" | "enableAutomations", value: boolean) => void;
+  onFeatureToggle: (key: "enableMemories", value: boolean) => void;
   maxToolCalls: number;
   maxSubagentToolCalls: number;
   onToolCallLimitChange: (key: ToolCallLimitKey, value: number) => void;
@@ -167,7 +166,6 @@ export function SettingsModule({
   onRetryModels,
   onSetDefaultModel,
   enableMemories,
-  enableAutomations,
   onFeatureToggle,
   maxToolCalls,
   maxSubagentToolCalls,
@@ -333,7 +331,6 @@ export function SettingsModule({
                 {(
                   [
                     { key: "enableMemories", label: L.enableMemoriesLabel, hint: L.enableMemoriesHint, value: enableMemories },
-                    { key: "enableAutomations", label: L.enableAutomationsLabel, hint: L.enableAutomationsHint, value: enableAutomations },
                   ] as const
                 ).map(({ key, label, hint, value }) => (
                   <div className="settings-row" key={key}>

@@ -67,7 +67,6 @@ describe("Todo flows through the host", () => {
       .graphs;
     graphs.models.resolveModel = async () => model;
     await host.agentFor();
-    host.settings.patch({ enableAutomations: true });
   });
 
   afterEach(async () => {

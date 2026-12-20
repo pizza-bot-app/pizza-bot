@@ -58,7 +58,7 @@ describe("SettingsStore", () => {
     app.close();
   });
 
-  it("persists the boolean feature flags independently", () => {
+  it("persists the memories flag independently", () => {
     const app = openAppDatabase(":memory:");
     expect(app.settings.get().enableMemories).toBe(false);
     app.settings.patch({ enableMemories: true });
@@ -66,7 +66,6 @@ describe("SettingsStore", () => {
     // A theme-only patch must leave the flag intact.
     app.settings.patch({ theme: "light" });
     expect(app.settings.get().enableMemories).toBe(true);
-    expect(app.settings.get().enableAutomations).toBe(false);
     app.close();
   });
 
@@ -97,6 +96,15 @@ describe("SettingsStore", () => {
       .prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('theme', '\"neon\"', 'now')")
       .run();
     expect(app.settings.get().theme).toBe(DEFAULT_SETTINGS.theme);
+    app.close();
+  });
+
+  it("ignores a stored automations setting", () => {
+    const app = openAppDatabase(":memory:");
+    app.db
+      .prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('enableAutomations', 'false', 'now')")
+      .run();
+    expect(app.settings.get()).toEqual(DEFAULT_SETTINGS);
     app.close();
   });
 

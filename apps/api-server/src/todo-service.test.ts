@@ -32,7 +32,7 @@ const AGENTS: Record<string, AgentStatus> = {
 
 const NOW = Date.parse("2026-11-26T12:00:00.000Z");
 
-function harness(options: { automations?: boolean } = {}) {
+function harness() {
   const appDb = openAppDatabase(":memory:");
   open.push(appDb);
   const running = new Set<string>();
@@ -62,7 +62,6 @@ function harness(options: { automations?: boolean } = {}) {
       cancelled.push(threadId);
       running.delete(threadId);
     },
-    automationsEnabled: () => options.automations ?? true,
     agentStatus: (id) => AGENTS[id],
     readyAgents: () => Object.entries(AGENTS).filter(([, a]) => a.ready).map(([id, a]) => ({ id, ...a })),
     announce: (threadId) => {
@@ -480,16 +479,8 @@ describe("TodoService follow-ups", () => {
     expect(h.fired).toHaveLength(1);
   });
 
-  it("keeps a due snooze while automations are off or the owner is busy", async () => {
+  it("keeps a due snooze while the owner is busy", async () => {
     const h = harness();
-    const off = harness({ automations: false });
-    const { todo: paused } = await ownedTodo(off);
-    await off.service.assign(paused.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
-    vi.setSystemTime(Date.parse("2026-11-28T00:00:00.000Z"));
-    off.service.sweepPendingWakes();
-    expect(off.service.get(paused.id)!.snoozedUntil).toBe("2026-11-27T09:00:00.000Z");
-
-    vi.setSystemTime(NOW);
     const { todo, threadId } = await ownedTodo(h);
     await h.service.assign(todo.id, { snoozedUntil: "2026-11-27T09:00:00.000Z" });
     h.running.add(threadId);
@@ -589,21 +580,6 @@ describe("TodoService comments", () => {
     expect(h.fired).toHaveLength(1);
   });
 
-  it("delivers an assignment and a comment made while automations were off once they are on", async () => {
-    const options = { automations: false };
-    const h = harness(options);
-    const todo = h.service.create({ title: "Paused" });
-    await h.service.assign(todo.id, { owner: "researcher" });
-    h.service.comment(todo.id, "go");
-    h.service.sweepPendingWakes();
-    expect(h.fired).toEqual([]);
-    options.automations = true;
-    h.service.sweepPendingWakes();
-    expect(h.fired).toEqual([[`todo_${todo.id}`, "assigned"]]);
-    h.service.sweepPendingWakes();
-    expect(h.fired).toHaveLength(1);
-  });
-
   it("cancels the running check-in and drops a pending comment when the user completes the Todo", async () => {
     const h = harness();
     const { todo, threadId } = await ownedTodo(h);
@@ -624,7 +600,7 @@ describe("TodoService comments", () => {
     expect(h.service.get(todo.id)).not.toHaveProperty("attention");
   });
 
-  it("only records the comment on the user's own, a completed, or a paused-automations Todo", async () => {
+  it("only records the comment on the user's own or a completed Todo", async () => {
     const own = harness();
     const mine = own.service.create({ title: "Mine" });
     own.service.comment(mine.id, "note to self");
@@ -636,12 +612,6 @@ describe("TodoService comments", () => {
     done.service.update(todo.id, { completed: true });
     done.service.comment(todo.id, "thanks");
     expect(done.fired).toHaveLength(0);
-
-    const off = harness({ automations: false });
-    const paused = off.service.create({ title: "Paused" });
-    await off.service.assign(paused.id, { owner: "researcher" });
-    off.service.comment(paused.id, "go");
-    expect(off.fired).toHaveLength(0);
   });
 });
 

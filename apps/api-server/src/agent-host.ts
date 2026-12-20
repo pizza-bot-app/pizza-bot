@@ -546,7 +546,6 @@ export class AgentHost {
     if (this.appDb.attachments) this.attachments = this.appDb.attachments;
     this.graphRegistry = new GraphRegistry(join(dataRoot, "graphs"));
     this.triggerService = new TriggerService(protocolRunLauncher(this.protocolRuns), this.triggers, {
-      isEnabled: () => this.settings.get().enableAutomations,
       awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
       bindAgent: (threadId, agentId) => {
         this.threadStore.ensure({ threadId, agentId, source: "trigger" });
@@ -565,7 +564,6 @@ export class AgentHost {
       cancelRun: (threadId) => {
         this.protocolRuns.cancel(threadId);
       },
-      automationsEnabled: () => this.settings.get().enableAutomations,
       agentStatus: (agentId) => this.agentStatus(agentId),
       readyAgents: () =>
         (this.graphs?.agentAvailability() ?? [])

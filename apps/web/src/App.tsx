@@ -104,7 +104,7 @@ export function App() {
   };
   const [settingsCategory, setSettingsCategory] =
     useState<SettingsCategory>("general");
-  const [automationsTab, setAutomationsTab] = useState<"cron" | "webhook">("cron");
+  const [routinesTab, setRoutinesTab] = useState<"cron" | "webhook">("cron");
   const visibleAdmin = adminVisibility(view);
   const desktopConnection = useDesktopConnection();
   const runningThreadIds = useRunningThreadIds();
@@ -125,7 +125,7 @@ export function App() {
   );
   const skillsAdmin = useSkillsAdmin(client, visibleAdmin.skills || visibleAdmin.agents);
   // Names are needed wherever delegations or "Used by" lists render.
-  const pickingAgents = view === "inbox" || view === "todos" || view === "automations";
+  const pickingAgents = view === "inbox" || view === "todos" || view === "routines";
   const agentsAdmin = useAgentsAdmin(
     client,
     visibleAdmin.agents || visibleAdmin.skills || pickingAgents,
@@ -177,7 +177,7 @@ export function App() {
   );
 
   const triggers = useTriggers(client, 5_000, visibleAdmin.triggers);
-  // Automations lists graphs too, so a schedule or webhook can name one.
+  // Routines lists graphs too, so a schedule or webhook can name one.
   const graphs = useGraphs(client, 5_000, visibleAdmin.graphs || visibleAdmin.triggers);
   const todos = useTodos(client);
   const refreshTodos = todos.refresh;
@@ -562,13 +562,8 @@ export function App() {
 
   // A feature disabled while its view is open must not strand the user there.
   useEffect(() => {
-    if (
-      ((view === "automations" || view === "graphs") && !features.enableAutomations) ||
-      (view === "memories" && !features.enableMemories)
-    ) {
-      setView("inbox");
-    }
-  }, [view, features.enableAutomations, features.enableMemories]);
+    if (view === "memories" && !features.enableMemories) setView("inbox");
+  }, [view, features.enableMemories]);
 
   const onNewChat = useCallback((folderId?: string) => {
     shouldFocusComposerRef.current = true;
@@ -808,7 +803,6 @@ export function App() {
         <div className="body">
           <AppNavigation
             view={view}
-            enableAutomations={features.enableAutomations}
             enableMemories={features.enableMemories}
             onViewChange={(nextView) => {
               if (nextView === view) {
@@ -830,7 +824,6 @@ export function App() {
                 todos={todos.todos}
                 threadTitles={threadTitles}
                 agents={catalogAgents}
-                automationsEnabled={features.enableAutomations}
                 awaitingThreadIds={awaitingThreadIds}
                 threadActivity={threadActivity}
                 onCreate={todos.create}
@@ -841,12 +834,12 @@ export function App() {
                 onOpenThread={openTodoThread}
               />
             </div>
-          ) : view === "automations" ? (
+          ) : view === "routines" ? (
             <div className="module-hub">
               <TriggerModule
-                key={automationsTab}
-                kind={automationsTab}
-                onKindChange={setAutomationsTab}
+                key={routinesTab}
+                kind={routinesTab}
+                onKindChange={setRoutinesTab}
                 apiBase={apiBase}
                 defaultTimezone={serverStatus?.timezone}
                 triggers={triggers.triggers}
@@ -981,7 +974,6 @@ export function App() {
                 onSetDefaultModel={providersAdmin.setDefault}
                 providerStatuses={serverStatus?.inference.providers}
                 enableMemories={features.enableMemories}
-                enableAutomations={features.enableAutomations}
                 onFeatureToggle={features.setFlag}
                 maxToolCalls={agentSettings.maxToolCalls}
                 maxSubagentToolCalls={agentSettings.maxSubagentToolCalls}
@@ -1075,7 +1067,6 @@ export function App() {
                           todo={inboxTodo}
                           threadTitles={threadTitles}
                           agents={catalogAgents}
-                          automationsEnabled={features.enableAutomations}
                           awaitingThreadIds={awaitingThreadIds}
                           threadActivity={threadActivity}
                           onUpdate={todos.update}

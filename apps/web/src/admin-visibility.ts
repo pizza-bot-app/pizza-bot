@@ -1,7 +1,7 @@
 export type AppView =
   | "inbox"
   | "todos"
-  | "automations"
+  | "routines"
   | "graphs"
   | "memories"
   | "agents"
@@ -19,7 +19,7 @@ export function adminVisibility(view: AppView) {
     skills: view === "skills",
     mcp: view === "mcp",
     memories: view === "memories",
-    triggers: view === "automations",
+    triggers: view === "routines",
     graphs: view === "graphs",
     plugins: view === "plugins",
   };

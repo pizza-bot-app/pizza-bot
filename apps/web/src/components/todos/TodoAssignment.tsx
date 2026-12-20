@@ -18,7 +18,6 @@ import { L } from "../../lexicon.js";
 export interface TodoAssignmentProps {
   todo: Todo;
   agents: readonly AgentCatalogEntryInfo[];
-  automationsEnabled: boolean;
   onAssign: (patch: TodoAssignmentPatch) => Promise<void>;
   onOpenWorkThread: (threadId: string) => void;
 }
@@ -50,7 +49,6 @@ function OwnerOption({ option, owner }: { option: RecipientOption; owner: string
 export function TodoAssignment({
   todo,
   agents,
-  automationsEnabled,
   onAssign,
   onOpenWorkThread,
 }: TodoAssignmentProps) {
@@ -119,7 +117,6 @@ export function TodoAssignment({
               </button>
             </div>
           )}
-          {!automationsEnabled && <p className="field-hint">{L.todoCheckInsPaused}</p>}
         </>
       )}
     </section>

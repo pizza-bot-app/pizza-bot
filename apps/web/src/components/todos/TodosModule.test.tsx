@@ -126,7 +126,6 @@ describe("InboxTodoPane", () => {
         threadTitles={new Map()}
         awaitingThreadIds={new Set()}
         agents={[]}
-        automationsEnabled
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
         onComment={vi.fn()}
@@ -153,7 +152,6 @@ describe("TodoDetail", () => {
         today={TODAY}
         threadTitles={new Map([["t1", "Budget thread"]])}
         agents={[]}
-        automationsEnabled
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
         onOpenThread={vi.fn()}
@@ -208,7 +206,6 @@ describe("agent-owned todos", () => {
         today={TODAY}
         threadTitles={new Map()}
         agents={[researcher, writer]}
-        automationsEnabled
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
         onOpenThread={vi.fn()}
@@ -222,12 +219,6 @@ describe("agent-owned todos", () => {
     expect(html).toMatch(/<option value="researcher" selected="">Researcher<\/option>/);
     expect(html).toMatch(/<option value="0 9 \* \* 1-5" selected="">Weekday mornings<\/option>/);
     expect(html).toContain("Open conversation");
-    expect(html).not.toContain("Check-ins are paused");
-  });
-
-  it("tells the user check-ins wait for Automations", () => {
-    const html = detail({ automationsEnabled: false });
-    expect(html).toContain("Check-ins are paused until Automations is turned on in Settings.");
   });
 
   it("renders the timeline newest first", () => {
@@ -288,7 +279,6 @@ describe("todo refinements", () => {
         today={TODAY}
         threadTitles={new Map()}
         agents={[researcher, booker]}
-        automationsEnabled
         onUpdate={vi.fn()}
         onDelete={vi.fn()}
         onOpenThread={vi.fn()}

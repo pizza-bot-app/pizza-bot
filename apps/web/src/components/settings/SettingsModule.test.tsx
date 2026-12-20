@@ -22,7 +22,6 @@ function renderSettings(maxToolCalls: number, maxSubagentToolCalls: number): str
       onRetryModels={async () => undefined}
       onSetDefaultModel={async () => undefined}
       enableMemories={false}
-      enableAutomations={false}
       onFeatureToggle={vi.fn()}
       maxToolCalls={maxToolCalls}
       maxSubagentToolCalls={maxSubagentToolCalls}

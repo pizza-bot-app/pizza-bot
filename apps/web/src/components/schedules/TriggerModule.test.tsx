@@ -26,7 +26,7 @@ const triggers: TriggerDef[] = [
 ];
 
 describe("TriggerModule", () => {
-  it("renders the Automations header, subpane tabs with counts, and a searchable schedule list", () => {
+  it("renders the Routines header, subpane tabs with counts, and a searchable schedule list", () => {
     const html = renderToStaticMarkup(
       <HotkeyProvider>
         <AppToastProvider>
@@ -47,8 +47,8 @@ describe("TriggerModule", () => {
         </AppToastProvider>
       </HotkeyProvider>,
     );
-    expect(html).toContain(">Automations</h1>");
-    expect(html).toContain('role="tablist" aria-label="Automations"');
+    expect(html).toContain(">Routines</h1>");
+    expect(html).toContain('role="tablist" aria-label="Routines"');
     expect(html).toContain("Schedules");
     expect(html).toContain("Webhooks");
     expect(html).toContain('placeholder="Search schedules..."');

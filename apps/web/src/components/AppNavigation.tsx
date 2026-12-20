@@ -13,7 +13,7 @@ import {
   Puzzle,
   ScrollText,
   Settings,
-  Workflow,
+  Zap,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -27,7 +27,6 @@ import { L } from "../lexicon.js";
 
 interface AppNavigationProps {
   view: AppView;
-  enableAutomations: boolean;
   enableMemories: boolean;
   onViewChange: (view: AppView) => void;
 }
@@ -51,10 +50,10 @@ const todosDestination: NavDestination = {
   icon: ListTodo,
 };
 
-const automationsDestination: NavDestination = {
-  view: "automations",
-  label: L.automationsSection,
-  icon: Workflow,
+const routinesDestination: NavDestination = {
+  view: "routines",
+  label: L.routinesSection,
+  icon: Zap,
 };
 
 const graphsDestination: NavDestination = {
@@ -104,6 +103,9 @@ const logsDestination: NavDestination = {
   label: "Logs",
   icon: ScrollText,
 };
+
+// Four plus More is the most a 320px-wide bar fits with readable labels.
+const MOBILE_BAR_SLOTS = 4;
 
 function RailButton({
   destination,
@@ -159,30 +161,21 @@ function MobileNavButton({
 
 export function AppNavigation({
   view,
-  enableAutomations,
   enableMemories,
   onViewChange,
 }: AppNavigationProps) {
   const desktopDestinations = [
     inboxDestination,
     todosDestination,
+    routinesDestination,
     agentsDestination,
+    ...(enableMemories ? [memoriesDestination] : []),
+    graphsDestination,
     skillsDestination,
     mcpDestination,
-    ...(enableMemories ? [memoriesDestination] : []),
-    ...(enableAutomations ? [automationsDestination, graphsDestination] : []),
   ];
-  const mobileDestinations = [
-    inboxDestination,
-    todosDestination,
-    agentsDestination,
-    skillsDestination,
-  ];
-  const mobileFeatureDestinations = [
-    mcpDestination,
-    ...(enableMemories ? [memoriesDestination] : []),
-    ...(enableAutomations ? [automationsDestination, graphsDestination] : []),
-  ];
+  const mobileDestinations = desktopDestinations.slice(0, MOBILE_BAR_SLOTS);
+  const mobileFeatureDestinations = desktopDestinations.slice(MOBILE_BAR_SLOTS);
   const utilityDestinations = [
     pluginsDestination,
     logsDestination,

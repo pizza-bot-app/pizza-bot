@@ -14,7 +14,6 @@ interface InboxTodoPaneProps {
   awaitingThreadIds: ReadonlySet<string>;
   threadActivity?: ReadonlyMap<string, string>;
   agents: readonly AgentCatalogEntryInfo[];
-  automationsEnabled: boolean;
   onUpdate: (id: string, patch: TodoPatch & TodoAssignment) => Promise<Todo>;
   onDelete: (id: string) => Promise<boolean>;
   onComment: (id: string, text: string) => Promise<unknown>;
