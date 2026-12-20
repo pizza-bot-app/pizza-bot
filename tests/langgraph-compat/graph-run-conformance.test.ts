@@ -68,6 +68,7 @@ describe("compiled GraphSpec protocol stream (offline)", () => {
       checkpointer,
       agentFor: async () => agent,
       modelFor: async () => { throw new Error("unused"); },
+      decisionModelFor: async () => { throw new Error("unused"); },
       tool: () => undefined,
     });
     const threadId = `graph_hitl_${Math.random().toString(36).slice(2)}`;
@@ -133,6 +134,7 @@ describe("compiled GraphSpec protocol stream (offline)", () => {
       checkpointer,
       agentFor: async () => agent,
       modelFor: async () => { throw new Error("unused"); },
+      decisionModelFor: async () => { throw new Error("unused"); },
       tool: () => undefined,
     });
     const threadId = `graph_parallel_${Math.random().toString(36).slice(2)}`;
@@ -188,6 +190,7 @@ describe("compiled GraphSpec protocol stream (offline)", () => {
       checkpointer,
       agentFor: async () => agent,
       modelFor: async () => { throw new Error("unused"); },
+      decisionModelFor: async () => { throw new Error("unused"); },
       tool: () => undefined,
     });
     const threadId = `graph_busy_${Math.random().toString(36).slice(2)}`;
