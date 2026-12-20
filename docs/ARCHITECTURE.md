@@ -151,7 +151,7 @@ in `core/src/protocol-types.ts`:
   an index signature for middleware-owned channels), so readers get
   `values.messages` without an inline cast; the runtime→normalized and wire→client
   boundaries are the only places that adopt the opaque shape.
-- `HitlDecision`/`InterruptPayload`/`ResumeCommand` — the HITL vocabulary.
+- `HitlDecision`/`ResumeCommand` — the HITL vocabulary.
 - `ErrorCode`/`ERROR_CODES` — the machine-readable error taxonomy
   (`AUTH_EXPIRED`/`TIMEOUT`/`RATE_LIMIT`/`CONTEXT_LENGTH`/…) so the UI can pick a
   recovery affordance.
