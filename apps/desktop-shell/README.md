@@ -144,8 +144,9 @@ which packages and verifies signatures through
 [`package.yml`](../../.github/workflows/package.yml); see
 [Contributing](../../CONTRIBUTING.md#releases) for signing secrets and the
 release process. Automatic updates are not configured, so installers must not be
-presented as self-updating. A release requires Authenticode signing and verifies
-the installer signature and timestamp before uploading it.
+presented as self-updating. Windows installers ship unsigned until an
+Authenticode certificate exists; with `sign-windows` on, a release verifies the
+installer signature and timestamp before uploading it.
 
 ## Windows installer lifecycle
 
