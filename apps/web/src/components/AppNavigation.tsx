@@ -34,7 +34,6 @@ interface AppNavigationProps {
 interface NavDestination {
   view: AppView;
   label: string;
-  mobileLabel?: string;
   icon: LucideIcon;
 }
 
@@ -154,16 +153,13 @@ function MobileNavButton({
       onClick={() => onViewChange(destination.view)}
     >
       <Icon size={20} />
-      <span>{destination.mobileLabel ?? destination.label}</span>
+      <span>{destination.label}</span>
     </button>
   );
 }
 
-export function AppNavigation({
-  view,
-  enableMemories,
-  onViewChange,
-}: AppNavigationProps) {
+/** Desktop and mobile share one order; the mobile bar takes its head and More the rest. */
+export function navigationLayout(enableMemories: boolean) {
   const desktopDestinations = [
     inboxDestination,
     todosDestination,
@@ -174,14 +170,29 @@ export function AppNavigation({
     skillsDestination,
     mcpDestination,
   ];
-  const mobileDestinations = desktopDestinations.slice(0, MOBILE_BAR_SLOTS);
   const mobileFeatureDestinations = desktopDestinations.slice(MOBILE_BAR_SLOTS);
-  const utilityDestinations = [
-    pluginsDestination,
-    logsDestination,
-    settingsDestination,
-  ];
-  const moreDestinations = [...mobileFeatureDestinations, ...utilityDestinations];
+  const utilityDestinations = [pluginsDestination, logsDestination, settingsDestination];
+  return {
+    desktopDestinations,
+    utilityDestinations,
+    mobileDestinations: desktopDestinations.slice(0, MOBILE_BAR_SLOTS),
+    mobileFeatureDestinations,
+    moreDestinations: [...mobileFeatureDestinations, ...utilityDestinations],
+  };
+}
+
+export function AppNavigation({
+  view,
+  enableMemories,
+  onViewChange,
+}: AppNavigationProps) {
+  const {
+    desktopDestinations,
+    utilityDestinations,
+    mobileDestinations,
+    mobileFeatureDestinations,
+    moreDestinations,
+  } = navigationLayout(enableMemories);
   const moreActive = moreDestinations.some((destination) => destination.view === view);
 
   return (

@@ -352,6 +352,85 @@ describe("TriggerService: recovery", () => {
     svc.stop();
   });
 
+  function orphanedCron(app: AppDatabase): void {
+    const at = new Date().toISOString();
+    app.triggers.create({ id: "c", kind: "cron", prompt: "p", enabled: true, cron: "0 0 1 1 *", lastRunAt: at });
+    app.triggers.createOccurrence({ id: "orphan", triggerId: "c", scheduledAt: at, reason: "manual", now: at });
+    app.triggers.beginOccurrence("orphan", at, 3);
+    app.triggers.attachRun("orphan", "thread_prev", "run_prev", "running", at);
+  }
+
+  it("arms and recovers nothing on a reload before start", () => {
+    const app = openAppDatabase(":memory:");
+    apps.push(app);
+    orphanedCron(app);
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, app.triggers, { log: () => {} });
+
+    expect(svc.reload()).toBe(false);
+    expect(svc.activeCronJobs()).toEqual([]);
+    expect(m.starts).toHaveLength(0);
+
+    svc.start();
+    expect(svc.activeCronJobs()).toEqual(["c"]);
+    expect(m.starts).toHaveLength(1);
+    expect(app.triggers.getOccurrence("orphan")).toMatchObject({ attempt: 2 });
+    svc.stop();
+  });
+
+  it("keeps a run launched before start live and records its end", () => {
+    const app = openAppDatabase(":memory:");
+    apps.push(app);
+    app.triggers.create({ id: "t", kind: "webhook", enabled: true, webhookSecret: "k", prompt: "triage" });
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, app.triggers, { log: () => {} });
+
+    const early = svc.invokeWebhook("t", { a: 1 })!;
+    m.emitRunEnd(early.handle, "success");
+    const late = svc.runNow("t")!;
+    svc.start();
+
+    expect(m.starts).toHaveLength(2);
+    const byRun = new Map(app.triggers.occurrences("t").map((o) => [o.runId, o]));
+    expect(byRun.get(early.handle.runId)).toMatchObject({ status: "succeeded" });
+    expect(byRun.get(late.handle.runId)).toMatchObject({ status: "running", attempt: 1 });
+    svc.stop();
+  });
+
+  it("stays disarmed through a reload while asleep and re-arms on wake", () => {
+    const app = openAppDatabase(":memory:");
+    apps.push(app);
+    app.triggers.create({ id: "c", kind: "cron", prompt: "p", enabled: true, cron: "0 * * * *" });
+    const svc = new TriggerService(mockLauncher().launcher, app.triggers, { log: () => {} });
+    svc.start();
+
+    svc.pauseForSystemSleep();
+    expect(svc.reload()).toBe(false);
+    expect(svc.activeCronJobs()).toEqual([]);
+
+    expect(svc.recoverAfterSystemSleep()).toBe(true);
+    expect(svc.activeCronJobs()).toEqual(["c"]);
+    svc.stop();
+  });
+
+  it("runs startup recovery on wake when it slept through start", () => {
+    const app = openAppDatabase(":memory:");
+    apps.push(app);
+    orphanedCron(app);
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, app.triggers, { log: () => {} });
+
+    svc.pauseForSystemSleep();
+    svc.start();
+    expect(svc.activeCronJobs()).toEqual([]);
+    expect(m.starts).toHaveLength(0);
+
+    expect(svc.recoverAfterSystemSleep()).toBe(true);
+    expect(svc.activeCronJobs()).toEqual(["c"]);
+    expect(app.triggers.getOccurrence("orphan")).toMatchObject({ attempt: 2 });
+    svc.stop();
+  });
+
   it("replays a crash-orphaned occurrence once on startup without a second row", () => {
     const store = memStore();
     store.create({ id: "t", kind: "cron", enabled: true, cron: "0 * * * *" });
