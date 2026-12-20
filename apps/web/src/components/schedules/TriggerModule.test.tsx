@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { TriggerDef } from "@pizza-bot/core";
+import type { AgentCatalogEntryInfo } from "@/api-client";
 import { AppToastProvider } from "../AppToast.js";
 import { HotkeyProvider } from "../../hotkeys/index.js";
-import { TriggerModule } from "./TriggerModule.js";
+import { TriggerModule, triggerMatcher } from "./TriggerModule.js";
 
 const triggers: TriggerDef[] = [
   {
@@ -53,5 +54,15 @@ describe("TriggerModule", () => {
     expect(html).toContain('placeholder="Search schedules..."');
     expect(html).toContain("Morning digest");
     expect(html).not.toContain("Deploy hook");
+  });
+});
+
+describe("triggerMatcher", () => {
+  it("matches a trigger by its agent's id or name", () => {
+    const matches = triggerMatcher([{ id: "researcher", name: "Researcher" } as AgentCatalogEntryInfo]);
+    const t: TriggerDef = { id: "trg_a", kind: "cron", enabled: true, agentId: "researcher", createdAt: "2026-12-01T00:00:00.000Z" };
+    expect(matches(t, "researcher")).toBe(true);
+    expect(matches(t, "search")).toBe(true);
+    expect(matches({ ...t, agentId: undefined }, "research")).toBe(false);
   });
 });

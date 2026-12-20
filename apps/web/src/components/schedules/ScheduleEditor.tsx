@@ -73,7 +73,10 @@ export function ScheduleEditor({
     const options = recipientOptions(agents, PIZZA_BOT_AGENT.name);
     // A saved agent that is gone or off stays selectable so editing other fields keeps it.
     if (agentId && !options.some((option) => option.id === agentId)) {
-      options.push({ id: agentId, name: agentId, disabledReason: L.agentUnavailable });
+      const entry = agents.find((agent) => agent.id === agentId);
+      // recipientOptions drops only turned-off agents, so a catalog entry here is one.
+      const disabledReason = entry ? "Disabled" : agents.length > 0 ? L.agentUnavailable : undefined;
+      options.push({ id: agentId, name: entry?.name ?? agentId, ...(disabledReason ? { disabledReason } : {}) });
     }
     return options;
   }, [agents, agentId]);

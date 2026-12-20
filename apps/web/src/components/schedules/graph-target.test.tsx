@@ -126,9 +126,23 @@ describe("schedule agent target", () => {
   });
 
   it("keeps a saved agent that is gone, and warns that runs will fail", () => {
-    const html = editor(trigger({ prompt: "go", agentId: "ghost" }), "cron", [digest], []);
+    const html = editor(trigger({ prompt: "go", agentId: "ghost" }));
     expect(html).toMatch(/value="ghost"[^>]*selected=""/);
     expect(html).toContain("can’t run right now");
+  });
+
+  it("names a saved agent that is turned off and says it is disabled", () => {
+    const html = editor(trigger({ prompt: "go", agentId: "researcher" }), "cron", [digest], [
+      { ...researcher, enabled: false, status: "disabled" },
+    ]);
+    expect(html).toContain("Researcher (Disabled)");
+  });
+
+  it("does not warn about a saved agent before the agent list loads", () => {
+    expect(editor(trigger({ prompt: "go", agentId: "researcher" }), "cron", [digest], [])).not.toContain(
+      "can’t run right now",
+    );
+    expect(view(trigger({ prompt: "go", agentId: "researcher" }), [digest], [])).not.toContain("Runs will fail");
   });
 
   it("hides the agent picker for a graph target", () => {
@@ -139,7 +153,7 @@ describe("schedule agent target", () => {
     const html = view(trigger({ prompt: "go", agentId: "researcher" }));
     expect(html).toContain("Start a conversation with Researcher");
     expect(html).not.toContain("Runs will fail");
-    const missing = view(trigger({ prompt: "go", agentId: "ghost" }), [digest], []);
+    const missing = view(trigger({ prompt: "go", agentId: "ghost" }));
     expect(missing).toContain("Runs will fail");
     expect(missing).not.toContain("..");
   });

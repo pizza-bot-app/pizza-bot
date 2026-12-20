@@ -52,7 +52,12 @@ export function TriggerView({
   const lastRun = trigger.lastRunAt ? `Last ran ${relativeTime(trigger.lastRunAt)}` : "Never run";
   const invokeUrl = isCron ? null : webhookInvokeUrl(apiBase, trigger.id);
   const graph = trigger.graphId ? graphs.find((g) => g.id === trigger.graphId) : undefined;
-  const agent = trigger.agentId ? threadAgent(trigger.agentId, agents, PIZZA_BOT_ASSISTANT) : undefined;
+  // The agent list may still be loading; only a loaded list can show the agent is gone.
+  const agent = !trigger.agentId
+    ? undefined
+    : agents.length === 0
+      ? { name: trigger.agentId, unavailable: undefined }
+      : threadAgent(trigger.agentId, agents, PIZZA_BOT_ASSISTANT);
   const curl = invokeUrl
     ? webhookCurlExample(invokeUrl, revealedWebhookSecret ?? WEBHOOK_SECRET_PLACEHOLDER)
     : null;

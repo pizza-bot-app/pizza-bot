@@ -37,11 +37,14 @@ export interface TriggerModuleProps {
   onRun: (id: string) => Promise<{ threadId: string }>;
 }
 
-const matchesTrigger = (trigger: TriggerDef, query: string) =>
-  triggerLabel(trigger).toLowerCase().includes(query) ||
-  trigger.id.toLowerCase().includes(query) ||
-  (trigger.prompt ?? "").toLowerCase().includes(query) ||
-  (trigger.graphId ?? "").toLowerCase().includes(query);
+export const triggerMatcher =
+  (agents: readonly AgentCatalogEntryInfo[]) => (trigger: TriggerDef, query: string) =>
+    triggerLabel(trigger).toLowerCase().includes(query) ||
+    trigger.id.toLowerCase().includes(query) ||
+    (trigger.prompt ?? "").toLowerCase().includes(query) ||
+    (trigger.graphId ?? "").toLowerCase().includes(query) ||
+    (trigger.agentId ?? "").toLowerCase().includes(query) ||
+    (agents.find((agent) => agent.id === trigger.agentId)?.name ?? "").toLowerCase().includes(query);
 
 export function TriggerModule({
   kind,
@@ -62,6 +65,7 @@ export function TriggerModule({
   const [revealedSecret, setRevealedSecret] = useState<{ id: string; secret: string } | null>(null);
   const ui = KIND_UI[kind];
   const EmptyIcon = kind === "cron" ? CalendarClock : Webhook;
+  const matchesTrigger = useMemo(() => triggerMatcher(agents), [agents]);
   const ofKind = useMemo(() => triggers.filter((t) => t.kind === kind), [triggers, kind]);
   const cronCount = useMemo(() => triggers.filter((t) => t.kind === "cron").length, [triggers]);
   const webhookCount = useMemo(() => triggers.filter((t) => t.kind === "webhook").length, [triggers]);
