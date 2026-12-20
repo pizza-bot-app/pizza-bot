@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { GraphSpec, TriggerDef, TriggerKind } from "@pizza-bot/core";
 import type { AgentCatalogEntryInfo } from "@/api-client";
-import { CalendarClock, Play, Webhook, Workflow } from "lucide-react";
+import { CalendarClock, Play, Webhook, Zap } from "lucide-react";
 import { ScheduleEditor } from "./ScheduleEditor.js";
 import { TriggerView } from "./TriggerView.js";
 import { triggerLabel } from "./trigger-label.js";
@@ -88,7 +88,7 @@ export function TriggerModule({
     <ResourceModule
       items={ofKind}
       getId={(t) => t.id}
-      icon={<Workflow size={18} />}
+      icon={<Zap size={18} />}
       emptyIcon={<EmptyIcon size={40} strokeWidth={1} />}
       title={L.automationsSection}
       headerCount={cronCount + webhookCount}

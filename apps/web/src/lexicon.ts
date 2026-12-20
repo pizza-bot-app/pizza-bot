@@ -8,6 +8,7 @@ export const L = {
   schedulesSection: "Schedules",
   webhooksSection: "Webhooks",
   automationsSection: "Automations",
+  automationsMobileLabel: "Automate",
   graphsSection: "Graphs",
   pluginsSection: "Plugins",
   settingsSection: "Settings",

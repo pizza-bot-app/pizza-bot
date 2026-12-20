@@ -13,7 +13,7 @@ import {
   Puzzle,
   ScrollText,
   Settings,
-  Workflow,
+  Zap,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -53,7 +53,8 @@ const todosDestination: NavDestination = {
 const automationsDestination: NavDestination = {
   view: "automations",
   label: L.automationsSection,
-  icon: Workflow,
+  mobileLabel: L.automationsMobileLabel,
+  icon: Zap,
 };
 
 const graphsDestination: NavDestination = {
@@ -103,6 +104,9 @@ const logsDestination: NavDestination = {
   label: "Logs",
   icon: ScrollText,
 };
+
+// Four plus More is the most a 320px-wide bar fits with readable labels.
+const MOBILE_BAR_SLOTS = 4;
 
 function RailButton({
   destination,
@@ -164,25 +168,15 @@ export function AppNavigation({
   const desktopDestinations = [
     inboxDestination,
     todosDestination,
+    automationsDestination,
     agentsDestination,
+    ...(enableMemories ? [memoriesDestination] : []),
+    graphsDestination,
     skillsDestination,
     mcpDestination,
-    ...(enableMemories ? [memoriesDestination] : []),
-    automationsDestination,
-    graphsDestination,
   ];
-  const mobileDestinations = [
-    inboxDestination,
-    todosDestination,
-    agentsDestination,
-    skillsDestination,
-  ];
-  const mobileFeatureDestinations = [
-    mcpDestination,
-    ...(enableMemories ? [memoriesDestination] : []),
-    automationsDestination,
-    graphsDestination,
-  ];
+  const mobileDestinations = desktopDestinations.slice(0, MOBILE_BAR_SLOTS);
+  const mobileFeatureDestinations = desktopDestinations.slice(MOBILE_BAR_SLOTS);
   const utilityDestinations = [
     pluginsDestination,
     logsDestination,
