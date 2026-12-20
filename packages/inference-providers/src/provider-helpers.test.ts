@@ -40,8 +40,8 @@ describe("positiveInteger", () => {
     expect(positiveInteger("128000")).toBe(128000);
   });
 
-  it("rejects zero, negatives, fractions, blanks, and non-numbers", () => {
-    for (const value of [0, -1, 1.5, "", "  ", "lots", undefined, null]) {
+  it("rejects zero, negatives, fractions, blanks, booleans, and non-numbers", () => {
+    for (const value of [0, -1, 1.5, "", "  ", "lots", true, false, undefined, null]) {
       expect(positiveInteger(value)).toBeUndefined();
     }
   });

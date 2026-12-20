@@ -1,6 +1,8 @@
 /** Small parsing and error helpers shared by the provider adapters. */
 
 export function positiveInteger(value: unknown): number | undefined {
+  // Number(true) is 1, which would read a boolean flag as a token limit.
+  if (typeof value === "boolean") return undefined;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
