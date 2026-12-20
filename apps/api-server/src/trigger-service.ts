@@ -76,7 +76,11 @@ export class TriggerService {
   private readonly maxAttempts: number;
   private readonly log: (msg: string) => void;
   private active = false;
+  private started = false;
+  private sleeping = false;
   private recoveredOccurrences = false;
+  // Occurrences this process began before startup recovery; they are live, not orphans.
+  private readonly launchedBeforeRecovery = new Set<string>();
   private scheduleFingerprint = "";
   private lastInvocationMs = 0;
 
@@ -95,24 +99,35 @@ export class TriggerService {
     this.todoCheckInCutOff = opts.todoCheckInCutOff;
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.log = opts.log ?? ((message) => console.log(`[trigger-service] ${message}`));
+    // Runs can launch before start() (a Todo wake while MCP connects); their ends must still land.
+    this.subscribeEvents();
   }
 
   start(): void {
     if (!this.unsubscribeEvents) this.subscribeEvents();
-    this.evaluate();
+    this.started = true;
+    if (!this.sleeping) this.evaluate();
   }
 
-  /** Rebuild schedules after a trigger CRUD change. */
+  /** Rebuild schedules after a trigger CRUD change; until start() and while asleep, there is nothing to rebuild. */
   reload(): boolean {
-    this.evaluate();
+    if (this.started && !this.sleeping) this.evaluate();
     return this.active;
   }
 
   pauseForSystemSleep(): void {
+    this.sleeping = true;
     this.disarm();
   }
 
   recoverAfterSystemSleep(): boolean {
+    this.sleeping = false;
+    if (!this.started) return false;
+    // Asleep through start(), so nothing armed and startup recovery has yet to run.
+    if (!this.recoveredOccurrences) {
+      this.evaluate();
+      return this.active;
+    }
     if (!this.reconcileSchedules(true)) return false;
     this.active = true;
     for (const trigger of this.store.listEnabled("cron")) {
@@ -123,6 +138,7 @@ export class TriggerService {
   }
 
   stop(): void {
+    this.started = false;
     this.disarm();
     this.unsubscribeEvents?.();
     this.unsubscribeEvents = undefined;
@@ -263,8 +279,9 @@ export class TriggerService {
 
   private recoverOccurrences(): void {
     for (const occurrence of this.store.listRecoverableOccurrences()) {
-      this.recoverOccurrence(occurrence.id);
+      if (!this.launchedBeforeRecovery.has(occurrence.id)) this.recoverOccurrence(occurrence.id);
     }
+    this.launchedBeforeRecovery.clear();
     if (this.awaitsInput) {
       for (const occurrence of this.store.listWaitingOccurrences()) void this.recoverInterruptedResume(occurrence);
     }
@@ -349,6 +366,7 @@ export class TriggerService {
     const now = this.nowIso();
     const begun = this.store.beginOccurrence(occurrenceId, now, this.maxAttempts);
     if (!begun) return undefined;
+    if (!this.recoveredOccurrences) this.launchedBeforeRecovery.add(begun.id);
 
     const trigger = this.store.get(begun.triggerId);
     if (!trigger || !trigger.enabled) {
