@@ -95,12 +95,13 @@ try {
   throw error;
 } finally {
   for (const request of pending.values()) clearTimeout(request.timer);
-  const childExited =
-    child.exitCode === null
-      ? new Promise((resolve) => child.once("exit", resolve))
-      : Promise.resolve();
+  // A child killed by a signal keeps exitCode null and has already emitted "exit".
+  const running = child.exitCode === null && child.signalCode === null;
+  const childExited = running
+    ? new Promise((resolve) => child.once("exit", resolve))
+    : Promise.resolve();
   child.stdin.end();
-  if (child.exitCode === null) child.kill("SIGTERM");
+  if (running) child.kill("SIGTERM");
   await Promise.all([
     childExited,
     new Promise((resolve, reject) =>
