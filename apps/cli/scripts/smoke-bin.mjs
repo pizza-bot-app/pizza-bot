@@ -30,7 +30,8 @@ const code = await new Promise((resolve, reject) => {
   child.once("error", reject);
   child.once("exit", resolve);
 });
-await rm(dataRoot, { recursive: true, force: true });
+// Windows holds the child's handles open briefly after it exits.
+await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
 if (code !== 0 || !stdout.includes("Pizza Bot shell") || stderr.length > 0) {
   throw new Error(
