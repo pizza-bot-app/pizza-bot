@@ -1,43 +1,9 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import {
-  resolveMaxTokens,
   resolveRegion,
   supportedToolChoiceValues,
   reasoningRequestFields,
 } from "./models.js";
-
-describe("resolveMaxTokens", () => {
-  const orig = process.env.PIZZA_MAX_TOKENS;
-  afterEach(() => {
-    if (orig === undefined) delete process.env.PIZZA_MAX_TOKENS;
-    else process.env.PIZZA_MAX_TOKENS = orig;
-  });
-
-  it("prefers an explicit positive value", () => {
-    expect(resolveMaxTokens(4096)).toBe(4096);
-  });
-
-  it("ignores a non-positive explicit value and falls through", () => {
-    delete process.env.PIZZA_MAX_TOKENS;
-    expect(resolveMaxTokens(0)).toBe(8192);
-    expect(resolveMaxTokens(-1)).toBe(8192);
-  });
-
-  it("honors PIZZA_MAX_TOKENS when no explicit value", () => {
-    process.env.PIZZA_MAX_TOKENS = "16000";
-    expect(resolveMaxTokens()).toBe(16000);
-  });
-
-  it("defaults to 8192 (not @langchain/aws's dangerous 4096) so Sonnet 5 thinking can't blank the turn", () => {
-    delete process.env.PIZZA_MAX_TOKENS;
-    expect(resolveMaxTokens()).toBe(8192);
-  });
-
-  it("ignores a non-numeric PIZZA_MAX_TOKENS", () => {
-    process.env.PIZZA_MAX_TOKENS = "lots";
-    expect(resolveMaxTokens()).toBe(8192);
-  });
-});
 
 describe("resolveRegion", () => {
   it("prefers the explicit region", () => {

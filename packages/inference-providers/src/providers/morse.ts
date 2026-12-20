@@ -1,11 +1,11 @@
 /** Morse: private OpenAI-compatible API; context and output limits come from the model's `tiers`. */
 import {
   OpenAiCompatibleProvider,
-  positiveInteger,
   readCommonModelFields,
   type OpenAiCompatibleProviderOptions,
   type OpenAiCompatibleSpec,
 } from "./openai-compatible.js";
+import { positiveInteger } from "../provider-helpers.js";
 
 /** The largest value of `field` across the entry's `tiers`, if any tier reports one. */
 function largestTierValue(tiers: unknown, field: "context_tokens" | "max_output_tokens"): number | undefined {

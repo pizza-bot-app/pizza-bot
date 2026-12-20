@@ -15,6 +15,7 @@ import type {
   ProviderAuthMethod,
   ResolvedProviderConfig,
 } from "@pizza-bot/core";
+import { positiveInteger, ProviderBuildError, statusOf } from "../provider-helpers.js";
 import {
   convertGoogleChunksToEvents,
   prepareGoogleMessages,
@@ -83,17 +84,6 @@ export interface GoogleProviderOptions {
   models?: ModelDescriptor[];
 }
 
-class GoogleBuildError extends Error {
-  constructor(
-    message: string,
-    readonly code: "AUTH_EXPIRED" | "RATE_LIMIT",
-    options?: { cause?: unknown },
-  ) {
-    super(message, options);
-    this.name = "GoogleBuildError";
-  }
-}
-
 const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
   {
     id: "api-key",
@@ -159,7 +149,8 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     buildModel: async (modelId) => {
       const apiKey = this.resolveApiKey();
       if (!apiKey) {
-        throw new GoogleBuildError(
+        throw new ProviderBuildError(
+          "GoogleBuildError",
           "No Google API key configured (set GOOGLE_API_KEY or GEMINI_API_KEY).",
           "AUTH_EXPIRED",
         );
@@ -291,7 +282,8 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     } catch (error) {
       const code = translateGoogleError(error);
       if (code) {
-        throw new GoogleBuildError(
+        throw new ProviderBuildError(
+          "GoogleBuildError",
           error instanceof Error ? error.message : String(error),
           code,
           { cause: error },
@@ -305,7 +297,8 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     const { ChatGoogle } = await import("@langchain/google/node");
     const apiKey = this.resolveApiKey();
     if (!apiKey) {
-      throw new GoogleBuildError(
+      throw new ProviderBuildError(
+        "GoogleBuildError",
         "No Google API key configured (set GOOGLE_API_KEY or GEMINI_API_KEY).",
         "AUTH_EXPIRED",
       );
@@ -600,7 +593,7 @@ class GoogleDecisionModel implements DecisionModel {
     } catch (error) {
       const code = translateGoogleError(error);
       if (!code) throw error;
-      throw new GoogleBuildError(error instanceof Error ? error.message : String(error), code, { cause: error });
+      throw new ProviderBuildError("GoogleBuildError", error instanceof Error ? error.message : String(error), code, { cause: error });
     }
   }
 }
@@ -778,17 +771,3 @@ function uniqueModels(models: ModelDescriptor[]): ModelDescriptor[] {
   return [...new Map(models.map((model) => [model.id, model])).values()];
 }
 
-function positiveInteger(
-  value: number | string | undefined,
-): number | undefined {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
-
-function statusOf(error: unknown): number | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  // `@langchain/google`'s RequestError carries `statusCode`.
-  const { status, statusCode } = error as { status?: unknown; statusCode?: unknown };
-  if (typeof status === "number") return status;
-  return typeof statusCode === "number" ? statusCode : undefined;
-}

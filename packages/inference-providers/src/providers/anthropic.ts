@@ -1,6 +1,7 @@
 /** Anthropic-direct provider backed by lazy-loaded `ChatAnthropic`. */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { ModelProvider, ModelDescriptor, ResolvedProviderConfig, ProviderAuthMethod } from "@pizza-bot/core";
+import { ProviderBuildError, resolveMaxTokens, statusOf } from "../provider-helpers.js";
 import {
   enrichModelDescriptors,
   resolveModelsDevCatalog,
@@ -20,13 +21,6 @@ export type AnthropicAuthMode = "api-key" | "bearer";
 
 interface AnthropicModelsResponse {
   data?: Array<{ id?: string; display_name?: string }>;
-}
-
-/** Preserve output headroom when adaptive thinking consumes part of the budget. */
-export function resolveMaxTokens(explicit?: number): number {
-  if (typeof explicit === "number" && explicit > 0) return explicit;
-  const env = Number(process.env.PIZZA_MAX_TOKENS);
-  return Number.isFinite(env) && env > 0 ? env : 8192;
 }
 
 /** Translate Anthropic status and message fields to the recovery taxonomy. */
@@ -53,14 +47,6 @@ export function translateAnthropicError(err: unknown): "AUTH_EXPIRED" | "RATE_LI
   return undefined;
 }
 
-function statusOf(err: unknown): number | undefined {
-  if (err && typeof err === "object") {
-    const s = (err as { status?: unknown }).status;
-    if (typeof s === "number") return s;
-  }
-  return undefined;
-}
-
 export interface AnthropicProviderOptions {
   apiKey?: string;
   models?: ModelDescriptor[];
@@ -71,17 +57,6 @@ export interface AnthropicProviderOptions {
   modelsDevFetch?: typeof fetch;
   authMode?: AnthropicAuthMode;
   catalogProvider?: string;
-}
-
-class AnthropicBuildError extends Error {
-  constructor(
-    message: string,
-    readonly code: "AUTH_EXPIRED" | "RATE_LIMIT",
-    options?: { cause?: unknown },
-  ) {
-    super(message, options);
-    this.name = "AnthropicBuildError";
-  }
 }
 
 const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
@@ -199,7 +174,7 @@ export class AnthropicLangChainModelProvider implements ModelProvider {
     } catch (err) {
       const code = translateAnthropicError(err);
       if (code)
-        throw new AnthropicBuildError(err instanceof Error ? err.message : String(err), code, { cause: err });
+        throw new ProviderBuildError("AnthropicBuildError", err instanceof Error ? err.message : String(err), code, { cause: err });
       throw err;
     }
   }
@@ -207,7 +182,7 @@ export class AnthropicLangChainModelProvider implements ModelProvider {
   private async construct(modelId: string): Promise<BaseChatModel> {
     const apiKey = this.apiKey ?? process.env.ANTHROPIC_API_KEY;
     if (!apiKey) {
-      throw new AnthropicBuildError("No Anthropic API key configured (set ANTHROPIC_API_KEY).", "AUTH_EXPIRED");
+      throw new ProviderBuildError("AnthropicBuildError", "No Anthropic API key configured (set ANTHROPIC_API_KEY).", "AUTH_EXPIRED");
     }
     if (!this.descriptors.has(modelId)) {
       await this.listModels().catch(() => []);

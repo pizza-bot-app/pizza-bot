@@ -14,6 +14,7 @@ import {
   type ResolvedProviderConfig,
   type ProviderAuthMethod,
 } from "@pizza-bot/core";
+import { positiveInteger, ProviderBuildError, statusOf } from "../provider-helpers.js";
 import {
   enrichModelDescriptors,
   resolveModelsDevCatalog,
@@ -69,14 +70,6 @@ export function translateOpenAIError(err: unknown): "AUTH_EXPIRED" | "RATE_LIMIT
   return undefined;
 }
 
-function statusOf(err: unknown): number | undefined {
-  if (err && typeof err === "object") {
-    const s = (err as { status?: unknown }).status;
-    if (typeof s === "number") return s;
-  }
-  return undefined;
-}
-
 export interface OpenAiProviderOptions {
   apiKey?: string;
   baseUrl?: string;
@@ -87,17 +80,6 @@ export interface OpenAiProviderOptions {
   catalogProvider?: string;
   maxTokens?: number;
   apiMode?: OpenAiApiMode;
-}
-
-class OpenAiBuildError extends Error {
-  constructor(
-    message: string,
-    readonly code: "AUTH_EXPIRED" | "RATE_LIMIT",
-    options?: { cause?: unknown },
-  ) {
-    super(message, options);
-    this.name = "OpenAiBuildError";
-  }
 }
 
 const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
@@ -152,7 +134,7 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
     buildModel: async (modelId) => {
       const apiKey = this.resolvedApiKey();
       if (!apiKey) {
-        throw new OpenAiBuildError("No OpenAI API key configured (set OPENAI_API_KEY).", "AUTH_EXPIRED");
+        throw new ProviderBuildError("OpenAiBuildError", "No OpenAI API key configured (set OPENAI_API_KEY).", "AUTH_EXPIRED");
       }
       const { OpenAIDecisions } = await import("@langchain/openai");
       const baseURL = this.resolvedBaseUrl();
@@ -262,7 +244,7 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
     } catch (err) {
       const code = translateOpenAIError(err);
       if (code)
-        throw new OpenAiBuildError(err instanceof Error ? err.message : String(err), code, { cause: err });
+        throw new ProviderBuildError("OpenAiBuildError", err instanceof Error ? err.message : String(err), code, { cause: err });
       throw err;
     }
   }
@@ -271,7 +253,7 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
     const configuredBaseUrl = this.resolvedBaseUrl();
     const apiKey = this.resolvedApiKey() ?? (configuredBaseUrl ? KEYLESS_API_KEY : undefined);
     if (!apiKey) {
-      throw new OpenAiBuildError("No OpenAI API key configured (set OPENAI_API_KEY).", "AUTH_EXPIRED");
+      throw new ProviderBuildError("OpenAiBuildError", "No OpenAI API key configured (set OPENAI_API_KEY).", "AUTH_EXPIRED");
     }
     if (!this.descriptors.has(modelId)) {
       await this.listModels().catch(() => []);
@@ -593,10 +575,6 @@ function inferCatalogProvider(baseUrl: string): string | undefined {
   return undefined;
 }
 
-function positiveInteger(value: number | string | undefined): number | undefined {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
 
 function parseApiMode(value: string | undefined): OpenAiApiMode {
   return value === "responses" || value === "chat-completions" ? value : "auto";

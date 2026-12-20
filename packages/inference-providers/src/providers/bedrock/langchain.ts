@@ -11,11 +11,11 @@ import {
   type ProviderFieldOption,
   type ResolvedProviderConfig,
 } from "@pizza-bot/core";
+import { ProviderBuildError, resolveMaxTokens } from "../../provider-helpers.js";
 import { discoverAwsProfiles } from "./aws-profiles.js";
 import {
   reasoningRequestFields,
   resolveRegion,
-  resolveMaxTokens,
   supportedToolChoiceValues,
   translateBedrockError,
   type BedrockProviderOptions,
@@ -60,17 +60,6 @@ type CatalogSource = "foundation models" | "inference profiles" | "Mantle";
 interface RoutedModel {
   descriptor: ModelDescriptor;
   protocol: BedrockProtocol;
-}
-
-class BedrockBuildError extends Error {
-  constructor(
-    message: string,
-    readonly code: "AUTH_EXPIRED" | "RATE_LIMIT",
-    options?: { cause?: unknown },
-  ) {
-    super(message, options);
-    this.name = "BedrockBuildError";
-  }
 }
 
 export class BedrockLangChainModelProvider implements ModelProvider {
@@ -328,7 +317,7 @@ export class BedrockLangChainModelProvider implements ModelProvider {
       return await this.construct(modelId);
     } catch (err) {
       const code = translateBedrockError(err);
-      if (code) throw new BedrockBuildError(err instanceof Error ? err.message : String(err), code, { cause: err });
+      if (code) throw new ProviderBuildError("BedrockBuildError", err instanceof Error ? err.message : String(err), code, { cause: err });
       throw err;
     }
   }
