@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { openAppDatabase, type AppDatabase } from "./app-db.js";
 import { RunMaintenance, previewOf, firstTextByRole, type RunMaintenanceDeps } from "./run-maintenance.js";
-import { DEFAULT_TITLE } from "./title.js";
+import { DEFAULT_TITLE } from "@pizza-bot/core";
 import type { IndexableMessage } from "./search.js";
 
 const ai = (id: string, text: string, extra: Record<string, unknown> = {}): IndexableMessage & {

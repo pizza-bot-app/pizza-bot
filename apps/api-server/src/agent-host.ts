@@ -30,6 +30,7 @@ import {
   type SkillInfo,
   type ThreadActivityOutcome,
   attentionCount,
+  DEFAULT_TITLE,
   type GraphSpec,
   type ToolCatalog,
 } from "@pizza-bot/core";
@@ -58,7 +59,6 @@ import {
   CapabilityPreferencesStore,
   LocalFolderStore,
   RunMaintenance,
-  DEFAULT_TITLE,
   TITLE_SYSTEM_PROMPT,
   buildTitleUserMessage,
   isDefaultTitle,

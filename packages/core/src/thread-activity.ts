@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+/** The placeholder title a thread carries until one is generated. */
+export const DEFAULT_TITLE = "New conversation";
+
 export const threadActivityOutcomeSchema = z.enum([
   "success",
   "error",

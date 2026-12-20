@@ -1,7 +1,7 @@
 /** Durable thread metadata; message content remains in the checkpointer. */
 import Database from "better-sqlite3";
 import type { GraphSpec } from "@pizza-bot/core";
-import { DEFAULT_TITLE } from "./title.js";
+import { DEFAULT_TITLE } from "@pizza-bot/core";
 
 export type ThreadSource = "user" | "trigger" | "fork";
 

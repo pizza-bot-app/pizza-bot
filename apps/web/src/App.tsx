@@ -19,7 +19,7 @@ import {
 import { protocolStreamStore } from "./protocol-stream-store.js";
 import { resolveApiBase, resolveApiHeaders } from "./api-config.js";
 import { useAgentsAdmin, useGraphs, useSkillsAdmin, useMcpServersAdmin, useMemoriesAdmin, useModels, usePluginsAdmin, useProvidersAdmin, useStatus, useTodos, useTriggers } from "./use-app-data.js";
-import { attentionCount, PIZZA_BOT_AGENT } from "@pizza-bot/core";
+import { attentionCount, DEFAULT_TITLE, PIZZA_BOT_AGENT } from "@pizza-bot/core";
 import { SkillsModule } from "./components/skills/SkillsModule.js";
 import { AgentsModule } from "./components/agents/AgentsModule.js";
 import { AgentNamesContext } from "./components/agent-names.js";
@@ -754,7 +754,7 @@ export function App() {
   );
 
   const activeThreadTitle = activeThreadId
-    ? (threadTitles.get(activeThreadId) ?? "New conversation")
+    ? (threadTitles.get(activeThreadId) ?? DEFAULT_TITLE)
     : undefined;
   const activeModelId = activeThreadId
     ? selectedThreadModels.get(activeThreadId) ??

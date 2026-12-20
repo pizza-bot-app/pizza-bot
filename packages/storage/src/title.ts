@@ -1,6 +1,5 @@
 /** Pure helpers for generating a title from a thread's opening exchange. */
-
-export const DEFAULT_TITLE = "New conversation";
+import { DEFAULT_TITLE } from "@pizza-bot/core";
 
 const TITLE_MAX = 60;
 
