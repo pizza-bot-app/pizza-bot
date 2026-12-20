@@ -37,8 +37,13 @@ export function useAttachmentSrc(
 
   useEffect(() => {
     if (!id) return;
-    return loadAttachmentObjectUrl(id, client, setSrc);
-  }, [client, id, url]);
+    const release = loadAttachmentObjectUrl(id, client, setSrc);
+    return () => {
+      // Drop the URL being revoked so the next attachment never renders it.
+      setSrc(undefined);
+      release();
+    };
+  }, [client, id]);
 
   return id ? src : url;
 }
