@@ -540,3 +540,42 @@ async function consume(stream: Promise<AsyncIterable<unknown>>): Promise<void> {
     // The test responses fail before producing a chunk.
   }
 }
+
+describe("OpenAI decision models", () => {
+  it("lists the Decisions model only for api.openai.com", async () => {
+    vi.stubEnv("OPENAI_BASE_URL", "");
+    const direct = new OpenAiLangChainModelProvider({ apiKey: "sk-test" });
+    await expect(direct.decisions.listModels()).resolves.toEqual([
+      { id: "gpt-6-luna", provider: "openai", displayName: "gpt-6-luna (OpenAI)" },
+    ]);
+
+    const gateway = new OpenAiLangChainModelProvider({ apiKey: "sk-test", baseUrl: "http://localhost:4000/v1" });
+    await expect(gateway.decisions.listModels()).resolves.toEqual([]);
+  });
+
+  it("calls POST /decisions and maps the answers", async () => {
+    vi.stubEnv("OPENAI_BASE_URL", "");
+    const fetchFn = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+      Response.json({
+        id: "dec_1",
+        object: "decision",
+        model: "gpt-6-luna",
+        answers: [{ name: "urgent", type: "predicate", probability: 0.9 }],
+        usage: {
+          input_tokens: 10,
+          input_tokens_details: { cache_write_tokens: 0, cached_tokens: 0 },
+          output_tokens: 0,
+          output_tokens_details: { reasoning_tokens: 0 },
+          total_tokens: 10,
+        },
+      })
+    );
+    const provider = new OpenAiLangChainModelProvider({ apiKey: "sk-test", fetch: fetchFn });
+
+    const model = await provider.decisions.buildModel("gpt-6-luna");
+    const result = await model.decide({ state: "Down!", questions: { urgent: { type: "noul", instructions: "Urgent?" } } });
+
+    expect(result).toEqual({ model: "gpt-6-luna", answers: { urgent: { type: "noul", noul: 0.9 } } });
+    expect(String(fetchFn.mock.calls[0]![0])).toBe("https://api.openai.com/v1/decisions");
+  });
+});

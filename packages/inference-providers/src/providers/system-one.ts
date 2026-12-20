@@ -12,6 +12,8 @@ export interface SystemOneDecisionModelFields {
   /** Full URL of the `/systemone` endpoint. */
   endpoint: string;
   apiKey?: string;
+  /** Sent with every request, such as OpenRouter's app attribution. */
+  headers?: Record<string, string>;
   fetch?: typeof fetch;
 }
 
@@ -35,6 +37,7 @@ export class SystemOneDecisionModel extends BaseDecisionModel implements Decisio
   private readonly provider: string;
   private readonly endpoint: string;
   private readonly apiKey: string | undefined;
+  private readonly headers: Record<string, string>;
   private readonly fetchFn: typeof fetch;
 
   constructor(fields: SystemOneDecisionModelFields) {
@@ -42,6 +45,7 @@ export class SystemOneDecisionModel extends BaseDecisionModel implements Decisio
     this.provider = fields.provider;
     this.endpoint = fields.endpoint;
     this.apiKey = fields.apiKey;
+    this.headers = fields.headers ?? {};
     this.fetchFn = fields.fetch ?? fetch;
   }
 
@@ -62,6 +66,7 @@ export class SystemOneDecisionModel extends BaseDecisionModel implements Decisio
     const response = await this.fetchFn(this.endpoint, {
       method: "POST",
       headers: {
+        ...this.headers,
         "content-type": "application/json",
         ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
       },

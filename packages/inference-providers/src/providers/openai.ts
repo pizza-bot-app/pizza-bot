@@ -8,6 +8,7 @@ import type { ChatModelStreamEvent } from "@langchain/core/language_models/event
 import type { ChatOpenAIFields } from "@langchain/openai";
 import {
   classifyError,
+  type DecisionCapability,
   type ModelProvider,
   type ModelDescriptor,
   type ResolvedProviderConfig,
@@ -25,6 +26,7 @@ import {
   missingCatalogCredentials,
 } from "../catalog-error.js";
 import { normalizeMultimodalToolResultsForOpenAiResponses } from "./openai-multimodal-fix.js";
+import { OpenAiDecisionModel } from "./openai-decisions.js";
 import {
   parseRequestOverrides,
   REQUEST_OVERRIDES_FIELD,
@@ -32,6 +34,8 @@ import {
 } from "../request-overrides.js";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
+// The Decisions API has no listing endpoint and serves one model.
+const DECISION_MODELS = ["gpt-6-luna"] as const;
 // The `openai` SDK refuses to construct a client without a credential, so an
 // OpenAI-compatible endpoint that authenticates nobody still needs a bearer token.
 const KEYLESS_API_KEY = "none";
@@ -137,6 +141,26 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
   readonly id = "openai";
   readonly label = "OpenAI";
   readonly authSchema = AUTH_SCHEMA;
+  readonly decisions: DecisionCapability = {
+    listModels: async () => {
+      // A custom base URL is an OpenAI-compatible gateway, which is not assumed to serve /decisions.
+      if (!this.resolvedApiKey() || this.resolvedBaseUrl()) return [];
+      return DECISION_MODELS.map((id) => ({ id, provider: "openai", displayName: `${id} (OpenAI)` }));
+    },
+    buildModel: async (modelId) => {
+      const apiKey = this.resolvedApiKey();
+      if (!apiKey) {
+        throw new OpenAiBuildError("No OpenAI API key configured (set OPENAI_API_KEY).", "AUTH_EXPIRED");
+      }
+      const { OpenAIDecisions } = await import("@langchain/openai");
+      const baseURL = this.resolvedBaseUrl();
+      return new OpenAiDecisionModel(new OpenAIDecisions({
+        model: modelId,
+        apiKey,
+        configuration: { fetch: this.fetchFn, ...(baseURL ? { baseURL } : {}) },
+      }));
+    },
+  };
   private readonly models: ModelDescriptor[] | undefined;
   private readonly fetchFn: typeof fetch;
   private readonly modelsDev: ModelsDevCatalogLoader;
