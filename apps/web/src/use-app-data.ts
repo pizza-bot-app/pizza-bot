@@ -337,13 +337,9 @@ export function useTriggers(client: ApiClient, intervalMs = 5_000, enabled = tru
   const create = refreshAfter((def: Partial<TriggerDef>) => client.createTrigger(def), refresh);
   const update = refreshAfter((id: string, patch: Partial<TriggerDef>) => client.updateTrigger(id, patch), refresh);
   const remove = refreshAfter((id: string) => client.deleteTrigger(id), refresh);
-  const invoke = useCallback(
-    (id: string, secret: string, body?: unknown) => client.invokeTrigger(id, secret, body),
-    [client],
-  );
   const run = refreshAfter((id: string) => client.runTrigger(id), refresh);
 
-  return { triggers, loading, refresh, create, update, remove, invoke, run };
+  return { triggers, loading, refresh, create, update, remove, run };
 }
 
 /** Unpolled: callers refresh it from the thread-change stream, which also reports Todo edits. */

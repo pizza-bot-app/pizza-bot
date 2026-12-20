@@ -9,6 +9,5 @@ export {
   type HotkeyOptions,
 } from "./use-hotkey.js";
 export { useLayer, type LayerOptions } from "./use-layer.js";
-export { HotkeyZone, type HotkeyZoneProps } from "./HotkeyZone.js";
 export { HotkeyHelp } from "./HotkeyHelp.js";
 export { getHotkeyEngine, HotkeyEngine, ZONE_ATTR } from "./engine.js";
