@@ -4,6 +4,22 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
+const MODEL_BINDINGS = [
+  "@langchain/anthropic",
+  "@langchain/aws",
+  "@langchain/google",
+  "@langchain/ollama",
+  "@langchain/openai",
+  "@langchain/openrouter",
+];
+const SERVER_WORKSPACES = [
+  "@pizza-bot/api-server",
+  "@pizza-bot/inference-providers",
+  "@pizza-bot/plugin-sdk",
+  "@pizza-bot/runtime-langgraph",
+  "@pizza-bot/storage",
+];
+
 /** Fast, non-type-checked linting plus package-layer import guards. */
 export default tseslint.config(
   {
@@ -45,7 +61,7 @@ export default tseslint.config(
   },
   {
     files: [
-      "apps/{api-server,cli,agent-daemon,desktop-shell}/**/*.{ts,mjs,js}",
+      "apps/{api-server,cli,desktop-shell}/**/*.{ts,mjs,js}",
       "packages/**/*.{ts,mjs}",
       "plugins/**/*.{js,mjs,ts}",
       "scripts/**/*.{js,mjs}",
@@ -66,10 +82,11 @@ export default tseslint.config(
                 "deepagents",
                 "@langchain/langgraph",
                 "@langchain/langgraph/*",
-                "@langchain/aws",
+                ...MODEL_BINDINGS,
+                ...SERVER_WORKSPACES,
               ],
               message:
-                "The frontend speaks the wire only. It MAY import @langchain/langgraph-sdk (the transport), but NOT the runtime graph engine (deepagents / @langchain/langgraph core) or a model binding — those stay behind the api-server. See AGENTS.md 'Layering discipline'.",
+                "The frontend speaks the wire only. It MAY import @langchain/langgraph-sdk (the transport), but NOT the runtime graph engine (deepagents / @langchain/langgraph core) a model binding, or a server workspace — those stay behind the api-server. See AGENTS.md 'Layering discipline'.",
             },
           ],
         },
@@ -89,12 +106,13 @@ export default tseslint.config(
                 "deepagents",
                 "@langchain/langgraph",
                 "@langchain/langgraph/*",
-                "@langchain/aws",
+                ...MODEL_BINDINGS,
+                ...SERVER_WORKSPACES,
                 "ai",
                 "node:*",
               ],
               message:
-                "core may reference @langchain/core TYPES only. The runtime graph engine (deepagents / @langchain/langgraph) stays in runtime-langgraph. See AGENTS.md 'Layering discipline'.",
+                "core may reference @langchain/core TYPES only. The runtime graph engine (deepagents / @langchain/langgraph), model bindings, and server workspaces stay out of core. See AGENTS.md 'Layering discipline'.",
             },
           ],
         },
