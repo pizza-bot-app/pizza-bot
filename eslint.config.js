@@ -15,6 +15,7 @@ const MODEL_BINDINGS = [
 const SERVER_WORKSPACES = [
   "@pizza-bot/api-server",
   "@pizza-bot/inference-providers",
+  "@pizza-bot/logging",
   "@pizza-bot/plugin-sdk",
   "@pizza-bot/runtime-langgraph",
   "@pizza-bot/storage",
