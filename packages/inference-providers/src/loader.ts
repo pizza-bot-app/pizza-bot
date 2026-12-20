@@ -17,6 +17,7 @@ import { AtlaraLangChainModelProvider } from "./providers/atlara.js";
 import { InferLangChainModelProvider } from "./providers/infer.js";
 import { LiteLLMLangChainModelProvider } from "./providers/litellm.js";
 import { OllamaLangChainModelProvider } from "./providers/ollama.js";
+import { LlamaAppLangChainModelProvider, LlamaCppLangChainModelProvider } from "./providers/llamacpp.js";
 
 type ProviderFactory = () => ModelProvider;
 
@@ -37,6 +38,8 @@ const FACTORIES: readonly ProviderFactory[] = [
   () => new InferLangChainModelProvider(),
   () => new LiteLLMLangChainModelProvider(),
   () => new OllamaLangChainModelProvider(),
+  () => new LlamaCppLangChainModelProvider(),
+  () => new LlamaAppLangChainModelProvider(),
 ];
 
 /** A built-in provider with no saved settings, so only environment credentials apply. */

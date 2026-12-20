@@ -5,7 +5,13 @@ import { AIMessage, AIMessageChunk, type BaseMessage } from "@langchain/core/mes
 import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import type { ChatGenerationChunk, ChatResult } from "@langchain/core/outputs";
 import type { ChatModelStreamEvent } from "@langchain/core/language_models/event";
-import type { ModelProvider, ModelDescriptor, ResolvedProviderConfig, ProviderAuthMethod } from "@pizza-bot/core";
+import type {
+  DecisionCapability,
+  ModelProvider,
+  ModelDescriptor,
+  ResolvedProviderConfig,
+  ProviderAuthMethod,
+} from "@pizza-bot/core";
 import {
   buildToolArgNames,
   coerceOllamaMessageContent,
@@ -14,6 +20,7 @@ import {
   ensureToolCallId,
 } from "./ollama-tool-call-fix.js";
 import { withContextWindow } from "../model-profile.js";
+import { SystemOneDecisionModel } from "./system-one.js";
 import {
   catalogConnectionError,
   catalogHttpError,
@@ -75,6 +82,19 @@ export class OllamaLangChainModelProvider implements ModelProvider {
   readonly label = "Ollama";
   readonly authSchema = AUTH_SCHEMA;
   readonly availableWithoutConfig = true;
+  readonly decisions: DecisionCapability = {
+    listModels: async () =>
+      (await this.listInstalled())
+        .filter(({ details }) => isDecisionModel(details))
+        .map(({ name }) => ({ id: name, provider: "ollama", displayName: `${name} (Ollama)` })),
+    buildModel: async (modelId) =>
+      new SystemOneDecisionModel({
+        model: modelId,
+        provider: "ollama",
+        endpoint: `${this.host}/v1/systemone`,
+        fetch: this.fetchFn,
+      }),
+  };
   private host: string;
   private contextLength: number;
   private thinking: ThinkingMode;
@@ -96,6 +116,19 @@ export class OllamaLangChainModelProvider implements ModelProvider {
   }
 
   async listModels(): Promise<ModelDescriptor[]> {
+    return (await this.listInstalled())
+      .filter(({ details }) => !isDecisionModel(details))
+      .map(({ name, details }) => ({
+        id: name,
+        provider: "ollama",
+        displayName: `${name} (Ollama)`,
+        contextWindow: this.effectiveContextWindow(details),
+        supportsTools: details?.capabilities?.includes("tools") ?? true,
+        supportsVision: details?.capabilities?.includes("vision") === true,
+      }));
+  }
+
+  private async listInstalled(): Promise<Array<{ name: string; details: OllamaShowResponse | undefined }>> {
     let response: Response;
     try {
       response = await this.fetchFn(`${this.host}/api/tags`, {
@@ -111,17 +144,9 @@ export class OllamaLangChainModelProvider implements ModelProvider {
     } catch (cause) {
       throw catalogConnectionError("Ollama", cause);
     }
-    return Promise.all((data.models ?? []).map(async (m) => {
-      const details = await this.inspectModel(m.name);
-      return {
-        id: m.name,
-        provider: "ollama",
-        displayName: `${m.name} (Ollama)`,
-        contextWindow: this.effectiveContextWindow(details),
-        supportsTools: details?.capabilities?.includes("tools") ?? true,
-        supportsVision: details?.capabilities?.includes("vision") === true,
-      };
-    }));
+    return Promise.all(
+      (data.models ?? []).map(async (m) => ({ name: m.name, details: await this.inspectModel(m.name) })),
+    );
   }
 
   async buildModel(modelId: string): Promise<BaseChatModel> {
@@ -247,6 +272,11 @@ export class OllamaLangChainModelProvider implements ModelProvider {
       ? Math.min(this.contextLength, advertisedContext)
       : this.contextLength;
   }
+}
+
+// Decision models answer only `/v1/systemone`; Ollama refuses them for chat.
+function isDecisionModel(details: OllamaShowResponse | undefined): boolean {
+  return details?.capabilities?.includes("decision") === true;
 }
 
 function normalizeHost(host: string): string {

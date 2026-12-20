@@ -4,6 +4,7 @@ import {
   BUILTIN_TOOL_REFS,
   ModelRegistry,
   ModelUnavailableError,
+  type ModelDescriptor,
   projectAgentReadiness,
   automaticModelCatalog,
   selectModel,
@@ -1041,6 +1042,10 @@ export class AgentHost {
     const agents = [...this.agentInventory.values()]
       .filter((agent) => this.agentEnabled(agent) && ready.has(agent.id))
       .map(({ id, name, description }) => ({ id, name, description }));
+    const decisionModels = (await this.graphs!.decisionModels()).map((model) => ({
+      id: `${model.provider}:${model.id}`,
+      displayName: model.displayName,
+    }));
     const listing = await this.graphRegistry.list();
     const takenIds = new Set([
       ...listing.graphs.map((graph) => graph.id),
@@ -1050,7 +1055,7 @@ export class AgentHost {
     return generateGraphDraft(
       async (messages) => aiMessageText((await model.invoke(messages)) as AIMessage),
       prompt,
-      { tools, agents, takenIds },
+      { tools, agents, decisionModels, takenIds },
     );
   }
 
@@ -1199,6 +1204,7 @@ export class AgentHost {
         agentFor: async (modelId, agentId) =>
           agentId ? (await this.graphs!.rootAgentFor(agentId, modelId ?? this.modelId)).agent : this.agentFor(modelId),
         modelFor: (modelId) => this.graphs!.buildModel(modelId ?? this.modelId),
+        decisionModelFor: (modelId) => this.graphs!.decisionModel(modelId),
         tool: (ref) => this.mcpTools[ref] as StructuredToolInterface | undefined,
       });
     this.compiledGraphs.delete(fingerprint);
@@ -1248,6 +1254,11 @@ export class AgentHost {
   async listModelCatalog(includeDisabled = false, refresh = false) {
     await this.warmup;
     return this.graphs!.listModelCatalog(includeDisabled, refresh);
+  }
+
+  async listDecisionModels(): Promise<ModelDescriptor[]> {
+    await this.warmup;
+    return this.graphs!.decisionModels();
   }
 
   async listProviders(): Promise<ProviderInfo[]> {

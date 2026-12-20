@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Bot, Flag, GitBranch, Play, Shuffle, Sparkles, UserRound, Wrench } from "lucide-react";
+import { Bot, Flag, GitBranch, Play, Scale, Shuffle, Sparkles, UserRound, Wrench } from "lucide-react";
 import type { GraphNodeType } from "@pizza-bot/core";
 import type { GraphNodeStatus } from "@/projection";
 
@@ -13,6 +13,7 @@ export const GRAPH_NODE_ICON: Record<LayoutNodeType, LucideIcon> = {
   tool: Wrench,
   llm: Sparkles,
   agent: Bot,
+  decide: Scale,
   human: UserRound,
 };
 
@@ -24,6 +25,7 @@ export const GRAPH_NODE_TYPE_LABEL: Record<LayoutNodeType, string> = {
   tool: "Tool",
   llm: "Model call",
   agent: "Agent",
+  decide: "Decision",
   human: "Human step",
 };
 

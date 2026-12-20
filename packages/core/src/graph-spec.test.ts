@@ -94,4 +94,35 @@ describe("parseGraphSpec", () => {
     expect(errorsOf({ ...spec, nodes: [spec.nodes[0], { ...spec.nodes[1], choices: "missing.items" }] }))
       .toEqual(['node "review" takes choices from "missing.items", which no node writes']);
   });
+
+  it("validates decide steps", () => {
+    const spec = {
+      id: "judge",
+      name: "Judge",
+      nodes: [{
+        id: "judge",
+        type: "decide",
+        model: "llamacpp:lev",
+        questions: {
+          urgent: { type: "noul", instructions: "Urgent?", criteria: { true: "an outage" } },
+          team: { type: "choice", instructions: "Which?", criteria: { billing: null, technical: null } },
+          severity: { type: "score", instructions: "How bad?", criteria: ["low", "high"] },
+        },
+        output: "triage",
+      }],
+      edges: [{ from: "start", to: "judge" }, { from: "judge", to: "end" }],
+    };
+    const parsed = parseGraphSpec(spec);
+    expect(parsed.ok && graphStateKeys(parsed.spec)).toEqual(["input", "triage"]);
+
+    const node = spec.nodes[0]!;
+    const { model: _model, ...modelless } = node;
+    expect(errorsOf({ ...spec, nodes: [modelless] })).toEqual([expect.stringMatching(/^nodes\.0\.model: /)]);
+    expect(errorsOf({ ...spec, nodes: [{ ...node, questions: {} }] }))
+      .toEqual(["nodes.0.questions: needs at least 1 question"]);
+    expect(errorsOf({ ...spec, nodes: [{ ...node, questions: { team: { type: "choice", instructions: "?", criteria: { a: null } } } }] }))
+      .toEqual(["nodes.0.questions.team.criteria: needs at least 2 labels"]);
+    expect(errorsOf({ ...spec, nodes: [{ ...node, questions: { where: { type: "box", instructions: "Find it" } } }] }))
+      .toHaveLength(1);
+  });
 });

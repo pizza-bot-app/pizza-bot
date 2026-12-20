@@ -7,6 +7,7 @@ export * from "./agent-definition.js";
 export * from "./agent-readiness.js";
 export * from "./agent-run.js";
 export * from "./model-provider.js";
+export * from "./decision-model.js";
 export * from "./provider-config.js";
 export * from "./classify-error.js";
 export * from "./trigger.js";

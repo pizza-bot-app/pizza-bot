@@ -222,3 +222,51 @@ describe("OpenRouter request overrides", () => {
     })).toThrow('cannot set "messages"');
   });
 });
+
+describe("OpenRouter decision models", () => {
+  const fetchFn = vi.fn(async (input: Parameters<typeof fetch>[0], _init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/models?output_modalities=decisions")) {
+      return Response.json({
+        data: [
+          { id: "typesafe/jev-1.14", name: "TypeSafe: Jev 1.14", context_length: 262_144, architecture: { output_modalities: ["decisions"] } },
+        ],
+      });
+    }
+    if (url.endsWith("/systemone")) {
+      return Response.json({ model: "typesafe/jev-1.14", answers: { urgent: { type: "noul", noul: 0.2 } } });
+    }
+    return new Response(null, { status: 404 });
+  });
+
+  it("lists models by the decisions output modality", async () => {
+    const provider = new OpenRouterLangChainModelProvider({ apiKey: "sk-or-test", fetch: fetchFn });
+    await expect(provider.decisions.listModels()).resolves.toEqual([{
+      id: "typesafe/jev-1.14",
+      provider: "openrouter",
+      displayName: "TypeSafe: Jev 1.14 (OpenRouter)",
+      contextWindow: 262_144,
+    }]);
+  });
+
+  it("answers through /systemone with the key and app attribution", async () => {
+    const provider = new OpenRouterLangChainModelProvider({ apiKey: "sk-or-test", siteName: "Test App", fetch: fetchFn });
+    const model = await provider.decisions.buildModel("typesafe/jev-1.14");
+
+    const result = await model.decide({ state: "x", questions: { urgent: { type: "noul", instructions: "Urgent?" } } });
+
+    expect(result.answers.urgent).toEqual({ type: "noul", noul: 0.2 });
+    const [url, init] = fetchFn.mock.calls.at(-1)!;
+    expect(String(url)).toBe("https://openrouter.ai/api/v1/systemone");
+    const headers = new Headers(init!.headers);
+    expect(headers.get("authorization")).toBe("Bearer sk-or-test");
+    expect(headers.get("x-title")).toBe("Test App");
+  });
+
+  it("needs a key to list or build", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    const provider = new OpenRouterLangChainModelProvider({ fetch: fetchFn });
+    await expect(provider.decisions.listModels()).rejects.toMatchObject({ code: "credentials" });
+    await expect(provider.decisions.buildModel("typesafe/jev-1.14")).rejects.toMatchObject({ code: "AUTH_EXPIRED" });
+  });
+});

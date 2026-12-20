@@ -1,6 +1,7 @@
 /** Provider-agnostic registry keyed by `provider:model`. */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { ERROR_CODES, type ErrorCode } from "./protocol-types.js";
+import type { DecisionCapability, DecisionModel } from "./decision-model.js";
 
 export interface ModelDescriptor {
   id: string;
@@ -265,6 +266,8 @@ export interface ModelProvider {
    * credentials. Later providers win when keys collide.
    */
   processEnv?(): Record<string, string>;
+  /** Set only when this provider's endpoint serves decision models. */
+  readonly decisions?: DecisionCapability;
 }
 
 /**
@@ -278,7 +281,7 @@ export class ModelUnavailableError extends Error {
    */
   readonly code: ErrorCode;
   readonly modelId: string;
-  readonly reason: "unregistered-provider" | "build-failed" | "malformed-id";
+  readonly reason: "unregistered-provider" | "build-failed" | "malformed-id" | "no-decisions";
   constructor(
     modelId: string,
     reason: ModelUnavailableError["reason"],
@@ -309,31 +312,31 @@ export type ModelAvailability =
 
 export class ModelRegistry {
   private providers = new Map<string, ModelProvider>();
-  private catalog:
-    | { snapshot: ModelCatalogSnapshot; expiresAt: number }
-    | undefined;
-  private catalogInFlight:
-    | { generation: number; promise: Promise<ModelCatalogSnapshot> }
-    | undefined;
-  private catalogGeneration = 0;
-  private lastGoodModels = new Map<string, ModelDescriptor[]>();
   private enabledModels = new Map<string, Set<string>>();
+  private chatCatalog = new ProviderCatalog(() => [...this.providers.values()]);
+  private decisionCatalog = new ProviderCatalog(() =>
+    [...this.providers.values()].flatMap((provider) => {
+      const decisions = provider.decisions;
+      return decisions ? [{ id: provider.id, listModels: () => decisions.listModels() }] : [];
+    })
+  );
 
   register(provider: ModelProvider): void {
     this.providers.set(provider.id, provider);
-    this.lastGoodModels.delete(provider.id);
-    this.catalog = undefined;
-    this.catalogGeneration += 1;
+    this.invalidate(provider.id);
   }
 
   configureProvider(providerId: string, config: ResolvedProviderConfig): boolean {
     const provider = this.providers.get(providerId);
     if (!provider?.configure) return false;
     provider.configure(config);
-    this.lastGoodModels.delete(providerId);
-    this.catalog = undefined;
-    this.catalogGeneration += 1;
+    this.invalidate(providerId);
     return true;
+  }
+
+  private invalidate(providerId: string): void {
+    this.chatCatalog.invalidate(providerId);
+    this.decisionCatalog.invalidate(providerId);
   }
 
   /** Undefined when the provider or a dynamic-options field by that key is unknown. */
@@ -429,7 +432,7 @@ export class ModelRegistry {
   async listCatalog(
     options: { includeDisabled?: boolean; refresh?: boolean } = {},
   ): Promise<ModelCatalogSnapshot> {
-    const snapshot = await this.loadCatalog(options.refresh === true);
+    const snapshot = await this.chatCatalog.load(options.refresh === true);
     const models = options.includeDisabled
       ? snapshot.models
       : snapshot.models.filter((model) => {
@@ -439,17 +442,96 @@ export class ModelRegistry {
     return { models, providers: snapshot.providers };
   }
 
-  private async loadCatalog(refresh: boolean): Promise<ModelCatalogSnapshot> {
-    if (!refresh && this.catalog && this.catalog.expiresAt > Date.now()) {
-      return this.catalog.snapshot;
+  /** Decision models are listed apart so they never reach chat selection or the automatic default. */
+  async listDecisionCatalog(options: { refresh?: boolean } = {}): Promise<ModelCatalogSnapshot> {
+    return this.decisionCatalog.load(options.refresh === true);
+  }
+
+  async resolveDecisionModel(qualified: string): Promise<DecisionModel> {
+    const parsed = this.parse(qualified);
+    if (!parsed) {
+      throw new ModelUnavailableError(qualified, "malformed-id", `Model id "${qualified}" must be "provider:model".`);
     }
-    const generation = this.catalogGeneration;
-    if (this.catalogInFlight?.generation === generation) {
-      return this.catalogInFlight.promise;
+    const provider = this.providers.get(parsed.provider);
+    if (!provider) {
+      throw new ModelUnavailableError(
+        qualified,
+        "unregistered-provider",
+        `No model provider registered for "${parsed.provider}".`,
+      );
+    }
+    if (!provider.decisions) {
+      throw new ModelUnavailableError(
+        qualified,
+        "no-decisions",
+        `${provider.label} does not serve decision models.`,
+      );
+    }
+    try {
+      return await provider.decisions.buildModel(parsed.modelId);
+    } catch (err) {
+      const code = codeOf(err);
+      throw new ModelUnavailableError(
+        qualified,
+        "build-failed",
+        `Decision model "${qualified}" is unavailable: ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err, ...(code ? { code } : {}) },
+      );
+    }
+  }
+
+  collectProcessEnv(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const p of this.providers.values()) Object.assign(out, p.processEnv?.() ?? {});
+    return out;
+  }
+
+  listProviders(): ProviderInfo[] {
+    return [...this.providers.values()].map((p) => {
+      const configurable = (p.authSchema?.length ?? 0) > 0;
+      return {
+        id: p.id,
+        label: p.label,
+        configurable,
+        availableWithoutConfig: !configurable || p.availableWithoutConfig === true,
+        ...(p.authSchema ? { authSchema: p.authSchema } : {}),
+      };
+    });
+  }
+}
+
+interface CatalogSource {
+  readonly id: string;
+  listModels(): Promise<ModelDescriptor[]>;
+  catalogDegradation?(models: readonly ModelDescriptor[]): ModelCatalogDegradation | undefined;
+}
+
+/** A cached, de-duplicated provider fan-out that falls back to each provider's last good listing. */
+class ProviderCatalog {
+  private cached: { snapshot: ModelCatalogSnapshot; expiresAt: number } | undefined;
+  private inFlight: { generation: number; promise: Promise<ModelCatalogSnapshot> } | undefined;
+  private generation = 0;
+  private lastGood = new Map<string, ModelDescriptor[]>();
+
+  constructor(private readonly sources: () => CatalogSource[]) {}
+
+  invalidate(providerId: string): void {
+    this.lastGood.delete(providerId);
+    this.cached = undefined;
+    this.generation += 1;
+  }
+
+  async load(refresh: boolean): Promise<ModelCatalogSnapshot> {
+    if (!refresh && this.cached && this.cached.expiresAt > Date.now()) {
+      return this.cached.snapshot;
+    }
+    const generation = this.generation;
+    if (this.inFlight?.generation === generation) {
+      return this.inFlight.promise;
     }
 
     const promise = Promise.all(
-      [...this.providers.values()].map(async (provider) => {
+      this.sources().map(async (provider) => {
         try {
           const models = await provider.listModels();
           const degradation = provider.catalogDegradation?.(models);
@@ -481,7 +563,7 @@ export class ModelRegistry {
           };
         } catch (cause) {
           const error = catalogError(cause);
-          const models = this.lastGoodModels.get(provider.id) ?? [];
+          const models = this.lastGood.get(provider.id) ?? [];
           return {
             models,
             fresh: false,
@@ -503,41 +585,22 @@ export class ModelRegistry {
           models: rows.flatMap((row) => row.models),
           providers: rows.map((row) => row.status),
         };
-        if (this.catalogGeneration === generation) {
+        if (this.generation === generation) {
           for (const row of rows) {
-            if (row.fresh) this.lastGoodModels.set(row.status.provider, row.models);
+            if (row.fresh) this.lastGood.set(row.status.provider, row.models);
           }
-          this.catalog = { snapshot, expiresAt: Date.now() + 30_000 };
+          this.cached = { snapshot, expiresAt: Date.now() + 30_000 };
         }
         return snapshot;
       })
       .finally(() => {
-        if (this.catalogInFlight?.promise === promise) {
-          this.catalogInFlight = undefined;
+        if (this.inFlight?.promise === promise) {
+          this.inFlight = undefined;
         }
       });
 
-    this.catalogInFlight = { generation, promise };
+    this.inFlight = { generation, promise };
     return promise;
-  }
-
-  collectProcessEnv(): Record<string, string> {
-    const out: Record<string, string> = {};
-    for (const p of this.providers.values()) Object.assign(out, p.processEnv?.() ?? {});
-    return out;
-  }
-
-  listProviders(): ProviderInfo[] {
-    return [...this.providers.values()].map((p) => {
-      const configurable = (p.authSchema?.length ?? 0) > 0;
-      return {
-        id: p.id,
-        label: p.label,
-        configurable,
-        availableWithoutConfig: !configurable || p.availableWithoutConfig === true,
-        ...(p.authSchema ? { authSchema: p.authSchema } : {}),
-      };
-    });
   }
 }
 

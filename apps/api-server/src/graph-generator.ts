@@ -15,9 +15,16 @@ export interface GraphGeneratorAgent {
   description: string;
 }
 
+/** `id` is the qualified `provider:model` a decide step names. */
+export interface GraphGeneratorDecisionModel {
+  id: string;
+  displayName: string;
+}
+
 export interface GraphGeneratorContext {
   tools: readonly GraphGeneratorTool[];
   agents: readonly GraphGeneratorAgent[];
+  decisionModels?: readonly GraphGeneratorDecisionModel[];
   /** Ids already on disk, which a new draft must not overwrite. */
   takenIds: ReadonlySet<string>;
 }
@@ -36,6 +43,7 @@ const MAX_SCHEMA_CHARS = 2_000;
 export function buildGraphGeneratorPrompt(
   tools: readonly GraphGeneratorTool[],
   agents: readonly GraphGeneratorAgent[],
+  decisionModels: readonly GraphGeneratorDecisionModel[] = [],
 ): string {
   const toolList =
     tools.length > 0
@@ -45,6 +53,10 @@ export function buildGraphGeneratorPrompt(
     agents.length > 0
       ? agents.map(({ id, name, description }) => `- ${id} (${name}): ${description}`).join("\n")
       : '(none — omit "agentId" so the step runs the assistant)';
+  const decisionModelList =
+    decisionModels.length > 0
+      ? decisionModels.map(({ id, displayName }) => `- ${id} (${displayName})`).join("\n")
+      : '(none — do not use "decide" steps; use an "llm" step with a "schema" instead)';
 
   return [
     "You design automation graphs for a chat app called Pizza Bot. A graph is a",
@@ -97,6 +109,20 @@ export function buildGraphGeneratorPrompt(
     '- "human": pauses the run until the user answers "prompt"; the answer goes to',
     '  "output". With "choices" (a state path to an array) the user picks from that',
     '  list, and "multiple": true lets them pick several.',
+    '- "decide": a decision model answers typed questions with probabilities, faster',
+    '  and cheaper than an "llm" step, for routing, triage, and yes/no gates. "model"',
+    '  is one of the decision models listed below (required). "state" is a template for',
+    '  what to judge, such as "{{input.body}}" (omit it to judge the whole state).',
+    '  "questions" maps an id (letters, digits, _) to one of:',
+    '  {"type": "noul", "instructions": <yes/no question>, "criteria"?: {"true": <what',
+    '  yes means>, "false": <what no means>}} → {"noul": <probability of yes>};',
+    '  {"type": "choice", "instructions", "criteria": {<label>: <description or null>}}',
+    '  with 2+ labels → {"choice": <label>, "probabilities": {<label>: p}, "confidence"};',
+    '  {"type": "score", "instructions", "criteria": [<2–10 levels, lowest first>]} →',
+    '  {"score": <weighted level index>, "confidence"}. "output" receives the answers',
+    '  keyed by question id, so a branch can test {"path": "<output>.<id>.noul", "op":',
+    '  "gte", "value": 0.8} or "<output>.<id>.choice". Write the full judgment in',
+    "  instructions, and add an \"other\" label when the choices may not cover every input.",
     '- "transform": "set" maps state keys to values (placeholders allowed), to copy or',
     "  reshape values without a model call.",
     '- "branch": routes the run. "cases" is [{"when": {"path", "op", "value"}, "to"}],',
@@ -117,7 +143,10 @@ export function buildGraphGeneratorPrompt(
     'Available specialists (for an "agent" step\'s "agentId"):',
     agentList,
     "",
-    "Use only those tool refs and specialist ids. Output must be valid JSON",
+    'Available decision models (for a "decide" step\'s "model"):',
+    decisionModelList,
+    "",
+    "Use only those tool refs, specialist ids, and decision models. Output must be valid JSON",
     "parseable by JSON.parse.",
   ].join("\n");
 }
@@ -154,11 +183,12 @@ export function normalizeGraphDraft(
 /** Errors a run would hit that the spec schema cannot see: refs to tools or specialists that do not exist. */
 export function graphReferenceErrors(
   spec: Record<string, unknown>,
-  context: Pick<GraphGeneratorContext, "tools" | "agents">,
+  context: Pick<GraphGeneratorContext, "tools" | "agents" | "decisionModels">,
 ): string[] {
   if (!Array.isArray(spec.nodes)) return [];
   const tools = new Set(context.tools.map(({ ref }) => ref));
   const agents = new Set(context.agents.map(({ id }) => id));
+  const decisionModels = new Set((context.decisionModels ?? []).map(({ id }) => id));
   const errors: string[] = [];
   for (const node of spec.nodes as Array<Record<string, unknown>>) {
     if (node?.type === "tool" && typeof node.tool === "string" && !tools.has(node.tool)) {
@@ -166,6 +196,9 @@ export function graphReferenceErrors(
     }
     if (node?.type === "agent" && typeof node.agentId === "string" && !agents.has(node.agentId)) {
       errors.push(`node "${String(node.id)}" uses specialist "${node.agentId}", which is not available`);
+    }
+    if (node?.type === "decide" && typeof node.model === "string" && !decisionModels.has(node.model)) {
+      errors.push(`node "${String(node.id)}" uses decision model "${node.model}", which is not available`);
     }
   }
   return errors;
@@ -177,7 +210,7 @@ export async function generateGraphDraft(
   context: GraphGeneratorContext,
 ): Promise<GraphDraft> {
   const messages: BaseMessage[] = [
-    new SystemMessage(buildGraphGeneratorPrompt(context.tools, context.agents)),
+    new SystemMessage(buildGraphGeneratorPrompt(context.tools, context.agents, context.decisionModels)),
     new HumanMessage(prompt),
   ];
   let draft: GraphDraft | undefined;

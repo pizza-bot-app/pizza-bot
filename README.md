@@ -119,9 +119,11 @@ configuration persists only environment-variable references.
 | Google Gemini | `google` | Auto-detects AI Studio vs Vertex AI Express from the key. Optional Vertex AI project ID and location (or `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`); leave the project blank for an AI Studio key. |
 | Infer | `infer` | Model ids end in a route: `:low-cost`, `:balanced`, `:stable` or `:official`. |
 | LiteLLM | `litellm` | Proxy URL (default `http://localhost:4000/v1`); a key only if the proxy has a master key. |
+| llama.app | `llama-app` | No key; optional base URL (default `http://127.0.0.1:9931/v1`). Also serves decision models. |
+| llama.cpp | `llamacpp` | `llama-server` base URL (default `http://localhost:8080/v1`); a key only if started with `--api-key`. Also serves decision models. |
 | LLMTR | `llmtr` | — |
 | Morse | `morse` | — |
-| Ollama | `ollama` | No key; optional host. |
+| Ollama | `ollama` | No key; optional host. Ollama 0.35+ also serves decision models. |
 | OpenAI | `openai` | Optional base URL; Responses or Chat Completions. |
 | OpenRouter | `openrouter` | — |
 | Opper | `opper` | — |

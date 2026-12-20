@@ -145,6 +145,9 @@ function StatusIcon({
               <span key={provider.name} className="statusbar-tip-server">
                 ✓ {provider.label}
                 {` — ${provider.modelCount} model${provider.modelCount === 1 ? "" : "s"}`}
+                {provider.decisionModelCount
+                  ? `, ${provider.decisionModelCount} decision model${provider.decisionModelCount === 1 ? "" : "s"}`
+                  : ""}
               </span>
             ))}
           </div>

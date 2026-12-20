@@ -614,8 +614,9 @@ A trigger either starts a conversation with its `prompt` or, when it names a
 live one JSON file per graph under `<dataRoot>/graphs` and are compiled by
 `compileGraphSpec` (`runtime-langgraph/src/graph-compiler.ts`) into a
 checkpointed `StateGraph`. Node types are `transform`, `branch`, `tool`, `llm`,
-`agent`, and `human`. Their fields use `{{path}}` templates over graph state,
-with no expressions, so a graph without `llm`/`agent` nodes is deterministic.
+`agent`, `decide`, and `human`. Their fields use `{{path}}` templates over graph
+state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes is
+deterministic.
 
 - **One graph per thread.** A graph run is a thread whose `graphId` is fixed at
   creation. `AgentHost.threadGraph` routes every state read and stream for that
@@ -648,6 +649,13 @@ with no expressions, so a graph without `llm`/`agent` nodes is deterministic.
   list a later `human` step picks from. The `empty` condition op matches an
   absent value, `""`, `[]`, or `{}`, so a branch can skip work when nothing was
   picked.
+- **The decide node** asks a decision model (named by `model`; there is no
+  default) typed `noul`/`choice`/`score` questions about its rendered `state`
+  template, or the whole run state, and stores the answers keyed by question id.
+  A plain `branch` gates on them (`triage.urgent.noul gte 0.8`,
+  `triage.team.confidence`), so thresholds stay in the spec. Box questions are
+  refused because graph state carries no images. The models come from the
+  registry's decision catalog through `GraphRuntimeDeps.decisionModelFor`.
 - **Authoring.** The Graphs view edits a spec as JSON, checked by
   `parseGraphSpec` as you type, beside a live preview. `POST /graphs/generate`
   drafts one with the default model from the connected MCP tools (with their
@@ -941,7 +949,18 @@ and self-hosted proxies are not adapters of their own: each is an `OpenAiCompati
 (base URL, env prefix, optional featured listing, a reader for its `/models`
 entries or its own discovery hook, and whether the key is optional) run by the
 shared `OpenAiCompatibleProvider`,
-so adding a gateway means writing a spec. The OpenAI-compatible family and
+so adding a gateway means writing a spec. A provider may also serve **decision
+models** (typed, probabilistic answers to named questions instead of text) through
+an optional `decisions` capability (`core/decision-model.ts`) that shares its
+credentials and settings entry. The registry lists them in a separate catalog
+(`listDecisionCatalog` / `resolveDecisionModel`), so they never reach chat
+selection or the automatic default. llama.cpp, llama.app, and Ollama answer the
+System One wire shape (`state` + `questions` keyed by id) at `/v1/systemone`,
+served by one `SystemOneDecisionModel` built on LangChain's `BaseDecisionModel`.
+An OpenAI-compatible spec opts in with `decisionsPath`, and `/models` entries
+whose `architecture.output_modalities` include `decisions` move from the chat
+listing to the decision listing; Ollama marks them with the `decision`
+capability. The OpenAI-compatible family and
 OpenRouter also accept an "Advanced request JSON" setting that is merged into
 every request body. It is validated when settings are saved and rejects fields
 the agent depends on (`model`, `messages`, `tools`, `stream`, …) and the output

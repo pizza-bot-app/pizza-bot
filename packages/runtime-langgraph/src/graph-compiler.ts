@@ -19,7 +19,10 @@ import {
   readPath,
   renderText,
   renderValue,
+  type DecisionModel,
+  type DecisionRequest,
   type GraphChoiceResponse,
+  type GraphDecisionQuestion,
   type GraphHumanRequest,
   type GraphNodeSpec,
   type GraphSpec,
@@ -35,6 +38,7 @@ export interface GraphRuntimeDeps {
   checkpointer?: BaseCheckpointSaver;
   agentFor(modelId?: string, agentId?: string): Promise<GraphNodeAgent>;
   modelFor(modelId?: string): Promise<BaseChatModel>;
+  decisionModelFor(modelId: string): Promise<DecisionModel>;
   tool(ref: string): StructuredToolInterface | undefined;
 }
 
@@ -115,6 +119,19 @@ function nodeFn(node: GraphNodeSpec, deps: GraphRuntimeDeps): NodeFn {
         const agent = await deps.agentFor(node.model, node.agentId);
         return { [node.output]: await agent.runAsNode(renderText(node.prompt, state), config) };
       };
+    case "decide":
+      return async (state, config) => {
+        const model = await deps.decisionModelFor(node.model);
+        const judged = node.state === undefined ? state : renderValue(node.state, state);
+        const result = await model.decide(
+          {
+            state: decisionState(node.id, judged),
+            questions: renderQuestions(node.id, node.questions, state),
+          },
+          config.signal ? { signal: config.signal } : {},
+        );
+        return { [node.output]: result.answers };
+      };
     case "human":
       return async (state) => {
         const items = node.choices === undefined ? undefined : readPath(state, node.choices);
@@ -134,6 +151,55 @@ function nodeFn(node: GraphNodeSpec, deps: GraphRuntimeDeps): NodeFn {
         return { [node.output]: { picked: picked.map((index) => items[index]), ...(note ? { note } : {}) } };
       };
   }
+}
+
+// A whole-value placeholder over a missing path renders `undefined`, which no decision API accepts.
+function renderQuestions(
+  nodeId: string,
+  questions: Record<string, GraphDecisionQuestion>,
+  state: GraphState,
+): DecisionRequest["questions"] {
+  return Object.fromEntries(Object.entries(questions).map(([id, question]) => {
+    const instructions = renderText(question.instructions, state);
+    switch (question.type) {
+      case "noul": {
+        const criteria = Object.fromEntries(
+          Object.entries(question.criteria ?? {})
+            .map(([outcome, value]) => [outcome, renderValue(value, state)])
+            .filter(([, value]) => value !== undefined),
+        );
+        return [id, { type: "noul", instructions, ...(Object.keys(criteria).length > 0 ? { criteria } : {}) }];
+      }
+      case "choice":
+        return [id, {
+          type: "choice",
+          instructions,
+          criteria: Object.fromEntries(
+            Object.entries(question.criteria).map(([label, value]) => [label, renderValue(value, state) ?? null]),
+          ),
+        }];
+      case "score":
+        return [id, {
+          type: "score",
+          instructions,
+          criteria: question.criteria.map((level, index) => {
+            const rendered = renderValue(level, state);
+            if (rendered === undefined) {
+              throw new Error(`Decision step ${nodeId} question ${id}: score level ${index + 1} rendered empty.`);
+            }
+            return rendered;
+          }),
+        }];
+    }
+  })) as DecisionRequest["questions"];
+}
+
+function decisionState(nodeId: string, value: unknown): DecisionRequest["state"] {
+  if (value === undefined || value === null) {
+    throw new Error(`Decision step ${nodeId} has nothing to judge: its state template rendered empty.`);
+  }
+  if (typeof value === "string" || typeof value === "object") return value as DecisionRequest["state"];
+  return String(value);
 }
 
 function choiceLabel(item: unknown): string {

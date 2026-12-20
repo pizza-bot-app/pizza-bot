@@ -24,6 +24,22 @@ const conditionSchema = z.object({
 
 const base = { id: key, label: z.string().max(120).optional() };
 
+const instructions = z.string().min(1);
+// Box questions locate a region in an image; graph state carries no images.
+const decisionQuestionSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("noul"),
+    instructions,
+    criteria: z.object({ true: z.unknown().optional(), false: z.unknown().optional() }).strict().optional(),
+  }).strict(),
+  z.object({
+    type: z.literal("choice"),
+    instructions,
+    criteria: z.record(z.string().min(1), z.unknown()).refine((c) => Object.keys(c).length >= 2, "needs at least 2 labels"),
+  }).strict(),
+  z.object({ type: z.literal("score"), instructions, criteria: z.array(z.unknown()).min(2).max(10) }).strict(),
+]);
+
 const nodeSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("transform"), set: z.record(z.string(), z.unknown()) }),
   z.object({
@@ -60,6 +76,16 @@ const nodeSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     ...base,
+    type: z.literal("decide"),
+    /** A decision model's `provider:model` id; there is no default decision model. */
+    model: z.string().min(1),
+    /** Template for what the model judges; the whole run state when omitted. */
+    state: z.string().min(1).optional(),
+    questions: z.record(key, decisionQuestionSchema).refine((q) => Object.keys(q).length > 0, "needs at least 1 question"),
+    output: key,
+  }),
+  z.object({
+    ...base,
     type: z.literal("human"),
     prompt: z.string().min(1),
     /** Path to an array in state; the answer picks from it instead of free text. */
@@ -78,6 +104,7 @@ const specSchema = z.object({
 });
 
 export type GraphCondition = z.infer<typeof conditionSchema>;
+export type GraphDecisionQuestion = z.infer<typeof decisionQuestionSchema>;
 export type GraphNodeSpec = z.infer<typeof nodeSchema>;
 export type GraphNodeType = GraphNodeSpec["type"];
 export type GraphEdgeSpec = z.infer<typeof specSchema>["edges"][number];

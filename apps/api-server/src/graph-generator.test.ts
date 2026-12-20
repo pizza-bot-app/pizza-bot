@@ -59,6 +59,12 @@ describe("buildGraphGeneratorPrompt", () => {
     expect(buildGraphGeneratorPrompt([{ ref: "mcp:a:b", description: "B", inputSchema: huge }], []))
       .toContain("input schema too large");
   });
+
+  it("lists decision models, or rules out decide steps without any", () => {
+    expect(buildGraphGeneratorPrompt([], [], [{ id: "llamacpp:lev", displayName: "lev (llama.cpp)" }]))
+      .toContain("- llamacpp:lev (lev (llama.cpp))");
+    expect(buildGraphGeneratorPrompt([], [])).toContain('do not use "decide" steps');
+  });
 });
 
 describe("normalizeGraphDraft", () => {
@@ -85,6 +91,17 @@ describe("graphReferenceErrors", () => {
       'node "a" uses tool "mcp:evil:rm", which is not in the available tools',
       'node "b" uses specialist "ghost", which is not available',
     ]);
+  });
+
+  it("flags decision models that are not served", () => {
+    const spec = {
+      nodes: [
+        { id: "a", type: "decide", model: "openrouter:typesafe/jev-1.14", questions: {}, output: "x" },
+        { id: "b", type: "decide", model: "llamacpp:lev", questions: {}, output: "y" },
+      ],
+    };
+    expect(graphReferenceErrors(spec, { ...context, decisionModels: [{ id: "llamacpp:lev", displayName: "lev" }] }))
+      .toEqual(['node "a" uses decision model "openrouter:typesafe/jev-1.14", which is not available']);
   });
 });
 
