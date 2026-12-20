@@ -22,6 +22,8 @@ interface FakeController {
   stopCalls: number;
   releaseCalls: number;
   fireCompleted: () => void;
+  failFrame: (runId: string, code?: string, namespace?: string[]) => void;
+  transportError: () => void;
   notify: () => void;
 }
 let last: FakeController;
@@ -87,7 +89,7 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
     interrupt?: { id: string; value: unknown };
     rootError?: unknown;
     private onCreated?: (info: { runId: string }) => void;
-    private onCompleted?: () => void;
+    private onCompleted?: (info: { runId: string; reason: string }) => void;
     private currentThreadId?: string;
     private transport?: {
       getState?: () => Promise<unknown>;
@@ -142,7 +144,7 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
         setThreadId?: (threadId: string) => void;
       };
       onCreated?: (info: { runId: string }) => void;
-      onCompleted?: () => void;
+      onCompleted?: (info: { runId: string; reason: string }) => void;
     }) {
       this.initialThreadId = opts.threadId;
       this.currentThreadId = opts.threadId;
@@ -172,7 +174,7 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
     }
     async stop(_options?: { cancel?: boolean }) {
       this.stopCalls++;
-      if (this.completeDuringStop) this.onCompleted?.();
+      if (this.completeDuringStop) this.fireCompleted();
       this.isLoading = false;
     }
     async respond() {}
@@ -189,8 +191,30 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
       this.resolveNamespaceCalls.push(delegationId);
       await this.resolveNamespacePromise;
     }
+    private event?: (frame: unknown) => void;
+    transportError = () => {};
+    subscribeThread(listener: (thread: unknown) => void) {
+      listener({
+        onEvent: (cb: (frame: unknown) => void) => {
+          this.event = cb;
+          return () => { this.event = undefined; };
+        },
+        onError: (cb: () => void) => {
+          this.transportError = cb;
+          return () => { this.transportError = () => {}; };
+        },
+      });
+      return () => {};
+    }
+    failFrame(runId: string, code?: string, namespace: string[] = []) {
+      this.event?.({
+        event_id: `${runId}:7`,
+        method: "lifecycle",
+        params: { namespace, data: { event: "failed", error: "opaque failure", code } },
+      });
+    }
     fireCompleted() {
-      this.onCompleted?.();
+      this.onCompleted?.({ runId: `r${this.submits.length}`, reason: this.rootError ? "error" : "success" });
     }
     notify() {
       this.subs.forEach((cb) => cb());
@@ -510,6 +534,43 @@ describe("ProtocolStreamStore steering-enqueue", () => {
       hydrationError: undefined,
       status: "idle",
     });
+  });
+
+  it("keeps a tagged root failure on its own run and error object", async () => {
+    const unsubscribe = store.subscribe(TID, () => {});
+    await store.send(TID, "hello");
+    last.failFrame("r1", "MODEL_UNAVAILABLE");
+    last.notify();
+    last.rootError = new Error("opaque failure");
+    last.fireCompleted();
+    last.notify();
+    expect(store.getSlice(TID)).toMatchObject({
+      errorText: "opaque failure",
+      errorCode: "MODEL_UNAVAILABLE",
+    });
+
+    last.hydrateErrors.push(new Error("opaque failure"));
+    await expect(store.attach(TID, true)).rejects.toThrow("opaque failure");
+    expect(store.getSlice(TID).errorCode).toBe("GENERAL");
+    await store.attach(TID, true);
+
+    await store.retry(TID);
+    last.failFrame("r2", "MODEL_UNAVAILABLE", ["child"]);
+    last.failFrame("r1", "MODEL_UNAVAILABLE");
+    last.failFrame("r2");
+    last.rootError = new Error("opaque failure");
+    last.fireCompleted();
+    expect(store.getSlice(TID).errorCode).toBe("GENERAL");
+    unsubscribe();
+  });
+
+  it("does not apply a pending lifecycle code to a transport error", async () => {
+    await store.send(TID, "hello");
+    last.failFrame("r1", "MODEL_UNAVAILABLE");
+    last.transportError();
+    last.rootError = new Error("opaque failure");
+    last.fireCompleted();
+    expect(store.getSlice(TID).errorCode).toBe("GENERAL");
   });
 
   it("surfaces a failed run's error text and classified code", async () => {

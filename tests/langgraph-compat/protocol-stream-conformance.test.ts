@@ -155,7 +155,7 @@ describe("createPizzaBotAgent().streamProtocol() yields SDK-decodable ProtocolEv
         return this;
       }
       async _generate(): Promise<never> {
-        throw new Error("boom");
+        throw Object.assign(new Error("opaque failure"), { code: "MODEL_UNAVAILABLE" });
       }
     }
     const agent = await createPizzaBotAgent(
@@ -173,15 +173,14 @@ describe("createPizzaBotAgent().streamProtocol() yields SDK-decodable ProtocolEv
       }
     } catch (err) {
       threw = true;
-      expect(err instanceof Error ? err.message : String(err)).toContain("boom");
+      expect(err).toMatchObject({ message: "opaque failure", code: "MODEL_UNAVAILABLE" });
     }
     expect(threw).toBe(true);
     const failed = events.find((e) => {
       if (channelOf(e) !== "lifecycle" || e.params.namespace.length !== 0) return false;
       return (e.params.data as { event?: string }).event === "failed";
     });
-    expect(failed).toBeDefined();
-    expect((failed!.params.data as { error?: string }).error).toContain("boom");
+    expect(failed?.params.data).toMatchObject({ error: "opaque failure", code: "MODEL_UNAVAILABLE" });
   });
 
   it("a subagent handles its own tool error before completing the delegated task", async () => {

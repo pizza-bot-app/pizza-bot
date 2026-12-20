@@ -380,6 +380,21 @@ describe("ProtocolRunManager", () => {
     expect(ends).toEqual(["error"]);
   });
 
+  it("keeps the runtime's failed terminal when the stream rethrows", async () => {
+    const data = { event: "failed", error: "opaque failure", code: "MODEL_UNAVAILABLE" };
+    const mgr = new ProtocolRunManager(async function* () {
+      yield frame("lifecycle", [], data);
+      throw Object.assign(new Error(data.error), { code: data.code });
+    });
+    const ends: string[] = [];
+    mgr.onEnd(({ status }) => ends.push(status));
+    mgr.start("t", { messages: [] });
+    await tick();
+    const frames = await drainAll((sig) => mgr.observe("t", { channels: ["lifecycle"] }, sig));
+    expect(frames.map((f) => f.params.data)).toEqual([data]);
+    expect(ends).toEqual(["error"]);
+  });
+
   it("synthesizes a coded root lifecycle:failed frame when the stream throws (classifyError)", async () => {
     const streamFn = (_i: RunInput, _o: RunOptions): AsyncIterable<ProtocolEvent> => ({
       // eslint-disable-next-line require-yield

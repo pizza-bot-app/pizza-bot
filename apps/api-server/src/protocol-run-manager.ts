@@ -358,17 +358,19 @@ export class ProtocolRunManager {
           threadId: state.threadId,
           runId: state.runId,
         });
-        this.append(
-          state,
-          this.stamp(
-            makeLifecycleFrame("failed", {
-              error: err instanceof Error ? err.message : String(err),
-              code: classifyError(err),
-            }),
-            state.runId,
-          ),
-        );
-        sawTerminalRoot = true;
+        if (!sawTerminalRoot) {
+          this.append(
+            state,
+            this.stamp(
+              makeLifecycleFrame("failed", {
+                error: err instanceof Error ? err.message : String(err),
+                code: classifyError(err),
+              }),
+              state.runId,
+            ),
+          );
+          sawTerminalRoot = true;
+        }
       }
     }
     // start() installs the replacement synchronously, distinguishing supersession

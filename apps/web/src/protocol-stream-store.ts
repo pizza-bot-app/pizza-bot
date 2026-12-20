@@ -1,6 +1,8 @@
 import {
   ASSISTANT_ID,
   classifyError,
+  ERROR_CODES,
+  type ErrorCode,
   CUT_OFF_TOOL_CALLS_CHANNEL,
   type HitlDecision,
   type AttachmentMeta,
@@ -73,6 +75,7 @@ interface ThreadEntry {
   hydrationError?: unknown;
   hydrationPromise?: Promise<void>;
   resolvedHydrationError?: unknown;
+  runFailure?: { error: unknown; code: ErrorCode };
   runId?: string;
   queued: QueuedSteer[];
   steerCancellationPending: boolean;
@@ -199,6 +202,8 @@ export class ProtocolStreamStore {
         return getState();
       };
     }
+    // A fast failure can precede onCreated. Match the server's runId:seq at completion.
+    const failureCodes = new Map<string, ErrorCode>();
     const controller = new StreamController({
       assistantId: ASSISTANT_ID,
       client,
@@ -213,10 +218,16 @@ export class ProtocolStreamStore {
         if (ent) ent.runId = info.runId;
         this.recompute(threadId);
       },
-      onCompleted: () => {
+      onCompleted: ({ runId, reason }) => {
         const ent = this.entries.get(threadId);
         const completedLocalRun = ent?.runId !== undefined;
-        if (ent) ent.runId = undefined;
+        if (ent) {
+          const code = reason === "error" && runId ? failureCodes.get(runId) : undefined;
+          const error = ent.controller.rootStore.getSnapshot().error;
+          ent.runFailure = code && error ? { code, error } : undefined;
+          ent.runId = undefined;
+        }
+        failureCodes.clear();
         this.activeRunThreads.delete(threadId);
         this.recompute(threadId);
         if (completedLocalRun) {
@@ -231,7 +242,28 @@ export class ProtocolStreamStore {
     // The store owns controller lifetime independently of the active pane.
     const release = controller.activate();
     const recompute = () => this.recompute(threadId);
+    let detach: (() => void) | undefined;
     const unsub = [
+      // The SDK builds root.error from lifecycle.error alone, dropping the provider code.
+      controller.subscribeThread((thread) => {
+        detach?.();
+        failureCodes.clear();
+        if (!thread) return;
+        const offEvent = thread.onEvent((event) => {
+          if (event.method !== "lifecycle" || event.params.namespace.length !== 0) return;
+          const data = event.params.data;
+          if (data.event !== "failed" || !("code" in data) || !this.activeRunThreads.has(threadId)) return;
+          const code = ERROR_CODES.find((value) => value === data.code);
+          const runId = event.event_id?.split(":")[0];
+          if (runId && code) failureCodes.set(runId, code);
+        });
+        const offError = thread.onError(() => failureCodes.clear());
+        detach = () => {
+          offEvent();
+          offError();
+        };
+      }),
+      () => detach?.(),
       controller.rootStore.subscribe(recompute),
       controller.subagentStore.subscribe(recompute),
     ];
@@ -391,7 +423,8 @@ export class ProtocolStreamStore {
     const surfacedError =
       rootError ?? (e.hydrationStatus === "error" ? e.hydrationError : undefined);
     const errorText = status === "error" ? errorMessage(surfacedError) : undefined;
-    const errorCode = errorText !== undefined ? classifyError(surfacedError) : undefined;
+    if (e.runFailure?.error !== rootError) e.runFailure = undefined;
+    const errorCode = errorText !== undefined ? e.runFailure?.code ?? classifyError(surfacedError) : undefined;
     const values = root.values as ThreadStateValues | undefined;
     const blankTurn = values?.[BLANK_TURN_CHANNEL] ?? null;
     // The channel outlives a stopped run until the next run resets it.

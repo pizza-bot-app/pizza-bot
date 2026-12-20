@@ -1,6 +1,6 @@
 /** Streams unencoded LangGraph v3 ProtocolEvents for the SDK transport. */
 import { Command, type ProtocolEvent } from "@langchain/langgraph";
-import type { RunInput, RunOptions, ResumeCommand, MessagePart } from "@pizza-bot/core";
+import { classifyError, type RunInput, type RunOptions, type ResumeCommand, type MessagePart } from "@pizza-bot/core";
 
 /** Map a message turn or HITL resume to LangGraph input. */
 export function toLangGraphInput(input: RunInput): { messages: unknown[] } | Command {
@@ -113,10 +113,33 @@ export async function* streamProtocolEvents(
   };
   const stream = await graph.streamEvents(input, options);
   const reindexer = new ContentBlockReindexer();
-  for await (const event of stream) {
-    if (isInterruptBubbleUpFrame(event)) continue;
-    yield reindexer.process(event);
+  // LangGraph yields the root failure just before throwing the original provider error.
+  let failure: ProtocolEvent | undefined;
+  try {
+    for await (const event of stream) {
+      if (failure) {
+        yield failure;
+        failure = undefined;
+      }
+      if (
+        event.method === "lifecycle" &&
+        event.params.namespace.length === 0 &&
+        (event.params.data as { event?: string })?.event === "failed"
+      ) {
+        failure = event;
+        continue;
+      }
+      if (isInterruptBubbleUpFrame(event)) continue;
+      yield reindexer.process(event);
+    }
+  } catch (err) {
+    if (failure) {
+      const data = { ...failure.params.data as object, code: classifyError(err) };
+      yield { ...failure, params: { ...failure.params, data } };
+    }
+    throw err;
   }
+  if (failure) yield failure;
   // Cancellation takes precedence over an interrupt observed during teardown.
   if (opts.signal?.aborted) return;
   if (stream.interrupted) {
