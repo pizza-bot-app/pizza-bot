@@ -35,6 +35,7 @@ describe("TriggerModule", () => {
             apiBase="http://127.0.0.1:8787"
             triggers={triggers}
             graphs={[]}
+            agents={[]}
             onOpenGraph={vi.fn()}
             loading={false}
             onCreate={vi.fn()}

@@ -756,3 +756,55 @@ describe("TriggerService: Todo check-ins", () => {
     svc.stop();
   });
 });
+
+describe("TriggerService: agent targets", () => {
+  it("binds the fresh conversation thread to the trigger's agent before launching", () => {
+    const store = memStore();
+    store.create({ id: "t", kind: "cron", cron: "0 9 * * *", prompt: "digest", agentId: "researcher", enabled: true });
+    const m = mockLauncher();
+    const order: string[] = [];
+    const bound: Array<[string, string]> = [];
+    const launcher: RunLauncher = {
+      ...m.launcher,
+      start(threadId, input, opts) {
+        order.push("start");
+        return m.launcher.start(threadId, input, opts);
+      },
+    };
+    const svc = new TriggerService(launcher, store, {
+      log: () => {},
+      bindAgent: (threadId, agentId) => {
+        order.push("bind");
+        bound.push([threadId, agentId]);
+      },
+    });
+
+    svc.runNow("t");
+
+    expect(order).toEqual(["bind", "start"]);
+    expect(bound).toEqual([[m.starts[0]!.threadId, "researcher"]]);
+  });
+
+  it("leaves a Pizza Bot conversation unbound", () => {
+    const store = memStore();
+    store.create({ id: "t", kind: "cron", cron: "0 9 * * *", prompt: "digest", enabled: true });
+    const m = mockLauncher();
+    const bound: string[] = [];
+    const svc = new TriggerService(m.launcher, store, { log: () => {}, bindAgent: (_t, a) => bound.push(a) });
+
+    svc.runNow("t");
+
+    expect(m.starts).toHaveLength(1);
+    expect(bound).toEqual([]);
+  });
+
+  it("fails the occurrence rather than running Pizza Bot when it cannot bind the agent", () => {
+    const store = memStore();
+    store.create({ id: "t", kind: "cron", cron: "0 9 * * *", prompt: "digest", agentId: "researcher", enabled: true });
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, store, { log: () => {} });
+
+    expect(() => svc.runNow("t")).toThrow(/researcher/);
+    expect(m.starts).toHaveLength(0);
+  });
+});

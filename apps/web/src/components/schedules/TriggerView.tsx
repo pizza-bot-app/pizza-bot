@@ -1,5 +1,6 @@
-import type { GraphSpec, TriggerDef } from "@pizza-bot/core";
-import { CalendarClock, Copy, MessageSquareText, Network, Play, Webhook } from "lucide-react";
+import { PIZZA_BOT_AGENT, type GraphSpec, type TriggerDef } from "@pizza-bot/core";
+import type { AgentCatalogEntryInfo } from "@/api-client";
+import { Bot, CalendarClock, Copy, MessageSquareText, Network, Play, Webhook } from "lucide-react";
 import { CapabilityEnablement, CapabilityStatusDot } from "../CapabilityControls.js";
 import { EditAction, ResourceSection, ResourceView } from "../ResourceView.js";
 import { L } from "../../lexicon.js";
@@ -11,6 +12,15 @@ import {
   webhookCurlExample,
   webhookInvokeUrl,
 } from "./webhook-secret.js";
+import { threadAgent } from "../../lib/thread-agent.js";
+
+const PIZZA_BOT_ASSISTANT = {
+  id: PIZZA_BOT_AGENT.id,
+  name: PIZZA_BOT_AGENT.name,
+  avatar: PIZZA_BOT_AGENT.avatar,
+  description: PIZZA_BOT_AGENT.description,
+  suggestedPrompts: [],
+};
 
 export function TriggerView({
   trigger,
@@ -18,6 +28,7 @@ export function TriggerView({
   defaultTimezone,
   revealedWebhookSecret,
   graphs,
+  agents,
   onOpenGraph,
   onEnabledChange,
   onRun,
@@ -28,6 +39,7 @@ export function TriggerView({
   defaultTimezone?: string;
   revealedWebhookSecret?: string;
   graphs: GraphSpec[];
+  agents: readonly AgentCatalogEntryInfo[];
   onOpenGraph: (graphId: string) => void;
   onEnabledChange: (enabled: boolean) => Promise<void>;
   onRun: () => void;
@@ -40,6 +52,7 @@ export function TriggerView({
   const lastRun = trigger.lastRunAt ? `Last ran ${relativeTime(trigger.lastRunAt)}` : "Never run";
   const invokeUrl = isCron ? null : webhookInvokeUrl(apiBase, trigger.id);
   const graph = trigger.graphId ? graphs.find((g) => g.id === trigger.graphId) : undefined;
+  const agent = trigger.agentId ? threadAgent(trigger.agentId, agents, PIZZA_BOT_ASSISTANT) : undefined;
   const curl = invokeUrl
     ? webhookCurlExample(invokeUrl, revealedWebhookSecret ?? WEBHOOK_SECRET_PLACEHOLDER)
     : null;
@@ -81,7 +94,7 @@ export function TriggerView({
               ? `Enable this ${noun.toLowerCase()} to run it.`
               : trigger.graphId
                 ? `Start a run of ${graph?.name ?? trigger.graphId} from this ${noun.toLowerCase()} immediately.`
-                : `Start a conversation from this ${noun.toLowerCase()} immediately.`}
+                : `Start a conversation with ${agent?.name ?? PIZZA_BOT_AGENT.name} from this ${noun.toLowerCase()} immediately.`}
           </div>
         </div>
         <button type="button" className="btn-secondary" onClick={onRun} disabled={!trigger.enabled}>
@@ -106,6 +119,16 @@ export function TriggerView({
           {!isCron && (
             <p className="resource-card-empty">
               The request body reaches the graph as <code>input.body</code>.
+            </p>
+          )}
+        </ResourceSection>
+      ) : null}
+      {agent ? (
+        <ResourceSection title="Agent" icon={<Bot size={14} />}>
+          <p>{agent.name}</p>
+          {agent.unavailable && (
+            <p className="resource-card-empty">
+              {agent.unavailable}. Runs will fail until it can reply; choose another one from Edit.
             </p>
           )}
         </ResourceSection>

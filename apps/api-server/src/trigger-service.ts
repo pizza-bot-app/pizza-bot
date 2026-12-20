@@ -38,6 +38,8 @@ export interface TriggerServiceOptions {
   /** Whether a thread is still paused for a person after a run on it ends. */
   awaitsInput?: (threadId: string) => Promise<boolean>;
   newThreadId?: () => string;
+  /** Binds a trigger's fresh conversation thread to the agent it talks to, before its first run. */
+  bindAgent?: (threadId: string, agentId: string) => void;
   /**
    * Resolves a Todo check-in to its owner's background thread and prompt, or to a
    * run of the graph that owns it, or a reason to skip it.
@@ -70,6 +72,7 @@ export class TriggerService {
   private readonly isEnabled: () => boolean;
   private readonly awaitsInput: ((threadId: string) => Promise<boolean>) | undefined;
   private readonly mintThreadId: () => string;
+  private readonly bindAgent: TriggerServiceOptions["bindAgent"];
   private readonly todoCheckIn: TriggerServiceOptions["todoCheckIn"];
   private readonly todoCheckInCutOff: TriggerServiceOptions["todoCheckInCutOff"];
   private readonly maxAttempts: number;
@@ -90,6 +93,7 @@ export class TriggerService {
     this.awaitsInput = opts.awaitsInput;
     this.mintThreadId =
       opts.newThreadId ?? (() => `thread_trigger_${Date.now().toString(36)}_${threadCounter++}`);
+    this.bindAgent = opts.bindAgent;
     this.todoCheckIn = opts.todoCheckIn;
     this.todoCheckInCutOff = opts.todoCheckInCutOff;
     this.maxAttempts = opts.maxAttempts ?? 3;
@@ -413,6 +417,10 @@ export class TriggerService {
       const running = this.store.attachRun(begun.id, threadId, runId, "running", this.nowIso());
       if (!running) {
         throw new Error(`lost occurrence before reserving run ${runId}`);
+      }
+      if (!graphId && !checkIn && trigger.agentId) {
+        if (!this.bindAgent) throw new Error(`cannot run agent ${trigger.agentId} from a trigger`);
+        this.bindAgent(threadId, trigger.agentId);
       }
       const handle = this.launcher.start(threadId, input, {
         runId,

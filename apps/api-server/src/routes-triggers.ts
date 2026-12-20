@@ -17,6 +17,8 @@ const triggerFieldsSchema = z.object({
   // An empty string clears the graph target, returning the trigger to its prompt;
   // an empty prompt or timezone clears that field the same way.
   graphId: z.union([z.string().regex(GRAPH_ID_PATTERN), z.literal("")]).optional(),
+  // An empty string returns the conversation to Pizza Bot.
+  agentId: z.union([z.string().regex(ID_RE), z.literal("")]).optional(),
   cron: z.string().trim().min(1).optional(),
   timezone: z.union([z.string().trim().min(1), z.literal("")]).optional(),
   webhookSecret: z.string().min(16).optional(),
@@ -40,6 +42,14 @@ async function unknownGraph(
   return (await graphExists(graphId)) ? undefined : `graph ${graphId} does not exist`;
 }
 
+async function unavailableAgent(
+  agentId: string | undefined,
+  agentProblem: ((agentId: string) => Promise<string | undefined>) | undefined,
+): Promise<string | undefined> {
+  if (!agentId || !agentProblem) return undefined;
+  return agentProblem(agentId);
+}
+
 function presentedSecret(auth: string | undefined, header: string | undefined): string | undefined {
   if (header) return header;
   if (auth?.startsWith("Bearer ")) return auth.slice("Bearer ".length);
@@ -50,6 +60,7 @@ function validateTrigger(
   def: Omit<TriggerDef, "createdAt">,
   defaultTimezone: string,
 ): string | undefined {
+  if (def.graphId && def.agentId) return "a trigger runs either a graph or an agent, not both";
   if (def.kind === "cron") {
     if (!def.cron) return "cron is required for cron triggers";
     if (!def.graphId && !def.prompt?.trim()) return "prompt is required for cron triggers";
@@ -76,6 +87,7 @@ export function triggerRoutes(
   store: TriggerStore,
   service?: TriggerService,
   graphExists?: (graphId: string) => Promise<boolean>,
+  agentProblem?: (agentId: string) => Promise<string | undefined>,
 ): Hono {
   const app = new Hono();
   const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -106,12 +118,15 @@ export function triggerRoutes(
       ...(data.name !== undefined ? { name: data.name } : {}),
       ...(data.prompt !== undefined ? { prompt: data.prompt } : {}),
       ...(data.graphId ? { graphId: data.graphId } : {}),
+      ...(data.agentId ? { agentId: data.agentId } : {}),
       ...(data.cron !== undefined ? { cron: data.cron } : {}),
       ...(data.timezone ? { timezone: data.timezone } : {}),
       ...(data.webhookSecret !== undefined ? { webhookSecret: data.webhookSecret } : {}),
     };
     const invalid =
-      validateTrigger(def, defaultTimezone) ?? (await unknownGraph(def.graphId, graphExists));
+      validateTrigger(def, defaultTimezone) ??
+      (await unknownGraph(def.graphId, graphExists)) ??
+      (await unavailableAgent(def.agentId, agentProblem));
     if (invalid) return c.json({ error: "invalid", detail: invalid }, 400);
     if (store.get(def.id)) return c.json({ error: "already_exists" }, 409);
     const created = store.create(def);
@@ -139,17 +154,20 @@ export function triggerRoutes(
       ...(data.name !== undefined ? { name: data.name } : {}),
       ...(data.prompt !== undefined ? { prompt: data.prompt } : {}),
       ...(data.graphId !== undefined ? { graphId: data.graphId } : {}),
+      ...(data.agentId !== undefined ? { agentId: data.agentId } : {}),
       ...(data.cron !== undefined ? { cron: data.cron } : {}),
       ...(data.timezone !== undefined ? { timezone: data.timezone } : {}),
       ...(data.webhookSecret !== undefined ? { webhookSecret: data.webhookSecret } : {}),
     };
     const merged: TriggerDef = { ...existing, ...patch, id, createdAt: existing.createdAt };
     if (merged.graphId === "") delete merged.graphId;
+    if (merged.agentId === "") delete merged.agentId;
     if (merged.timezone === "") delete merged.timezone;
     if (merged.prompt === "") delete merged.prompt;
     const invalid =
       validateTrigger(merged, defaultTimezone) ??
-      (data.graphId ? await unknownGraph(data.graphId, graphExists) : undefined);
+      (data.graphId ? await unknownGraph(data.graphId, graphExists) : undefined) ??
+      (data.agentId ? await unavailableAgent(data.agentId, agentProblem) : undefined);
     if (invalid) return c.json({ error: "invalid", detail: invalid }, 400);
     const updated = store.update(id, patch);
     if (!updated) return c.json({ error: "not_found" }, 404);

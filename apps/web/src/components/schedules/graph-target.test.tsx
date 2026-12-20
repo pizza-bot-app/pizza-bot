@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { GraphSpec, TriggerDef } from "@pizza-bot/core";
+import type { AgentCatalogEntryInfo } from "@/api-client";
 import { AppToastProvider } from "../AppToast.js";
 import { ScheduleEditor } from "./ScheduleEditor.js";
 import { TriggerView } from "./TriggerView.js";
@@ -24,13 +25,27 @@ const trigger = (over: Partial<TriggerDef>): TriggerDef => ({
   ...over,
 });
 
-const editor = (t: TriggerDef | null, kind: "cron" | "webhook" = "cron", graphs = [digest]) =>
+const researcher: AgentCatalogEntryInfo = {
+  id: "researcher",
+  name: "Researcher",
+  description: "Digs things up",
+  enabled: true,
+  status: "ready",
+} as AgentCatalogEntryInfo;
+
+const editor = (
+  t: TriggerDef | null,
+  kind: "cron" | "webhook" = "cron",
+  graphs = [digest],
+  agents: AgentCatalogEntryInfo[] = [researcher],
+) =>
   renderToStaticMarkup(
     <AppToastProvider>
       <ScheduleEditor
         kind={kind}
         defaultTimezone="UTC"
         graphs={graphs}
+        agents={agents}
         trigger={t}
         onSave={vi.fn()}
         onCancel={vi.fn()}
@@ -38,13 +53,14 @@ const editor = (t: TriggerDef | null, kind: "cron" | "webhook" = "cron", graphs 
     </AppToastProvider>,
   );
 
-const view = (t: TriggerDef, graphs = [digest]) =>
+const view = (t: TriggerDef, graphs = [digest], agents: AgentCatalogEntryInfo[] = [researcher]) =>
   renderToStaticMarkup(
     <AppToastProvider>
       <TriggerView
         trigger={t}
         apiBase="http://127.0.0.1:8787"
         graphs={graphs}
+        agents={agents}
         onOpenGraph={vi.fn()}
         onEnabledChange={vi.fn()}
         onRun={vi.fn()}
@@ -98,5 +114,31 @@ describe("trigger view graph target", () => {
     const html = view(trigger({ prompt: "Summarize my inbox" }));
     expect(html).toContain("Start a conversation");
     expect(html).not.toContain("Runs graph");
+  });
+});
+
+describe("schedule agent target", () => {
+  it("defaults a conversation to Pizza Bot and offers enabled agents", () => {
+    const html = editor(null);
+    expect(html).toContain('<option value="" selected="">Pizza Bot</option>');
+    expect(html).toContain('<option value="researcher">Researcher</option>');
+    expect(html).toContain("starts a conversation with Pizza Bot");
+  });
+
+  it("keeps a saved agent that is gone, and warns that runs will fail", () => {
+    const html = editor(trigger({ prompt: "go", agentId: "ghost" }), "cron", [digest], []);
+    expect(html).toMatch(/value="ghost"[^>]*selected=""/);
+    expect(html).toContain("can’t run right now");
+  });
+
+  it("hides the agent picker for a graph target", () => {
+    expect(editor(trigger({ graphId: "digest" }))).not.toContain(">Agent<");
+  });
+
+  it("names the agent a trigger talks to", () => {
+    const html = view(trigger({ prompt: "go", agentId: "researcher" }));
+    expect(html).toContain("Start a conversation with Researcher");
+    expect(html).not.toContain("Runs will fail");
+    expect(view(trigger({ prompt: "go", agentId: "ghost" }), [digest], [])).toContain("Runs will fail");
   });
 });

@@ -99,6 +99,14 @@ describe("TriggerStore: CRUD", () => {
     expect(s.update("g", { graphId: "" })?.graphId).toBeUndefined();
   });
 
+  it("talks to an agent until the agent id is patched blank", () => {
+    const s = openTriggerStore(tmpDb());
+    s.create({ id: "a", kind: "cron", cron: "0 9 * * *", prompt: "go", agentId: "researcher", enabled: true });
+    expect(s.get("a")?.agentId).toBe("researcher");
+    expect(s.update("a", { name: "Digest" })?.agentId).toBe("researcher");
+    expect(s.update("a", { agentId: "" })?.agentId).toBeUndefined();
+  });
+
   it("round-trips a structured webhook body on the occurrence", () => {
     const s = openTriggerStore(tmpDb());
     s.create({ id: "g", kind: "webhook", graphId: "triage", enabled: true, webhookSecret: "k" });

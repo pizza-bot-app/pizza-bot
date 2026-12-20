@@ -1,6 +1,7 @@
 import { errorMessage } from "@/api-client";
 import { useMemo, useState } from "react";
-import type { GraphSpec, TriggerDef, TriggerKind } from "@pizza-bot/core";
+import { PIZZA_BOT_AGENT, type GraphSpec, type TriggerDef, type TriggerKind } from "@pizza-bot/core";
+import type { AgentCatalogEntryInfo } from "@/api-client";
 import { Copy, RefreshCw, Trash2 } from "lucide-react";
 import { L } from "../../lexicon.js";
 import { DetailHeader } from "../DetailHeader.js";
@@ -13,11 +14,13 @@ import {
 } from "../../lib/cron.js";
 import { useAppToast } from "../AppToast.js";
 import { initialWebhookSecret } from "./webhook-secret.js";
+import { recipientOptions } from "../../lib/thread-agent.js";
 
 export interface ScheduleEditorProps {
   kind: Extract<TriggerKind, "cron" | "webhook">;
   defaultTimezone?: string;
   graphs: GraphSpec[];
+  agents: readonly AgentCatalogEntryInfo[];
   trigger: TriggerDef | null;
   onSave: (patch: Partial<TriggerDef>) => Promise<void>;
   onDelete?: () => void;
@@ -36,6 +39,7 @@ export function ScheduleEditor({
   kind,
   defaultTimezone,
   graphs,
+  agents,
   trigger,
   onSave,
   onDelete,
@@ -48,6 +52,7 @@ export function ScheduleEditor({
   const [prompt, setPrompt] = useState(trigger?.prompt ?? "");
   const [target, setTarget] = useState<Target>(trigger?.graphId ? "graph" : "prompt");
   const [graphId, setGraphId] = useState(trigger?.graphId ?? "");
+  const [agentId, setAgentId] = useState(trigger?.agentId ?? "");
   const [cron, setCron] = useState(trigger?.cron ?? "0 9 * * *");
   const [webhookSecret, setWebhookSecret] = useState(() =>
     initialWebhookSecret(kind, trigger, freshSecret),
@@ -64,6 +69,15 @@ export function ScheduleEditor({
   // An empty list may still be loading, so only a loaded list marks the graph missing.
   const missingGraph =
     runsGraph && graphId !== "" && graphs.length > 0 && !graphs.some((g) => g.id === graphId);
+  const agentOptions = useMemo(() => {
+    const options = recipientOptions(agents, PIZZA_BOT_AGENT.name);
+    // A saved agent that is gone or off stays selectable so editing other fields keeps it.
+    if (agentId && !options.some((option) => option.id === agentId)) {
+      options.push({ id: agentId, name: agentId, disabledReason: L.agentUnavailable });
+    }
+    return options;
+  }, [agents, agentId]);
+  const chosenAgent = agentOptions.find((option) => (option.id ?? "") === agentId);
   const nextRun = useMemo(
     () => (kind === "cron" && cronValid ? nextCronRun(cron, new Date(), effectiveTimezone) : null),
     [kind, cron, cronValid, effectiveTimezone],
@@ -92,6 +106,8 @@ export function ScheduleEditor({
       prompt: prompt.trim(),
       // An empty graphId is the server's way to return a trigger to its prompt.
       ...(runsGraph ? { graphId } : trigger?.graphId ? { graphId: "" } : {}),
+      // An empty agentId is the server's way to return a conversation to Pizza Bot.
+      ...(!runsGraph && agentId ? { agentId } : trigger?.agentId ? { agentId: "" } : {}),
       ...(kind === "cron" ? { cron } : {}),
       ...(kind === "webhook" && (isNew || webhookSecretDirty) ? { webhookSecret } : {}),
     };
@@ -167,6 +183,33 @@ export function ScheduleEditor({
             ))}
           </div>
         </div>
+
+        {!runsGraph && (
+          <label className="field">
+            <span className="field-label">Agent</span>
+            <select
+              className="field-input"
+              value={agentId}
+              onChange={(e) => setAgentId(e.target.value)}
+            >
+              {agentOptions.map((option) => (
+                <option
+                  key={option.id ?? ""}
+                  value={option.id ?? ""}
+                  disabled={option.disabledReason !== undefined && option.id !== agentId}
+                  title={option.disabledReason}
+                >
+                  {option.disabledReason ? `${option.name} (${option.disabledReason})` : option.name}
+                </option>
+              ))}
+            </select>
+            <span className={`field-hint${chosenAgent?.disabledReason ? " warn" : ""}`}>
+              {chosenAgent?.disabledReason
+                ? `${chosenAgent.name} can’t run right now, so runs will fail until it can.`
+                : `Each ${kind === "cron" ? "firing" : "POST"} starts a conversation with ${chosenAgent?.name ?? PIZZA_BOT_AGENT.name}.`}
+            </span>
+          </label>
+        )}
 
         {runsGraph && (
           <label className="field">
