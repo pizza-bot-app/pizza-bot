@@ -9,6 +9,7 @@ import {
   type ModelDescriptor,
   type ModelProvider,
 } from "./model-provider.js";
+import type { DecisionCapability, DecisionModel } from "./decision-model.js";
 
 function stubProvider(opts: {
   id?: string;
@@ -128,6 +129,115 @@ describe("ModelRegistry.resolveModel (requested selection)", () => {
     );
     const err = await registry.resolveModel("stub:model-a").catch((e) => e);
     expect(err.code).toBe("MODEL_UNAVAILABLE");
+  });
+});
+
+function decisionsFor(
+  provider: string,
+  opts: { build?: (modelId: string) => Promise<DecisionModel>; listModels?: () => Promise<ModelDescriptor[]> } = {},
+): DecisionCapability {
+  return {
+    listModels: opts.listModels ?? (async () => [{ id: "judge", provider, displayName: "Judge" }]),
+    buildModel:
+      opts.build ??
+      (async (modelId) => ({
+        model: modelId,
+        decide: async () => ({ model: modelId, answers: {} }),
+      })),
+  };
+}
+
+describe("ModelRegistry decision catalog", () => {
+  it("lists decision models apart from chat models", async () => {
+    const registry = new ModelRegistry();
+    registry.register({ ...stubProvider({ id: "both" }), decisions: decisionsFor("both") });
+    registry.register(stubProvider({ id: "chat-only" }));
+
+    const chat = await registry.listCatalog();
+    expect(chat.models.map((m) => `${m.provider}:${m.id}`)).toEqual(["both:model-a", "chat-only:model-a"]);
+
+    const decisions = await registry.listDecisionCatalog();
+    expect(decisions.models.map((m) => `${m.provider}:${m.id}`)).toEqual(["both:judge"]);
+    expect(decisions.providers).toEqual([
+      { provider: "both", status: "ready", modelCount: 1, stale: false },
+    ]);
+  });
+
+  it("serves the last good decision listing when discovery fails", async () => {
+    let fail = false;
+    const registry = new ModelRegistry();
+    registry.register({
+      ...stubProvider({ id: "local" }),
+      decisions: decisionsFor("local", {
+        listModels: async () => {
+          if (fail) throw new ModelCatalogError("network", "Server is unreachable.", true);
+          return [{ id: "judge", provider: "local", displayName: "Judge" }];
+        },
+      }),
+    });
+
+    await registry.listDecisionCatalog();
+    fail = true;
+    const stale = await registry.listDecisionCatalog({ refresh: true });
+    expect(stale.models).toHaveLength(1);
+    expect(stale.providers[0]).toMatchObject({ status: "error", code: "network", stale: true });
+  });
+
+  it("re-lists decision models after the provider is configured", async () => {
+    let calls = 0;
+    const provider: ModelProvider = {
+      ...stubProvider({ id: "local" }),
+      configure: () => {},
+      decisions: decisionsFor("local", {
+        listModels: async () => {
+          calls += 1;
+          return [];
+        },
+      }),
+    };
+    const registry = new ModelRegistry();
+    registry.register(provider);
+
+    await registry.listDecisionCatalog();
+    await registry.listDecisionCatalog();
+    expect(calls).toBe(1);
+    registry.configureProvider("local", { method: "local", values: {} });
+    await registry.listDecisionCatalog();
+    expect(calls).toBe(2);
+  });
+
+  it("resolves a decision model by its qualified id", async () => {
+    const registry = new ModelRegistry();
+    registry.register({ ...stubProvider({ id: "both" }), decisions: decisionsFor("both") });
+    await expect(registry.resolveDecisionModel("both:judge")).resolves.toMatchObject({ model: "judge" });
+  });
+
+  it.each([
+    ["nope", "malformed-id"],
+    ["missing:judge", "unregistered-provider"],
+    ["chat-only:judge", "no-decisions"],
+  ])("refuses %s as %s", async (qualified, reason) => {
+    const registry = new ModelRegistry();
+    registry.register(stubProvider({ id: "chat-only" }));
+    await expect(registry.resolveDecisionModel(qualified)).rejects.toMatchObject({
+      name: "ModelUnavailableError",
+      reason,
+    });
+  });
+
+  it("keeps a build failure's taxonomy code", async () => {
+    const registry = new ModelRegistry();
+    registry.register({
+      ...stubProvider({ id: "both" }),
+      decisions: decisionsFor("both", {
+        build: async () => {
+          throw Object.assign(new Error("key rejected"), { code: "AUTH_EXPIRED" });
+        },
+      }),
+    });
+    const err = await registry.resolveDecisionModel("both:judge").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ModelUnavailableError);
+    expect(err).toMatchObject({ reason: "build-failed", code: "AUTH_EXPIRED" });
   });
 });
 
