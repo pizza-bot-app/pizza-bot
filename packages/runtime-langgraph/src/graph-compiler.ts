@@ -19,6 +19,8 @@ import {
   readPath,
   renderText,
   renderValue,
+  type DecisionModel,
+  type DecisionRequest,
   type GraphChoiceResponse,
   type GraphHumanRequest,
   type GraphNodeSpec,
@@ -35,6 +37,7 @@ export interface GraphRuntimeDeps {
   checkpointer?: BaseCheckpointSaver;
   agentFor(modelId?: string, agentId?: string): Promise<GraphNodeAgent>;
   modelFor(modelId?: string): Promise<BaseChatModel>;
+  decisionModelFor(modelId: string): Promise<DecisionModel>;
   tool(ref: string): StructuredToolInterface | undefined;
 }
 
@@ -115,6 +118,19 @@ function nodeFn(node: GraphNodeSpec, deps: GraphRuntimeDeps): NodeFn {
         const agent = await deps.agentFor(node.model, node.agentId);
         return { [node.output]: await agent.runAsNode(renderText(node.prompt, state), config) };
       };
+    case "decide":
+      return async (state, config) => {
+        const model = await deps.decisionModelFor(node.model);
+        const judged = node.state === undefined ? state : renderValue(node.state, state);
+        const result = await model.decide(
+          {
+            state: decisionState(node.id, judged),
+            questions: renderValue(node.questions, state) as DecisionRequest["questions"],
+          },
+          config.signal ? { signal: config.signal } : {},
+        );
+        return { [node.output]: result.answers };
+      };
     case "human":
       return async (state) => {
         const items = node.choices === undefined ? undefined : readPath(state, node.choices);
@@ -134,6 +150,14 @@ function nodeFn(node: GraphNodeSpec, deps: GraphRuntimeDeps): NodeFn {
         return { [node.output]: { picked: picked.map((index) => items[index]), ...(note ? { note } : {}) } };
       };
   }
+}
+
+function decisionState(nodeId: string, value: unknown): DecisionRequest["state"] {
+  if (value === undefined || value === null) {
+    throw new Error(`Decision step ${nodeId} has nothing to judge: its state template rendered empty.`);
+  }
+  if (typeof value === "string" || typeof value === "object") return value as DecisionRequest["state"];
+  return String(value);
 }
 
 function choiceLabel(item: unknown): string {

@@ -614,8 +614,9 @@ A trigger either starts a conversation with its `prompt` or, when it names a
 live one JSON file per graph under `<dataRoot>/graphs` and are compiled by
 `compileGraphSpec` (`runtime-langgraph/src/graph-compiler.ts`) into a
 checkpointed `StateGraph`. Node types are `transform`, `branch`, `tool`, `llm`,
-`agent`, and `human`. Their fields use `{{path}}` templates over graph state,
-with no expressions, so a graph without `llm`/`agent` nodes is deterministic.
+`agent`, `decide`, and `human`. Their fields use `{{path}}` templates over graph
+state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes is
+deterministic.
 
 - **One graph per thread.** A graph run is a thread whose `graphId` is fixed at
   creation. `AgentHost.threadGraph` routes every state read and stream for that
@@ -648,6 +649,13 @@ with no expressions, so a graph without `llm`/`agent` nodes is deterministic.
   list a later `human` step picks from. The `empty` condition op matches an
   absent value, `""`, `[]`, or `{}`, so a branch can skip work when nothing was
   picked.
+- **The decide node** asks a decision model (named by `model`; there is no
+  default) typed `noul`/`choice`/`score` questions about its rendered `state`
+  template, or the whole run state, and stores the answers keyed by question id.
+  A plain `branch` gates on them (`triage.urgent.noul gte 0.8`,
+  `triage.team.confidence`), so thresholds stay in the spec. Box questions are
+  refused because graph state carries no images. The models come from the
+  registry's decision catalog through `GraphRuntimeDeps.decisionModelFor`.
 - **Authoring.** The Graphs view edits a spec as JSON, checked by
   `parseGraphSpec` as you type, beside a live preview. `POST /graphs/generate`
   drafts one with the default model from the connected MCP tools (with their

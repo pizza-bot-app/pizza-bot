@@ -5,7 +5,7 @@ import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { RunnableLambda } from "@langchain/core/runnables";
 import { tool } from "@langchain/core/tools";
 import { z } from "zod";
-import { parseGraphSpec, type GraphSpec, type RunInput } from "@pizza-bot/core";
+import { parseGraphSpec, type DecisionRequest, type GraphSpec, type RunInput } from "@pizza-bot/core";
 import { compileGraphSpec, type GraphRuntimeDeps } from "./graph-compiler.js";
 
 class EchoModel extends BaseChatModel<Record<string, never>> {
@@ -65,6 +65,7 @@ function harness(tier: string) {
     checkpointer: new MemorySaver(),
     agentFor: async () => ({ runAsNode: async (prompt) => `agent:${prompt}` }),
     modelFor: async () => model,
+    decisionModelFor: async () => { throw new Error("unused"); },
     tool: (ref) => (ref === "mcp:crm:lookup" ? lookup : undefined),
   };
   const graph = compileGraphSpec(triage, deps);
@@ -149,6 +150,7 @@ describe("compileGraphSpec", () => {
       {
         agentFor: async () => ({ runAsNode: async () => "" }),
         modelFor: async () => new EchoModel({}),
+        decisionModelFor: async () => { throw new Error("unused"); },
         tool: () => undefined,
       },
     );
@@ -176,6 +178,7 @@ describe("compileGraphSpec", () => {
           return { runAsNode: async (prompt) => `${agentId}:${prompt}` };
         },
         modelFor: async () => new EchoModel({}),
+        decisionModelFor: async () => { throw new Error("unused"); },
         tool: () => undefined,
       },
     );
@@ -220,6 +223,7 @@ describe("compileGraphSpec", () => {
       checkpointer: new MemorySaver(),
       agentFor: async () => { throw new Error("unused"); },
       modelFor: async () => new StructuredModel({}),
+      decisionModelFor: async () => { throw new Error("unused"); },
       tool: () => undefined,
     });
     const run = async (threadId: string, input: RunInput) => {
@@ -276,6 +280,7 @@ describe("compileGraphSpec", () => {
       checkpointer: new MemorySaver(),
       agentFor: async () => { throw new Error("unused"); },
       modelFor: async () => { throw new Error("unused"); },
+      decisionModelFor: async () => { throw new Error("unused"); },
       tool: () => undefined,
     });
     const drain = async (graph: ReturnType<typeof compileGraphSpec>, threadId: string, input: RunInput) => {
@@ -297,5 +302,90 @@ describe("compileGraphSpec", () => {
     await expect(drain(single("a, b"), "bad", { graphInput: {} }))
       .rejects.toThrow("Human step ask takes choices from options, which is not a list.");
   });
-});
 
+  describe("decide nodes", () => {
+    const routing = spec({
+      id: "decide-route",
+      name: "Decide route",
+      nodes: [
+        {
+          id: "judge",
+          type: "decide",
+          model: "local:lev",
+          state: "{{input.body}}",
+          questions: {
+            urgent: { type: "noul", instructions: "Is {{input.body.from}} reporting an outage?" },
+            team: { type: "choice", instructions: "Which team?", criteria: { billing: "payments", technical: "bugs" } },
+          },
+          output: "triage",
+        },
+        {
+          id: "route",
+          type: "branch",
+          cases: [{ when: { path: "triage.urgent.noul", op: "gte", value: 0.8 }, to: "page" }],
+          default: "end",
+        },
+        { id: "page", type: "transform", set: { paged: "{{triage.team.choice}}" } },
+      ],
+      edges: [
+        { from: "start", to: "judge" },
+        { from: "judge", to: "route" },
+        { from: "page", to: "end" },
+      ],
+    });
+
+    function decideHarness(noul: number) {
+      const requests: DecisionRequest[] = [];
+      const models: string[] = [];
+      const graph = compileGraphSpec(routing, {
+        checkpointer: new MemorySaver(),
+        agentFor: async () => { throw new Error("unused"); },
+        modelFor: async () => { throw new Error("unused"); },
+        decisionModelFor: async (modelId) => {
+          models.push(modelId);
+          return {
+            model: "lev",
+            decide: async (request) => {
+              requests.push(request);
+              return {
+                model: "lev",
+                answers: {
+                  urgent: { type: "noul", noul },
+                  team: { type: "choice", choice: "technical", probabilities: { billing: 0.1, technical: 0.9 }, confidence: 0.8 },
+                },
+              };
+            },
+          };
+        },
+        tool: () => undefined,
+      });
+      const threadId = `graph_${Math.random().toString(36).slice(2)}`;
+      return { graph, requests, models, threadId };
+    }
+
+    it("judges the templated state and routes on the answers", async () => {
+      const h = decideHarness(0.95);
+      const body = { from: "ada", text: "Checkout is down" };
+      for await (const _ of h.graph.streamProtocol({ graphInput: { body } }, { threadId: h.threadId })) { /* drain */ }
+
+      expect(h.models).toEqual(["local:lev"]);
+      expect(h.requests).toEqual([{
+        state: body,
+        questions: {
+          urgent: { type: "noul", instructions: "Is ada reporting an outage?" },
+          team: { type: "choice", instructions: "Which team?", criteria: { billing: "payments", technical: "bugs" } },
+        },
+      }]);
+      const state = await h.graph.getState(h.threadId);
+      expect(state.values).toMatchObject({ triage: { urgent: { noul: 0.95 } }, paged: "technical" });
+    });
+
+    it("takes the default path below the threshold", async () => {
+      const h = decideHarness(0.3);
+      for await (const _ of h.graph.streamProtocol({ graphInput: { body: { from: "bo" } } }, { threadId: h.threadId })) { /* drain */ }
+      const state = await h.graph.getState(h.threadId);
+      expect(state.values.paged).toBeUndefined();
+    });
+  });
+
+});

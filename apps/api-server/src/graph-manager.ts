@@ -3,6 +3,8 @@ import {
   automaticModelCatalog,
   DEFAULT_SETTINGS,
   type AutomaticModelCatalog,
+  type DecisionModel,
+  type ModelDescriptor,
   type ModelCatalogStatus,
   type ModelAvailability,
   type ModelProvider,
@@ -154,6 +156,14 @@ export class GraphManager {
 
   buildModel(qualified: string): Promise<BaseChatModel> {
     return this.models.buildModel(qualified);
+  }
+
+  decisionModel(qualified: string): Promise<DecisionModel> {
+    return this.models.resolveDecisionModel(qualified);
+  }
+
+  async decisionModels(): Promise<ModelDescriptor[]> {
+    return (await this.models.listDecisionCatalog()).models;
   }
 
   private depsForModel(deps: RuntimeDeps, model: BaseChatModel): RuntimeDeps {
