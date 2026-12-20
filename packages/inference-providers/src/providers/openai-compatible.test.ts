@@ -337,3 +337,33 @@ describe("OpenAiCompatibleProvider", () => {
     });
   });
 });
+
+describe("OpenAI-compatible decision models", () => {
+  const spec = {
+    id: "keyed",
+    label: "Keyed",
+    defaultBaseUrl: "https://gateway.test/v1",
+    envPrefix: "KEYED_GATEWAY",
+    featuredModelsPath: "/models/featured",
+    decisionsPath: "/systemone",
+  };
+  const judge = { id: "judge", architecture: { output_modalities: ["decisions"] } };
+  const fetchFn = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+    const url = String(input);
+    if (url.endsWith("/models/featured")) return Response.json({ data: [judge, { id: "chat-a" }] });
+    if (url.endsWith("/models")) return Response.json({ data: [judge, { id: "chat-b" }] });
+    return new Response(null, { status: 404 });
+  });
+
+  it("keeps decision models out of featured and regular chat listings", async () => {
+    const provider = new OpenAiCompatibleProvider(spec, { apiKey: "sk-test", fetch: fetchFn });
+    expect((await provider.listModels()).map((m) => m.id)).toEqual(["chat-a", "chat-b"]);
+    expect((await provider.decisions!.listModels()).map((m) => m.id)).toEqual(["judge"]);
+  });
+
+  it("refuses to build a decision model for a keyed gateway with no key", async () => {
+    vi.stubEnv("KEYED_GATEWAY_API_KEY", "");
+    const provider = new OpenAiCompatibleProvider(spec, { fetch: fetchFn });
+    await expect(provider.decisions!.buildModel("judge")).rejects.toMatchObject({ code: "AUTH_EXPIRED" });
+  });
+});

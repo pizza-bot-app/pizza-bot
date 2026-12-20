@@ -143,8 +143,10 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
   readonly authSchema = AUTH_SCHEMA;
   readonly decisions: DecisionCapability = {
     listModels: async () => {
-      // A custom base URL is an OpenAI-compatible gateway, which is not assumed to serve /decisions.
-      if (!this.resolvedApiKey() || this.resolvedBaseUrl()) return [];
+      if (!this.resolvedApiKey()) throw missingCatalogCredentials("OpenAI");
+      // Another host is an OpenAI-compatible gateway, which is not assumed to serve /decisions.
+      const baseUrl = this.resolvedBaseUrl() ?? DEFAULT_BASE_URL;
+      if (inferCatalogProvider(baseUrl) !== "openai") return [];
       return DECISION_MODELS.map((id) => ({ id, provider: "openai", displayName: `${id} (OpenAI)` }));
     },
     buildModel: async (modelId) => {

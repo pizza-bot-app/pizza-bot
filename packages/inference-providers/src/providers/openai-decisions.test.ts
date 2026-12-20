@@ -115,4 +115,17 @@ describe("OpenAiDecisionModel", () => {
     await new OpenAiDecisionModel(fake).decide({ state: "x", questions: { u: { type: "noul", instructions: "?" } } }, { signal });
     expect(fake.invoke.mock.calls[0]![1]).toEqual({ signal });
   });
+
+  it("never sends undefined as question text", async () => {
+    const fake = client({ severity: { type: "score", score: 0, probabilities: [], confidence: 1 } });
+    await new OpenAiDecisionModel(fake).decide({
+      state: "x",
+      questions: { severity: { type: "score", instructions: "How bad?", criteria: ["low", undefined] } },
+    } as never);
+    expect(fake.invoke.mock.calls[0]![0].questions.severity).toEqual({
+      type: "score",
+      instructions: "How bad?",
+      levels: ["low", ""],
+    });
+  });
 });

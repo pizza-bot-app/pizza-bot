@@ -578,4 +578,16 @@ describe("OpenAI decision models", () => {
     expect(result).toEqual({ model: "gpt-6-luna", answers: { urgent: { type: "noul", noul: 0.9 } } });
     expect(String(fetchFn.mock.calls[0]![0])).toBe("https://api.openai.com/v1/decisions");
   });
+
+  it("reports missing credentials instead of an empty listing, and lists for an explicit default URL", async () => {
+    vi.stubEnv("OPENAI_BASE_URL", "");
+    vi.stubEnv("OPENAI_API_KEY", "");
+    await expect(new OpenAiLangChainModelProvider().decisions.listModels())
+      .rejects.toMatchObject({ name: "ModelCatalogError", code: "credentials" });
+
+    const explicit = new OpenAiLangChainModelProvider({ apiKey: "sk-test", baseUrl: "https://api.openai.com/v1" });
+    await expect(explicit.decisions.listModels()).resolves.toEqual([
+      { id: "gpt-6-luna", provider: "openai", displayName: "gpt-6-luna (OpenAI)" },
+    ]);
+  });
 });

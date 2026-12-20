@@ -132,6 +132,23 @@ describe("SystemOneDecisionModel", () => {
 
     expect(fetchFn.mock.calls[0]![1]!.signal).toBeInstanceOf(AbortSignal);
   });
+  it("keeps a Date in state serializable through its toJSON", async () => {
+    const fetchFn = serving({ model: "lev", answers: { u: { type: "noul", noul: 0.5 } } });
+    const model = new SystemOneDecisionModel({ model: "lev", provider: "llamacpp", endpoint: ENDPOINT, fetch: fetchFn });
+    await model.decide({
+      state: { at: new Date("2026-12-19T12:00:00Z") } as never,
+      questions: { u: { type: "noul", instructions: "?" } },
+    });
+    expect(requestBody(fetchFn).state).toEqual({ at: "2026-12-19T12:00:00.000Z" });
+  });
+
+  it("shows a plain-text error body", async () => {
+    const fetchFn = vi.fn(async () => new Response("upstream timed out", { status: 502 }));
+    const model = new SystemOneDecisionModel({ model: "lev", provider: "llamacpp", endpoint: ENDPOINT, fetch: fetchFn });
+    await expect(
+      model.decide({ state: "x", questions: { u: { type: "noul", instructions: "?" } } }),
+    ).rejects.toThrow("Decision request to llamacpp failed (502): upstream timed out");
+  });
 });
 
 describe("servesDecisions", () => {

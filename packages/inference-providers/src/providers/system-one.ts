@@ -73,9 +73,11 @@ export class SystemOneDecisionModel extends BaseDecisionModel implements Decisio
       body: JSON.stringify({ model: this.model, state: toWireState(state), questions }),
       ...(config?.signal ? { signal: config.signal } : {}),
     });
-    const body = (await response.json().catch(() => ({}))) as SystemOneResponse;
+    // Proxies answer errors in plain text, and HTTP/2 carries no status text to fall back on.
+    const text = await response.text();
+    const body = parseBody(text);
     if (!response.ok) {
-      const detail = errorDetail(body.error) ?? response.statusText;
+      const detail = errorDetail(body.error) ?? (text.trim() || response.statusText);
       throw new SystemOneDecisionError(
         `Decision request to ${this.provider} failed (${response.status}): ${detail}`,
         response.status,
@@ -113,10 +115,26 @@ const WIRE_ROLES: Record<string, string> = { human: "user", ai: "assistant", sys
 function toWireState(value: unknown): unknown {
   if (isBaseMessage(value)) return messageToWire(value);
   if (Array.isArray(value)) return value.map(toWireState);
-  if (value && typeof value === "object") {
+  if (isPlainObject(value)) {
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, toWireState(entry)]));
   }
   return value;
+}
+
+// Other objects (a Date) serialize through their own toJSON.
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object") return false;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+function parseBody(text: string): SystemOneResponse {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as SystemOneResponse) : {};
+  } catch {
+    return {};
+  }
 }
 
 function messageToWire(message: BaseMessage): { role: string; content: unknown } {

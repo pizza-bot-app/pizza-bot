@@ -22,6 +22,7 @@ import {
   type DecisionModel,
   type DecisionRequest,
   type GraphChoiceResponse,
+  type GraphDecisionQuestion,
   type GraphHumanRequest,
   type GraphNodeSpec,
   type GraphSpec,
@@ -125,7 +126,7 @@ function nodeFn(node: GraphNodeSpec, deps: GraphRuntimeDeps): NodeFn {
         const result = await model.decide(
           {
             state: decisionState(node.id, judged),
-            questions: renderValue(node.questions, state) as DecisionRequest["questions"],
+            questions: renderQuestions(node.id, node.questions, state),
           },
           config.signal ? { signal: config.signal } : {},
         );
@@ -150,6 +151,47 @@ function nodeFn(node: GraphNodeSpec, deps: GraphRuntimeDeps): NodeFn {
         return { [node.output]: { picked: picked.map((index) => items[index]), ...(note ? { note } : {}) } };
       };
   }
+}
+
+// A whole-value placeholder over a missing path renders `undefined`, which no decision API accepts.
+function renderQuestions(
+  nodeId: string,
+  questions: Record<string, GraphDecisionQuestion>,
+  state: GraphState,
+): DecisionRequest["questions"] {
+  return Object.fromEntries(Object.entries(questions).map(([id, question]) => {
+    const instructions = renderText(question.instructions, state);
+    switch (question.type) {
+      case "noul": {
+        const criteria = Object.fromEntries(
+          Object.entries(question.criteria ?? {})
+            .map(([outcome, value]) => [outcome, renderValue(value, state)])
+            .filter(([, value]) => value !== undefined),
+        );
+        return [id, { type: "noul", instructions, ...(Object.keys(criteria).length > 0 ? { criteria } : {}) }];
+      }
+      case "choice":
+        return [id, {
+          type: "choice",
+          instructions,
+          criteria: Object.fromEntries(
+            Object.entries(question.criteria).map(([label, value]) => [label, renderValue(value, state) ?? null]),
+          ),
+        }];
+      case "score":
+        return [id, {
+          type: "score",
+          instructions,
+          criteria: question.criteria.map((level, index) => {
+            const rendered = renderValue(level, state);
+            if (rendered === undefined) {
+              throw new Error(`Decision step ${nodeId} question ${id}: score level ${index + 1} rendered empty.`);
+            }
+            return rendered;
+          }),
+        }];
+    }
+  })) as DecisionRequest["questions"];
 }
 
 function decisionState(nodeId: string, value: unknown): DecisionRequest["state"] {

@@ -149,6 +149,12 @@ export class OpenAiCompatibleProvider implements ModelProvider {
         listModels: () => this.listDecisionModels(),
         buildModel: async (modelId) => {
           const apiKey = this.resolveApiKey();
+          if (!apiKey && !this.spec.keyOptional) {
+            throw new OpenAiCompatibleBuildError(
+              `No ${this.spec.label} API key configured (set ${this.spec.envPrefix}_API_KEY).`,
+              "AUTH_EXPIRED",
+            );
+          }
           return new SystemOneDecisionModel({
             model: modelId,
             provider: this.id,
@@ -261,7 +267,7 @@ export class OpenAiCompatibleProvider implements ModelProvider {
     ]);
     const readModel = this.spec.readModel ?? readCommonModelFields;
     return [
-      ...featured.map((entry) => readModel(entry, true)),
+      ...featured.filter((entry) => !servesDecisions(entry)).map((entry) => readModel(entry, true)),
       ...catalog.filter((entry) => !servesDecisions(entry)).map((entry) => readModel(entry, false)),
     ];
   }

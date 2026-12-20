@@ -48,6 +48,7 @@ function fakeHost(
         { provider: "ollama", status: "ready", modelCount: 2, stale: false },
       ],
     }),
+    listDecisionModels: async () => [],
     mcpHealthSnapshot: () => ({}),
     providerConfigs: { getConfig: () => undefined },
     contextWindow: async () => undefined,
@@ -181,6 +182,26 @@ describe("api-server: health probe", () => {
           { name: "anthropic", status: "unavailable", modelCount: 0 },
           { name: "ollama", status: "connected", modelCount: 2 },
         ],
+      },
+    });
+  });
+
+  it("GET /status counts a server serving only decision models as connected, but not as chat", async () => {
+    const host = fakeHost();
+    Object.assign(host, {
+      listProviders: async () => [{ id: "llamacpp", label: "llama.cpp", availableWithoutConfig: true }],
+      listModelCatalog: async () => ({
+        models: [],
+        providers: [{ provider: "llamacpp", status: "ready", modelCount: 0, stale: false }],
+      }),
+      listDecisionModels: async () => [{ id: "lev", provider: "llamacpp", displayName: "lev (llama.cpp)" }],
+    });
+    const res = await buildApp(host).request("/status");
+    expect(await res.json()).toMatchObject({
+      inference: {
+        available: false,
+        connected: 1,
+        providers: [{ name: "llamacpp", status: "connected", modelCount: 0, decisionModelCount: 1 }],
       },
     });
   });

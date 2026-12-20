@@ -388,4 +388,46 @@ describe("compileGraphSpec", () => {
     });
   });
 
+
+  describe("decide question templates", () => {
+    async function rendered(questions: Record<string, unknown>) {
+      const requests: DecisionRequest[] = [];
+      const graph = compileGraphSpec(spec({
+        id: "templated",
+        name: "Templated",
+        nodes: [{ id: "judge", type: "decide", model: "local:lev", state: "{{input}}", questions, output: "answers" }],
+        edges: [{ from: "start", to: "judge" }, { from: "judge", to: "end" }],
+      }), {
+        agentFor: async () => { throw new Error("unused"); },
+        modelFor: async () => { throw new Error("unused"); },
+        decisionModelFor: async () => ({
+          model: "lev",
+          decide: async (request) => {
+            requests.push(request);
+            return { model: "lev", answers: {} };
+          },
+        }),
+        tool: () => undefined,
+      });
+      const threadId = `graph_${Math.random().toString(36).slice(2)}`;
+      for await (const _ of graph.streamProtocol({ graphInput: { text: "hi" } }, { threadId })) { /* drain */ }
+      return requests[0]?.questions;
+    }
+
+    it("renders instructions as text and drops or nulls criteria whose placeholder is missing", async () => {
+      await expect(rendered({
+        urgent: { type: "noul", instructions: "{{input.missing}}", criteria: { true: "{{input.missing}}", false: "calm" } },
+        team: { type: "choice", instructions: "Team?", criteria: { billing: "{{input.missing}}", other: "{{input.text}}" } },
+      })).resolves.toEqual({
+        urgent: { type: "noul", instructions: "", criteria: { false: "calm" } },
+        team: { type: "choice", instructions: "Team?", criteria: { billing: null, other: "hi" } },
+      });
+    });
+
+    it("fails the step when a score level renders empty", async () => {
+      await expect(rendered({
+        severity: { type: "score", instructions: "How bad?", criteria: ["low", "{{input.missing}}"] },
+      })).rejects.toThrow("Decision step judge question severity: score level 2 rendered empty.");
+    });
+  });
 });

@@ -15,6 +15,7 @@ interface InferenceProviderStatus {
   label: string;
   status: "connected" | "unavailable";
   modelCount: number;
+  decisionModelCount: number;
 }
 
 export function statusRoutes(host: AgentHost): Hono {
@@ -22,10 +23,11 @@ export function statusRoutes(host: AgentHost): Hono {
 
   app.get("/status", async (c) => {
     await host.whenReady();
-    const [rows, providerRows, catalog] = await Promise.all([
+    const [rows, providerRows, catalog, decisionModels] = await Promise.all([
       host.listMcpServers(),
       host.listProviders(),
       host.listModelCatalog(true),
+      host.listDecisionModels(),
     ]);
     const health = host.mcpHealthSnapshot();
     const servers: McpServerStatus[] = rows.map((row) => ({
@@ -40,25 +42,29 @@ export function statusRoutes(host: AgentHost): Hono {
     const loaded = servers.filter((s) => s.status === "loaded").length;
     const disabled = servers.filter((s) => s.status === "disabled").length;
     const total = servers.length - disabled;
-    const modelCounts = new Map<string, number>();
-    for (const model of catalog.models) {
-      modelCounts.set(model.provider, (modelCounts.get(model.provider) ?? 0) + 1);
-    }
+    const modelCounts = countByProvider(catalog.models);
+    const decisionModelCounts = countByProvider(decisionModels);
     const providers: InferenceProviderStatus[] = providerRows.map((provider) => {
       const modelCount = modelCounts.get(provider.id) ?? 0;
+      const decisionModelCount = decisionModelCounts.get(provider.id) ?? 0;
       const configured =
         provider.availableWithoutConfig ||
         host.providerConfigs.getConfig(provider.id) !== undefined;
       return {
         name: provider.id,
         label: provider.label,
-        status: configured && modelCount > 0 ? "connected" : "unavailable",
+        // A server running only a decision model is reachable, though it cannot chat.
+        status: configured && modelCount + decisionModelCount > 0 ? "connected" : "unavailable",
         modelCount,
+        decisionModelCount,
       };
     });
     const connectedProviders = providers.filter(
       (provider) => provider.status === "connected",
     ).length;
+    const chatAvailable = providers.some(
+      (provider) => provider.status === "connected" && provider.modelCount > 0,
+    );
 
     const contextWindow = await host.contextWindow();
 
@@ -67,7 +73,7 @@ export function statusRoutes(host: AgentHost): Hono {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(contextWindow ? { contextWindow } : {}),
       inference: {
-        available: connectedProviders > 0,
+        available: chatAvailable,
         connected: connectedProviders,
         total: providers.length,
         providers,
@@ -100,4 +106,10 @@ export function statusRoutes(host: AgentHost): Hono {
   });
 
   return app;
+}
+
+function countByProvider(models: readonly { provider: string }[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const model of models) counts.set(model.provider, (counts.get(model.provider) ?? 0) + 1);
+  return counts;
 }

@@ -961,6 +961,7 @@ export interface StatusInfo {
       label: string;
       status: "connected" | "unavailable";
       modelCount: number;
+      decisionModelCount?: number;
     }>;
   };
   mcp: {

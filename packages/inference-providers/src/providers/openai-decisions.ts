@@ -116,5 +116,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function asText(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value);
+  // JSON.stringify(undefined) is undefined, not a string.
+  return typeof value === "string" ? value : (JSON.stringify(value) ?? "");
 }

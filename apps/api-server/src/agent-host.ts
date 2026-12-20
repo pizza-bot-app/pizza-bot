@@ -4,6 +4,7 @@ import {
   BUILTIN_TOOL_REFS,
   ModelRegistry,
   ModelUnavailableError,
+  type ModelDescriptor,
   projectAgentReadiness,
   automaticModelCatalog,
   selectModel,
@@ -1253,6 +1254,11 @@ export class AgentHost {
   async listModelCatalog(includeDisabled = false, refresh = false) {
     await this.warmup;
     return this.graphs!.listModelCatalog(includeDisabled, refresh);
+  }
+
+  async listDecisionModels(): Promise<ModelDescriptor[]> {
+    await this.warmup;
+    return this.graphs!.decisionModels();
   }
 
   async listProviders(): Promise<ProviderInfo[]> {
