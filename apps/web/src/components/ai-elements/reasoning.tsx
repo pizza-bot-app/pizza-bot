@@ -22,7 +22,6 @@ import {
 } from "react";
 import { Streamdown } from "streamdown";
 
-import { Shimmer } from "./shimmer";
 import { useStreamdownPlugins } from "./streamdown-plugins.js";
 
 interface ReasoningContextValue {
@@ -150,7 +149,7 @@ export type ReasoningTriggerProps = ComponentProps<
 
 const defaultGetThinkingMessage = (isStreaming: boolean, duration?: number) => {
   if (isStreaming || duration === 0) {
-    return <Shimmer duration={1}>Thinking...</Shimmer>;
+    return <p className="shimmer motion-reduce:shimmer-none">Thinking...</p>;
   }
   if (duration === undefined) {
     return <p>Thought for a few seconds</p>;

@@ -907,22 +907,6 @@ describe("ApiClient", () => {
     expect(captured.method).toBe("DELETE");
   });
 
-  it("invokeTrigger POSTs the secret-guarded invoke route and maps the run ids", async () => {
-    const captured: { url?: string; headers?: Record<string, string> } = {};
-    const client = new ApiClient({
-      baseUrl: "http://x",
-      fetch: (async (url: string, init?: RequestInit) => {
-        captured.url = url;
-        captured.headers = init?.headers as Record<string, string>;
-        return new Response(JSON.stringify({ run_id: "r9", thread_id: "t9", status: "running" }), { status: 200 });
-      }) as unknown as typeof fetch,
-    });
-    const res = await client.invokeTrigger("trg_hook", "s3cret", { hello: "world" });
-    expect(captured.url).toBe("http://x/triggers/trg_hook/invoke");
-    expect(captured.headers?.["x-trigger-secret"]).toBe("s3cret");
-    expect(res).toEqual({ runId: "r9", threadId: "t9", status: "running" });
-  });
-
   it("runTrigger POSTs the manual /run route (no secret) and maps the run ids", async () => {
     const captured: { url?: string; method?: string | undefined; headers?: Record<string, string> } = {};
     const client = new ApiClient({

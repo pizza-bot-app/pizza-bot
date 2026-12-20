@@ -1,12 +1,12 @@
 /** llama.cpp's `llama-server`, and llama.app (a GUI over it): chat over `/v1`, decisions over `/v1/systemone`. */
 import {
   OpenAiCompatibleProvider,
-  positiveInteger,
   type CompatibleModelFacts,
   type OpenAiCompatibleProviderOptions,
   type OpenAiCompatibleSpec,
   type RawModelEntry,
 } from "./openai-compatible.js";
+import { positiveInteger } from "../provider-helpers.js";
 
 function readLlamaServerModel(entry: RawModelEntry): CompatibleModelFacts | undefined {
   if (typeof entry.id !== "string" || !entry.id) return undefined;

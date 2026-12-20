@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ApiClient } from "@/api-client";
+import { errorMessage, type ApiClient } from "@/api-client";
 import type { AppSettings, ThemePreference } from "@pizza-bot/core";
 import { DEFAULT_SETTINGS } from "@pizza-bot/core";
 import { useAppToast } from "./components/AppToast.js";
@@ -46,10 +46,6 @@ export interface UseSettingsResult {
 export type ToolCallLimitKey = "maxToolCalls" | "maxSubagentToolCalls";
 
 const isBrowser = typeof window !== "undefined";
-
-function errorMessage(err: unknown): string | undefined {
-  return err instanceof Error ? err.message : undefined;
-}
 
 // One settings resource behind the whole settings surface: a single GET on mount,
 // one AppSettings state, and coordinated writes (optimistic + rollback for theme and

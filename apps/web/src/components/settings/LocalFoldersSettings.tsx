@@ -8,17 +8,13 @@ import {
 } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { LocalFolder, LocalFolderList } from "@pizza-bot/core";
-import { ApiError, type ApiClient } from "@/api-client";
+import { ApiError, errorMessage, type ApiClient } from "@/api-client";
 import { ConfirmationDialog } from "../ConfirmationDialog.js";
 import { BackendDirectoryPicker } from "./BackendDirectoryPicker.js";
 
 interface LocalFoldersSettingsProps {
   client: ApiClient;
   canPickDirectory: boolean;
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 interface AddFolderDialogProps {
@@ -59,7 +55,7 @@ function AddFolderDialog({
       if (!selected) return;
       updatePath(selected);
     } catch (cause) {
-      setError(message(cause));
+      setError(errorMessage(cause) ?? String(cause));
     }
   };
 
@@ -81,7 +77,7 @@ function AddFolderDialog({
       ) {
         setDataRootWarning(true);
       } else {
-        setError(message(cause));
+        setError(errorMessage(cause) ?? String(cause));
       }
     } finally {
       setBusy(false);
@@ -244,7 +240,7 @@ export function LocalFoldersSettings({
         if (active) setSnapshot(next);
       })
       .catch((cause) => {
-        if (active) setError(message(cause));
+        if (active) setError(errorMessage(cause) ?? String(cause));
       });
     return () => {
       active = false;
@@ -260,7 +256,7 @@ export function LocalFoldersSettings({
       await load();
       setConfirmRemove(undefined);
     } catch (cause) {
-      setError(message(cause));
+      setError(errorMessage(cause) ?? String(cause));
     } finally {
       setBusy(false);
     }

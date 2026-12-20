@@ -7,6 +7,7 @@ import type {
   ProviderAuthMethod,
   ResolvedProviderConfig,
 } from "@pizza-bot/core";
+import { positiveInteger, ProviderBuildError } from "../provider-helpers.js";
 import {
   enrichModelDescriptors,
   resolveModelsDevCatalog,
@@ -58,13 +59,6 @@ export interface OpenRouterProviderOptions {
   fetch?: typeof fetch;
   modelsDev?: ModelsDevCatalogLoader;
   modelsDevFetch?: typeof fetch;
-}
-
-class OpenRouterBuildError extends Error {
-  constructor(message: string, readonly code: "AUTH_EXPIRED") {
-    super(message);
-    this.name = "OpenRouterBuildError";
-  }
 }
 
 const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
@@ -255,7 +249,8 @@ export class OpenRouterLangChainModelProvider implements ModelProvider {
   private requireApiKey(): string {
     const apiKey = this.resolveApiKey();
     if (!apiKey) {
-      throw new OpenRouterBuildError(
+      throw new ProviderBuildError(
+        "OpenRouterBuildError",
         "No OpenRouter API key configured (set OPENROUTER_API_KEY).",
         "AUTH_EXPIRED",
       );
@@ -285,7 +280,3 @@ function supportsChat(model: OpenRouterModel): boolean {
   return (!inputs || inputs.includes("text")) && (!outputs || outputs.includes("text"));
 }
 
-function positiveInteger(value: unknown): number | undefined {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}

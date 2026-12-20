@@ -2,7 +2,6 @@
 import { createParser } from "eventsource-parser";
 import type {
   ThreadState,
-  Checkpoint,
   TriggerDef,
   AppSettings,
   AppSettingsPatch,
@@ -27,7 +26,6 @@ import type {
 import type { ResumeCommand, ThreadStateValues } from "@pizza-bot/core";
 import {
   threadStateWireSchema,
-  updateStateWireSchema,
   type ThreadStateWire,
 } from "@pizza-bot/core";
 import type { PluginLoadStatus } from "@pizza-bot/plugin-api";
@@ -157,24 +155,6 @@ export class ApiClient {
       method: "POST",
       body: { id: Date.now(), method: "run.stop", params: {} },
     });
-  }
-
-  async *getStateHistory(threadId: string): AsyncIterable<ThreadState> {
-    const res = await this.send("get state history", `/threads/${encodeURIComponent(threadId)}/history`);
-    const list = decode(threadStateWireSchema.array(), await res.json(), "getStateHistory");
-    for (const s of list) yield fromWireState(s);
-  }
-
-  async updateState(threadId: string, values: unknown, asNode?: string): Promise<Checkpoint> {
-    const body = decode(
-      updateStateWireSchema,
-      await this.json("update state", `/threads/${encodeURIComponent(threadId)}/state`, {
-        method: "POST",
-        body: { values, ...(asNode ? { as_node: asNode } : {}) },
-      }),
-      "updateState",
-    );
-    return { checkpointId: body.checkpoint_id, threadId: body.thread_id };
   }
 
   async listThreads(): Promise<ThreadInfo[]> {
@@ -486,11 +466,6 @@ export class ApiClient {
     );
   }
 
-  /** Re-discovers plugins and reconnects their MCP servers after an atomic install. */
-  async reloadPlugins(): Promise<void> {
-    await this.send("reload plugins", "/plugins/reload", { method: "POST" });
-  }
-
   async refreshPlugin(name: string): Promise<void> {
     await this.send(
       "refresh plugin",
@@ -541,21 +516,6 @@ export class ApiClient {
 
   async deleteTrigger(id: string): Promise<boolean> {
     return deletedFlag(await this.json("delete trigger", `/triggers/${encodeURIComponent(id)}`, { method: "DELETE" }));
-  }
-
-  /** Uses the externally exposed, secret-guarded webhook path. */
-  async invokeTrigger(
-    id: string,
-    secret: string,
-    body: unknown = {},
-  ): Promise<{ runId: string; threadId: string; status: string }> {
-    return toRunIds(
-      await this.json("invoke trigger", `/triggers/${encodeURIComponent(id)}/invoke`, {
-        method: "POST",
-        headers: { "x-trigger-secret": secret },
-        body,
-      }),
-    );
   }
 
   /** Uses the local authenticated path and deliberately omits the webhook secret. */
@@ -663,10 +623,6 @@ export class ApiClient {
 
   async fetchAttachment(id: string): Promise<Blob> {
     return (await this.send("download attachment", `/attachments/${encodeURIComponent(id)}`)).blob();
-  }
-
-  attachmentSrc(id: string): string {
-    return `${this.baseUrl}/attachments/${encodeURIComponent(id)}`;
   }
 
   /** Returns undefined only when settings have never been written (404). */

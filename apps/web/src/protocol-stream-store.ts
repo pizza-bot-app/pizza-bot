@@ -30,7 +30,7 @@ import {
   type RootSnapshot,
   type SubagentMap,
 } from "@langchain/langgraph-sdk/stream";
-import { ApiClient } from "./api-client.js";
+import { ApiClient, errorMessage } from "./api-client.js";
 import { resolveApiBase, resolveApiHeaders } from "./api-config.js";
 
 // Controllers live outside React so background threads continue while only the
@@ -452,7 +452,7 @@ export class ProtocolStreamStore {
     // recent action (a failed send), while hydration failed on thread open.
     const surfacedError =
       rootError ?? (e.hydrationStatus === "error" ? e.hydrationError : undefined);
-    const errorText = status === "error" ? errorMessage(surfacedError) : undefined;
+    const errorText = status === "error" ? surfacedMessage(surfacedError) : undefined;
     const errorCode = errorText !== undefined ? classifyError(surfacedError) : undefined;
     const values = root.values as ThreadStateValues | undefined;
     const blankTurn = values?.[BLANK_TURN_CHANNEL] ?? null;
@@ -475,7 +475,7 @@ export class ProtocolStreamStore {
       attached: e.hydrationStatus === "ready",
       hydrationStatus: e.hydrationStatus,
       hydrationError:
-        e.hydrationStatus === "error" ? errorMessage(e.hydrationError) : undefined,
+        e.hydrationStatus === "error" ? surfacedMessage(e.hydrationError) : undefined,
       queued: e.queued.map((q) => q.text),
       usage,
     };
@@ -942,9 +942,9 @@ function httpStatus(error: unknown): number | undefined {
   return typeof status === "number" ? status : undefined;
 }
 
-function errorMessage(error: unknown): string | undefined {
+function surfacedMessage(error: unknown): string | undefined {
   if (error === undefined) return undefined;
-  return error instanceof Error ? error.message : String(error);
+  return errorMessage(error) ?? String(error);
 }
 
 export const protocolStreamStore = new ProtocolStreamStore();

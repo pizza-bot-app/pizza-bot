@@ -26,7 +26,7 @@ import {
   type TaskFrame,
   type UIMessageLike,
 } from "@/projection";
-import { ApiClient } from "./api-client.js";
+import { ApiClient, errorMessage } from "./api-client.js";
 import { resolveApiBase, resolveApiHeaders } from "./api-config.js";
 
 export type GraphRunStatus = "loading" | "running" | "paused" | "idle" | "error";
@@ -226,7 +226,7 @@ export class GraphRunStore {
       runs: foldGraphRun(frames, root.isLoading),
       interrupts,
       values: (root.values ?? {}) as Record<string, unknown>,
-      errorText: status === "error" ? errorMessage(error) : undefined,
+      errorText: status === "error" ? (errorMessage(error) ?? String(error)) : undefined,
     };
     const prev = this.snapshots.get(threadId);
     if (prev && JSON.stringify(prev) === JSON.stringify(next)) return;
@@ -243,10 +243,6 @@ export class GraphRunStore {
     this.entries.delete(threadId);
     this.snapshots.delete(threadId);
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export const graphRunStore = new GraphRunStore();

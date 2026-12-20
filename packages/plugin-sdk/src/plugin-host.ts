@@ -16,13 +16,12 @@ import type {
   McpServerEntry,
   PluginMaterializerReason,
 } from "@pizza-bot/plugin-api";
-import type { ToolCatalog } from "./wildcard.js";
+import type { ToolCatalog } from "@pizza-bot/core";
 import {
   isNodeFamilyCommand,
   prependPath,
   resolveMcpCommand,
 } from "./runtime-resolver.js";
-import { parseFrontmatter } from "./frontmatter.js";
 import { getLogger, withLogContext } from "@pizza-bot/logging";
 import {
   materializePlugin,
@@ -34,8 +33,6 @@ import {
   evaluatePluginCompatibility,
   type PluginHostContract,
 } from "./compatibility.js";
-
-export { parseFrontmatter };
 
 export interface LoadedPlugins {
   readonly registry: ContributionRegistry;

@@ -12,6 +12,7 @@ import type {
   ResolvedProviderConfig,
   ProviderAuthMethod,
 } from "@pizza-bot/core";
+import { positiveInteger } from "../provider-helpers.js";
 import {
   buildToolArgNames,
   coerceOllamaMessageContent,
@@ -283,11 +284,6 @@ function normalizeHost(host: string): string {
   return host.replace(/\/$/, "");
 }
 
-function positiveInteger(value: string | undefined): number | undefined {
-  if (!value?.trim()) return undefined;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
 
 function thinkingMode(value: string | undefined): ThinkingMode {
   return value === "enabled" || value === "disabled" ? value : "auto";

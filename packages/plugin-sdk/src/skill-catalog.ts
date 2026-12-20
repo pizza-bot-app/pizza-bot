@@ -3,6 +3,7 @@ import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import {
   PIZZA_BOT_AGENT,
+  SKILL_MD,
   SKILLS_ROOT,
   isBinarySkillMimeType,
   skillMimeType,
@@ -13,8 +14,6 @@ import {
 import type { ContributionRegistry } from "./registry.js";
 import { isVcsMetadata } from "./loader.js";
 import { parseFrontmatter } from "./frontmatter.js";
-
-const SKILL_MD = "SKILL.md";
 
 /**
  * Invalid plugin skills are logged and skipped without preventing valid siblings
@@ -45,7 +44,6 @@ export async function loadSkillCatalog(
   return catalog;
 }
 
-const SKILL_DIR_FILE = SKILL_MD;
 
 /**
  * Scans `<skillsDir>/<id>/SKILL.md`. Missing directories and unusable skills are
@@ -95,7 +93,7 @@ async function loadSkillsDirectory(
         catalog.set(id, skill);
         log(`${source} skill "${id}" (${skill.files.length} file(s))`);
       } else {
-        log(`skipping ${source} skill "${id}": no ${SKILL_DIR_FILE} with a description at ${dir}`);
+        log(`skipping ${source} skill "${id}": no ${SKILL_MD} with a description at ${dir}`);
       }
     } catch (err) {
       log(`skipping ${source} skill "${id}": ${err instanceof Error ? err.message : String(err)}`);

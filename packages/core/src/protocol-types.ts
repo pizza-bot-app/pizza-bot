@@ -81,14 +81,6 @@ export interface ThreadStateValues {
 export const HITL_DECISIONS = ["approve", "edit", "reject", "respond"] as const;
 export type HitlDecision = (typeof HITL_DECISIONS)[number];
 
-export interface InterruptPayload {
-  interruptId: string;
-  toolName: string;
-  args: unknown;
-  allowedDecisions: HitlDecision[];
-  context?: Record<string, unknown>;
-}
-
 export interface ResumeCommand {
   interruptId: string;
   decisions: Array<{

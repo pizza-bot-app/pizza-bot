@@ -1,4 +1,5 @@
 /** Inbox views: Waiting is the queue of what needs the user; a Todo is listed by its own row, never by its work threads. */
+import { DEFAULT_TITLE } from "@pizza-bot/core";
 import type { ThreadInfo } from "@/api-client";
 import { activeSnooze, type InboxTodoItem } from "./todo-ownership.js";
 
@@ -45,7 +46,7 @@ type FilterableThread = Pick<
 
 /** A conversation the user opened with New and has not sent in: it exists only in this window. */
 export function isBlankDraft(thread: Pick<ThreadInfo, "createdAt" | "title" | "lastMessage">): boolean {
-  return thread.createdAt === "" && thread.title === "New conversation" && !thread.lastMessage;
+  return thread.createdAt === "" && thread.title === DEFAULT_TITLE && !thread.lastMessage;
 }
 
 /** Whether a row belongs in the Inbox lists; a work thread never does, since its Todo's row stands for it. */
@@ -128,7 +129,7 @@ export function mergeThreadRows(
     if (known.has(id)) continue;
     known.set(id, {
       threadId: id,
-      title: titles?.get(id) ?? "New conversation",
+      title: titles?.get(id) ?? DEFAULT_TITLE,
       source: "user",
       pinned: false,
       unread: false,

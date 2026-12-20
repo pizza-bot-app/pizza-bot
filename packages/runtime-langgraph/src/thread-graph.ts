@@ -118,6 +118,25 @@ function snapshotTasks(snap: { tasks?: ReadonlyArray<RuntimeTask> }): ThreadTask
   });
 }
 
+function toThreadState(threadId: string, snap: StateSnapshot, requestedNs?: string): ThreadState {
+  const checkpoint = checkpointFromConfig(snap.config);
+  const parentCheckpoint = checkpointFromConfig(snap.parentConfig);
+  return {
+    threadId,
+    checkpointId: snap.config.configurable?.checkpoint_id ?? "",
+    checkpointNs: checkpoint?.checkpointNs ?? requestedNs ?? "",
+    ...(checkpoint?.checkpointMap ? { checkpointMap: checkpoint.checkpointMap } : {}),
+    values: (snap.values ?? {}) as ThreadStateValues,
+    next: snap.next,
+    createdAt: snap.createdAt ?? "",
+    metadata: snap.metadata ?? {},
+    ...(parentCheckpoint ? { parentCheckpoint } : {}),
+    tasks: snapshotTasks(snap),
+    awaitingInput: snapshotAwaitingInput(snap),
+    interrupts: snapshotInterrupts(snap),
+  };
+}
+
 export class LangGraphThreadGraph implements AgentHandle {
   constructor(protected readonly compiled: CompiledGraph) {}
 
@@ -157,23 +176,7 @@ export class LangGraphThreadGraph implements AgentHandle {
         ...(checkpointId ? { checkpoint_id: checkpointId } : {}),
       },
     };
-    const snap = await this.compiled.getState(config);
-    const checkpoint = checkpointFromConfig(snap.config);
-    const parentCheckpoint = checkpointFromConfig(snap.parentConfig);
-    return {
-      threadId,
-      checkpointId: snap.config.configurable?.checkpoint_id ?? "",
-      checkpointNs: checkpoint?.checkpointNs ?? "",
-      ...(checkpoint?.checkpointMap ? { checkpointMap: checkpoint.checkpointMap } : {}),
-      values: (snap.values ?? {}) as ThreadStateValues,
-      next: snap.next,
-      createdAt: snap.createdAt ?? "",
-      metadata: snap.metadata ?? {},
-      ...(parentCheckpoint ? { parentCheckpoint } : {}),
-      tasks: snapshotTasks(snap),
-      awaitingInput: snapshotAwaitingInput(snap),
-      interrupts: snapshotInterrupts(snap),
-    };
+    return toThreadState(threadId, await this.compiled.getState(config));
   }
 
   async *getStateHistory(
@@ -193,22 +196,7 @@ export class LangGraphThreadGraph implements AgentHandle {
         : {}),
     };
     for await (const snap of this.compiled.getStateHistory(config, listOptions)) {
-      const checkpoint = checkpointFromConfig(snap.config);
-      const parentCheckpoint = checkpointFromConfig(snap.parentConfig);
-      yield {
-        threadId,
-        checkpointId: snap.config.configurable?.checkpoint_id ?? "",
-        checkpointNs: checkpoint?.checkpointNs ?? checkpointNs ?? "",
-        ...(checkpoint?.checkpointMap ? { checkpointMap: checkpoint.checkpointMap } : {}),
-        values: (snap.values ?? {}) as ThreadStateValues,
-        next: snap.next,
-        createdAt: snap.createdAt ?? "",
-        metadata: snap.metadata ?? {},
-        ...(parentCheckpoint ? { parentCheckpoint } : {}),
-        tasks: snapshotTasks(snap),
-        awaitingInput: snapshotAwaitingInput(snap),
-        interrupts: snapshotInterrupts(snap),
-      };
+      yield toThreadState(threadId, snap, checkpointNs);
     }
   }
 

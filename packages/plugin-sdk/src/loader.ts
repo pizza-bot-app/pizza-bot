@@ -3,11 +3,8 @@ import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import {
   basename,
   extname,
-  isAbsolute,
   join,
-  relative,
   resolve,
-  sep,
 } from "node:path";
 import { z } from "zod";
 import {
@@ -20,6 +17,7 @@ import {
   type McpServerEntry,
 } from "@pizza-bot/plugin-api";
 import { expandMcpEnvVars } from "./mcp-servers-config.js";
+import { isWithinRoot } from "./path-containment.js";
 import { ContributionRegistry, type PluginLoader } from "./registry.js";
 
 const MANIFEST_REL = ".claude-plugin/plugin.json";
@@ -264,8 +262,7 @@ async function resolveContributionPath(root: string, declaredPath: string): Prom
 }
 
 function assertWithinRoot(root: string, path: string, declaredPath: string): void {
-  const rel = relative(root, path);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  if (!isWithinRoot(root, path)) {
     throw new PluginPathError(root, declaredPath, "path escapes the plugin root");
   }
 }

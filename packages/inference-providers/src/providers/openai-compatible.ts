@@ -8,6 +8,7 @@ import type {
   ProviderAuthMethod,
   ResolvedProviderConfig,
 } from "@pizza-bot/core";
+import { positiveInteger, ProviderBuildError } from "../provider-helpers.js";
 import {
   enrichModelDescriptors,
   resolveModelsDevCatalog,
@@ -82,13 +83,6 @@ export interface OpenAiCompatibleProviderOptions {
   modelsDevFetch?: typeof fetch;
 }
 
-class OpenAiCompatibleBuildError extends Error {
-  constructor(message: string, readonly code: "AUTH_EXPIRED") {
-    super(message);
-    this.name = "OpenAiCompatibleBuildError";
-  }
-}
-
 export class OpenAiCompatibleProvider implements ModelProvider {
   readonly id: string;
   readonly label: string;
@@ -150,7 +144,8 @@ export class OpenAiCompatibleProvider implements ModelProvider {
         buildModel: async (modelId) => {
           const apiKey = this.resolveApiKey();
           if (!apiKey && !this.spec.keyOptional) {
-            throw new OpenAiCompatibleBuildError(
+            throw new ProviderBuildError(
+              "OpenAiCompatibleBuildError",
               `No ${this.spec.label} API key configured (set ${this.spec.envPrefix}_API_KEY).`,
               "AUTH_EXPIRED",
             );
@@ -218,7 +213,8 @@ export class OpenAiCompatibleProvider implements ModelProvider {
   async buildModel(modelId: string): Promise<BaseChatModel> {
     const apiKey = this.resolveApiKey();
     if (!apiKey && !this.spec.keyOptional) {
-      throw new OpenAiCompatibleBuildError(
+      throw new ProviderBuildError(
+        "OpenAiCompatibleBuildError",
         `No ${this.spec.label} API key configured (set ${this.spec.envPrefix}_API_KEY).`,
         "AUTH_EXPIRED",
       );
@@ -319,10 +315,6 @@ export function readCommonModelFields(entry: RawModelEntry): CompatibleModelFact
   };
 }
 
-export function positiveInteger(value: unknown): number | undefined {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
 
 function withoutAuthorization(fetchFn: typeof fetch): typeof fetch {
   return (input, init) => {

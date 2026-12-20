@@ -15,9 +15,9 @@ import {
   type AgentAvailability,
   type AgentCatalog,
   type SkillCatalog,
+  type ToolCatalog,
 } from "@pizza-bot/core";
 import { createAgentRootAgent, createPizzaBotAgent, type AgentRootOptions, type LangGraphAgent } from "@pizza-bot/runtime-langgraph";
-import type { ToolCatalog } from "@pizza-bot/plugin-sdk";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 
 export interface GraphManagerOptions {
@@ -173,21 +173,6 @@ export class GraphManager {
       maxToolCalls: this.getMaxToolCalls(),
       maxSubagentToolCalls: this.getMaxSubagentToolCalls(),
     };
-  }
-
-  async listModels(includeDisabled = false): Promise<Array<{
-    id: string;
-    displayName: string;
-    provider: string;
-    contextWindow?: number;
-  }>> {
-    const descriptors = await this.models.listAll({ includeDisabled });
-    return descriptors.map((descriptor) => ({
-      id: `${descriptor.provider}:${descriptor.id}`,
-      displayName: descriptor.displayName,
-      provider: descriptor.provider,
-      ...(descriptor.contextWindow ? { contextWindow: descriptor.contextWindow } : {}),
-    }));
   }
 
   async listModelCatalog(
