@@ -48,7 +48,6 @@ export interface TodoServiceDeps {
   scheduler: () => Pick<TriggerService, "runNow" | "nextRunAt" | "reload"> | undefined;
   isRunning: (threadId: string) => boolean;
   cancelRun: (threadId: string) => void;
-  automationsEnabled: () => boolean;
   /** Enabled agents only; absent means no such agent or it is disabled. */
   agentStatus: (agentId: string) => AgentStatus | undefined;
   readyAgents: () => Array<{ id: string } & AgentStatus>;
@@ -129,7 +128,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const todo = Object.keys(edits).length > 0 ? this.deps.todos.update(id, edits, actor) : this.deps.todos.get(id);
     if (!todo) return undefined;
     if (patch.completed !== undefined) this.syncSchedule(todo);
-    if (patch.completed === false && actor === "user" && before?.completed && this.deps.automationsEnabled()) {
+    if (patch.completed === false && actor === "user" && before?.completed) {
       this.deliverPendingWake(todo);
     }
     return this.withCheckIn(this.deps.todos.get(id) ?? todo);
@@ -161,7 +160,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     }
     const todo = this.deps.todos.get(id);
     if (!todo) return undefined;
-    if (!todo.completed && this.deps.automationsEnabled()) this.deliverPendingWake(todo);
+    if (!todo.completed) this.deliverPendingWake(todo);
     return this.withCheckIn(this.deps.todos.get(id)!);
   }
 
@@ -206,7 +205,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
           ? existing.cron
           : undefined;
     this.saveSchedule(todo, cron);
-    if (newOwner && !todo.completed && this.deps.automationsEnabled()) this.deliverPendingWake(this.deps.todos.get(id)!);
+    if (newOwner && !todo.completed) this.deliverPendingWake(this.deps.todos.get(id)!);
     return this.withCheckIn(this.deps.todos.get(id)!);
   }
 
@@ -222,13 +221,12 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     }
     this.deps.todos.appendEvent(id, { kind: "comment", actor: "user", note: text });
     const todo = this.deps.todos.get(id) ?? current;
-    if (!todo.completed && this.deps.automationsEnabled()) this.deliverPendingWake(todo);
+    if (!todo.completed) this.deliverPendingWake(todo);
     return this.withCheckIn(this.deps.todos.get(id)!);
   }
 
   /** Wakes the owner of each open, idle Todo with a pending wake; the timeline is the queue, so a restart loses nothing. */
   sweepPendingWakes(): void {
-    if (!this.deps.automationsEnabled()) return;
     for (const todo of this.deps.todos.list({ includeCompleted: false })) this.deliverPendingWake(todo);
   }
 
@@ -299,7 +297,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
   /** A background run ended; wakes the owner for anything that arrived while it was busy. */
   runEnded(threadId: string): void {
     const todo = this.deps.todos.forBackgroundThread(threadId);
-    if (!todo || todo.completed || !this.deps.automationsEnabled()) return;
+    if (!todo || todo.completed) return;
     this.deliverPendingWake(todo);
   }
 
@@ -422,7 +420,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
 
   private wake(todoId: string, reason: WakeReason): void {
     const trigger = this.deps.triggers.forTodo(todoId);
-    if (!trigger || !this.deps.automationsEnabled()) return;
+    if (!trigger) return;
     try {
       this.deps.scheduler()?.runNow(trigger.id, reason);
     } catch (error) {

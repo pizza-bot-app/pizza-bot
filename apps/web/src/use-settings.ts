@@ -33,8 +33,7 @@ export interface UseSettingsResult {
   };
   features: {
     enableMemories: boolean;
-    enableAutomations: boolean;
-    setFlag: (key: "enableMemories" | "enableAutomations", value: boolean) => void;
+    setFlag: (key: "enableMemories", value: boolean) => void;
   };
   agent: {
     maxToolCalls: number;
@@ -180,7 +179,7 @@ export function useSettings(client: ApiClient): UseSettingsResult {
   );
 
   const setFlag = useCallback(
-    (key: "enableMemories" | "enableAutomations", value: boolean) => {
+    (key: "enableMemories", value: boolean) => {
       writeSetting(key, value, {
         onFailed: (err) =>
           toast({ title: "Couldn't save that setting", description: errorMessage(err), tone: "error" }),
@@ -229,7 +228,6 @@ export function useSettings(client: ApiClient): UseSettingsResult {
       persona: { value: personaDraft, status: personaStatus, setValue: setPersonaValue, save: savePersona },
       features: {
         enableMemories: settings.enableMemories,
-        enableAutomations: settings.enableAutomations,
         setFlag,
       },
       agent: {
@@ -241,7 +239,6 @@ export function useSettings(client: ApiClient): UseSettingsResult {
     [
       settings.theme,
       settings.enableMemories,
-      settings.enableAutomations,
       settings.maxToolCalls,
       settings.maxSubagentToolCalls,
       resolved,

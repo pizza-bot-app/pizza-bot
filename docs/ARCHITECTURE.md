@@ -564,8 +564,8 @@ Invariants (`apps/api-server/src/todo-service.ts`; the randomized sequences in
   the user, wakes stay pending and scheduled check-ins are skipped; while it
   waits, a comment is refused (`409`), so the question is the one place to reply.
   A pending wake is delivered when the run ends and by a host sweep every 30
-  seconds, which also covers a restart and Automations being turned back on. It
-  waits while the owner agent is unavailable.
+  seconds, which also covers a restart. It waits while the owner agent is
+  unavailable.
 - **A completed Todo wakes no one.** Its schedule pauses; if the owner completed
   it before seeing a comment, the web says so on the completion, and reopening
   the Todo wakes the owner.

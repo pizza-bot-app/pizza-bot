@@ -172,8 +172,7 @@ export function todoTools(todos: TodoAccess) {
       description:
         "Assign one of the user's Todos to an agent, which starts on it in a background check-in, " +
         "or take it back. Only when the user asks for it. " +
-        "Tell the user who has it and any check-in schedule. A checkIn without nextRunAt is paused, " +
-        "usually because Automations is turned off in Settings; say so.",
+        "Tell the user who has it and any check-in schedule. A checkIn without nextRunAt is paused; say so.",
       schema: assignSchema,
     },
   );

@@ -19,7 +19,6 @@ export function settingsRoutes(host: AgentHost): Hono {
     if (isThemePreference(raw.theme)) patch.theme = raw.theme;
     if (isPromptAddendum(raw.customPromptAddendum)) patch.customPromptAddendum = raw.customPromptAddendum;
     if (typeof raw.enableMemories === "boolean") patch.enableMemories = raw.enableMemories;
-    if (typeof raw.enableAutomations === "boolean") patch.enableAutomations = raw.enableAutomations;
     if (isMaxToolCalls(raw.maxToolCalls)) patch.maxToolCalls = raw.maxToolCalls;
     if (isMaxToolCalls(raw.maxSubagentToolCalls)) patch.maxSubagentToolCalls = raw.maxSubagentToolCalls;
 
@@ -34,9 +33,6 @@ export function settingsRoutes(host: AgentHost): Hono {
       settings.maxSubagentToolCalls !== before.maxSubagentToolCalls
     ) {
       await host.reloadSettings();
-    }
-    if (settings.enableAutomations !== before.enableAutomations) {
-      host.triggerService.reload();
     }
     return c.json(settings);
   });

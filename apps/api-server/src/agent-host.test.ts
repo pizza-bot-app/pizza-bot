@@ -732,7 +732,6 @@ describe("AgentHost graph run specs", () => {
     pluginsDir = mkdtempSync(join(tmpdir(), "graph-run-plugins-"));
     host = await AgentHost.create({ dataRoot, pluginsDir });
     await host.agentFor();
-    host.settings.patch({ enableAutomations: true });
   });
 
   afterEach(async () => {

@@ -27,7 +27,6 @@ import { L } from "../lexicon.js";
 
 interface AppNavigationProps {
   view: AppView;
-  enableAutomations: boolean;
   enableMemories: boolean;
   onViewChange: (view: AppView) => void;
 }
@@ -159,7 +158,6 @@ function MobileNavButton({
 
 export function AppNavigation({
   view,
-  enableAutomations,
   enableMemories,
   onViewChange,
 }: AppNavigationProps) {
@@ -170,7 +168,8 @@ export function AppNavigation({
     skillsDestination,
     mcpDestination,
     ...(enableMemories ? [memoriesDestination] : []),
-    ...(enableAutomations ? [automationsDestination, graphsDestination] : []),
+    automationsDestination,
+    graphsDestination,
   ];
   const mobileDestinations = [
     inboxDestination,
@@ -181,7 +180,8 @@ export function AppNavigation({
   const mobileFeatureDestinations = [
     mcpDestination,
     ...(enableMemories ? [memoriesDestination] : []),
-    ...(enableAutomations ? [automationsDestination, graphsDestination] : []),
+    automationsDestination,
+    graphsDestination,
   ];
   const utilityDestinations = [
     pluginsDestination,

@@ -44,7 +44,6 @@ export interface TodoDetailProps {
   awaitingThreadIds?: ReadonlySet<string>;
   threadActivity?: ReadonlyMap<string, string>;
   agents: readonly AgentCatalogEntryInfo[];
-  automationsEnabled: boolean;
   onUpdate: (patch: TodoPatch & TodoAssignmentPatch) => Promise<void>;
   onDelete: () => Promise<void>;
   onComment?: (text: string) => Promise<void>;
@@ -85,7 +84,6 @@ export function TodoDetail({
   awaitingThreadIds,
   threadActivity,
   agents,
-  automationsEnabled,
   onUpdate,
   onDelete,
   onComment,
@@ -95,7 +93,7 @@ export function TodoDetail({
   const nameOf = (id: string) => ownerDisplayName(id, agents);
   const owner = todo.owner;
   const history = useFullHistory(todo, loadTodo);
-  const wakesOwner = !!owner && !todo.completed && automationsEnabled;
+  const wakesOwner = !!owner && !todo.completed;
   const ownerUnavailable = owner
     ? ownerOptions(agents, owner).find((option) => option.id === owner)?.disabledReason
     : undefined;
@@ -218,7 +216,6 @@ export function TodoDetail({
       <TodoAssignment
         todo={todo}
         agents={agents}
-        automationsEnabled={automationsEnabled}
         onAssign={onUpdate}
         onOpenWorkThread={(threadId) =>
           onOpenThread(threadId, owner ? { agentId: owner, title: todo.title } : undefined)

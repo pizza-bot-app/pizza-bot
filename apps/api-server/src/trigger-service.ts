@@ -34,7 +34,6 @@ export interface RunLauncher {
 export interface TriggerServiceOptions {
   timezone?: string;
   now?: () => number;
-  isEnabled?: () => boolean;
   /** Whether a thread is still paused for a person after a run on it ends. */
   awaitsInput?: (threadId: string) => Promise<boolean>;
   newThreadId?: () => string;
@@ -69,7 +68,6 @@ export class TriggerService {
   private unsubscribeEvents: (() => void) | undefined;
   private readonly tz: string;
   private readonly now: () => number;
-  private readonly isEnabled: () => boolean;
   private readonly awaitsInput: ((threadId: string) => Promise<boolean>) | undefined;
   private readonly mintThreadId: () => string;
   private readonly bindAgent: TriggerServiceOptions["bindAgent"];
@@ -89,7 +87,6 @@ export class TriggerService {
   ) {
     this.tz = opts.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.now = opts.now ?? (() => Date.now());
-    this.isEnabled = opts.isEnabled ?? (() => true);
     this.awaitsInput = opts.awaitsInput;
     this.mintThreadId =
       opts.newThreadId ?? (() => `thread_trigger_${Date.now().toString(36)}_${threadCounter++}`);
@@ -105,7 +102,7 @@ export class TriggerService {
     this.evaluate();
   }
 
-  /** Rebuild schedules after a trigger CRUD change or an automations toggle. */
+  /** Rebuild schedules after a trigger CRUD change. */
   reload(): boolean {
     this.evaluate();
     return this.active;
@@ -116,10 +113,6 @@ export class TriggerService {
   }
 
   recoverAfterSystemSleep(): boolean {
-    if (!this.isEnabled()) {
-      this.disarm();
-      return false;
-    }
     if (!this.reconcileSchedules(true)) return false;
     this.active = true;
     for (const trigger of this.store.listEnabled("cron")) {
@@ -148,7 +141,6 @@ export class TriggerService {
   }
 
   invokeWebhook(triggerId: string, body: unknown): { handle: RunHandle } | undefined {
-    if (!this.isEnabled()) return undefined;
     const trigger = this.store.get(triggerId);
     if (!trigger || !trigger.enabled || trigger.kind !== "webhook") return undefined;
     let override: { promptOverride?: string; inputOverride?: unknown } = {};
@@ -164,7 +156,6 @@ export class TriggerService {
   }
 
   runNow(triggerId: string, reason: "manual" | TodoWakeReason = "manual"): { handle: RunHandle } | undefined {
-    if (!this.isEnabled()) return undefined;
     const trigger = this.store.get(triggerId);
     if (!trigger || !trigger.enabled) return undefined;
     const occurrence = this.createOccurrence(trigger.id, reason);
@@ -179,16 +170,12 @@ export class TriggerService {
   }
 
   private evaluate(): void {
-    if (!this.isEnabled()) {
-      this.disarm();
-      return;
-    }
     const wasActive = this.active;
     if (!this.reconcileSchedules(true)) return;
     this.active = true;
     if (!wasActive) {
-      // Only a previous process's runs can be orphaned; re-arming after an automations
-      // toggle would otherwise relaunch this process's live runs as duplicates.
+      // Only a previous process's runs can be orphaned; re-arming after a stop or a
+      // rejected schedule would otherwise relaunch this process's live runs as duplicates.
       if (!this.recoveredOccurrences) {
         this.recoveredOccurrences = true;
         this.recoverOccurrences();
@@ -236,7 +223,6 @@ export class TriggerService {
       const job = new CronJob(
         trigger.cron,
         () => {
-          if (!this.isEnabled()) return;
           const scheduledAt = cronTickIso(this.now());
           const occurrence = this.createOccurrence(trigger.id, "cron", { scheduledAt });
           this.launchOccurrence(occurrence.id);
@@ -289,8 +275,8 @@ export class TriggerService {
   private async recoverInterruptedResume(occurrence: TriggerOccurrence): Promise<void> {
     if (!occurrence.threadId) return;
     const paused = await this.awaitsInput!(occurrence.threadId).catch(() => true);
-    // Recovery can run long after boot (automations enabled later), by which time
-    // the thread may be running a resume this process started; that run closes it.
+    // Recovery can run long after boot (a schedule rejected until a later reload), by which
+    // time the thread may be running a resume this process started; that run closes it.
     if (paused || this.launcher.isRunning?.(occurrence.threadId)) return;
     const now = this.nowIso();
     if (!this.store.reopenWaitingOccurrence(occurrence.id, now)) return;
@@ -361,20 +347,12 @@ export class TriggerService {
 
   private launchOccurrence(occurrenceId: string): RunHandle | undefined {
     const now = this.nowIso();
-    if (!this.isEnabled()) {
-      this.store.killOccurrence(occurrenceId, "automations disabled", now);
-      return undefined;
-    }
     const begun = this.store.beginOccurrence(occurrenceId, now, this.maxAttempts);
     if (!begun) return undefined;
 
     const trigger = this.store.get(begun.triggerId);
     if (!trigger || !trigger.enabled) {
       this.store.killOccurrence(begun.id, "trigger missing or disabled", now);
-      return undefined;
-    }
-    if (!this.isEnabled()) {
-      this.store.killOccurrence(begun.id, "automations disabled", this.nowIso());
       return undefined;
     }
 

@@ -562,13 +562,8 @@ export function App() {
 
   // A feature disabled while its view is open must not strand the user there.
   useEffect(() => {
-    if (
-      ((view === "automations" || view === "graphs") && !features.enableAutomations) ||
-      (view === "memories" && !features.enableMemories)
-    ) {
-      setView("inbox");
-    }
-  }, [view, features.enableAutomations, features.enableMemories]);
+    if (view === "memories" && !features.enableMemories) setView("inbox");
+  }, [view, features.enableMemories]);
 
   const onNewChat = useCallback((folderId?: string) => {
     shouldFocusComposerRef.current = true;
@@ -808,7 +803,6 @@ export function App() {
         <div className="body">
           <AppNavigation
             view={view}
-            enableAutomations={features.enableAutomations}
             enableMemories={features.enableMemories}
             onViewChange={(nextView) => {
               if (nextView === view) {
@@ -830,7 +824,6 @@ export function App() {
                 todos={todos.todos}
                 threadTitles={threadTitles}
                 agents={catalogAgents}
-                automationsEnabled={features.enableAutomations}
                 awaitingThreadIds={awaitingThreadIds}
                 threadActivity={threadActivity}
                 onCreate={todos.create}
@@ -981,7 +974,6 @@ export function App() {
                 onSetDefaultModel={providersAdmin.setDefault}
                 providerStatuses={serverStatus?.inference.providers}
                 enableMemories={features.enableMemories}
-                enableAutomations={features.enableAutomations}
                 onFeatureToggle={features.setFlag}
                 maxToolCalls={agentSettings.maxToolCalls}
                 maxSubagentToolCalls={agentSettings.maxSubagentToolCalls}
@@ -1075,7 +1067,6 @@ export function App() {
                           todo={inboxTodo}
                           threadTitles={threadTitles}
                           agents={catalogAgents}
-                          automationsEnabled={features.enableAutomations}
                           awaitingThreadIds={awaitingThreadIds}
                           threadActivity={threadActivity}
                           onUpdate={todos.update}

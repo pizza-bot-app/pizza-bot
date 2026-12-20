@@ -47,7 +47,6 @@ export interface TodosModuleProps {
   todos: Todo[];
   threadTitles: ReadonlyMap<string, string>;
   agents?: readonly AgentCatalogEntryInfo[];
-  automationsEnabled?: boolean;
   /** Threads currently paused on the user; marks the Todos whose work thread is among them. */
   awaitingThreadIds?: ReadonlySet<string>;
   /** Last activity per thread, shown beside a Todo's origin conversation. */
@@ -93,7 +92,6 @@ export function TodosModule({
   todos,
   threadTitles,
   agents = NO_AGENTS,
-  automationsEnabled = true,
   awaitingThreadIds = NO_THREADS,
   threadActivity,
   focusId,
@@ -355,7 +353,6 @@ export function TodosModule({
               awaitingThreadIds={awaitingThreadIds}
               {...(threadActivity ? { threadActivity } : {})}
               agents={agents}
-              automationsEnabled={automationsEnabled}
               onUpdate={(patch) => update(selected.id, patch)}
               {...(loadTodo ? { loadTodo } : {})}
               {...(onComment

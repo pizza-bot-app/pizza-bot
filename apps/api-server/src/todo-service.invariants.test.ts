@@ -69,7 +69,6 @@ function simulate(seed: number, steps: number): string[] {
   open.push(appDb);
   const running = new Set<string>();
   const threads = new Set<string>();
-  let automations = true;
   let counter = 0;
   const model: Model = { owed: [], claimed: undefined, cutOff: false, snoozeRetried: false };
 
@@ -86,7 +85,6 @@ function simulate(seed: number, steps: number): string[] {
     cancelRun: (threadId) => {
       running.delete(threadId);
     },
-    automationsEnabled: () => automations,
     agentStatus: (id) => AGENTS[id],
     readyAgents: () => Object.entries(AGENTS).map(([id, a]) => ({ id, ...a })),
     announce: () => {},
@@ -254,10 +252,6 @@ function simulate(seed: number, steps: number): string[] {
       vi.setSystemTime(Date.now() + Math.floor(rand() * 60) * MINUTE);
       service.sweepPendingWakes();
     },
-    automations: () => {
-      automations = !automations;
-      if (automations) service.sweepPendingWakes();
-    },
   };
   const names = Object.keys(actions);
 
@@ -278,7 +272,7 @@ function simulate(seed: number, steps: number): string[] {
       if (other !== threadId && service.holdsWork(other)) fail(`${other} holds the Todo's work after it moved on`);
     }
     if (threadId && running.has(threadId) && waiting()) fail("a work thread both runs and waits");
-    const idle = automations && !!now.owner && !now.completed && !busy();
+    const idle = !!now.owner && !now.completed && !busy();
     if (idle && (model.owed.length > 0 || due() !== undefined)) {
       fail(`idle owner still owes ${JSON.stringify(model.owed)}${due() !== undefined ? " and a follow-up" : ""}`);
     }
