@@ -53,8 +53,10 @@ function shutdown(exitCode) {
     process.exit(exitCode);
   }, 5_000);
   timer.unref();
+  // A child killed by a signal keeps exitCode null and has already emitted "exit".
+  const running = (c) => c.exitCode === null && c.signalCode === null;
   Promise.all(
-    children.map((c) => (c.exitCode === null ? new Promise((r) => c.once("exit", r)) : Promise.resolve())),
+    children.map((c) => (running(c) ? new Promise((r) => c.once("exit", r)) : Promise.resolve())),
   ).then(() => process.exit(exitCode));
 }
 

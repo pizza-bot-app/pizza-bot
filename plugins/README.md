@@ -228,3 +228,6 @@ npm install --package-lock-only --ignore-scripts
 
 The packaging step validates that the workspace list matches the shipped plugin
 directories and runs `npm ci --omit=dev --ignore-scripts` against this lockfile.
+CI fails the `code` job when this lockfile drifts from a plugin manifest, which
+is what a Dependabot bump to a shared dependency such as `zod` produces; rerun
+the command above on that branch.

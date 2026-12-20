@@ -50,8 +50,12 @@ rmSync(stagedDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100
 cpSync(source, stagedDir, {
   recursive: true,
   dereference: true,
-  // A stale tree from an interrupted run must never reach the installer.
-  filter: (src) => path.basename(src) !== "node_modules",
+  // A stale tree from an interrupted run must never reach the installer, and
+  // build caches and tests have no place in it.
+  filter: (src) => {
+    const name = path.basename(src);
+    return name !== "node_modules" && name !== ".turbo" && !name.endsWith(".test.mjs");
+  },
 });
 
 const staged = readdirSync(stagedDir, { withFileTypes: true })

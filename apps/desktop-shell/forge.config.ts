@@ -82,6 +82,10 @@ const LINUX_PRODUCT_DESCRIPTION = "A local-first inbox for long-running AI work.
 // uses its own variant, padded for the rounded-rect mask Apple applies.
 const appIcon = path.join(iconsDir, process.platform === "darwin" ? "icon-mac" : "icon");
 
+// Everything else the app needs ships as extraResource, so the asar holds only
+// the bundled main process and preload.
+const APP_ASAR_FILES = new Set(["/package.json", "/dist", "/dist/main.js", "/dist/preload.cjs"]);
+
 const config: ForgeConfig = {
   packagerConfig: {
     name: "Pizza Bot OSS",
@@ -92,8 +96,9 @@ const config: ForgeConfig = {
     // packager only infers CompanyName from a root `author` field this repo
     // does not set.
     win32metadata: { CompanyName: "Pizza Bot OSS" },
-    // Forked code and native modules must remain outside the asar.
-    asar: { unpack: "{**/*.node,**/dist-server/**}" },
+    ignore: (file: string) => file !== "" && !APP_ASAR_FILES.has(file),
+    // Native modules must remain outside the asar.
+    asar: { unpack: "**/*.node" },
     // Package read-only built assets and contributions at explicit resource paths.
     extraResource: [
       path.join(repoRoot, "LICENSE"),
