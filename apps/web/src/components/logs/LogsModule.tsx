@@ -156,6 +156,8 @@ export function LogsModule({ client }: { client: ApiClient }) {
       const message = reason instanceof Error ? reason.message : "Could not clear logs";
       setClearError(message);
       notify({ title: "Could not clear logs", description: message, tone: "error" });
+      // The clear discarded any in-flight load, which would otherwise leave loading stuck.
+      void refresh();
     } finally {
       setClearing(false);
     }
