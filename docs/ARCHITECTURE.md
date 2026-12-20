@@ -608,7 +608,10 @@ subscriptions recover after sleep or a half-open remote connection.
   It also owns the trigger scheduler (§7).
 - **desktop-shell** — Electron; supervises the api-server as a forked sidecar
   (port negotiation, bounded health checks, backoff, graceful shutdown) and
-  renders `apps/web`. It owns native notifications and device-local
+  renders `apps/web`. For Node-based stdio MCP servers, the shell tells the
+  sidecar whether it selected system Node or the Electron fallback. On macOS
+  the sidecar can run from a different Helper executable.
+  It owns native notifications and device-local
   notification preferences, and keeps the notification activity stream alive
   without a renderer window. `powerMonitor` coordinates suspend/resume with
   the embedded host; an unhealthy child is restarted, while a healthy child

@@ -67,6 +67,33 @@ describe("AgentHost.reloadMcpServers", () => {
     else process.env.PIZZA_MCP_CONFIG = prevMcpConfig;
   });
 
+  it("uses Electron's Node mode on reload and retry even when the sidecar runs from a Helper", async () => {
+    vi.stubEnv("PIZZA_MCP_NODE_PATH", process.execPath);
+    vi.stubEnv("PIZZA_MCP_ELECTRON_RUN_AS_NODE", "1");
+    vi.stubGlobal("process", Object.create(process, {
+      execPath: { value: "/Applications/Pizza Bot Helper" },
+      versions: { value: { ...process.versions, electron: "44.0.0" } },
+    }));
+    try {
+      writeConfig({
+        fallback: {
+          command: "node",
+          args: [DELAYED_SERVER],
+          env: { MCP_REQUIRE_ELECTRON_RUN_AS_NODE: "1" },
+        },
+      });
+      await host.reloadMcpServers();
+      expect(await host.toolCatalog()).toMatchObject({ fallback: ["get_mcp_status"] });
+      expect(await host.reconnectMcpServer("fallback")).toMatchObject({
+        status: "connected",
+        toolCount: 1,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  }, 30_000);
+
   it("connects a newly-added user server after reload — tools in the catalog", async () => {
     expect(await host.toolCatalog()).not.toHaveProperty("echo");
 

@@ -285,6 +285,14 @@ function sameStringRecord(
   );
 }
 
+function mcpElectronRunAsNode(): boolean {
+  const nodePath = process.env.PIZZA_MCP_NODE_PATH;
+  if (!process.versions.electron || !nodePath) return false;
+  // A macOS sidecar can run from the Helper binary while MCP uses the main executable.
+  const flag = process.env.PIZZA_MCP_ELECTRON_RUN_AS_NODE;
+  return flag === undefined ? nodePath === process.execPath : flag === "1";
+}
+
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
@@ -1366,9 +1374,7 @@ export class AgentHost {
       "pipe",
       this.providerMcpEnv,
       {
-        electronRunAsNode:
-          Boolean(process.versions.electron) &&
-          process.env.PIZZA_MCP_NODE_PATH === process.execPath,
+        electronRunAsNode: mcpElectronRunAsNode(),
         connectionTimeoutMs: positiveInt(
           process.env.PIZZA_MCP_CONNECTION_TIMEOUT_MS,
           20_000,
@@ -1486,9 +1492,7 @@ export class AgentHost {
         "pipe",
         this.providerMcpEnv,
         {
-          electronRunAsNode:
-            Boolean(process.versions.electron) &&
-            process.env.PIZZA_MCP_NODE_PATH === process.execPath,
+          electronRunAsNode: mcpElectronRunAsNode(),
           concurrency: positiveInt(process.env.PIZZA_MCP_STARTUP_CONCURRENCY, 3),
           connectionTimeoutMs: positiveInt(
             process.env.PIZZA_MCP_CONNECTION_TIMEOUT_MS,
