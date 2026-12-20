@@ -488,6 +488,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
   it("exposes hydration errors and retries a later attach", async () => {
     const offline = new Error("offline");
     nextHydrateErrors = [offline];
+    store.subscribe(TID, vi.fn());
     const attach = store.attach(TID, true);
 
     await expect(attach).rejects.toBe(offline);
@@ -797,6 +798,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
   });
 
   it("acquires a hydrated subagent transcript after namespace resolution", async () => {
+    store.subscribe(TID, vi.fn());
     await store.attach(TID, true);
     let resolveNamespace!: () => void;
     last.resolveNamespacePromise = new Promise<void>((resolve) => {
@@ -862,6 +864,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
   });
 
   it("does not acquire a subagent projection after the handle is released", async () => {
+    store.subscribe(TID, vi.fn());
     await store.attach(TID, true);
     let resolveNamespace!: () => void;
     last.resolveNamespacePromise = new Promise<void>((resolve) => {
@@ -1086,6 +1089,74 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     expect(original.hydrateCalls).toBe(1);
     expect(original.releaseCalls).toBe(1);
     expect(controllers[1]!.hydrateCalls).toBe(1);
+  });
+
+  it("releases a controller whose observer unmounted during hydration", async () => {
+    let resolveHydration!: () => void;
+    nextHydratePromise = new Promise<void>((resolve) => {
+      resolveHydration = resolve;
+    });
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    const attach = store.attach(TID, true);
+    unsubscribe();
+    expect(last.releaseCalls).toBe(0);
+
+    resolveHydration();
+    await attach;
+
+    expect(last.releaseCalls).toBe(1);
+    expect(store.getSlice(TID).hydrationStatus).toBe("ready");
+  });
+
+  it("notifies global subscribers on status changes, not on streamed tokens", async () => {
+    store.subscribe(TID, vi.fn());
+    await store.attach(TID, false);
+    const global = vi.fn();
+    store.subscribeGlobal(global);
+
+    last.isLoading = true;
+    last.rootMessages = [{ id: "a1", content: "Hel" }];
+    last.notify();
+    expect(global).toHaveBeenCalledTimes(1);
+
+    last.rootMessages = [{ id: "a1", content: "Hello" }];
+    last.notify();
+    expect(global).toHaveBeenCalledTimes(1);
+
+    last.isLoading = false;
+    last.notify();
+    expect(global).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps thread meta and unchanged messages stable while tokens stream", async () => {
+    const listener = vi.fn();
+    store.subscribe(TID, listener);
+    await store.attach(TID, false);
+    last.isLoading = true;
+    last.rootMessages = [
+      { id: "h1", type: "human", content: "Hi" },
+      { id: "a1", content: "Hel" },
+    ];
+    last.notify();
+    const meta = store.getMeta(TID);
+    const before = store.getSlice(TID);
+
+    last.rootMessages = [
+      { id: "h1", type: "human", content: "Hi" },
+      { id: "a1", content: "Hello" },
+    ];
+    last.notify();
+    const after = store.getSlice(TID);
+
+    expect(after).not.toBe(before);
+    expect(after.messages[0]).toBe(before.messages[0]);
+    expect(after.messages[1]).not.toBe(before.messages[1]);
+    expect(store.getMeta(TID)).toBe(meta);
+
+    const calls = listener.mock.calls.length;
+    last.notify();
+    expect(store.getSlice(TID)).toBe(after);
+    expect(listener).toHaveBeenCalledTimes(calls);
   });
 
   it("releases least-recent idle controllers while retaining their slices", async () => {

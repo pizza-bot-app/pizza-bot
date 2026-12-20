@@ -14,7 +14,7 @@ import { ActivityRail } from "./components/ActivityRail.js";
 import { StatusBar } from "./components/StatusBar.js";
 import {
   useRunningThreadIds,
-  useThreadSliceReadOnly,
+  useThreadMeta,
 } from "./use-thread-slice.js";
 import { protocolStreamStore } from "./protocol-stream-store.js";
 import { resolveApiBase, resolveApiHeaders } from "./api-config.js";
@@ -789,7 +789,7 @@ export function App() {
   const activePersisted =
     activeThreadId !== null &&
     (threadTitles.has(activeThreadId) || threadAgentIds.has(activeThreadId));
-  const active = useThreadSliceReadOnly(activeGraphId ? null : activeThreadId);
+  const active = useThreadMeta(activeGraphId ? null : activeThreadId);
   const railVisible = showRail && !activeGraphId;
   const [railElement, setRailElement] = useState<HTMLElement | null>(null);
   useSwipeBack(railElement, {
