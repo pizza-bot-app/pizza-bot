@@ -31,6 +31,7 @@ import {
   type ThreadActivityOutcome,
   attentionCount,
   type GraphSpec,
+  type ToolCatalog,
 } from "@pizza-bot/core";
 import { createBuiltinProvider, registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
 import {
@@ -85,7 +86,6 @@ import {
   type McpConnectResult,
   type McpConnectionEvent,
   type LoadedPlugins,
-  type ToolCatalog,
 } from "@pizza-bot/plugin-sdk";
 import { McpHealthMonitor, type McpClientLike } from "./mcp-health-monitor.js";
 import {
@@ -1244,11 +1244,6 @@ export class AgentHost {
       cleaned.configurable = rest;
     }
     return { agent, cleaned };
-  }
-
-  async listModels(includeDisabled = false): Promise<Array<{ id: string; displayName: string; provider: string }>> {
-    await this.warmup;
-    return this.graphs!.listModels(includeDisabled);
   }
 
   async listModelCatalog(includeDisabled = false, refresh = false) {

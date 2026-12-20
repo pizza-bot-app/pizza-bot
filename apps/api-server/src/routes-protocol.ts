@@ -23,8 +23,6 @@ export function protocolRoutes(host: AgentHost): Hono {
 
   app.post("/threads/:thread_id/commands", async (c) => {
     const runs = host.protocolRuns;
-    if (!runs) return c.json({ type: "error", id: null, error: "not_supported", message: "protocol seam disabled" }, 501);
-
     const threadId = c.req.param("thread_id");
     const body: unknown = await c.req.json().catch(() => undefined);
     if (body === null || typeof body !== "object" || Array.isArray(body)) {
@@ -121,7 +119,6 @@ export function protocolRoutes(host: AgentHost): Hono {
     // SDK stop() uses this REST route rather than run.stop. Matching runId keeps
     // a delayed cancellation from aborting a replacement run on the same thread.
     const runs = host.protocolRuns;
-    if (!runs) return c.json({ error: "protocol seam disabled" }, 501);
     const threadId = c.req.param("thread_id");
     const runId = c.req.param("run_id");
     const result = await runs.cancelAndWait(threadId, runId);
@@ -136,8 +133,6 @@ export function protocolRoutes(host: AgentHost): Hono {
 
   app.post("/threads/:thread_id/stream/events", async (c) => {
     const runs = host.protocolRuns;
-    if (!runs) return c.json({ error: "protocol seam disabled" }, 501);
-
     const threadId = c.req.param("thread_id");
     const body = await readJsonObject(c);
     const channels = body.channels ?? [];
