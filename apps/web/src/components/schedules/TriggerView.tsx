@@ -128,7 +128,7 @@ export function TriggerView({
           <p>{agent.name}</p>
           {agent.unavailable && (
             <p className="resource-card-empty">
-              {agent.unavailable}. Runs will fail until it can reply; choose another one from Edit.
+              {agent.unavailable.replace(/\.$/, "")}. Runs will fail until it can reply; choose another one from Edit.
             </p>
           )}
         </ResourceSection>

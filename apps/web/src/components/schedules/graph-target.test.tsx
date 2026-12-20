@@ -139,6 +139,8 @@ describe("schedule agent target", () => {
     const html = view(trigger({ prompt: "go", agentId: "researcher" }));
     expect(html).toContain("Start a conversation with Researcher");
     expect(html).not.toContain("Runs will fail");
-    expect(view(trigger({ prompt: "go", agentId: "ghost" }), [digest], [])).toContain("Runs will fail");
+    const missing = view(trigger({ prompt: "go", agentId: "ghost" }), [digest], []);
+    expect(missing).toContain("Runs will fail");
+    expect(missing).not.toContain("..");
   });
 });
