@@ -239,17 +239,18 @@ function SkillDetail({
           sectionLabel={L.skillsSection}
           title={`${customizing ? "Customize" : "Edit"} ${selected.name}`}
           onCancel={backToView}
-        >
-          {bundle === null && (
-            <div className="mcp-load-error" role="alert">
-              <AlertTriangle size={16} />
-              <span className="mcp-load-error-copy">Couldn’t load this skill for editing.</span>
-              <button type="button" className="btn-secondary" onClick={() => setLoadAttempt((n) => n + 1)}>
-                <RefreshCw size={14} /> Retry
-              </button>
-            </div>
-          )}
-        </ResourceEditorSkeleton>
+          loadError={
+            bundle === null && (
+              <div className="mcp-load-error" role="alert">
+                <AlertTriangle size={16} />
+                <span className="mcp-load-error-copy">Couldn’t load this skill for editing.</span>
+                <button type="button" className="btn-secondary" onClick={() => setLoadAttempt((n) => n + 1)}>
+                  <RefreshCw size={14} /> Retry
+                </button>
+              </div>
+            )
+          }
+        />
       );
     }
     const removal =

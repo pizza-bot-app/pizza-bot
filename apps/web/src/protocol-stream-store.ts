@@ -998,7 +998,7 @@ function plainDataEqual(a: unknown, b: unknown): boolean {
   if (!isPlainObject(a) || !isPlainObject(b)) return JSON.stringify(a) === JSON.stringify(b);
   const aKeys = Object.keys(a).filter((key) => a[key] !== undefined);
   const bKeys = Object.keys(b).filter((key) => b[key] !== undefined);
-  return aKeys.length === bKeys.length && aKeys.every((key) => plainDataEqual(a[key], b[key]));
+  return aKeys.length === bKeys.length && aKeys.every((key) => Object.hasOwn(b, key) && plainDataEqual(a[key], b[key]));
 }
 
 function isPlainObject(value: object): value is Record<string, unknown> {
