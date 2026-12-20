@@ -1020,7 +1020,7 @@ adopts a partial result as the last-good baseline. Automatic default selection
 goes through `automaticModelCatalog`, and an incomplete or empty catalog keeps
 the remembered pick (`automatic_model` in `app_defaults`) at the head of the
 candidate list rather than re-resolving, so a degraded warm-up cannot re-point
-scheduled automations at a different model. Most installations leave providers
+scheduled routines at a different model. Most installations leave providers
 unconfigured, so one listing nothing is normal — but the remembered pick's own
 provider is stricter: only a ready listing, or an unconfigured one that voids the
 pick outright, may resolve a different default, since a failed listing may simply

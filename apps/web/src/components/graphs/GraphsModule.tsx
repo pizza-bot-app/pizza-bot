@@ -74,7 +74,7 @@ export function GraphsModule({
           emptySub={
             <>
               Create one with <strong>New graph</strong>, then choose it as what a schedule or
-              webhook runs under Automations.
+              webhook runs under Routines.
             </>
           }
           noMatchSub={(q) => `No graphs match “${q}”`}

@@ -50,10 +50,9 @@ const todosDestination: NavDestination = {
   icon: ListTodo,
 };
 
-const automationsDestination: NavDestination = {
-  view: "automations",
-  label: L.automationsSection,
-  mobileLabel: L.automationsMobileLabel,
+const routinesDestination: NavDestination = {
+  view: "routines",
+  label: L.routinesSection,
   icon: Zap,
 };
 
@@ -168,7 +167,7 @@ export function AppNavigation({
   const desktopDestinations = [
     inboxDestination,
     todosDestination,
-    automationsDestination,
+    routinesDestination,
     agentsDestination,
     ...(enableMemories ? [memoriesDestination] : []),
     graphsDestination,

@@ -14,7 +14,7 @@ describe("AppNavigation", () => {
     expect(labels(html, "iconrail").slice(0, -3)).toEqual([
       "Inbox",
       "Todos",
-      "Automations",
+      "Routines",
       "Agents",
       "Memories",
       "Graphs",
@@ -25,7 +25,6 @@ describe("AppNavigation", () => {
 
   it("puts the rail's first four destinations in the mobile bar", () => {
     const html = renderToStaticMarkup(<AppNavigation view="inbox" enableMemories={false} onViewChange={vi.fn()} />);
-    expect(labels(html, "mobile-nav")).toEqual(["Inbox", "Todos", "Automations", "Agents", "More destinations"]);
-    expect(html).toContain("<span>Automate</span>");
+    expect(labels(html, "mobile-nav")).toEqual(["Inbox", "Todos", "Routines", "Agents", "More destinations"]);
   });
 });

@@ -343,7 +343,7 @@ Values passed with `--env` override the same names in `--env-file`.
 
 Only one API process may run against a data root at a time. Stop a host service
 before starting a container against the same directory, and back the directory
-up first. Automations stored there run as soon as the server starts.
+up first. Routines stored there run as soon as the server starts.
 
 ### Compose
 

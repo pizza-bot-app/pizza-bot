@@ -90,12 +90,12 @@ export function TriggerModule({
       getId={(t) => t.id}
       icon={<Zap size={18} />}
       emptyIcon={<EmptyIcon size={40} strokeWidth={1} />}
-      title={L.automationsSection}
+      title={L.routinesSection}
       headerCount={cronCount + webhookCount}
       backSectionLabel={ui.section}
       subHeader={
         <ModuleTabs
-          ariaLabel={L.automationsSection}
+          ariaLabel={L.routinesSection}
           active={kind}
           onSelect={onKindChange}
           tabs={[

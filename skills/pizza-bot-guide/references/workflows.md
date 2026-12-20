@@ -25,8 +25,8 @@ The paused run is checkpointed so the decision can be made later.
 
 ## Scheduled and triggered work
 
-Cron schedules and webhooks can start work without an open conversation. This is
-useful for recurring summaries, checks, and other background tasks. The
+Routines are cron schedules and webhooks that start work without an open
+conversation; set them up under **Routines**. This is useful for recurring summaries, checks, and other background tasks. The
 api-server must be running when the trigger fires.
 
 ## Browser automation

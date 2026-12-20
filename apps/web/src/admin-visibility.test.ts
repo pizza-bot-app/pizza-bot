@@ -12,7 +12,7 @@ describe("admin visibility", () => {
       graphs: false,
       plugins: false,
     });
-    expect(adminVisibility("automations").triggers).toBe(true);
+    expect(adminVisibility("routines").triggers).toBe(true);
     expect(adminVisibility("graphs").graphs).toBe(true);
     expect(adminVisibility("agents").agents).toBe(true);
     expect(adminVisibility("skills").skills).toBe(true);
