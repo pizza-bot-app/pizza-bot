@@ -23,7 +23,7 @@ enforce() {
   # request's actual file list.
   local changed reviewed missing
   changed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | select(.status != "removed") | .filename' \
-    | { grep -vE '(\.test\.tsx?|\.snap|(^|/)package-lock\.json|\.(png|jpe?g|gif|webp|ico))$' || true; } | sort -u)
+    | { grep -vE '(\.test\.[cm]?[jt]sx?|\.snap|(^|/)package-lock\.json|\.(png|jpe?g|gif|webp|ico))$' || true; } | sort -u)
   reviewed=$(jq -r '.files_reviewed[]?' <<<"$RESULT" | sort -u)
   missing=$(comm -23 <(printf '%s\n' "$changed") <(printf '%s\n' "$reviewed") | sed '/^$/d')
   if [ -n "$missing" ]; then
