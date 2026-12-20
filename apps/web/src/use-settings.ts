@@ -63,9 +63,24 @@ export function useSettings(client: ApiClient): UseSettingsResult {
   const [personaStatus, setPersonaStatus] = useState<PersonaSaveStatus>("idle");
   const confirmedRef = useRef(settings);
   const requestVersionsRef = useRef<Partial<Record<keyof AppSettings, number>>>({});
+  const personaEditedRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
+    // The mount read can land after the user has already changed something, so
+    // apply only keys nobody has written yet and leave a typed draft alone.
+    const hydrate = (saved: AppSettings, skip?: keyof AppSettings) => {
+      const fresh = Object.fromEntries(
+        (Object.keys(saved) as (keyof AppSettings)[])
+          .filter((key) => key !== skip && !requestVersionsRef.current[key])
+          .map((key) => [key, saved[key]]),
+      ) as Partial<AppSettings>;
+      confirmedRef.current = { ...confirmedRef.current, ...fresh };
+      setSettings((s) => ({ ...s, ...fresh }));
+      if ("customPromptAddendum" in fresh && !personaEditedRef.current) {
+        setPersonaDraft(saved.customPromptAddendum);
+      }
+    };
     void (async () => {
       // Retry an interrupted theme selection before trusting server state.
       const pending = storage && readPendingTheme(storage);
@@ -73,11 +88,7 @@ export function useSettings(client: ApiClient): UseSettingsResult {
         try {
           const saved = await client.updateSettings({ theme: pending });
           if (storage) commitTheme(storage, pending, saved.theme);
-          if (alive) {
-            confirmedRef.current = saved;
-            setSettings(saved);
-            setPersonaDraft(saved.customPromptAddendum);
-          }
+          if (alive) hydrate(saved);
           return;
         } catch (err) {
           console.error("retry theme failed", err);
@@ -85,11 +96,13 @@ export function useSettings(client: ApiClient): UseSettingsResult {
       }
       try {
         const saved = await client.getSettings();
-        if (!alive || !saved || (storage && readPendingTheme(storage))) return;
-        if (storage) storage.setItem(THEME_STORAGE_KEY, saved.theme);
-        confirmedRef.current = saved;
-        setSettings(saved);
-        setPersonaDraft(saved.customPromptAddendum);
+        if (!alive || !saved) return;
+        // A theme picked while this read was in flight is staged as pending and wins.
+        const themeStaged = storage !== undefined && readPendingTheme(storage) !== undefined;
+        if (storage && !themeStaged && !requestVersionsRef.current.theme) {
+          storage.setItem(THEME_STORAGE_KEY, saved.theme);
+        }
+        hydrate(saved, themeStaged ? "theme" : undefined);
       } catch (err) {
         console.error("load settings failed", err);
       }
@@ -177,6 +190,7 @@ export function useSettings(client: ApiClient): UseSettingsResult {
   );
 
   const setPersonaValue = useCallback((next: string) => {
+    personaEditedRef.current = true;
     setPersonaDraft(next);
     setPersonaStatus("idle");
   }, []);
