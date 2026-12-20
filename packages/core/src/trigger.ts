@@ -10,6 +10,8 @@ export interface TriggerDef {
   prompt?: string;
   /** Runs this graph instead of starting a conversation with `prompt`. */
   graphId?: string;
+  /** Holds the conversation with this agent instead of Pizza Bot; never set with `graphId`. */
+  agentId?: string;
   /** A Todo's check-in schedule: each firing is a check-in by the Todo's owner, managed from the Todo. */
   todoId?: string;
   enabled: boolean;

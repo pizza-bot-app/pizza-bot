@@ -125,7 +125,7 @@ export function App() {
   );
   const skillsAdmin = useSkillsAdmin(client, visibleAdmin.skills || visibleAdmin.agents);
   // Names are needed wherever delegations or "Used by" lists render.
-  const pickingAgents = view === "inbox" || view === "todos";
+  const pickingAgents = view === "inbox" || view === "todos" || view === "automations";
   const agentsAdmin = useAgentsAdmin(
     client,
     visibleAdmin.agents || visibleAdmin.skills || pickingAgents,
@@ -851,6 +851,7 @@ export function App() {
                 defaultTimezone={serverStatus?.timezone}
                 triggers={triggers.triggers}
                 graphs={graphs.listing.graphs}
+                agents={catalogAgents}
                 onOpenGraph={openGraph}
                 loading={triggers.loading}
                 onCreate={triggers.create}

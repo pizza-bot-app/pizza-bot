@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Todo, TodoAssignment as TodoAssignmentPatch } from "@pizza-bot/core";
 import type { AgentCatalogEntryInfo } from "@/api-client";
 import { AlarmClock, Bot, CalendarClock, ExternalLink } from "lucide-react";
-import { recipientOptions, type RecipientOption } from "../../lib/thread-agent.js";
+import { recipientOptions, savedRecipient, type RecipientOption } from "../../lib/thread-agent.js";
 import {
   CHECK_IN_ON_REQUEST_LABEL,
   CHECK_IN_PRESETS,
@@ -30,7 +30,7 @@ export function ownerOptions(
 ): RecipientOption[] {
   const options = recipientOptions(agents, L.todoAssignedToMe);
   if (owner && !options.some((option) => option.id === owner)) {
-    options.push({ id: owner, name: owner, disabledReason: L.agentUnavailable });
+    options.push(savedRecipient(agents, owner));
   }
   return options;
 }

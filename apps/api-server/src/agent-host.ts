@@ -546,6 +546,9 @@ export class AgentHost {
     this.triggerService = new TriggerService(protocolRunLauncher(this.protocolRuns), this.triggers, {
       isEnabled: () => this.settings.get().enableAutomations,
       awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
+      bindAgent: (threadId, agentId) => {
+        this.threadStore.ensure({ threadId, agentId, source: "trigger" });
+      },
       todoCheckIn: (trigger, occurrence) => this.todoService.resolveCheckIn(trigger, occurrence),
       todoCheckInCutOff: (todoId, threadId, note, earlierProcess) =>
         this.todoService.recordCutOff(todoId, threadId, note, earlierProcess),

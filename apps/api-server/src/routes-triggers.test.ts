@@ -452,3 +452,78 @@ describe("trigger routes: Todo check-in schedules", () => {
     expect(store.get("todo_t1")?.enabled).toBe(true);
   });
 });
+
+describe("trigger routes: agent targets", () => {
+  const json = (body: unknown) => ({
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const appFor = (store: TriggerStore) => {
+    const app = new Hono();
+    app.route(
+      "/",
+      triggerRoutes(store, fakeService(store).service, async () => true, async (id) =>
+        id === "researcher" ? undefined : id === "off" ? "agent off is turned off" : `agent ${id} does not exist`,
+      ),
+    );
+    return app;
+  };
+
+  it("creates a trigger for an available agent and rejects a missing or disabled one", async () => {
+    const store = memStore();
+    const app = appFor(store);
+
+    const created = await app.request("/triggers", {
+      method: "POST",
+      ...json({ id: "a1", kind: "cron", cron: "0 9 * * *", prompt: "go", agentId: "researcher" }),
+    });
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ agentId: "researcher" });
+
+    for (const [agentId, detail] of [["nope", "agent nope does not exist"], ["off", "agent off is turned off"]]) {
+      const refused = await app.request("/triggers", {
+        method: "POST",
+        ...json({ kind: "cron", cron: "0 9 * * *", prompt: "go", agentId }),
+      });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ detail });
+    }
+  });
+
+  it("returns a conversation to Pizza Bot with an empty agent id", async () => {
+    const store = memStore();
+    const app = appFor(store);
+    store.create({ id: "a1", kind: "webhook", agentId: "researcher", enabled: true, webhookSecret: "k".repeat(16) });
+
+    const cleared = await app.request("/triggers/a1", { method: "PATCH", ...json({ agentId: "" }) });
+    expect(cleared.status).toBe(200);
+    expect(store.get("a1")?.agentId).toBeUndefined();
+  });
+
+  it("still saves other edits when the saved agent is gone or turned off", async () => {
+    const store = memStore();
+    const app = appFor(store);
+    store.create({ id: "a1", kind: "cron", cron: "0 9 * * *", prompt: "go", agentId: "off", enabled: true });
+
+    const renamed = await app.request("/triggers/a1", {
+      method: "PATCH",
+      ...json({ name: "Digest", prompt: "go", agentId: "off" }),
+    });
+    expect(renamed.status).toBe(200);
+    expect(store.get("a1")).toMatchObject({ name: "Digest", agentId: "off" });
+
+    const repointed = await app.request("/triggers/a1", { method: "PATCH", ...json({ agentId: "nope" }) });
+    expect(repointed.status).toBe(400);
+    expect(store.get("a1")?.agentId).toBe("off");
+  });
+
+  it("refuses a trigger that targets both a graph and an agent", async () => {
+    const store = memStore();
+    const app = appFor(store);
+    store.create({ id: "g1", kind: "cron", cron: "0 9 * * *", graphId: "digest", enabled: true });
+
+    const both = await app.request("/triggers/g1", { method: "PATCH", ...json({ agentId: "researcher" }) });
+    expect(both.status).toBe(400);
+    expect(store.get("g1")?.agentId).toBeUndefined();
+  });
+});

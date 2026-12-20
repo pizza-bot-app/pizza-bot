@@ -241,7 +241,16 @@ export function buildApp(
   app.route("/", graphRoutes(host));
   app.route(
     "/",
-    triggerRoutes(host.triggers, host.triggerService, async (id) => (await host.graphRegistry.get(id)) !== undefined),
+    triggerRoutes(
+      host.triggers,
+      host.triggerService,
+      async (id) => (await host.graphRegistry.get(id)) !== undefined,
+      async (id) => {
+        if (!(await host.agentDefinition(id))) return `agent ${id} does not exist`;
+        const entry = (await host.agentCatalog()).find((agent) => agent.id === id);
+        return entry?.enabled === false ? `agent ${id} is turned off; turn it on in Agents first` : undefined;
+      },
+    ),
   );
   app.route("/", skillRoutes(host));
   app.route("/", agentRoutes(host));

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { GraphSpec, TriggerDef, TriggerKind } from "@pizza-bot/core";
+import type { AgentCatalogEntryInfo } from "@/api-client";
 import { CalendarClock, Play, Webhook, Workflow } from "lucide-react";
 import { ScheduleEditor } from "./ScheduleEditor.js";
 import { TriggerView } from "./TriggerView.js";
@@ -27,6 +28,7 @@ export interface TriggerModuleProps {
   defaultTimezone?: string;
   triggers: TriggerDef[];
   graphs: GraphSpec[];
+  agents: readonly AgentCatalogEntryInfo[];
   onOpenGraph: (graphId: string) => void;
   loading: boolean;
   onCreate: (def: Partial<TriggerDef>) => Promise<TriggerDef>;
@@ -35,11 +37,14 @@ export interface TriggerModuleProps {
   onRun: (id: string) => Promise<{ threadId: string }>;
 }
 
-const matchesTrigger = (trigger: TriggerDef, query: string) =>
-  triggerLabel(trigger).toLowerCase().includes(query) ||
-  trigger.id.toLowerCase().includes(query) ||
-  (trigger.prompt ?? "").toLowerCase().includes(query) ||
-  (trigger.graphId ?? "").toLowerCase().includes(query);
+export const triggerMatcher =
+  (agents: readonly AgentCatalogEntryInfo[]) => (trigger: TriggerDef, query: string) =>
+    triggerLabel(trigger).toLowerCase().includes(query) ||
+    trigger.id.toLowerCase().includes(query) ||
+    (trigger.prompt ?? "").toLowerCase().includes(query) ||
+    (trigger.graphId ?? "").toLowerCase().includes(query) ||
+    (trigger.agentId ?? "").toLowerCase().includes(query) ||
+    (agents.find((agent) => agent.id === trigger.agentId)?.name ?? "").toLowerCase().includes(query);
 
 export function TriggerModule({
   kind,
@@ -48,6 +53,7 @@ export function TriggerModule({
   defaultTimezone,
   triggers,
   graphs,
+  agents,
   onOpenGraph,
   loading,
   onCreate,
@@ -59,6 +65,7 @@ export function TriggerModule({
   const [revealedSecret, setRevealedSecret] = useState<{ id: string; secret: string } | null>(null);
   const ui = KIND_UI[kind];
   const EmptyIcon = kind === "cron" ? CalendarClock : Webhook;
+  const matchesTrigger = useMemo(() => triggerMatcher(agents), [agents]);
   const ofKind = useMemo(() => triggers.filter((t) => t.kind === kind), [triggers, kind]);
   const cronCount = useMemo(() => triggers.filter((t) => t.kind === "cron").length, [triggers]);
   const webhookCount = useMemo(() => triggers.filter((t) => t.kind === "webhook").length, [triggers]);
@@ -124,8 +131,8 @@ export function TriggerModule({
             loading && triggers.length === 0
               ? ""
               : kind === "cron"
-                ? "Create one to run Pizza Bot on a schedule."
-                : "Create one to run Pizza Bot from an inbound HTTP request."
+                ? "Create one to run Pizza Bot or an agent on a schedule."
+                : "Create one to run Pizza Bot or an agent from an inbound HTTP request."
           }
           noMatchSub={(q) => `No ${ui.section.toLowerCase()} match “${q}”`}
           getRowClassName={(t) => (t.enabled ? undefined : "disabled")}
@@ -183,6 +190,7 @@ export function TriggerModule({
           apiBase={apiBase}
           defaultTimezone={defaultTimezone}
           graphs={graphs}
+          agents={agents}
           revealedSecret={revealedSecret}
           setRevealedSecret={setRevealedSecret}
           onCreate={onCreate}
@@ -206,6 +214,7 @@ function TriggerDetail({
   apiBase,
   defaultTimezone,
   graphs,
+  agents,
   revealedSecret,
   setRevealedSecret,
   onCreate,
@@ -219,6 +228,7 @@ function TriggerDetail({
   apiBase: string;
   defaultTimezone?: string;
   graphs: GraphSpec[];
+  agents: readonly AgentCatalogEntryInfo[];
   revealedSecret: { id: string; secret: string } | null;
   setRevealedSecret: (next: { id: string; secret: string } | null) => void;
   onCreate: (def: Partial<TriggerDef>) => Promise<TriggerDef>;
@@ -263,6 +273,7 @@ function TriggerDetail({
         defaultTimezone={defaultTimezone}
         revealedWebhookSecret={revealedWebhookSecret}
         graphs={graphs}
+        agents={agents}
         onOpenGraph={onOpenGraph}
         onEnabledChange={async (enabled) => {
           await onUpdate(selectedTrigger.id, { enabled });
@@ -281,6 +292,7 @@ function TriggerDetail({
         kind={kind}
         defaultTimezone={defaultTimezone}
         graphs={graphs}
+        agents={agents}
         trigger={selection.mode === "edit" ? selectedTrigger : null}
         onSave={handleSave}
         onDelete={

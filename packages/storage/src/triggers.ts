@@ -15,6 +15,7 @@ interface TriggerRow {
   name: string | null;
   prompt: string | null;
   graph_id: string | null;
+  agent_id: string | null;
   todo_id: string | null;
   enabled: number;
   cron: string | null;
@@ -111,6 +112,9 @@ export class TriggerStore {
     if (!columns.some((column) => column.name === "todo_id")) {
       this.db.exec("ALTER TABLE triggers ADD COLUMN todo_id TEXT");
     }
+    if (!columns.some((column) => column.name === "agent_id")) {
+      this.db.exec("ALTER TABLE triggers ADD COLUMN agent_id TEXT");
+    }
     const occurrenceColumns = this.db
       .prepare<[], { name: string }>("PRAGMA table_info(trigger_occurrences)")
       .all();
@@ -130,6 +134,7 @@ export class TriggerStore {
       name: blankToNull(def.name),
       prompt: def.prompt || null,
       graph_id: blankToNull(def.graphId),
+      agent_id: blankToNull(def.agentId),
       todo_id: blankToNull(def.todoId),
       enabled: def.enabled === false ? 0 : 1,
       cron: def.cron ?? null,
@@ -142,10 +147,10 @@ export class TriggerStore {
     this.db
       .prepare(
         `INSERT INTO triggers
-           (id, kind, name, prompt, graph_id, todo_id, enabled, cron, timezone, webhook_secret,
+           (id, kind, name, prompt, graph_id, agent_id, todo_id, enabled, cron, timezone, webhook_secret,
             created_at, last_run_at, last_thread_id)
          VALUES
-           (@id, @kind, @name, @prompt, @graph_id, @todo_id, @enabled, @cron, @timezone, @webhook_secret,
+           (@id, @kind, @name, @prompt, @graph_id, @agent_id, @todo_id, @enabled, @cron, @timezone, @webhook_secret,
             @created_at, @last_run_at, @last_thread_id)`,
       )
       .run(row);
@@ -197,7 +202,8 @@ export class TriggerStore {
     this.db
       .prepare(
         `UPDATE triggers SET
-           kind = @kind, name = @name, prompt = @prompt, graph_id = @graph_id, enabled = @enabled,
+           kind = @kind, name = @name, prompt = @prompt, graph_id = @graph_id, agent_id = @agent_id,
+           enabled = @enabled,
            cron = @cron, timezone = @timezone, webhook_secret = @webhook_secret,
            last_run_at = @last_run_at, last_thread_id = @last_thread_id
          WHERE id = @id`,
@@ -208,6 +214,7 @@ export class TriggerStore {
         name: blankToNull(merged.name),
         prompt: merged.prompt || null,
         graph_id: blankToNull(merged.graphId),
+        agent_id: blankToNull(merged.agentId),
         enabled: merged.enabled === false ? 0 : 1,
         cron: merged.cron ?? null,
         timezone: blankToNull(merged.timezone),
@@ -506,6 +513,7 @@ function toTrigger(row: TriggerRow): TriggerDef {
   if (row.name !== null) def.name = row.name;
   if (row.prompt !== null) def.prompt = row.prompt;
   if (row.graph_id !== null) def.graphId = row.graph_id;
+  if (row.agent_id !== null) def.agentId = row.agent_id;
   if (row.todo_id !== null) def.todoId = row.todo_id;
   if (row.cron !== null) def.cron = row.cron;
   if (row.timezone !== null) def.timezone = row.timezone;
