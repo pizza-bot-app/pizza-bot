@@ -445,7 +445,7 @@ async function bootSidecar(dataRoot: string, apiToken: string): Promise<Sidecar>
     // Packaged paths pin native ABI resolution and locate shipped contributions.
     ...(app.isPackaged
       ? {
-          nativeModulesPath: path.join(process.resourcesPath, "app.asar.unpacked", "node_modules"),
+          nativeModulesPath: path.join(process.resourcesPath, "dist-server", "node_modules"),
           pluginsDir: path.join(process.resourcesPath, "plugins"),
           builtinSkillsDir: path.join(process.resourcesPath, "skills"),
         }
