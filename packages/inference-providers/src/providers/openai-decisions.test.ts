@@ -100,6 +100,47 @@ describe("OpenAiDecisionModel", () => {
   });
 
   it.each([
+    ["a one-option choice", { type: "choice", instructions: "?", criteria: { only: null } }],
+    ["an eleven-level score", { type: "score", instructions: "?", criteria: Array.from({ length: 11 }, (_, i) => `level ${i}`) }],
+  ] as const)("refuses %s, which OpenAI's bounds exclude, before calling the API", async (_label, question) => {
+    const fake = client({});
+    await expect(
+      new OpenAiDecisionModel(fake).decide({ state: "x", questions: { q: question as never } }),
+    ).rejects.toThrow(/question "q"/);
+    expect(fake.invoke).not.toHaveBeenCalled();
+  });
+
+  it("refuses more than 400 questions before calling the API", async () => {
+    const fake = client({});
+    const questions = Object.fromEntries(
+      Array.from({ length: 401 }, (_, i) => [`q${i}`, { type: "noul" as const, instructions: "?" }]),
+    );
+    await expect(new OpenAiDecisionModel(fake).decide({ state: "x", questions }))
+      .rejects.toBeInstanceOf(UnsupportedDecisionQuestionError);
+    expect(fake.invoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps the asked rubric in a score's legend", async () => {
+    const fake = client({
+      severity: {
+        type: "score",
+        score: 1.1,
+        probabilities: [
+          { value: 0, label: "low", probability: 0.1 },
+          { value: 1, label: '{"label":"mid"}', probability: 0.7 },
+          { value: 2, label: "high", probability: 0.2 },
+        ],
+        confidence: 0.6,
+      },
+    });
+    const result = await new OpenAiDecisionModel(fake).decide({
+      state: "x",
+      questions: { severity: { type: "score", instructions: "?", criteria: ["low", { label: "mid" }, "high"] } },
+    });
+    expect(result.answers.severity).toMatchObject({ score: 1.1, legend: { "0": "low", "1": { label: "mid" }, "2": "high" } });
+  });
+
+  it.each([
     ["messages", [new HumanMessage("hi")], [new HumanMessage("hi")]],
     ["objects", [{ a: 1 }, { b: 2 }], [{ a: 1 }, { b: 2 }]],
     ["mixed values", ["a", 1], { state: ["a", 1] }],

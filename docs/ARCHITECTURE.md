@@ -960,7 +960,13 @@ served by one `SystemOneDecisionModel` built on LangChain's `BaseDecisionModel`.
 An OpenAI-compatible spec opts in with `decisionsPath`, and `/models` entries
 whose `architecture.output_modalities` include `decisions` move from the chat
 listing to the decision listing; Ollama marks them with the `decision`
-capability. The OpenAI-compatible family and
+capability. OpenRouter answers the same shape at `/systemone`. OpenAI's
+Decisions API has its own vocabulary, so `OpenAiDecisionModel` maps `noul` to a
+`predicate` (folding its criteria into the instructions), rejects `box`, and
+checks OpenAI's bounds (2–255 choices, 2–10 levels, 400 questions) before
+sending. Google serves `gemini-decision-2` through `@langchain/google`'s
+`GoogleClassifier` on AI Studio only: Vertex AI's Decisions API requires OAuth2,
+and the provider authenticates with an API key. The OpenAI-compatible family and
 OpenRouter also accept an "Advanced request JSON" setting that is merged into
 every request body. It is validated when settings are saved and rejects fields
 the agent depends on (`model`, `messages`, `tools`, `stream`, …) and the output

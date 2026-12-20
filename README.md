@@ -116,7 +116,7 @@ configuration persists only environment-variable references.
 | Anthropic | `anthropic` | Optional base URL; `x-api-key` or bearer authentication. |
 | Atlara | `atlara` | — |
 | Cheaper Inference | `cheaperinference` | — |
-| Google Gemini | `google` | Auto-detects AI Studio vs Vertex AI Express from the key. Optional Vertex AI project ID and location (or `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`); leave the project blank for an AI Studio key. |
+| Google Gemini | `google` | Auto-detects AI Studio vs Vertex AI Express from the key. Optional Vertex AI project ID and location (or `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`); leave the project blank for an AI Studio key. An AI Studio key also serves decision models (`gemini-decision-2`); Vertex AI's Decisions API takes no API keys. |
 | Infer | `infer` | Model ids end in a route: `:low-cost`, `:balanced`, `:stable` or `:official`. |
 | LiteLLM | `litellm` | Proxy URL (default `http://localhost:4000/v1`); a key only if the proxy has a master key. |
 | llama.app | `llama-app` | No key; optional base URL (default `http://127.0.0.1:9931/v1`). Also serves decision models. |
@@ -124,8 +124,8 @@ configuration persists only environment-variable references.
 | LLMTR | `llmtr` | — |
 | Morse | `morse` | — |
 | Ollama | `ollama` | No key; optional host. Ollama 0.35+ also serves decision models. |
-| OpenAI | `openai` | Optional base URL; Responses or Chat Completions. |
-| OpenRouter | `openrouter` | — |
+| OpenAI | `openai` | Optional base URL; Responses or Chat Completions. Also serves decision models (`gpt-6-luna`). |
+| OpenRouter | `openrouter` | Also serves decision models. |
 | Opper | `opper` | — |
 | Requesty | `requesty` | Optional base URL, such as `https://router.eu.requesty.ai/v1` for the EU. |
 | TrustedRouter | `trustedrouter` | Privacy presets such as `trustedrouter/zdr`, or `{"min_privacy": 2}` in **Advanced request JSON**. |
