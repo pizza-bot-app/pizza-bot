@@ -593,6 +593,7 @@ export function Sidebar({
     <div className="sidebar">
       <div className="sidebar-header">
         <button
+          type="button"
           className="new-chat"
           onClick={() =>
             void onNewChat(filter.startsWith("folder:") ? filter.slice("folder:".length) : undefined)
@@ -613,6 +614,7 @@ export function Sidebar({
             <Loader2 size={15} className="sidebar-search-spin spin" />
           ) : query ? (
             <button
+              type="button"
               className="sidebar-search-clear"
               aria-label="Clear search"
               onClick={() => onQueryChange("")}
@@ -626,6 +628,7 @@ export function Sidebar({
       <div className="sidebar-filter">
         <div className="segmented">
           <button
+            type="button"
             className={`segmented-btn${filter === "waiting" ? " active" : ""}`}
             title="Conversations, workflow decisions and todo questions waiting on you"
             onClick={() => setFilter("waiting")}
@@ -634,6 +637,7 @@ export function Sidebar({
             {actionCount > 0 && <span className="segmented-count">{actionCount}</span>}
           </button>
           <button
+            type="button"
             className={`segmented-btn${filter === "all" ? " active" : ""}`}
             title="Every conversation, including ones that are not waiting on you; unread ones are bold"
             onClick={() => setFilter("all")}
@@ -642,6 +646,7 @@ export function Sidebar({
           </button>
         </div>
         <button
+          type="button"
           className={`sidebar-filter-more${foldersVisible ? " active" : ""}`}
           title={foldersVisible ? "Hide folder filters" : "Show folder filters"}
           aria-label={foldersVisible ? "Hide folder filters" : "Show folder filters"}
@@ -657,6 +662,7 @@ export function Sidebar({
           <div className="sidebar-folders-head">
             <span>Folders</span>
             <button
+              type="button"
               className="sidebar-folder-add"
               aria-label="Create folder"
               title="Create folder"
@@ -670,6 +676,7 @@ export function Sidebar({
           </div>
           <div className="sidebar-folder-list">
             <button
+              type="button"
               className={`sidebar-folder-row${filter === "unfiled" ? " active" : ""}`}
               onClick={() => setFilter("unfiled")}
             >
@@ -683,6 +690,7 @@ export function Sidebar({
                 key={folder.folderId}
               >
                 <button
+                  type="button"
                   className="sidebar-folder-select"
                   onClick={() => setFilter(`folder:${folder.folderId}`)}
                 >
@@ -695,6 +703,7 @@ export function Sidebar({
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <button
+                      type="button"
                       className="sidebar-folder-actions"
                       aria-label={`Manage ${folder.name}`}
                       title="Folder actions"
@@ -751,6 +760,7 @@ export function Sidebar({
               {hits.map((h, i) => (
                 <li key={`${h.threadId}:${h.messageId}:${i}`}>
                   <button
+                    type="button"
                     className="hit"
                     onClick={() =>
                       onOpenSearchHit ? onOpenSearchHit(h) : onOpenThread(h.threadId)
@@ -802,7 +812,12 @@ export function Sidebar({
               const isCollapsed = collapsed.has(period);
               return (
                 <div className="thread-group" key={period}>
-                  <button className="thread-group-head" onClick={() => toggle(period)}>
+                  <button
+                    type="button"
+                    className="thread-group-head"
+                    aria-expanded={!isCollapsed}
+                    onClick={() => toggle(period)}
+                  >
                     <ChevronDown
                       size={12}
                       className={`thread-group-chevron${isCollapsed ? " collapsed" : ""}`}
@@ -939,6 +954,7 @@ export function Sidebar({
                                     <DropdownMenu>
                                       <DropdownMenuTrigger asChild>
                                         <button
+                                          type="button"
                                           className="thread-action"
                                           aria-label="Move conversation"
                                           title="Move to folder"
@@ -978,6 +994,7 @@ export function Sidebar({
                                       </DropdownMenuContent>
                                     </DropdownMenu>
                                     <button
+                                      type="button"
                                       className={`thread-action${t.pinned ? " pinned" : ""}`}
                                       aria-label={t.pinned ? "Unpin conversation" : "Pin conversation"}
                                       title={t.pinned ? "Unpin" : "Pin"}
@@ -989,6 +1006,7 @@ export function Sidebar({
                                       {t.pinned ? <PinOff size={14} /> : <Pin size={14} />}
                                     </button>
                                     <button
+                                      type="button"
                                       className="thread-action danger"
                                       aria-label="Delete conversation"
                                       title="Delete"

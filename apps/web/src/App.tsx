@@ -1018,6 +1018,7 @@ export function App() {
                   <span className="module-header-spacer" />
                   {!activeGraphId && !isMobile && (
                     <button
+                      type="button"
                       className={`rail-toggle${showRail ? " active" : ""}`}
                       title={showRail ? "Hide activity" : "Show activity"}
                       aria-pressed={showRail}
@@ -1170,6 +1171,7 @@ export function App() {
                               )}
                               {isMobile && (
                                 <button
+                                  type="button"
                                   className={`rail-toggle icon-only${showRail ? " active" : ""}`}
                                   title={showRail ? "Hide activity" : "Show activity"}
                                   aria-label={showRail ? "Hide activity" : "Show activity"}

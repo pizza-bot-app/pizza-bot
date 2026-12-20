@@ -119,6 +119,7 @@ function RailButton({
 
   return (
     <button
+      type="button"
       className={`iconrail-btn${active ? " active" : ""}`}
       title={destination.label}
       aria-label={destination.label}
@@ -144,6 +145,7 @@ function MobileNavButton({
 
   return (
     <button
+      type="button"
       className={`mobile-nav-btn${active ? " active" : ""}`}
       aria-label={destination.label}
       aria-current={active ? "page" : undefined}
@@ -226,6 +228,7 @@ export function AppNavigation({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
+              type="button"
               className={`mobile-nav-btn${moreActive ? " active" : ""}`}
               aria-label="More destinations"
               aria-current={moreActive ? "page" : undefined}

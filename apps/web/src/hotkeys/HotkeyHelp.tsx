@@ -28,7 +28,7 @@ export function HotkeyHelp({ open, onClose }: { open: boolean; onClose: () => vo
       <div className="hotkey-help" onClick={(e) => e.stopPropagation()}>
         <div className="hotkey-help-header">
           <h2 className="hotkey-help-title">Keyboard shortcuts</h2>
-          <button className="hotkey-help-close" aria-label="Close" onClick={onClose}>
+          <button type="button" className="hotkey-help-close" aria-label="Close" onClick={onClose}>
             ✕
           </button>
         </div>

@@ -102,7 +102,7 @@ export function GraphRunPane({
               {PHASE_LABEL[phase]}
             </span>
             {phase === "running" && (
-              <button className="btn-secondary" onClick={() => void graphRunStore.stop(threadId)}>
+              <button type="button" className="btn-secondary" onClick={() => void graphRunStore.stop(threadId)}>
                 <CircleStop size={14} /> Stop
               </button>
             )}
@@ -335,6 +335,7 @@ export function RequestCard({
       <div className="graph-request-actions">
         {allowedDecisions.includes("reject") && (
           <button
+            type="button"
             className="btn-secondary"
             disabled={busy}
             onClick={() => void act(() => graphRunStore.decide(threadId, interrupt, "reject"))}
@@ -343,6 +344,7 @@ export function RequestCard({
           </button>
         )}
         <button
+          type="button"
           className="btn-primary"
           disabled={busy}
           onClick={() => void act(() => graphRunStore.decide(threadId, interrupt, "approve"))}

@@ -65,7 +65,7 @@ export function ChatHeader({
   return (
     <header className="chat-header">
       {onBack && (
-        <button className="chat-header-back" onClick={onBack} aria-label="Back to conversations">
+        <button type="button" className="chat-header-back" onClick={onBack} aria-label="Back to conversations">
           <ChevronLeft size={22} />
         </button>
       )}
