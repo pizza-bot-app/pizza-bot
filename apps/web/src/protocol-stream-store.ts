@@ -61,6 +61,15 @@ const EMPTY_PROTOCOL_SLICE: ProtocolThreadSlice = {
   hydrationError: undefined,
 };
 
+/** The thread fields that change per run phase rather than per streamed token. */
+export type ProtocolThreadMeta = Pick<ProtocolThreadSlice, "status" | "delegations" | "usage">;
+
+const EMPTY_PROTOCOL_META: ProtocolThreadMeta = {
+  status: EMPTY_PROTOCOL_SLICE.status,
+  delegations: EMPTY_PROTOCOL_SLICE.delegations,
+  usage: EMPTY_PROTOCOL_SLICE.usage,
+};
+
 // Each SDK run holds two HTTP/1.1 SSE sockets; leave capacity for commands and metadata.
 const MAX_PARALLEL_BROWSER_RUNS = 2;
 
@@ -138,6 +147,7 @@ function withPending(pending: ThreadSnapshot["pending"]): Pick<ThreadSnapshot, "
 export class ProtocolStreamStore {
   private readonly entries = new Map<string, ThreadEntry>();
   private readonly slices = new Map<string, ProtocolThreadSlice>();
+  private readonly metas = new Map<string, ProtocolThreadMeta>();
   private readonly persistedThreadIds = new Set<string>();
   private readonly listeners = new Map<string, Set<() => void>>();
   private readonly globalListeners = new Set<() => void>();
@@ -190,6 +200,24 @@ export class ProtocolStreamStore {
 
   getSlice(threadId: string | null): ProtocolThreadSlice {
     return (threadId ? this.slices.get(threadId) : undefined) ?? EMPTY_PROTOCOL_SLICE;
+  }
+
+  // useSyncExternalStore requires snapshot identity to remain stable when unchanged.
+  getMeta(threadId: string | null): ProtocolThreadMeta {
+    const slice = threadId ? this.slices.get(threadId) : undefined;
+    if (!threadId || !slice) return EMPTY_PROTOCOL_META;
+    const prev = this.metas.get(threadId);
+    if (
+      prev &&
+      prev.status === slice.status &&
+      prev.delegations === slice.delegations &&
+      prev.usage === slice.usage
+    ) {
+      return prev;
+    }
+    const next = { status: slice.status, delegations: slice.delegations, usage: slice.usage };
+    this.metas.set(threadId, next);
+    return next;
   }
 
   subscribe(threadId: string, listener: () => void): () => void {
@@ -323,6 +351,7 @@ export class ProtocolStreamStore {
     this.pendingRunThreadSet.delete(threadId);
     this.persistedThreadIds.delete(threadId);
     this.slices.delete(threadId);
+    this.metas.delete(threadId);
     this.listeners.delete(threadId);
     this.runningSnapshot = this.runningSnapshot.filter((id) => id !== threadId);
     for (const listener of this.globalListeners) listener();
@@ -484,11 +513,22 @@ export class ProtocolStreamStore {
 
   private commit(threadId: string, next: ProtocolThreadSlice): void {
     const prev = this.slices.get(threadId);
-    if (prev && sliceEqual(prev, next)) return;
+    if (prev) {
+      // Projection folds allocate fresh objects; reuse unchanged ones so
+      // equality and subscribers can compare by identity.
+      next.messages = shareArray(prev.messages, next.messages);
+      next.queued = shareArray(prev.queued, next.queued);
+      if (plainDataEqual(prev.delegations, next.delegations)) next.delegations = prev.delegations;
+      if (plainDataEqual(prev.usage, next.usage)) next.usage = prev.usage;
+      if (sliceEqual(prev, next)) return;
+    }
     this.slices.set(threadId, next);
     const set = this.listeners.get(threadId);
     if (set) for (const l of set) l();
-    for (const l of this.globalListeners) l();
+    // Global subscribers derive only thread membership and streaming status.
+    if (!prev || prev.status !== next.status) {
+      for (const l of this.globalListeners) l();
+    }
   }
 
   async attach(threadId: string, hydrate: boolean): Promise<void> {
@@ -527,6 +567,8 @@ export class ProtocolStreamStore {
       } finally {
         e.hydrationPromise = undefined;
         this.recompute(threadId);
+        // Its subscriber may have unmounted while hydration held the controller.
+        this.disposeIdleController(threadId);
       }
     })();
     e.hydrationPromise = promise;
@@ -917,7 +959,6 @@ function taskCallErrors(messages: RawMessage[]): Map<string, string> {
 }
 
 function sliceEqual(a: ProtocolThreadSlice, b: ProtocolThreadSlice): boolean {
-  // Projection folds allocate arrays, so compare their serialized content.
   return (
     a.status === b.status &&
     a.errorText === b.errorText &&
@@ -928,12 +969,41 @@ function sliceEqual(a: ProtocolThreadSlice, b: ProtocolThreadSlice): boolean {
     a.attached === b.attached &&
     a.hydrationStatus === b.hydrationStatus &&
     a.hydrationError === b.hydrationError &&
-    a.usage?.input === b.usage?.input &&
-    a.usage?.output === b.usage?.output &&
-    JSON.stringify(a.queued) === JSON.stringify(b.queued) &&
-    JSON.stringify(a.messages) === JSON.stringify(b.messages) &&
-    JSON.stringify(a.delegations) === JSON.stringify(b.delegations)
+    a.usage === b.usage &&
+    a.queued === b.queued &&
+    a.messages === b.messages &&
+    a.delegations === b.delegations
   );
+}
+
+/** `next`, reusing `prev` or its elements wherever their content is unchanged. */
+function shareArray<T>(prev: T[], next: T[]): T[] {
+  let changed = prev.length !== next.length;
+  const shared = next.map((item, i) => {
+    if (i < prev.length && plainDataEqual(prev[i], item)) return prev[i]!;
+    changed = true;
+    return item;
+  });
+  return changed ? shared : prev;
+}
+
+/** Content equality under JSON semantics, without serializing either side. */
+function plainDataEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, i) => plainDataEqual(item, b[i]));
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return JSON.stringify(a) === JSON.stringify(b);
+  const aKeys = Object.keys(a).filter((key) => a[key] !== undefined);
+  const bKeys = Object.keys(b).filter((key) => b[key] !== undefined);
+  return aKeys.length === bKeys.length && aKeys.every((key) => Object.hasOwn(b, key) && plainDataEqual(a[key], b[key]));
+}
+
+function isPlainObject(value: object): value is Record<string, unknown> {
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
 }
 
 function httpStatus(error: unknown): number | undefined {

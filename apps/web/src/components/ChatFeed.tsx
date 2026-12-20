@@ -14,7 +14,7 @@ import {
   type UIPartLike,
 } from "@/projection";
 import type { HitlDecision } from "@pizza-bot/core";
-import type { AgentInfo, ApiClient } from "@/api-client";
+import { errorMessage, type AgentInfo, type ApiClient } from "@/api-client";
 import {
   Conversation,
   ConversationContent,
@@ -63,17 +63,19 @@ function subagentTypeOf(input: unknown): string | undefined {
   return undefined;
 }
 
+export type DecisionHandler = (
+  interruptId: string,
+  decision: HitlDecision,
+  editedArgs?: unknown,
+  editedName?: string,
+  message?: string,
+) => Promise<void>;
+
 export interface ChatFeedProps {
   messages: UIMessageLike[];
   client: ApiClient;
   assistant?: Pick<AgentInfo, "name" | "avatar">;
-  onDecision?: (
-    interruptId: string,
-    decision: HitlDecision,
-    editedArgs?: unknown,
-    editedName?: string,
-    message?: string,
-  ) => void;
+  onDecision?: DecisionHandler;
   onFork?: (messageIndex: number) => void;
   searchTarget?: { messageId: string; token: number };
   onSearchTargetHandled?: (token: number) => void;
@@ -219,13 +221,7 @@ function PartView({
   part: UIPartLike;
   literalHtml: boolean;
   client: ApiClient;
-  onDecision?: (
-    interruptId: string,
-    decision: HitlDecision,
-    editedArgs?: unknown,
-    editedName?: string,
-    message?: string,
-  ) => void;
+  onDecision?: DecisionHandler;
   searchTargetMessageId?: string;
   registerSearchTarget: (messageId: string, element: HTMLElement | null) => void;
 }) {
@@ -361,13 +357,7 @@ export function InterruptConfirmation({
   onDecision,
 }: {
   part: Extract<UIPartLike, { type: `tool-${string}` }>;
-  onDecision?: (
-    interruptId: string,
-    decision: HitlDecision,
-    editedArgs?: unknown,
-    editedName?: string,
-    message?: string,
-  ) => void;
+  onDecision?: DecisionHandler;
 }) {
   const toolName = part.type.slice("tool-".length);
   const toolLabel = formatArgumentLabel(toolName);
@@ -388,6 +378,21 @@ export function InterruptConfirmation({
   const canApprove = isBatch || allowed.includes("approve");
   const canReject = isBatch || allowed.includes("reject");
   const editState = approvalEditState(originalDraft, draft);
+  // A sent decision stays locked: the card unmounts once the interrupt settles.
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string>();
+
+  const decide = (decision: HitlDecision, editedArgs?: unknown, editedName?: string, message?: string) => {
+    if (!onDecision || submitting) return;
+    setSubmitting(true);
+    setSubmitError(undefined);
+    Promise.resolve()
+      .then(() => onDecision(part.toolCallId, decision, editedArgs, editedName, message))
+      .catch((err: unknown) => {
+        setSubmitting(false);
+        setSubmitError(errorMessage(err) || "Could not send your decision.");
+      });
+  };
 
   useEffect(() => {
     if (!editing) setDraft(originalDraft);
@@ -395,7 +400,7 @@ export function InterruptConfirmation({
 
   const submitEdit = () => {
     if (!parsedDraft.ok) return;
-    onDecision?.(part.toolCallId, "edit", parsedDraft.value, toolName);
+    decide("edit", parsedDraft.value, toolName);
   };
 
   const revertEdit = () => {
@@ -408,7 +413,7 @@ export function InterruptConfirmation({
 
   const submitRespond = () => {
     if (!responseDraft.trim()) return;
-    onDecision?.(part.toolCallId, "respond", undefined, undefined, responseDraft.trim());
+    decide("respond", undefined, undefined, responseDraft.trim());
   };
 
   if (!isBatch && allowed.length === 1 && allowed[0] === "respond") {
@@ -430,6 +435,7 @@ export function InterruptConfirmation({
           )}
           <div className="hitl-response-wrap">
             <textarea
+              disabled={submitting}
               className="hitl-response-editor"
               rows={3}
               aria-label={L.agentQuestionPlaceholder}
@@ -445,14 +451,16 @@ export function InterruptConfirmation({
               placeholder={L.agentQuestionPlaceholder}
             />
           </div>
+          {submitError && <p className="hitl-submit-error" role="alert">{submitError}</p>}
           <ConfirmationActions className="hitl-actions">
-            <ConfirmationAction disabled={!responseDraft.trim()} onClick={submitRespond}>
+            <ConfirmationAction disabled={submitting || !responseDraft.trim()} onClick={submitRespond}>
               {L.agentQuestionSend}
             </ConfirmationAction>
             <ConfirmationAction
               variant="outline"
               title="Tell the agent you are not answering"
-              onClick={() => onDecision?.(part.toolCallId, "respond", undefined, undefined, DISMISSED_ANSWER)}
+              disabled={submitting}
+              onClick={() => decide("respond", undefined, undefined, DISMISSED_ANSWER)}
             >
               {L.agentQuestionDismiss}
             </ConfirmationAction>
@@ -516,6 +524,7 @@ export function InterruptConfirmation({
         {responding && (
           <div className="hitl-response-wrap">
             <textarea
+              disabled={submitting}
               className="hitl-response-editor"
               rows={3}
               value={responseDraft}
@@ -525,16 +534,18 @@ export function InterruptConfirmation({
             />
           </div>
         )}
+        {submitError && <p className="hitl-submit-error" role="alert">{submitError}</p>}
         <ConfirmationActions className="hitl-actions">
           {editing && editState.changed && (
-            <ConfirmationAction variant="outline" onClick={revertEdit}>
+            <ConfirmationAction variant="outline" disabled={submitting} onClick={revertEdit}>
               Revert changes
             </ConfirmationAction>
           )}
           {canReject && (
             <ConfirmationAction
               variant="outline"
-              onClick={() => onDecision?.(part.toolCallId, "reject")}
+              disabled={submitting}
+              onClick={() => decide("reject")}
             >
               Reject
             </ConfirmationAction>
@@ -542,13 +553,13 @@ export function InterruptConfirmation({
           {canRespond && !editing && (
             responding ? (
               <>
-                <ConfirmationAction variant="outline" onClick={() => setResponding(false)}>
+                <ConfirmationAction variant="outline" disabled={submitting} onClick={() => setResponding(false)}>
                   Back
                 </ConfirmationAction>
-                <ConfirmationAction onClick={submitRespond}>Send response</ConfirmationAction>
+                <ConfirmationAction disabled={submitting} onClick={submitRespond}>Send response</ConfirmationAction>
               </>
             ) : (
-              <ConfirmationAction variant="outline" onClick={() => { setResponding(true); setEditing(false); }}>
+              <ConfirmationAction variant="outline" disabled={submitting} onClick={() => { setResponding(true); setEditing(false); }}>
                 Respond
               </ConfirmationAction>
             )
@@ -556,18 +567,18 @@ export function InterruptConfirmation({
           {canEdit && !responding && (
             editing ? (
               editState.changed && (
-                <ConfirmationAction disabled={!parsedDraft.ok} onClick={submitEdit}>
+                <ConfirmationAction disabled={submitting || !parsedDraft.ok} onClick={submitEdit}>
                   {editState.approveLabel}
                 </ConfirmationAction>
               )
             ) : (
-              <ConfirmationAction variant="outline" onClick={() => { setEditing(true); setResponding(false); }}>
+              <ConfirmationAction variant="outline" disabled={submitting} onClick={() => { setEditing(true); setResponding(false); }}>
                 Edit
               </ConfirmationAction>
             )
           )}
           {canApprove && !responding && (!editing || !editState.changed) && (
-            <ConfirmationAction onClick={() => onDecision?.(part.toolCallId, "approve")}>
+            <ConfirmationAction disabled={submitting} onClick={() => decide("approve")}>
               Approve
             </ConfirmationAction>
           )}

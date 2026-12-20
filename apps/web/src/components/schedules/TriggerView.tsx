@@ -13,6 +13,7 @@ import {
   webhookInvokeUrl,
 } from "./webhook-secret.js";
 import { threadAgent } from "../../lib/thread-agent.js";
+import { useAppToast } from "../AppToast.js";
 
 const PIZZA_BOT_ASSISTANT = {
   id: PIZZA_BOT_AGENT.id,
@@ -45,6 +46,17 @@ export function TriggerView({
   onRun: () => void;
   onEdit: () => void;
 }) {
+  const notify = useAppToast();
+  const copyCurl = (curl: string) => {
+    // navigator.clipboard is absent outside secure contexts.
+    (navigator.clipboard?.writeText(curl) ?? Promise.reject(new Error("Clipboard access is unavailable.")))
+      .catch((error: unknown) =>
+      notify({
+        title: "Couldn’t copy to the clipboard",
+        description: error instanceof Error ? error.message : undefined,
+        tone: "error",
+      }));
+  };
   const isCron = trigger.kind === "cron";
   const noun = isCron ? L.schedule : L.webhook;
   const timezone = trigger.timezone ?? defaultTimezone;
@@ -158,7 +170,8 @@ export function TriggerView({
               type="button"
               className="icon-btn"
               title="Copy curl command"
-              onClick={() => void navigator.clipboard?.writeText(curl)}
+              aria-label="Copy curl command"
+              onClick={() => copyCurl(curl)}
             >
               <Copy size={15} />
             </button>

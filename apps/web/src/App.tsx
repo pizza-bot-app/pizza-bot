@@ -14,7 +14,7 @@ import { ActivityRail } from "./components/ActivityRail.js";
 import { StatusBar } from "./components/StatusBar.js";
 import {
   useRunningThreadIds,
-  useThreadSliceReadOnly,
+  useThreadMeta,
 } from "./use-thread-slice.js";
 import { protocolStreamStore } from "./protocol-stream-store.js";
 import { resolveApiBase, resolveApiHeaders } from "./api-config.js";
@@ -789,7 +789,7 @@ export function App() {
   const activePersisted =
     activeThreadId !== null &&
     (threadTitles.has(activeThreadId) || threadAgentIds.has(activeThreadId));
-  const active = useThreadSliceReadOnly(activeGraphId ? null : activeThreadId);
+  const active = useThreadMeta(activeGraphId ? null : activeThreadId);
   const railVisible = showRail && !activeGraphId;
   const [railElement, setRailElement] = useState<HTMLElement | null>(null);
   useSwipeBack(railElement, {
@@ -1018,6 +1018,7 @@ export function App() {
                   <span className="module-header-spacer" />
                   {!activeGraphId && !isMobile && (
                     <button
+                      type="button"
                       className={`rail-toggle${showRail ? " active" : ""}`}
                       title={showRail ? "Hide activity" : "Show activity"}
                       aria-pressed={showRail}
@@ -1170,6 +1171,7 @@ export function App() {
                               )}
                               {isMobile && (
                                 <button
+                                  type="button"
                                   className={`rail-toggle icon-only${showRail ? " active" : ""}`}
                                   title={showRail ? "Hide activity" : "Show activity"}
                                   aria-label={showRail ? "Hide activity" : "Show activity"}

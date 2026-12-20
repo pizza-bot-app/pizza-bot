@@ -1,6 +1,6 @@
 import type { SkillCatalogInfo, SkillBundle, SkillDraft } from "@/api-client";
 import { useRef, useState, type ChangeEvent } from "react";
-import { BookOpen, LoaderCircle, Upload } from "lucide-react";
+import { AlertTriangle, BookOpen, LoaderCircle, RefreshCw, Upload } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
 import { SkillEditor } from "./SkillEditor.js";
 import { ResourceModule, type ResourceDetailArgs } from "../ResourceModule.js";
@@ -199,10 +199,11 @@ function SkillDetail({
   >) {
   const agentName = useAgentName();
   const [savedRevision, setSavedRevision] = useState(0);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const bundle = useKeyedDoc(
     selected && selection?.mode !== "new" ? selected.id : null,
     onGetBundle,
-    selected ? `${selected.source}:${selected.overrides ?? ""}:${savedRevision}` : "",
+    selected ? `${selected.source}:${selected.overrides ?? ""}:${savedRevision}:${loadAttempt}` : "",
   );
   const backToView = () => setSelection(selected ? { mode: "view", id: selected.id } : null);
 
@@ -238,6 +239,17 @@ function SkillDetail({
           sectionLabel={L.skillsSection}
           title={`${customizing ? "Customize" : "Edit"} ${selected.name}`}
           onCancel={backToView}
+          loadError={
+            bundle === null && (
+              <div className="mcp-load-error" role="alert">
+                <AlertTriangle size={16} />
+                <span className="mcp-load-error-copy">Couldn’t load this skill for editing.</span>
+                <button type="button" className="btn-secondary" onClick={() => setLoadAttempt((n) => n + 1)}>
+                  <RefreshCw size={14} /> Retry
+                </button>
+              </div>
+            )
+          }
         />
       );
     }

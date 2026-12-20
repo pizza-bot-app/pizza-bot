@@ -203,7 +203,7 @@ function GraphDetail({
           <ul className="graph-runs">
             {runs.map((run) => (
               <li key={run.threadId}>
-                <button className="graph-run-row" onClick={() => onOpenRun(run)}>
+                <button type="button" className="graph-run-row" onClick={() => onOpenRun(run)}>
                   <span className="graph-run-row-when">{formatWhen(run.createdAt)}</span>
                   <span className="graph-run-row-source">{run.source === "trigger" ? "Trigger" : "Manual"}</span>
                   {run.awaitingAction && <span className="graph-run-row-await">Waiting for you</span>}

@@ -62,10 +62,18 @@ function TokenGauge({ used, windowSize }: { used: number; windowSize?: number })
   const r = 6;
   const circ = 2 * Math.PI * r;
   const dash = frac === undefined ? 0 : circ * frac;
+  const detail =
+    windowSize === undefined
+      ? `${formatTokens(used)} tokens used (maximum unavailable)`
+      : `${formatTokens(used)} / ${formatTokens(windowSize)} tokens (${pct}%)`;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button className={`statusbar-gauge ${HEALTH_CLASS[health]}`} type="button">
+        <button
+          className={`statusbar-gauge ${HEALTH_CLASS[health]}`}
+          type="button"
+          aria-label={`Context window: ${detail}`}
+        >
           <svg width={16} height={16} viewBox="0 0 16 16" className="statusbar-gauge-ring">
             <circle cx={8} cy={8} r={r} className="statusbar-gauge-track" fill="none" strokeWidth={2.5} />
             {frac !== undefined && (
@@ -87,11 +95,7 @@ function TokenGauge({ used, windowSize }: { used: number; windowSize?: number })
       </TooltipTrigger>
       <TooltipContent>
         <p className="statusbar-tip-title">Context window</p>
-        <p className="statusbar-tip-detail">
-          {windowSize === undefined
-            ? `${formatTokens(used)} tokens used (maximum unavailable)`
-            : `${formatTokens(used)} / ${formatTokens(windowSize)} tokens (${pct}%)`}
-        </p>
+        <p className="statusbar-tip-detail">{detail}</p>
       </TooltipContent>
     </Tooltip>
   );

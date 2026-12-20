@@ -35,7 +35,7 @@ export function ActivityRail({
         )}
         <span className="rail-head-spacer" />
         {onClose && (
-          <button className="rail-close" title="Hide activity" aria-label="Hide activity" onClick={onClose}>
+          <button type="button" className="rail-close" title="Hide activity" aria-label="Hide activity" onClick={onClose}>
             <X size={14} />
           </button>
         )}
@@ -138,6 +138,7 @@ function DelegationBatch({
         className="delegation-head expandable batch-head"
         role="button"
         tabIndex={0}
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -208,6 +209,7 @@ function DelegationGroup({
           ? {
               role: "button",
               tabIndex: 0,
+              "aria-expanded": open,
               onClick: toggle,
               onKeyDown: (e: KeyboardEvent) => {
                 if (e.key === "Enter" || e.key === " ") {

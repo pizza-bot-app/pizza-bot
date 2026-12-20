@@ -32,6 +32,7 @@ export function WelcomeState({
           <div className="welcome-grid">
             {prompts.map((p, i) => (
               <button
+                type="button"
                 key={`${p.suggestion}-${i}`}
                 className="welcome-card"
                 onClick={() => onPrefill(p.prompt)}

@@ -187,7 +187,7 @@ export function ResourceModule<T>({
             <span className="module-header-spacer" />
             {renderHeaderActions?.({ setSelection })}
             {canCreate && (
-              <button className="btn-primary" onClick={() => setSelection({ mode: "new" })}>
+              <button type="button" className="btn-primary" onClick={() => setSelection({ mode: "new" })}>
                 <Plus size={15} /> {newLabel}
               </button>
             )}

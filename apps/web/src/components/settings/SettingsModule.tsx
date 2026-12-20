@@ -218,6 +218,7 @@ export function SettingsModule({
         <nav className="settings-nav" aria-label={L.settingsCategoriesLabel}>
           {categories.map(({ id, label, icon: Icon }) => (
             <button
+              type="button"
               key={id}
               className={`settings-nav-item${category === id ? " active" : ""}`}
               aria-current={
@@ -292,6 +293,7 @@ export function SettingsModule({
                   <div className="segmented settings-theme-toggle" role="group" aria-label={L.themeLabel}>
                     {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
                       <button
+                        type="button"
                         key={value}
                         className={`segmented-btn${theme === value ? " active" : ""}`}
                         aria-pressed={theme === value}

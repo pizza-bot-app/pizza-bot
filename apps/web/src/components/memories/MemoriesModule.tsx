@@ -182,25 +182,36 @@ function MemoryEditor({
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   // Ignore content that resolves after this keyed editor switches or unmounts.
   useEffect(() => {
     if (isNew) return;
     let alive = true;
     setLoading(true);
-    void onGetContent(id).then((doc) => {
-      if (!alive) return;
-      setContent(doc?.content ?? "");
-      setLoading(false);
-    });
+    setLoadError(null);
+    onGetContent(id).then(
+      (doc) => {
+        if (!alive) return;
+        setContent(doc?.content ?? "");
+        setLoading(false);
+      },
+      (e: unknown) => {
+        if (!alive) return;
+        setLoadError(errorMessage(e) ?? "Could not load this memory.");
+        setLoading(false);
+      },
+    );
     return () => {
       alive = false;
     };
-  }, [id, isNew, onGetContent]);
+  }, [id, isNew, onGetContent, loadAttempt]);
 
   const slug = slugify(name, "memory");
   const idCollision = isNew && slug !== "" && existingIds.includes(slug);
-  const canSave = name.trim() !== "" && !idCollision && !saving && !loading;
+  // Saving after a failed load would overwrite the memory with an empty draft.
+  const canSave = name.trim() !== "" && !idCollision && !saving && !loading && loadError === null;
 
   const handleSave = async () => {
     if (!canSave) return;
@@ -260,9 +271,18 @@ function MemoryEditor({
             value={content}
             onChange={(e) => setContent(e.target.value)}
             placeholder={loading ? "Loading…" : "# Notes\n\n- …"}
-            disabled={loading}
+            disabled={loading || loadError !== null}
           />
         </label>
+
+        {loadError && (
+          <div className="schedule-editor-error" role="alert">
+            {loadError}{" "}
+            <button type="button" className="btn-secondary" onClick={() => setLoadAttempt((n) => n + 1)}>
+              Retry
+            </button>
+          </div>
+        )}
 
         {error && <div className="schedule-editor-error">{error}</div>}
       </div>

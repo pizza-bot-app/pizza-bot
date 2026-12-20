@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { HitlDecision, AttachmentMeta } from "@pizza-bot/core";
 import type { UIMessageLike } from "@/projection";
 import {
   protocolStreamStore as streamStore,
+  type ProtocolThreadMeta,
   type ProtocolThreadSlice,
+  type SubagentTranscriptHandle,
 } from "./protocol-stream-store.js";
 
 export interface ThreadBinding extends ProtocolThreadSlice {
@@ -17,6 +19,7 @@ export interface ThreadBinding extends ProtocolThreadSlice {
     decision: HitlDecision,
     editedArgs?: unknown,
     editedName?: string,
+    message?: string,
   ) => Promise<void>;
 }
 
@@ -65,11 +68,11 @@ export function useThreadSlice(
   return { ...slice, send, steerNow, cancelQueued, retry, stop, decide };
 }
 
-export function useThreadSliceReadOnly(threadId: string | null): ProtocolThreadSlice {
+export function useThreadMeta(threadId: string | null): ProtocolThreadMeta {
   return useSyncExternalStore(
     useCallback((cb) => (threadId ? streamStore.subscribe(threadId, cb) : () => {}), [threadId]),
-    () => streamStore.getSlice(threadId),
-    () => streamStore.getSlice(threadId),
+    () => streamStore.getMeta(threadId),
+    () => streamStore.getMeta(threadId),
   );
 }
 
@@ -78,16 +81,19 @@ export function useSubagentTranscript(
   delegationId: string,
   open: boolean,
 ): UIMessageLike[] | null {
-  const handle = useMemo(
-    () => (open ? streamStore.openSubagentTranscript(threadId, delegationId) : null),
-    [threadId, delegationId, open],
-  );
+  const [handle, setHandle] = useState<SubagentTranscriptHandle | null>(null);
 
-  // Each scoped SDK projection is ref-counted and must release on close or switch.
+  // Each scoped SDK projection is ref-counted, so acquire and release it in the
+  // same effect: StrictMode's replayed cleanup must not release a live handle.
   useEffect(() => {
-    if (!handle) return;
-    return () => handle.release();
-  }, [handle]);
+    if (!open) return;
+    const acquired = streamStore.openSubagentTranscript(threadId, delegationId);
+    setHandle(acquired);
+    return () => {
+      acquired?.release();
+      setHandle(null);
+    };
+  }, [threadId, delegationId, open]);
 
   return useSyncExternalStore(
     useCallback((cb) => handle?.subscribe(cb) ?? (() => {}), [handle]),
