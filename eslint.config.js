@@ -86,7 +86,7 @@ export default tseslint.config(
                 ...SERVER_WORKSPACES,
               ],
               message:
-                "The frontend speaks the wire only. It MAY import @langchain/langgraph-sdk (the transport), but NOT the runtime graph engine (deepagents / @langchain/langgraph core) a model binding, or a server workspace — those stay behind the api-server. See AGENTS.md 'Layering discipline'.",
+                "The frontend speaks the wire only. It MAY import @langchain/langgraph-sdk (the transport), but NOT the runtime graph engine (deepagents / @langchain/langgraph core), a model binding, or a server workspace — those stay behind the api-server. See AGENTS.md 'Layering discipline'.",
             },
           ],
         },
