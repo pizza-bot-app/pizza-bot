@@ -200,6 +200,7 @@ export class GoogleLangChainModelProvider implements ModelProvider {
   private learnedProject: string | undefined;
   private detectedPlatform: GooglePlatform | undefined;
   private aiStudioGeneration: Promise<boolean> | undefined;
+  private discovery: Promise<DiscoveryResult> | undefined;
 
   /**
    * Names the Vertex AI endpoint actually in use, and under Auto-detect the
@@ -262,6 +263,7 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     this.learnedProject = undefined;
     this.detectedPlatform = undefined;
     this.aiStudioGeneration = undefined;
+    this.discovery = undefined;
     if (!this.models) this.descriptors.clear();
   }
 
@@ -271,7 +273,7 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     if (!apiKey) throw missingCatalogCredentials("Google");
 
     try {
-      const result = await this.discover(apiKey);
+      const result = await this.sharedDiscovery(apiKey);
       this.detectedPlatform = result.platform;
       this.descriptors.clear();
       for (const descriptor of result.models) {
@@ -444,12 +446,22 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     if (requested !== "auto") return requested;
     if (this.detectedPlatform) return this.detectedPlatform;
     if (this.models) return "gai";
-    const result = await this.discover(apiKey);
+    const result = await this.sharedDiscovery(apiKey);
     this.detectedPlatform = result.platform;
     for (const descriptor of result.models) {
       this.descriptors.set(descriptor.id, descriptor);
     }
     return result.platform;
+  }
+
+  /** The chat and decision catalogs load together, so concurrent callers share one discovery; later ones run afresh. */
+  private sharedDiscovery(apiKey: string): Promise<DiscoveryResult> {
+    if (this.discovery) return this.discovery;
+    const discovery = this.discover(apiKey).finally(() => {
+      if (this.discovery === discovery) this.discovery = undefined;
+    });
+    this.discovery = discovery;
+    return discovery;
   }
 
   private async discover(apiKey: string): Promise<DiscoveryResult> {

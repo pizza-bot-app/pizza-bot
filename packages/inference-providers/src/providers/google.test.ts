@@ -765,3 +765,30 @@ describe("Google Gemini decision models", () => {
     expect(translateGoogleError(Object.assign(new Error("boom"), { statusCode: 429 }))).toBe("RATE_LIMIT");
   });
 });
+
+describe("Google catalog discovery sharing", () => {
+  it("discovers once when the chat and decision catalogs load together", async () => {
+    const fetchFn = vi.fn(async () => new Response("denied", { status: 403 }));
+    const modelsDevFetch = vi.fn(async () => new Response("{}", { status: 200 }));
+    const provider = new GoogleLangChainModelProvider({ apiKey: "test-key", fetch: fetchFn, modelsDevFetch });
+
+    await Promise.all([provider.listModels(), provider.decisions.listModels()]);
+
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(modelsDevFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("discovers afresh on a later refresh", async () => {
+    const fetchFn = vi.fn(async () => new Response("denied", { status: 403 }));
+    const provider = new GoogleLangChainModelProvider({
+      apiKey: "test-key",
+      fetch: fetchFn,
+      modelsDevFetch: vi.fn(async () => new Response("{}", { status: 200 })),
+    });
+
+    await provider.listModels();
+    await provider.listModels();
+
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+});
