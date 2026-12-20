@@ -50,26 +50,40 @@ export function LogsModule({ client }: { client: ApiClient }) {
     [component, levels, processName, search],
   );
 
+  // Only the newest request may apply, so a slow response cannot overwrite a
+  // newer filter or a clear.
+  const requestIdRef = useRef(0);
   const refresh = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     try {
       const result = window.__PIZZA_LOGS__?.local
         ? await window.__PIZZA_LOGS__.query(query) as Awaited<ReturnType<typeof client.listLogs>>
         : await client.listLogs(query);
+      if (requestId !== requestIdRef.current) return;
       setRecords(result.records);
       setError(undefined);
     } catch (reason) {
+      if (requestId !== requestIdRef.current) return;
       setError(reason instanceof Error ? reason.message : "Could not load logs");
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
   }, [client, query]);
 
   useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Schedule the next poll only after this one settles so requests never pile up.
+    const poll = async () => {
+      await refresh();
+      if (alive && follow) timer = setTimeout(() => void poll(), 1_500);
+    };
     setLoading(true);
-    void refresh();
-    if (!follow) return;
-    const timer = setInterval(() => void refresh(), 1_500);
-    return () => clearInterval(timer);
+    void poll();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, [follow, refresh]);
 
   useEffect(() => {
@@ -127,10 +141,13 @@ export function LogsModule({ client }: { client: ApiClient }) {
   const clear = async () => {
     setClearing(true);
     setClearError(undefined);
+    requestIdRef.current++;
     try {
       if (window.__PIZZA_LOGS__?.local) await window.__PIZZA_LOGS__.clear();
       else await client.clearLogs();
+      requestIdRef.current++;
       setRecords([]);
+      setLoading(false);
       setExpanded(undefined);
       setError(undefined);
       setClearOpen(false);

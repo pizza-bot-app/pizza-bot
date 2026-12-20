@@ -819,6 +819,7 @@ button.sidebar-folder-row:hover,
 .hitl-actions {
   width: 100%; align-self: stretch; flex-wrap: wrap; padding-top: 2px;
 }
+.hitl-submit-error { color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
 
 /* Anchors the mention and model popovers above the composer. */
 .composer-wrap { position: relative; flex: 0 0 auto; padding: 12px 16px 16px; background: var(--bg); }

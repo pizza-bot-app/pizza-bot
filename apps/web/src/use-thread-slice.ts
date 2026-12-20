@@ -19,6 +19,7 @@ export interface ThreadBinding extends ProtocolThreadSlice {
     decision: HitlDecision,
     editedArgs?: unknown,
     editedName?: string,
+    message?: string,
   ) => Promise<void>;
 }
 

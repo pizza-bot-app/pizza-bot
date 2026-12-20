@@ -46,6 +46,16 @@ export function ScheduleEditor({
   onCancel,
 }: ScheduleEditorProps) {
   const notify = useAppToast();
+  const copySecret = (secret: string) => {
+    // navigator.clipboard is absent outside secure contexts.
+    (navigator.clipboard?.writeText(secret) ?? Promise.reject(new Error("Clipboard access is unavailable.")))
+      .catch((error: unknown) =>
+      notify({
+        title: "Couldn’t copy to the clipboard",
+        description: error instanceof Error ? error.message : undefined,
+        tone: "error",
+      }));
+  };
   const isNew = trigger === null;
   const [enabled, setEnabled] = useState(trigger?.enabled ?? true);
   const [name, setName] = useState(trigger?.name ?? "");
@@ -296,6 +306,7 @@ export function ScheduleEditor({
                 type="button"
                 className="icon-btn"
                 title="Regenerate secret"
+                aria-label="Regenerate secret"
                 onClick={() => {
                   setWebhookSecret(freshSecret());
                   setWebhookSecretDirty(true);
@@ -307,7 +318,8 @@ export function ScheduleEditor({
                 type="button"
                 className="icon-btn"
                 title="Copy secret"
-                onClick={() => void navigator.clipboard?.writeText(webhookSecret)}
+                aria-label="Copy secret"
+                onClick={() => copySecret(webhookSecret)}
                 disabled={!webhookSecret}
               >
                 <Copy size={15} />

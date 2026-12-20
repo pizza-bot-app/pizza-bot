@@ -32,7 +32,13 @@ export function RunErrorBanner({
         {hint && <p className="run-error-hint">{hint}</p>}
       </div>
       {onRetry && (
-        <button type="button" className="btn-secondary run-error-retry" onClick={() => void onRetry()}>
+        <button
+          type="button"
+          className="btn-secondary run-error-retry"
+          onClick={() => {
+            onRetry().catch((error: unknown) => console.error("retry failed", error));
+          }}
+        >
           <RotateCw size={14} />
           Retry
         </button>
