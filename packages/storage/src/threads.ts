@@ -1,6 +1,7 @@
 /** Durable thread metadata; message content remains in the checkpointer. */
 import Database from "better-sqlite3";
 import type { GraphSpec } from "@pizza-bot/core";
+import { DEFAULT_TITLE } from "./title.js";
 
 export type ThreadSource = "user" | "trigger" | "fork";
 
@@ -153,7 +154,7 @@ export class ThreadStore {
     const now = input.createdAt ?? new Date().toISOString();
     const rec: ThreadRecord = {
       threadId: input.threadId,
-      title: input.title ?? "New conversation",
+      title: input.title ?? DEFAULT_TITLE,
       source: input.source ?? "user",
       ...(input.folderId !== undefined ? { folderId: input.folderId } : {}),
       pinned: input.pinned ?? false,

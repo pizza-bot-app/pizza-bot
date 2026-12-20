@@ -58,6 +58,7 @@ import {
   CapabilityPreferencesStore,
   LocalFolderStore,
   RunMaintenance,
+  DEFAULT_TITLE,
   TITLE_SYSTEM_PROMPT,
   buildTitleUserMessage,
   isDefaultTitle,
@@ -199,7 +200,7 @@ function threadActivityTitle(
 ): string {
   const title = thread?.title.trim();
   if (title && !isDefaultTitle(title)) return title;
-  return thread?.lastMessage?.trim() || title || "New conversation";
+  return thread?.lastMessage?.trim() || title || DEFAULT_TITLE;
 }
 
 export interface AgentHostOptions {

@@ -50,34 +50,31 @@ function toolCallId(m: ForkMessage): string | undefined {
   return m.tool_call_id ?? m.kwargs?.tool_call_id;
 }
 
-export function sliceForFork(history: ForkMessage[], messageId: string): ForkMessage[] {
-  const idx = history.findIndex((m) => msgId(m) === messageId);
-  if (idx < 0) return [];
-
-  let end = idx + 1;
-  const boundary = history[idx]!;
+/** Index past the AI turn at `idx` and the ToolMessages answering it; unresolved if any call is unanswered. */
+function toolTurnEnd(history: ForkMessage[], idx: number): { end: number; resolved: boolean } {
   const openCalls = new Set<string>();
+  const boundary = history[idx]!;
   if (classOf(boundary) === "ai") {
     for (const tc of toolCalls(boundary)) {
       if (tc.id) openCalls.add(tc.id);
     }
   }
+  let end = idx + 1;
   while (openCalls.size > 0 && end < history.length) {
     const next = history[end]!;
-    if (classOf(next) === "tool") {
-      const tcid = toolCallId(next);
-      if (tcid && openCalls.has(tcid)) {
-        openCalls.delete(tcid);
-        end += 1;
-        continue;
-      }
-    }
-    break;
+    const tcid = classOf(next) === "tool" ? toolCallId(next) : undefined;
+    if (!tcid || !openCalls.delete(tcid)) break;
+    end += 1;
   }
+  return { end, resolved: openCalls.size === 0 };
+}
 
+export function sliceForFork(history: ForkMessage[], messageId: string): ForkMessage[] {
+  const idx = history.findIndex((m) => msgId(m) === messageId);
+  if (idx < 0) return [];
+  const { end, resolved } = toolTurnEnd(history, idx);
   // Never retain an AI tool call without all of its matching ToolMessages.
-  if (openCalls.size > 0) return history.slice(0, idx);
-  return history.slice(0, end);
+  return history.slice(0, resolved ? end : idx);
 }
 
 export function forkBoundaryError(history: ForkMessage[], messageId: string): string | null {
@@ -87,24 +84,7 @@ export function forkBoundaryError(history: ForkMessage[], messageId: string): st
   if (classOf(boundary) !== "ai") {
     return "can only fork at a completed assistant turn";
   }
-  const openCalls = new Set<string>();
-  for (const tc of toolCalls(boundary)) {
-    if (tc.id) openCalls.add(tc.id);
-  }
-  let end = idx + 1;
-  while (openCalls.size > 0 && end < history.length) {
-    const next = history[end]!;
-    if (classOf(next) === "tool") {
-      const tcid = toolCallId(next);
-      if (tcid && openCalls.has(tcid)) {
-        openCalls.delete(tcid);
-        end += 1;
-        continue;
-      }
-    }
-    break;
-  }
-  if (openCalls.size > 0) return "cannot fork mid-tool-call (unresolved tool_calls)";
+  if (!toolTurnEnd(history, idx).resolved) return "cannot fork mid-tool-call (unresolved tool_calls)";
   return null;
 }
 

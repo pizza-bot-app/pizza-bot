@@ -13,11 +13,8 @@ import {
 import { homedir } from "node:os";
 import {
   basename,
-  isAbsolute,
   join,
-  relative,
   resolve,
-  sep,
 } from "node:path";
 import type {
   PluginManifest,
@@ -25,6 +22,7 @@ import type {
   PluginMaterializerReason,
 } from "@pizza-bot/plugin-api";
 import { FsPluginLoader } from "./loader.js";
+import { isWithinRoot } from "./path-containment.js";
 import { ContributionRegistry } from "./registry.js";
 import { loadSkillCatalog } from "./skill-catalog.js";
 
@@ -278,8 +276,7 @@ async function resolveEntrypoint(
     ),
   );
   const canonical = await realpath(candidate);
-  const rel = relative(canonicalRoot, canonical);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  if (!isWithinRoot(canonicalRoot, canonical)) {
     throw new Error("Materializer entrypoint escapes the plugin root");
   }
   if (!(await stat(canonical)).isFile()) {

@@ -38,12 +38,12 @@ const BINARY_SKILL_MIME_TYPES: Readonly<Record<string, string>> = {
   ".zip": "application/zip",
 };
 
-/**
- * Returns the entire input as the body when YAML frontmatter is absent.
- * This must stay aligned with the catalog loader's frontmatter parsing.
- */
+/** Leading YAML frontmatter (BOM- and CRLF-tolerant); group 1 is the YAML. */
+export const FRONTMATTER_PATTERN = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+
+/** Returns the entire input as the body when YAML frontmatter is absent. */
 export function splitSkillMd(raw: string): { frontmatter: string; body: string } {
-  const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
+  const match = FRONTMATTER_PATTERN.exec(raw);
   if (!match) return { frontmatter: "", body: raw };
   return { frontmatter: match[1]!, body: raw.slice(match[0].length).replace(/^\r?\n/, "") };
 }

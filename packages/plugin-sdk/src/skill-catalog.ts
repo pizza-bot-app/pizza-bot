@@ -3,6 +3,7 @@ import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import {
   PIZZA_BOT_AGENT,
+  SKILL_MD,
   SKILLS_ROOT,
   isBinarySkillMimeType,
   skillMimeType,
@@ -13,8 +14,6 @@ import {
 import type { ContributionRegistry } from "./registry.js";
 import { isVcsMetadata } from "./loader.js";
 import { parseFrontmatter } from "./frontmatter.js";
-
-const SKILL_MD = "SKILL.md";
 
 /**
  * Invalid plugin skills are logged and skipped without preventing valid siblings
