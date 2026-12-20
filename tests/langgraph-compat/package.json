@@ -16,6 +16,8 @@
   "devDependencies": {
     "@langchain/core": "^1.5.5",
     "@langchain/langgraph": "^1.8.1",
+    "@langchain/langgraph-checkpoint-sqlite": "^1.1.1",
+    "@langchain/quickjs": "0.6.7",
     "deepagents": "^1.17.3",
     "vitest": "^4.1.12"
   }
