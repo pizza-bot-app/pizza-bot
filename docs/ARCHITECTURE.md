@@ -941,7 +941,18 @@ and self-hosted proxies are not adapters of their own: each is an `OpenAiCompati
 (base URL, env prefix, optional featured listing, a reader for its `/models`
 entries or its own discovery hook, and whether the key is optional) run by the
 shared `OpenAiCompatibleProvider`,
-so adding a gateway means writing a spec. The OpenAI-compatible family and
+so adding a gateway means writing a spec. A provider may also serve **decision
+models** (typed, probabilistic answers to named questions instead of text) through
+an optional `decisions` capability (`core/decision-model.ts`) that shares its
+credentials and settings entry. The registry lists them in a separate catalog
+(`listDecisionCatalog` / `resolveDecisionModel`), so they never reach chat
+selection or the automatic default. llama.cpp, llama.app, and Ollama answer the
+System One wire shape (`state` + `questions` keyed by id) at `/v1/systemone`,
+served by one `SystemOneDecisionModel` built on LangChain's `BaseDecisionModel`.
+An OpenAI-compatible spec opts in with `decisionsPath`, and `/models` entries
+whose `architecture.output_modalities` include `decisions` move from the chat
+listing to the decision listing; Ollama marks them with the `decision`
+capability. The OpenAI-compatible family and
 OpenRouter also accept an "Advanced request JSON" setting that is merged into
 every request body. It is validated when settings are saved and rejects fields
 the agent depends on (`model`, `messages`, `tools`, `stream`, …) and the output
