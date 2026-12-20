@@ -16,7 +16,7 @@
     "stage:plugins": "node scripts/stage-plugins.mjs",
     "package": "npm run build && electron-forge package",
     "make": "npm run clean && npm run build && electron-forge make",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.preload.json",
     "test": "vitest run",
     "clean": "rimraf dist dist-server dist-plugins out .turbo"
   },
