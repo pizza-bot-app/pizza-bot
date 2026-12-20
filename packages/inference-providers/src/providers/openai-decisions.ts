@@ -14,6 +14,11 @@ type OpenAiRequest = Parameters<OpenAIDecisions["invoke"]>[0];
 type OpenAiQuestion = OpenAiRequest["questions"][string];
 type OpenAiAnswer = Awaited<ReturnType<OpenAIDecisions["invoke"]>>["answers"][string];
 
+// The Decisions API's own bounds; System One allows a single-option choice and any number of levels or questions.
+const MAX_QUESTIONS = 400;
+const CHOICES = { min: 2, max: 255 };
+const LEVELS = { min: 2, max: 10 };
+
 export class UnsupportedDecisionQuestionError extends Error {
   constructor(message: string) {
     super(message);
@@ -29,6 +34,12 @@ export class OpenAiDecisionModel implements DecisionModel {
   }
 
   async decide(request: DecisionRequest, options: { signal?: AbortSignal } = {}): Promise<DecisionResult> {
+    const count = Object.keys(request.questions).length;
+    if (count > MAX_QUESTIONS) {
+      throw new UnsupportedDecisionQuestionError(
+        `OpenAI Decisions answers at most ${MAX_QUESTIONS} questions per request, not ${count}.`,
+      );
+    }
     const questions = Object.fromEntries(
       Object.entries(request.questions).map(([id, question]) => [id, toOpenAiQuestion(id, question)]),
     );
@@ -39,7 +50,7 @@ export class OpenAiDecisionModel implements DecisionModel {
     return {
       model: result.model,
       answers: Object.fromEntries(
-        Object.entries(result.answers).map(([id, answer]) => [id, fromOpenAiAnswer(answer)]),
+        Object.entries(result.answers).map(([id, answer]) => [id, fromOpenAiAnswer(answer, request.questions[id])]),
       ),
     };
   }
@@ -60,6 +71,7 @@ function toOpenAiQuestion(id: string, question: DecisionQuestion): OpenAiQuestio
       };
     }
     case "choice":
+      assertCount(id, "choice", Object.keys(question.criteria).length, CHOICES, "options");
       return {
         type: "choice",
         instructions,
@@ -71,6 +83,7 @@ function toOpenAiQuestion(id: string, question: DecisionQuestion): OpenAiQuestio
         ),
       };
     case "score":
+      assertCount(id, "score", question.criteria.length, LEVELS, "levels");
       return { type: "score", instructions, levels: question.criteria.map(asText) };
     case "box":
       throw new UnsupportedDecisionQuestionError(
@@ -79,7 +92,21 @@ function toOpenAiQuestion(id: string, question: DecisionQuestion): OpenAiQuestio
   }
 }
 
-function fromOpenAiAnswer(answer: OpenAiAnswer): DecisionAnswer {
+function assertCount(
+  id: string,
+  type: string,
+  count: number,
+  bounds: { min: number; max: number },
+  noun: string,
+): void {
+  if (count < bounds.min || count > bounds.max) {
+    throw new UnsupportedDecisionQuestionError(
+      `OpenAI Decisions needs ${bounds.min} to ${bounds.max} ${noun} for ${type} question "${id}", not ${count}.`,
+    );
+  }
+}
+
+function fromOpenAiAnswer(answer: OpenAiAnswer, question: DecisionQuestion | undefined): DecisionAnswer {
   switch (answer.type) {
     case "predicate":
       return { type: "noul", noul: answer.probability };
@@ -90,14 +117,17 @@ function fromOpenAiAnswer(answer: OpenAiAnswer): DecisionAnswer {
         probabilities: Object.fromEntries(answer.probabilities.map((p) => [p.value, p.probability])),
         confidence: answer.confidence,
       };
-    case "score":
+    case "score": {
+      // `value` is the zero-based level index; the legend keeps the rubric as asked, not its stringified label.
+      const levels = question?.type === "score" ? question.criteria : undefined;
       return {
         type: "score",
         score: answer.score,
-        legend: Object.fromEntries(answer.probabilities.map((p) => [String(p.value), p.label])),
+        legend: Object.fromEntries(answer.probabilities.map((p) => [String(p.value), levels?.[p.value] ?? p.label])),
         probabilities: Object.fromEntries(answer.probabilities.map((p) => [String(p.value), p.probability])),
         confidence: answer.confidence,
       };
+    }
     case "refusal":
       return { type: "refusal" };
   }
