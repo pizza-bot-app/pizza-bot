@@ -14,7 +14,7 @@ import {
   type UIPartLike,
 } from "@/projection";
 import type { HitlDecision } from "@pizza-bot/core";
-import type { AgentInfo, ApiClient } from "@/api-client";
+import { errorMessage, type AgentInfo, type ApiClient } from "@/api-client";
 import {
   Conversation,
   ConversationContent,
@@ -69,7 +69,7 @@ export type DecisionHandler = (
   editedArgs?: unknown,
   editedName?: string,
   message?: string,
-) => void | Promise<void>;
+) => Promise<void>;
 
 export interface ChatFeedProps {
   messages: UIMessageLike[];
@@ -390,7 +390,7 @@ export function InterruptConfirmation({
       .then(() => onDecision(part.toolCallId, decision, editedArgs, editedName, message))
       .catch((err: unknown) => {
         setSubmitting(false);
-        setSubmitError(err instanceof Error && err.message ? err.message : "Could not send your decision.");
+        setSubmitError(errorMessage(err) || "Could not send your decision.");
       });
   };
 
@@ -435,6 +435,7 @@ export function InterruptConfirmation({
           )}
           <div className="hitl-response-wrap">
             <textarea
+              disabled={submitting}
               className="hitl-response-editor"
               rows={3}
               aria-label={L.agentQuestionPlaceholder}
@@ -523,6 +524,7 @@ export function InterruptConfirmation({
         {responding && (
           <div className="hitl-response-wrap">
             <textarea
+              disabled={submitting}
               className="hitl-response-editor"
               rows={3}
               value={responseDraft}
@@ -535,7 +537,7 @@ export function InterruptConfirmation({
         {submitError && <p className="hitl-submit-error" role="alert">{submitError}</p>}
         <ConfirmationActions className="hitl-actions">
           {editing && editState.changed && (
-            <ConfirmationAction variant="outline" onClick={revertEdit}>
+            <ConfirmationAction variant="outline" disabled={submitting} onClick={revertEdit}>
               Revert changes
             </ConfirmationAction>
           )}
@@ -551,13 +553,13 @@ export function InterruptConfirmation({
           {canRespond && !editing && (
             responding ? (
               <>
-                <ConfirmationAction variant="outline" onClick={() => setResponding(false)}>
+                <ConfirmationAction variant="outline" disabled={submitting} onClick={() => setResponding(false)}>
                   Back
                 </ConfirmationAction>
                 <ConfirmationAction disabled={submitting} onClick={submitRespond}>Send response</ConfirmationAction>
               </>
             ) : (
-              <ConfirmationAction variant="outline" onClick={() => { setResponding(true); setEditing(false); }}>
+              <ConfirmationAction variant="outline" disabled={submitting} onClick={() => { setResponding(true); setEditing(false); }}>
                 Respond
               </ConfirmationAction>
             )
@@ -570,7 +572,7 @@ export function InterruptConfirmation({
                 </ConfirmationAction>
               )
             ) : (
-              <ConfirmationAction variant="outline" onClick={() => { setEditing(true); setResponding(false); }}>
+              <ConfirmationAction variant="outline" disabled={submitting} onClick={() => { setEditing(true); setResponding(false); }}>
                 Edit
               </ConfirmationAction>
             )

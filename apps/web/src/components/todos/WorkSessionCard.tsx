@@ -16,8 +16,6 @@ import type { UIMessageLike } from "@/projection";
 import { protocolStreamStore as streamStore, type ThreadSnapshot } from "../../protocol-stream-store.js";
 import { sessionForCheckIn, workSessions, type WorkSession, type WorkStep } from "../../lib/work-sessions.js";
 import { InterruptConfirmation } from "../ChatFeed.js";
-import { useAppToast } from "../AppToast.js";
-import { errorMessage } from "@/api-client";
 import { formatArgumentLabel } from "../../lib/utils.js";
 
 interface WorkSessionCardProps {
@@ -39,7 +37,6 @@ interface WorkSessionCardProps {
 }
 
 export function WorkSessionCard(props: WorkSessionCardProps) {
-  const notify = useAppToast();
   const [open, setOpen] = useState(false);
   // Set once the server accepts an answer, so the re-read that follows sees the resumed run.
   const [answered, setAnswered] = useState<{ at: string; interruptId: string } | undefined>();
@@ -55,18 +52,17 @@ export function WorkSessionCard(props: WorkSessionCardProps) {
     props.outcome === "failed" ? "error" : props.outcome === "interrupted" ? "cut-off" : props.work;
   const pending =
     status === "waiting" && snapshot.pending?.card.toolCallId !== answered?.interruptId ? snapshot.pending : undefined;
-  const answer = (decision: HitlDecision, editedArgs?: unknown, editedName?: string, message?: string) => {
+  // Failures reject into InterruptConfirmation, which unlocks and shows them on the card.
+  const answer = async (decision: HitlDecision, editedArgs?: unknown, editedName?: string, message?: string) => {
     if (!pending || sending) return;
     const interruptId = pending.card.toolCallId;
     setSending(true);
-    streamStore
-      .answerSnapshot(props.threadId, pending, decision, editedArgs, editedName, message)
-      .then(
-        () => setAnswered({ at: new Date().toISOString(), interruptId }),
-        // The card stays mounted, so what the user typed is still there to send again.
-        (error: unknown) => notify({ title: "Could not send your answer", description: errorMessage(error), tone: "error" }),
-      )
-      .finally(() => setSending(false));
+    try {
+      await streamStore.answerSnapshot(props.threadId, pending, decision, editedArgs, editedName, message);
+      setAnswered({ at: new Date().toISOString(), interruptId });
+    } finally {
+      setSending(false);
+    }
   };
   return (
     <>
