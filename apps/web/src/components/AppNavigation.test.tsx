@@ -1,30 +1,57 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { AppNavigation } from "./AppNavigation.js";
+import { AppNavigation, navigationLayout } from "./AppNavigation.js";
 
-function labels(html: string, nav: "iconrail" | "mobile-nav"): string[] {
-  const start = html.indexOf(`<nav class="${nav}"`);
-  const section = html.slice(start, html.indexOf("</nav>", start));
-  return [...section.matchAll(/aria-label="([^"]+)"/g)].map((match) => match[1]!).filter((label) => label !== "Primary navigation" && label !== "Pizza Bot");
-}
+const views = (destinations: ReadonlyArray<{ view: string }>) => destinations.map((destination) => destination.view);
+
+describe("navigationLayout", () => {
+  it("orders the rail by how often each destination is used, with utilities last", () => {
+    const layout = navigationLayout(true);
+    expect(views(layout.desktopDestinations)).toEqual([
+      "inbox",
+      "todos",
+      "routines",
+      "agents",
+      "memories",
+      "graphs",
+      "skills",
+      "mcp",
+    ]);
+    expect(views(layout.utilityDestinations)).toEqual(["plugins", "logs", "settings"]);
+  });
+
+  it("leaves Memories out everywhere when it is off", () => {
+    const layout = navigationLayout(false);
+    expect(views(layout.desktopDestinations)).not.toContain("memories");
+    expect(views(layout.moreDestinations)).not.toContain("memories");
+  });
+
+  it("puts the rail's first four in the mobile bar and the rest in More, in rail order", () => {
+    const layout = navigationLayout(true);
+    expect(views(layout.mobileDestinations)).toEqual(["inbox", "todos", "routines", "agents"]);
+    expect(views(layout.moreDestinations)).toEqual([
+      "memories",
+      "graphs",
+      "skills",
+      "mcp",
+      "plugins",
+      "logs",
+      "settings",
+    ]);
+  });
+});
 
 describe("AppNavigation", () => {
-  it("orders the desktop rail by how often each destination is used", () => {
-    const html = renderToStaticMarkup(<AppNavigation view="inbox" enableMemories onViewChange={vi.fn()} />);
-    expect(labels(html, "iconrail").slice(0, -3)).toEqual([
+  it("renders the mobile bar with its four destinations and More", () => {
+    const html = renderToStaticMarkup(<AppNavigation view="inbox" enableMemories={false} onViewChange={vi.fn()} />);
+    const start = html.indexOf('<nav class="mobile-nav"');
+    const bar = html.slice(start, html.indexOf("</nav>", start));
+    expect([...bar.matchAll(/<span>([^<]+)<\/span>/g)].map((match) => match[1])).toEqual([
       "Inbox",
       "Todos",
       "Routines",
       "Agents",
-      "Memories",
-      "Graphs",
-      "Skills",
-      "MCP Servers",
+      "More",
     ]);
-  });
-
-  it("puts the rail's first four destinations in the mobile bar", () => {
-    const html = renderToStaticMarkup(<AppNavigation view="inbox" enableMemories={false} onViewChange={vi.fn()} />);
-    expect(labels(html, "mobile-nav")).toEqual(["Inbox", "Todos", "Routines", "Agents", "More destinations"]);
   });
 });
