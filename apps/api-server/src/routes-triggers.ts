@@ -167,7 +167,10 @@ export function triggerRoutes(
     const invalid =
       validateTrigger(merged, defaultTimezone) ??
       (data.graphId ? await unknownGraph(data.graphId, graphExists) : undefined) ??
-      (data.agentId ? await unavailableAgent(data.agentId, agentProblem) : undefined);
+      // A saved agent that has since gone or been turned off must not block editing other fields.
+      (data.agentId && data.agentId !== existing.agentId
+        ? await unavailableAgent(data.agentId, agentProblem)
+        : undefined);
     if (invalid) return c.json({ error: "invalid", detail: invalid }, 400);
     const updated = store.update(id, patch);
     if (!updated) return c.json({ error: "not_found" }, 404);

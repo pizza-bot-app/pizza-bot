@@ -500,6 +500,23 @@ describe("trigger routes: agent targets", () => {
     expect(store.get("a1")?.agentId).toBeUndefined();
   });
 
+  it("still saves other edits when the saved agent is gone or turned off", async () => {
+    const store = memStore();
+    const app = appFor(store);
+    store.create({ id: "a1", kind: "cron", cron: "0 9 * * *", prompt: "go", agentId: "off", enabled: true });
+
+    const renamed = await app.request("/triggers/a1", {
+      method: "PATCH",
+      ...json({ name: "Digest", prompt: "go", agentId: "off" }),
+    });
+    expect(renamed.status).toBe(200);
+    expect(store.get("a1")).toMatchObject({ name: "Digest", agentId: "off" });
+
+    const repointed = await app.request("/triggers/a1", { method: "PATCH", ...json({ agentId: "nope" }) });
+    expect(repointed.status).toBe(400);
+    expect(store.get("a1")?.agentId).toBe("off");
+  });
+
   it("refuses a trigger that targets both a graph and an agent", async () => {
     const store = memStore();
     const app = appFor(store);
