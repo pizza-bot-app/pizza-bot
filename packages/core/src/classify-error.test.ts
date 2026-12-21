@@ -53,6 +53,11 @@ describe("classifyError", () => {
     expect(classifyError(new Error("session has expired due to throttling"))).toBe("AUTH_EXPIRED");
   });
 
+  it("honors a code carried as the error name, as an SDK StreamError has it", () => {
+    expect(classifyError({ name: "MODEL_UNAVAILABLE", message: "rate limit exceeded" })).toBe("MODEL_UNAVAILABLE");
+    expect(classifyError({ code: "AUTH_EXPIRED", name: "MODEL_UNAVAILABLE", message: "" })).toBe("AUTH_EXPIRED");
+  });
+
   it("honors a self-classified `code` over message matching", () => {
     expect(classifyError(Object.assign(new Error("something weird"), { code: "MODEL_UNAVAILABLE" }))).toBe(
       "MODEL_UNAVAILABLE",

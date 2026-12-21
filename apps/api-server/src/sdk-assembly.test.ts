@@ -8,6 +8,7 @@ import {
   BLANK_TURN_CHANNEL,
   CUT_OFF_TOOL_CALLS_CHANNEL,
   PIZZA_BOT_AGENT,
+  classifyError,
   type ThreadStateValues,
 } from "@pizza-bot/core";
 import { createPizzaBotAgent } from "@pizza-bot/runtime-langgraph";
@@ -100,6 +101,7 @@ async function runThroughOrchestrator(
   streamFn: StreamRunFn,
   threadId: string,
   onUpdate?: (s: Snapshot) => void,
+  resume?: Record<string, unknown>,
 ): Promise<Snapshot> {
   const runs = new RunManager(streamFn);
   const host = {
@@ -124,6 +126,10 @@ async function runThroughOrchestrator(
   try {
     await o.submit({ messages: [{ role: "user", content: "hi" }] }, { threadId });
     await settle();
+    if (resume) {
+      await o.submit({}, { threadId, command: { resume } });
+      await settle();
+    }
     return snapshot();
   } finally {
     unsubscribe();
@@ -193,5 +199,36 @@ describe("runs assembled by the SDK", () => {
 
     expect(retryingDuringRun).toContainEqual(["edit_file"]);
     expect((snapshot.values as ThreadStateValues)[CUT_OFF_TOOL_CALLS_CHANNEL]).toEqual([]);
+  });
+
+  describe("a provider's error code", () => {
+    const unavailable = () => Object.assign(new Error("opaque failure"), { code: "MODEL_UNAVAILABLE" });
+    const codesSeen = () => {
+      const codes: string[] = [];
+      return { codes, record: ({ error }: Snapshot) => { if (error !== undefined) codes.push(classifyError(error)); } };
+    };
+
+    it("reaches the client when a run fails, without another code showing first", async () => {
+      const { codes, record } = codesSeen();
+      const snapshot = await runThroughOrchestrator(async function* (): AsyncIterable<RunChunk> {
+        yield { namespace: [], mode: "values", data: { messages: [] } };
+        throw unavailable();
+      }, "t-error-code", record);
+
+      expect(classifyError(snapshot.error)).toBe("MODEL_UNAVAILABLE");
+      expect((snapshot.error as Error).message).toBe("opaque failure");
+      expect(new Set(codes)).toEqual(new Set(["MODEL_UNAVAILABLE"]));
+    });
+
+    it("reaches the client when a run resumed after an approval fails", async () => {
+      const { codes, record } = codesSeen();
+      const snapshot = await runThroughOrchestrator(async function* (input): AsyncIterable<RunChunk> {
+        if ("command" in input) throw unavailable();
+        yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: "int-1", value: {} }] } };
+      }, "t-error-code-resume", record, { "int-1": { decisions: [{ decision: "approve" }] } });
+
+      expect(classifyError(snapshot.error)).toBe("MODEL_UNAVAILABLE");
+      expect(new Set(codes)).toEqual(new Set(["MODEL_UNAVAILABLE"]));
+    });
   });
 });

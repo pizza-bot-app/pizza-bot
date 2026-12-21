@@ -578,18 +578,21 @@ export function serialiseAsDict(value: unknown, opts: { keepChunkTypes?: boolean
 }
 
 function serializeError(error: unknown): Record<string, unknown> {
+  const code = classifyError(error);
   if (error instanceof Error) {
     const extra = error as Error & { reason?: unknown; interruptIds?: unknown; pendingIds?: unknown };
     return {
       error: error.name,
       message: error.message,
-      code: classifyError(error),
+      code,
+      // The SDK's StreamError drops `code` but keeps `name`.
+      name: code,
       ...(extra.reason !== undefined ? { reason: extra.reason } : {}),
       ...(extra.interruptIds !== undefined ? { interrupt_ids: extra.interruptIds } : {}),
       ...(extra.pendingIds !== undefined ? { pending_ids: extra.pendingIds } : {}),
     };
   }
-  return { error: "Error", message: JSON.stringify(error), code: classifyError(error) };
+  return { error: "Error", message: JSON.stringify(error), code, name: code };
 }
 
 function aborted(signal: AbortSignal): Promise<void> {
