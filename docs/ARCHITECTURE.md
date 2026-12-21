@@ -136,6 +136,14 @@ pump, and all run-scoped correlation (tool-call ↔ result and subagent
 namespacing) is either native to the v3 stream or reassembled client-side by the
 SDK.
 
+`streamRun()` (`stream-run.ts`) drives the same prepared input through
+`graph.stream({ streamMode, subgraphs: true })` and yields `{ namespace, mode, data }`
+chunks: a pause arrives as `updates.__interrupt__` at the root, and a delegation's
+root `tasks` frame carries its `task` tool call id. It drives models through
+`_streamResponseChunks`, so provider fixes on that method apply, and chunk
+concatenation merges content blocks by `index`, so a provider's sparse indices
+leave no hole.
+
 The projection helpers map the SDK's decoded message projections **out** to AI
 Elements `UIMessage.parts` (`messagesToUI` / `overlayInterrupt` in
 `apps/web/src/projection/messages.ts`; `ThreadSlice`/`StreamStatus` in
