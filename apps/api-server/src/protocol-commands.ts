@@ -122,4 +122,3 @@ export function inputRespondInput(params: Record<string, unknown> | undefined): 
   const resume = params?.response === undefined ? params : params.response;
   return { command: resumeCommand(resume, "input.respond params.response") };
 }
-
