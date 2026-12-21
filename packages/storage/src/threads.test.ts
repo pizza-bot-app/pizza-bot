@@ -258,6 +258,17 @@ describe("ThreadStore: graph run specs", () => {
     expect(openThreadStore(file).graphSpec("run")).toEqual(graphSpec("Original"));
   });
 
+  it("reads a spec pinned before graph specs were versioned as version 1", () => {
+    const file = tmpDb();
+    const s = openThreadStore(file);
+    s.create({ threadId: "run", graphId: "triage" });
+    const { version: _version, ...unversioned } = graphSpec("Original");
+    const raw = new Database(file);
+    openHandles.push(raw);
+    raw.prepare("UPDATE threads SET graph_spec = ? WHERE thread_id = ?").run(JSON.stringify(unversioned), "run");
+    expect(s.graphSpec("run")).toEqual(graphSpec("Original"));
+  });
+
   it("keeps the spec out of the thread records clients poll", () => {
     const s = openThreadStore(tmpDb());
     s.create({ threadId: "run", graphId: "triage" });

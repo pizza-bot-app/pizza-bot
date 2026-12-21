@@ -60,12 +60,12 @@ describe("SettingsStore", () => {
 
   it("persists the memories flag independently", () => {
     const app = openAppDatabase(":memory:");
-    expect(app.settings.get().enableMemories).toBe(false);
-    app.settings.patch({ enableMemories: true });
     expect(app.settings.get().enableMemories).toBe(true);
+    app.settings.patch({ enableMemories: false });
+    expect(app.settings.get().enableMemories).toBe(false);
     // A theme-only patch must leave the flag intact.
     app.settings.patch({ theme: "light" });
-    expect(app.settings.get().enableMemories).toBe(true);
+    expect(app.settings.get().enableMemories).toBe(false);
     app.close();
   });
 

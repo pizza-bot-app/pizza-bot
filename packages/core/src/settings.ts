@@ -20,7 +20,7 @@ export type AppSettingsPatch = Partial<AppSettings>;
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   customPromptAddendum: "",
-  enableMemories: false,
+  enableMemories: true,
   maxToolCalls: 100,
   maxSubagentToolCalls: 150,
 };

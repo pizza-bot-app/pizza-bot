@@ -54,8 +54,8 @@ describe("DEFAULT_SETTINGS", () => {
     expect(DEFAULT_SETTINGS.customPromptAddendum).toBe("");
   });
 
-  it("defaults memories off", () => {
-    expect(DEFAULT_SETTINGS.enableMemories).toBe(false);
+  it("defaults memories on", () => {
+    expect(DEFAULT_SETTINGS.enableMemories).toBe(true);
   });
 
   it("defaults the orchestrator and subagent tool-call limits", () => {

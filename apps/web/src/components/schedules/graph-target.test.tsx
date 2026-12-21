@@ -7,6 +7,7 @@ import { ScheduleEditor } from "./ScheduleEditor.js";
 import { TriggerView } from "./TriggerView.js";
 
 const digest: GraphSpec = {
+  version: 1,
   id: "digest",
   name: "Morning digest",
   nodes: [{ id: "ask", type: "human", prompt: "Go?", output: "answer" }],

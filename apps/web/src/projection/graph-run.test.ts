@@ -6,6 +6,7 @@ import {
   graphEdges,
   graphLayout,
   graphRequests,
+  isHumanRequest,
   taskFrameFromEvent,
   taskFramesFromHistory,
   traversedEdges,
@@ -175,6 +176,13 @@ describe("graphRequests", () => {
     expect(graphRequests([{ id: "i1", value: choosing }], {})).toEqual([
       { kind: "human", interruptId: "i1", nodeId: "approve", prompt: "Owner?", choices: ["a", "b"], multiple: true },
     ]);
+  });
+});
+
+describe("isHumanRequest", () => {
+  it("still recognizes a request that carries fields this client does not know", () => {
+    const request = { type: "graph.human", nodeId: "ask", prompt: "Go?", fields: [{ name: "why" }], evidence: [] };
+    expect(isHumanRequest(request)).toBe(true);
   });
 });
 

@@ -807,7 +807,7 @@ describe("ApiClient", () => {
         )) as unknown as typeof fetch,
     });
     const error = await client
-      .saveGraph({ id: "g", name: "G", nodes: [], edges: [] })
+      .saveGraph({ version: 1, id: "g", name: "G", nodes: [], edges: [] })
       .catch((cause: unknown) => cause);
     expect(errorMessage(error)).toBe('no edge leaves start; node "a" has no outgoing edge');
   });

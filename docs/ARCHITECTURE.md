@@ -212,7 +212,8 @@ in `core/src/protocol-types.ts`:
   post-hoc). Checkpointer = short-term, thread-scoped; store = long-term,
   cross-thread.
 - **Filesystem backend** is a `CompositeBackend`: checkpoint-scoped files remain
-  in `StateBackend`, durable memory is routed to `/memories/`, an agent's own notes
+  in `StateBackend`, durable memory is routed to `/memories/` (on by default; an
+  install upgraded from 1.x keeps it off until it opts in), an agent's own notes
   (`agent-memory/<id>/AGENTS.md`, loaded through DeepAgents' `memory` option and
   edited by the agent with `edit_file`) are routed to `/agent-memory/` for that agent
   alone, and explicit backend-host folder grants are routed beneath `/local/<id>/`. Grants default
@@ -396,7 +397,10 @@ folders, Todos and their timelines, triggers, terminal run activity, capability 
 FTS message index, and attachment metadata — lives in one
 `app.sqlite`, opened once via `openAppDatabase()`: a **single**
 `better-sqlite3` handle (one WAL lock) shared by the stores, rather than one
-handle per store on the same file. The data-root layout
+handle per store on the same file. Its `PRAGMA user_version` is the app schema
+version (`APP_DB_SCHEMA_VERSION`): `openAppDatabase()` reads it, builds the stores'
+schemas, and runs any upgrade step in one transaction, so a one-time step can tell
+a 1.x database from a fresh one even after an interrupted first start. The data-root layout
 (`storage/src/layout.ts`) maps a root path to these files; a `:memory:` root
 keeps everything in-process for tests, and because the stores share the one
 handle they coexist in that single in-memory db.
@@ -611,7 +615,8 @@ Refinements on top of check-ins:
 
 A trigger either starts a conversation with its `prompt` or, when it names a
 `graphId`, runs a declarative graph. Specs (`packages/core/src/graph-spec.ts`)
-live one JSON file per graph under `<dataRoot>/graphs` and are compiled by
+live one JSON file per graph under `<dataRoot>/graphs` (`graphsDir`), each with a
+`version` (`GRAPH_SPEC_VERSION`; an unversioned file reads as 1), and are compiled by
 `compileGraphSpec` (`runtime-langgraph/src/graph-compiler.ts`) into a
 checkpointed `StateGraph`. Node types are `transform`, `branch`, `tool`, `llm`,
 `agent`, `decide`, and `human`. Their fields use `{{path}}` templates over graph

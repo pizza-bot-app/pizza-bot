@@ -95,7 +95,11 @@ const nodeSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
+/** Bump on a breaking change to the file format; unversioned files are v1. */
+export const GRAPH_SPEC_VERSION = 1;
+
 const specSchema = z.object({
+  version: z.literal(GRAPH_SPEC_VERSION).default(GRAPH_SPEC_VERSION),
   id: z.string().regex(GRAPH_ID_PATTERN, "must be lowercase letters, digits, - or _"),
   name: z.string().min(1).max(120),
   description: z.string().max(2000).optional(),
