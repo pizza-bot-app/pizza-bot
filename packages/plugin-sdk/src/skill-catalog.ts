@@ -4,9 +4,12 @@ import { join, relative, resolve, sep } from "node:path";
 import {
   PIZZA_BOT_AGENT,
   SKILL_MD,
+  parseDeclaredTools,
+  parseInterruptOn,
   SKILLS_ROOT,
   isBinarySkillMimeType,
   skillMimeType,
+  type IgnoredToolGrants,
   type SkillCatalog,
   type SkillCatalogEntry,
   type SkillFile,
@@ -162,7 +165,8 @@ async function readSkillBundle(
   const description = typeof fm.description === "string" ? fm.description : "";
   if (!description) return null;
   const name = displayName(fm, id);
-  if ("tools" in fm || "mcp" in fm || "interruptOn" in fm) {
+  const declaresGrants = "tools" in fm || "mcp" in fm || "interruptOn" in fm;
+  if (declaresGrants) {
     log(`skill "${id}": ignoring tools/interruptOn; tool grants belong to an agent that mounts the skill`);
   }
 
@@ -206,9 +210,21 @@ async function readSkillBundle(
   }
 
   const base = { id, name, description, files };
-  return provenance.source === "plugin"
-    ? { ...base, source: "plugin", pluginName: provenance.pluginName }
+  if (provenance.source === "plugin") {
+    return { ...base, source: "plugin", pluginName: provenance.pluginName };
+  }
+  // Startup migration moves these out of ordinary user skills, so what remains
+  // (linked sources, or an agent id already taken) needs the user to act.
+  return provenance.source === "user" && declaresGrants
+    ? { ...base, source: "user", ignoredToolGrants: ignoredToolGrants(fm) }
     : { ...base, source: provenance.source };
+}
+
+function ignoredToolGrants(frontmatter: Record<string, unknown>): IgnoredToolGrants {
+  return {
+    tools: parseDeclaredTools({ tools: frontmatter.tools ?? frontmatter.mcp }),
+    interruptOn: Object.keys(parseInterruptOn(frontmatter)),
+  };
 }
 
 function displayName(frontmatter: Record<string, unknown>, fallback: string): string {

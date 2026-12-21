@@ -353,6 +353,39 @@ describe("loadUserSkills", () => {
     expect(linked?.files.map((file) => file.path)).toEqual(["/skills/linked/SKILL.md"]);
   });
 
+  it("reports tool grants a linked skill still declares", async () => {
+    const source = await seedUserSkills([
+      {
+        id: "shared",
+        frontmatter: [
+          "name: shared",
+          "description: Lives in another repo.",
+          "tools:",
+          "  - mcp:gmail:*",
+          "interruptOn:",
+          "  mcp:gmail:send_email: true",
+        ].join("\n"),
+      },
+    ]);
+    const dir = await mkdtemp(join(tmpdir(), "skill-links-"));
+    await symlink(join(source, "shared"), join(dir, "shared"), "junction");
+
+    expect((await loadUserSkills(dir)).get("shared")).toMatchObject({
+      linked: true,
+      ignoredToolGrants: { tools: ["mcp:gmail:*"], interruptOn: ["mcp:gmail:send_email"] },
+    });
+  });
+
+  it("reports no ignored grants for skills that declare none, or that the user does not own", async () => {
+    const dir = await seedUserSkills([
+      { id: "plain", frontmatter: "name: plain\ndescription: No tools." },
+      { id: "granted", frontmatter: "name: granted\ndescription: Has tools.\ntools: [mcp:x:*]" },
+    ]);
+
+    expect((await loadUserSkills(dir)).get("plain")).not.toHaveProperty("ignoredToolGrants");
+    expect((await loadBuiltinSkills(dir)).get("granted")).not.toHaveProperty("ignoredToolGrants");
+  });
+
   it("skips broken links and links to files, logging them", async () => {
     const dir = await mkdtemp(join(tmpdir(), "skill-links-"));
     const file = join(dir, "SKILL.md.txt");
