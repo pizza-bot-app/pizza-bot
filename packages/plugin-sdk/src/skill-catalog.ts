@@ -220,10 +220,16 @@ async function readSkillBundle(
     : { ...base, source: provenance.source };
 }
 
+const LEGACY_GRANT_KEYS = ["tools", "mcp", "interruptOn"] as const;
+
 function ignoredToolGrants(frontmatter: Record<string, unknown>): IgnoredToolGrants {
   return {
+    keys: LEGACY_GRANT_KEYS.filter((key) => key in frontmatter),
     tools: parseDeclaredTools({ tools: frontmatter.tools ?? frontmatter.mcp }),
-    interruptOn: Object.keys(parseInterruptOn(frontmatter)),
+    // The runtime skips `false` rules, so only the rest would pause a run.
+    interruptOn: Object.entries(parseInterruptOn(frontmatter))
+      .filter(([, config]) => config !== false)
+      .map(([ref]) => ref),
   };
 }
 

@@ -1854,6 +1854,11 @@ button.sidebar-folder-row:hover,
 }
 .mcp-load-error > svg { flex: 0 0 auto; color: var(--danger, #e5484d); }
 .mcp-load-error-copy { flex: 1; min-width: 0; }
+.skill-grant-notice { align-items: flex-start; }
+.skill-grant-notice > svg { margin-top: 1px; }
+.skill-grant-notice p { margin: 0; }
+.skill-grant-notice .resource-chip-list { margin-top: 8px; }
+.skill-grant-asks { color: var(--dim); font-size: 11px; }
 .mcp-secret-field { position: relative; display: flex; min-width: 0; }
 .mcp-secret-field .field-input { flex: 1; min-width: 0; padding-right: 36px; }
 .mcp-secret-toggle { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: transparent; }

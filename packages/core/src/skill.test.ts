@@ -192,7 +192,7 @@ describe("skillInfoOf", () => {
   });
 
   it("carries the tool grants a user skill still declares", () => {
-    const ignoredToolGrants = { tools: ["mcp:gmail:*"], interruptOn: [] };
+    const ignoredToolGrants = { keys: ["tools" as const], tools: ["mcp:gmail:*"], interruptOn: [] };
     expect(skillInfoOf({ ...entry("linked", []), source: "user", ignoredToolGrants }))
       .toMatchObject({ ignoredToolGrants });
   });

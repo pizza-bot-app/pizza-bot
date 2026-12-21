@@ -106,6 +106,15 @@ export function SkillView({
   );
 }
 
+function DeclaredKeys({ keys }: { keys: string[] }) {
+  return keys.map((key, i) => (
+    <span key={key}>
+      {i > 0 && (i === keys.length - 1 ? " and " : ", ")}
+      <code>{key}</code>
+    </span>
+  ));
+}
+
 function IgnoredToolGrantsNotice({
   skill,
   grants,
@@ -116,22 +125,30 @@ function IgnoredToolGrantsNotice({
   const refs = [...new Set([...grants.tools, ...grants.interruptOn])];
   const where = skill.linked ? `the source SKILL.md${skill.linkTarget ? ` in ${skill.linkTarget}` : ""}` : "its SKILL.md";
   return (
-    <div className="mcp-load-error" role="note">
+    <div className="mcp-load-error skill-grant-notice" role="note">
       <AlertTriangle size={16} />
       <div className="mcp-load-error-copy">
-        <p>
-          <strong>These tool grants are ignored.</strong> This skill still declares{" "}
-          <code>tools</code> or <code>interruptOn</code>, but skills no longer grant tools; agents do.
-          Add them to an agent that mounts “{skill.name}”, then remove them from {where}.
-        </p>
+        {refs.length > 0 ? (
+          <p>
+            <strong>These tool grants are ignored.</strong> This skill still declares{" "}
+            <DeclaredKeys keys={grants.keys} />, but skills no longer grant tools; agents do.
+            Add them to an agent that mounts “{skill.name}”, then remove them from {where}.
+          </p>
+        ) : (
+          <p>
+            <strong>Unused tool settings.</strong> This skill still declares{" "}
+            <DeclaredKeys keys={grants.keys} />, which grants nothing. Skills no longer grant tools;
+            you can remove {grants.keys.length > 1 ? "these keys" : "this key"} from {where}.
+          </p>
+        )}
         {refs.length > 0 && (
           <ul className="resource-chip-list">
             {refs.map((ref) => (
               <li key={ref}>
-                <code className="resource-tool-chip">
-                  {ref}
-                  {grants.interruptOn.includes(ref) ? " (asks first)" : ""}
-                </code>
+                <span className="resource-tool-chip">
+                  <code>{ref}</code>
+                  {grants.interruptOn.includes(ref) && <span className="skill-grant-asks">asks first</span>}
+                </span>
               </li>
             ))}
           </ul>

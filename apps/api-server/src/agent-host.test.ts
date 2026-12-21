@@ -217,7 +217,7 @@ describe("AgentHost lifecycle and identity", () => {
       const { skills } = (await response.json()) as { skills: Array<{ id: string }> };
       expect(skills.find((skill) => skill.id === "shared")).toMatchObject({
         linked: true,
-        ignoredToolGrants: { tools: ["mcp:gmail:*"], interruptOn: [] },
+        ignoredToolGrants: { keys: ["tools"], tools: ["mcp:gmail:*"], interruptOn: [] },
       });
     } finally {
       rmSync(source, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

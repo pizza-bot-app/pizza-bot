@@ -104,8 +104,10 @@ export interface SkillCatalogEntry {
 }
 
 export interface IgnoredToolGrants {
+  /** The legacy frontmatter keys the skill declares. */
+  keys: Array<"tools" | "mcp" | "interruptOn">;
   tools: string[];
-  /** Tool refs from the skill's `interruptOn` policy. */
+  /** Refs whose `interruptOn` rule asks first; `false` rules are omitted. */
   interruptOn: string[];
 }
 

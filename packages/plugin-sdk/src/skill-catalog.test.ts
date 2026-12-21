@@ -364,6 +364,7 @@ describe("loadUserSkills", () => {
           "  - mcp:gmail:*",
           "interruptOn:",
           "  mcp:gmail:send_email: true",
+          "  mcp:gmail:list_labels: false",
         ].join("\n"),
       },
     ]);
@@ -372,8 +373,23 @@ describe("loadUserSkills", () => {
 
     expect((await loadUserSkills(dir)).get("shared")).toMatchObject({
       linked: true,
-      ignoredToolGrants: { tools: ["mcp:gmail:*"], interruptOn: ["mcp:gmail:send_email"] },
+      ignoredToolGrants: {
+        keys: ["tools", "interruptOn"],
+        tools: ["mcp:gmail:*"],
+        interruptOn: ["mcp:gmail:send_email"],
+      },
     });
+  });
+
+  it("names the legacy mcp alias and reports empty declarations with no refs", async () => {
+    const dir = await seedUserSkills([
+      { id: "alias", frontmatter: "name: alias\ndescription: Old key.\nmcp: [mcp:x:*]" },
+      { id: "empty", frontmatter: "name: empty\ndescription: Nothing granted.\ntools: []" },
+    ]);
+    const skills = await loadUserSkills(dir);
+
+    expect(skills.get("alias")?.ignoredToolGrants).toEqual({ keys: ["mcp"], tools: ["mcp:x:*"], interruptOn: [] });
+    expect(skills.get("empty")?.ignoredToolGrants).toEqual({ keys: ["tools"], tools: [], interruptOn: [] });
   });
 
   it("reports no ignored grants for skills that declare none, or that the user does not own", async () => {

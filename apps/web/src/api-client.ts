@@ -1028,7 +1028,11 @@ export interface SkillCatalogEntryInfo {
   linked?: boolean;
   linkTarget?: string;
   /** Grants the skill's SKILL.md still declares; skills cannot grant tools, so these are inert. */
-  ignoredToolGrants?: { tools: string[]; interruptOn: string[] };
+  ignoredToolGrants?: {
+    keys: Array<"tools" | "mcp" | "interruptOn">;
+    tools: string[];
+    interruptOn: string[];
+  };
   enabled: boolean;
   /** Ids of the agents that mount this skill; an unclaimed skill is Pizza Bot's own. */
   usedBy?: string[];
