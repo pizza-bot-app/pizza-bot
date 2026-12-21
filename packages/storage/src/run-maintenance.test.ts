@@ -41,6 +41,112 @@ describe("previewOf / firstTextByRole", () => {
   });
 });
 
+describe("previewOf markdown stripping", () => {
+  const preview = (text: string) => previewOf([ai("a1", text)]).lastMessage;
+
+  it.each([
+    ["headings", "## Lisbon Offsite\n\nMarch 12-13", "Lisbon Offsite March 12-13"],
+    ["closed headings", "# Summary ##\nDone", "Summary Done"],
+    ["bold", "**Verdict:** Reasonable, __really__", "Verdict: Reasonable, really"],
+    ["italic", "An *important* and _subtle_ point", "An important and subtle point"],
+    ["nested emphasis", "***Both*** and **bold with *italic***", "Both and bold with italic"],
+    ["partly bold words", "**S**pecific goals", "Specific goals"],
+    ["emphasis across a soft line break", "**two\nlines** here", "two lines here"],
+    ["inline code", "Run `npm test` now", "Run npm test now"],
+    ["markers inside inline code", "Use `**kwargs` and `a * b`", "Use **kwargs and a * b"],
+    ["inline code holding a backtick", "Type `` a`b `` here", "Type a`b here"],
+    ["links", "See [the docs](https://example.com/a_b_c) first", "See the docs first"],
+    ["links with a title", 'See [docs](https://example.com "The docs").', "See docs."],
+    ["links with parentheses", "[Pizza](https://example.com/Pizza_(food)) is good", "Pizza is good"],
+    ["emphasized links", "**[Report](https://example.com)** is ready", "Report is ready"],
+    ["images", "![A chart](chart.png) shows growth", "A chart shows growth"],
+    ["images without alt text", "![](chart.png) Growth", "Growth"],
+    ["linked images", "[![Build](badge.svg)](https://example.com) passing", "Build passing"],
+    ["bullet lists", "- one\n* two\n+ three\n  - nested", "one two three nested"],
+    ["ordered lists", "1. one\n2) two\n10. ten", "one two ten"],
+    ["blockquotes", "> quoted\n> > deeper\n\nreply", "quoted deeper reply"],
+    ["quoted lists", "> - **one**\n> - two", "one two"],
+    ["thematic breaks", "Before\n\n---\n\n* * *\n\nAfter", "Before After"],
+    ["fenced code", "Run:\n\n```bash\nnpm ci\n```\n\nDone", "Run: npm ci Done"],
+    ["markers inside fenced code", "```py\n# note\nf(**a, **b)\n```", "# note f(**a, **b)"],
+    ["tilde fences around backtick fences", "~~~md\n```\nx\n```\n~~~", "``` x ```"],
+    ["quoted fences", "> ```\n> code\n> ```\n> **after**", "code after"],
+    ["an unclosed fence", "```js\nconst a_b = 1;", "const a_b = 1;"],
+    [
+      "tables",
+      "| Plan | Price |\n| :--- | ---: |\n| **Basic** | $5 |\n\nPick one | or not",
+      "Plan Price Basic $5 Pick one | or not",
+    ],
+    ["tables without outer pipes", "Plan | Price\n--- | ---\nBasic | $5", "Plan Price Basic $5"],
+    ["escaped pipes in tables", "| Op |\n|---|\n| a \\| b |", "Op a | b"],
+    ["escaped markers", "\\*not italic\\* and snake\\_case", "*not italic* and snake_case"],
+    ["CRLF line endings", "# Title\r\n\r\n- **one**\r\n- two\r\n", "Title one two"],
+  ])("strips %s", (_name, markdown, expected) => {
+    expect(preview(markdown)).toBe(expected);
+  });
+
+  it.each([
+    "The report is ready.",
+    "Rename user_id to account_id",
+    "a_b_c and _private_name stay",
+    "2 * 3 * 4 = 24",
+    "2*3*4 = 24 and 2**3**2 = 512",
+    "C# and F# are languages",
+    "#123 is fixed, see #456",
+    "*",
+    "Rated 4* overall",
+    "Match *.ts and *.js",
+    "Pass *args and **kwargs",
+    "ls | grep foo",
+    "Either this | or that",
+    "https://example.com/some_long_path/_next_/a_b?x_y=1",
+    "An array[0] and a [note] (not a link)",
+    "[draft](needs more work)",
+    "-5 degrees, 3.5 stars",
+    "An unmatched ` backtick",
+    "C:\\temp\\new and \\\\server\\share",
+    "a < b and c > d",
+  ])("keeps plain text unchanged: %s", (text) => {
+    expect(preview(text)).toBe(text);
+  });
+
+  it("spends the length limit on visible text", () => {
+    const link = `[${"a".repeat(100)}](https://example.com/${"b".repeat(200)})`;
+    expect(preview(`## **${link}** ${"c".repeat(39)}`)).toBe(`${"a".repeat(100)} ${"c".repeat(39)}`);
+    expect(preview(`**${"x".repeat(141)}**`)).toBe(`${"x".repeat(140)}…`);
+  });
+
+  it("keeps the raw text when a message has nothing but markers", () => {
+    const messages = [human("h1", "older"), ai("a1", "---")];
+    expect(previewOf(messages)).toEqual({ lastMessage: "---", lastMessageRole: "ai" });
+  });
+
+  it.each([
+    ..."*_`[](|#",
+    "*a ",
+    "a* ",
+    "**a _b ",
+    "[a](",
+    "[a](b ",
+    "![",
+    "> ",
+    "- ",
+    "1. ",
+    "https://",
+    "` a` ",
+    "``|\\",
+    "|x",
+    "|-",
+  ])("handles a long run of %j without stalling", (unit) => {
+    const run = unit.repeat(Math.ceil(200_000 / unit.length));
+    const startedAt = performance.now();
+    for (const text of [`${run}x`, `x${run}`, `\` ${run}x\``, `|x|\n|-|\n${run}`]) {
+      expect(preview(text)).toBeTruthy();
+    }
+    expect(performance.now() - startedAt).toBeLessThan(2_000);
+  });
+});
+
 describe("RunMaintenance", () => {
   let app: AppDatabase;
   let titleCalls: Array<[string, string]>;
@@ -77,6 +183,12 @@ describe("RunMaintenance", () => {
     expect(row!.lastMessage).toBe("Here is one.");
     expect(row!.lastMessageRole).toBe("ai");
     expect(app.search.search("anchovy").some((h) => h.threadId === "t1")).toBe(true);
+  });
+
+  it("stores a markdown reply as a plain-text preview", async () => {
+    const { rm } = make([human("h1", "plan?"), ai("a1", "## Plan\n\n**Verdict:** go")]);
+    await rm.reindexThread("t1");
+    expect(app.threadStore.get("t1")!.lastMessage).toBe("Plan Verdict: go");
   });
 
   it("generates a title from the first exchange while the title is still default", async () => {
