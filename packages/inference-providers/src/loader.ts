@@ -15,6 +15,7 @@ import { LlmtrLangChainModelProvider } from "./providers/llmtr.js";
 import { MorseLangChainModelProvider } from "./providers/morse.js";
 import { AtlaraLangChainModelProvider } from "./providers/atlara.js";
 import { InferLangChainModelProvider } from "./providers/infer.js";
+import { ScrokroadLangChainModelProvider } from "./providers/scrokroad.js";
 import { LiteLLMLangChainModelProvider } from "./providers/litellm.js";
 import { OllamaLangChainModelProvider } from "./providers/ollama.js";
 import { LlamaAppLangChainModelProvider, LlamaCppLangChainModelProvider } from "./providers/llamacpp.js";
@@ -36,6 +37,7 @@ const FACTORIES: readonly ProviderFactory[] = [
   () => new MorseLangChainModelProvider(),
   () => new AtlaraLangChainModelProvider(),
   () => new InferLangChainModelProvider(),
+  () => new ScrokroadLangChainModelProvider(),
   () => new LiteLLMLangChainModelProvider(),
   () => new OllamaLangChainModelProvider(),
   () => new LlamaCppLangChainModelProvider(),
