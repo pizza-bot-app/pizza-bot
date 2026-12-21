@@ -187,6 +187,12 @@ check on `block` or when the review could not finish. Findings arrive as inline
 comments; the verdict and the reviewer's summary go in a single comment that each
 push rewrites.
 
+A `ship` must account for every changed file except tests, snapshots, lockfiles,
+and images. `agent-review-verdict.sh` gives the reviewer that list and checks the
+answer against it. If files are missing, the same session is sent back once to
+read them; if any are still missing, the check fails as "incomplete" rather than
+"blocked".
+
 Three workflows, split by what GitHub is willing to hand a run:
 
 | Workflow | Fires on | Reaches a fork's pull request |
@@ -209,12 +215,12 @@ Dependabot pull requests fail `agent-review`, because Dependabot gets its own
 secret store; `audit.yml` already covers a lockfile bump, so a maintainer
 admin-merges them once the CI checks pass.
 
-Both workflows pin `global.anthropic.claude-opus-5-5`. Pinning the full model ID
+Both workflows pin `global.anthropic.claude-sonnet-5-6`. Pinning the full model ID
 matters: left unpinned, Claude Code derives a region-prefixed profile from
 `AWS_REGION` and would call a `us.` one instead. Pinning does not confine a run
-to that one model, though — a review also invokes Haiku and Sonnet for background
+to that one model, though — a review also invokes other models for background
 tasks, which is why the invocation policy covers every inference profile rather
-than naming Opus alone. `claude.yml` also verifies the
+than naming the pinned model alone. `claude.yml` also verifies the
 commenting actor has write access before the credentials step, because the action
 enforces that itself only afterwards — on a public repository any comment carrying
 the trigger phrase otherwise mints a role session first.

@@ -54,6 +54,7 @@ jobs:
       id-token: write
     outputs:
       result: ${{ steps.review.outputs.structured_output }}
+      follow-up: ${{ steps.follow-up.outputs.structured_output }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -103,28 +104,30 @@ jobs:
       # sandbox refuses its step summary write, and the warning reads as a failed run.
       - id: prompt
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
         run: |
+          eof=$(openssl rand -hex 16)
           {
-            echo "text<<PROMPT_EOF"
-            sed "s|{{PR}}|$GITHUB_REPOSITORY/pull/$PR|g" .github/prompts/agent-review.md
-            echo "PROMPT_EOF"
+            echo "text<<$eof"
+            bash .github/scripts/agent-review-verdict.sh prompt
+            echo "$eof"
           } >> "$GITHUB_OUTPUT"
 
       - id: review
         uses: anthropics/claude-code-action@v1
-        env:
+        env: &review_env
           # Strips cloud credentials from the environment of every command
           # Claude runs; see the trust boundary note above. GITHUB_TOKEN
           # survives the scrub.
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
           PIZZA_DATA_ROOT: ${{ runner.temp }}/pizza-data
-        with:
+        with: &review_with
           github_token: ${{ secrets.GITHUB_TOKEN }}
           use_bedrock: "true"
           plugin_marketplaces: "https://github.com/anthropics/claude-code.git"
           plugins: "code-review@claude-code-plugins"
-          prompt: ${{ steps.prompt.outputs.text }}
+          prompt: ${{ steps.missed.outputs.prompt || steps.prompt.outputs.text }}
           # --allowedTools REPLACES the action's default tool set, so the
           # subagent tool the review skill starts its reviewers with, the read
           # tools, and the inline-comment MCP tool (started only when named here)
@@ -134,14 +137,42 @@ jobs:
           #
           # Pinning the full model ID stops Claude Code from deriving a us.
           # profile from AWS_REGION. It does not confine the run to one model:
-          # background tasks also invoke Haiku and Sonnet, inheriting the
+          # background tasks also invoke other models, inheriting the
           # global. prefix, so the role's policy must allow those profiles too.
           claude_args: |
-            --model global.anthropic.claude-opus-5-5
+            --model global.anthropic.claude-sonnet-5-6
             --max-turns 120
+            ${{ steps.missed.outputs.prompt && format('--resume {0}', steps.review.outputs.session_id) || '' }}
             --allowedTools "Agent,Task,Skill,Glob,Grep,LS,Read,Write,mcp__playwright,mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(npx vitest:*),Bash(npx tsx:*),Bash(npx tsc:*),Bash(npm test:*),Bash(npm run:*)"
             ${{ steps.ui.outputs.started == 'true' && format('--mcp-config ''{0}'' --append-system-prompt-file .github/prompts/ui-screenshots.md', steps.ui.outputs.mcp_config) || '' }}
             --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["ship","block"]},"blocking_findings":{"type":"integer","minimum":0},"summary":{"type":"string"},"files_reviewed":{"type":"array","items":{"type":"string"}}},"required":["verdict","blocking_findings","summary","files_reviewed"],"additionalProperties":false}'
+
+      # A ship verdict that leaves out a required file fails the gate, so the
+      # same session is sent back once, for those files only. steps.missed is
+      # empty in the first run, which is what lets both share one `with`.
+      - id: missed
+        name: Find files the review left out
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          RESULT: ${{ steps.review.outputs.structured_output }}
+        run: |
+          # The action posts everything in this file when a session ends, so
+          # the follow-up would post the first session's comments again.
+          rm -f /tmp/inline-comments-buffer.jsonl
+          eof=$(openssl rand -hex 16)
+          {
+            echo "prompt<<$eof"
+            bash .github/scripts/agent-review-verdict.sh follow-up
+            echo "$eof"
+          } >> "$GITHUB_OUTPUT"
+
+      - id: follow-up
+        name: Review the files left out
+        if: steps.missed.outputs.prompt != ''
+        uses: anthropics/claude-code-action@v1
+        env: *review_env
+        with: *review_with
 
       - if: always() && steps.ui.outputs.started == 'true'
         uses: ./.github/actions/ui-shots-post
@@ -172,6 +203,7 @@ jobs:
       pull-requests: write
     env:
       RESULT: ${{ needs.review.outputs.result }}
+      FOLLOW_UP: ${{ needs.review.outputs.follow-up }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PR: ${{ github.event.pull_request.number }}
     steps:
