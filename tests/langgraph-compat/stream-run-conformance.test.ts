@@ -502,6 +502,88 @@ describe("streamRun tool surface", () => {
     expect(toolEvents(chunks).some((e) => e.name === "task")).toBe(false);
     expect(sends).toBe(0);
   });
+
+  it("dispatches a subagent from eval without offering it ask_user", async () => {
+    const model = new ScriptedModel([
+      callTool("eval-ask-1", "eval", {
+        code: `await task({ description: "answer", subagentType: "specialist" })`,
+      }),
+      new AIMessage({ content: "fact" }),
+      new AIMessage({ content: "Done." }),
+    ]);
+    const chunks = await runOnce(model, {
+      agents: agentCatalog("specialist", "Answers facts.", "Answer the fact.", []),
+    });
+    expect(toolOutput(chunks, "eval-ask-1", "eval")).toContain("fact");
+    expect(rootInterrupts(chunks)).toEqual([]);
+    // Binding order: root turn, the eval-dispatched subagent, root's final turn.
+    expect(model.boundToolSets[0]).toContain("ask_user");
+    expect(model.boundToolSets[1]).not.toContain("ask_user");
+  });
+});
+
+describe("streamRun ask_user", () => {
+  const respond = (interruptId: string, message: string): RunInput => ({
+    command: { interruptId, decisions: [{ decision: "respond", message }] },
+  });
+  const askUser = (id: string, question: string) => callTool(id, "ask_user", { question });
+  const actionRequests = (interrupt: { value: unknown } | undefined) =>
+    (interrupt?.value as { actionRequests?: Array<{ name: string; args: unknown }> } | undefined)?.actionRequests;
+
+  it("pauses the orchestrator for a free-text answer that returns as the tool result", async () => {
+    const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+      model: new ScriptedModel([askUser("ask-1", "Window or aisle?"), new AIMessage({ content: "Booked aisle." })]),
+      checkpointer: new MemorySaver(),
+    });
+    const threadId = newThread("ask_root");
+    const paused = await collect(agent.streamRun(say("book a seat"), { threadId }));
+    const [interrupt] = rootInterrupts(paused);
+    expect(actionRequests(interrupt)).toEqual([{ name: "ask_user", args: { question: "Window or aisle?" }, description: expect.any(String) }]);
+    expect((interrupt!.value as { reviewConfigs?: unknown }).reviewConfigs).toEqual([
+      { actionName: "ask_user", allowedDecisions: ["respond"] },
+    ]);
+    expect((await agent.getState(threadId)).awaitingInput).toBe(true);
+
+    const resumed = await collect(agent.streamRun(respond(interrupt!.id, "Aisle"), { threadId }));
+    expect(toolOutput(resumed, "ask-1", "ask_user")).toBe("");
+    const messages = lastRootValues(resumed)?.messages as Array<{ content: unknown; tool_call_id?: string; status?: string }>;
+    expect(messages.find((m) => m.tool_call_id === "ask-1")).toMatchObject({ content: "Aisle", status: "success" });
+    expect(messages.at(-1)?.content).toBe("Booked aisle.");
+  });
+
+  it("resumes a subagent's question in place, keeping the work it did before asking", async () => {
+    let lookups = 0;
+    const lookup = tool(() => {
+      lookups++;
+      return "three flights";
+    }, { name: "travel__search", description: "search flights", schema: z.object({}) });
+    const model = new ScriptedModel([
+      delegate("task-ask", "book a flight"),
+      callTool("search-1", "travel__search"),
+      askUser("ask-sub-1", "Morning or evening?"),
+      new AIMessage({ content: "Booked the evening flight." }),
+      new AIMessage({ content: "Your evening flight is booked." }),
+    ]);
+    const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+      model,
+      tools: { "mcp:travel:search": lookup },
+      catalog: { travel: ["search"] },
+      agents: agentCatalog("specialist", "Books travel.", "Book it.", ["mcp:travel:search"]),
+      checkpointer: new MemorySaver(),
+    });
+    const threadId = newThread("ask_sub");
+    const paused = await collect(agent.streamRun(say("book me a flight"), { threadId }));
+    const interrupts = rootInterrupts(paused);
+    expect(interrupts).toHaveLength(1);
+    expect(actionRequests(interrupts[0])?.[0]).toMatchObject({ name: "ask_user", args: { question: "Morning or evening?" } });
+    expect(paused.some((c) => c.mode === "tools" && (c.data as { event?: string }).event === "on_tool_error")).toBe(false);
+
+    const resumed = await collect(agent.streamRun(respond(interrupts[0]!.id, "Evening"), { threadId }));
+    expect(lookups).toBe(1);
+    const messages = lastRootValues(resumed)?.messages as Array<{ content: unknown; tool_call_id?: string }>;
+    expect(messages.find((m) => m.tool_call_id === "task-ask")?.content).toBe("Booked the evening flight.");
+    expect(messages.at(-1)?.content).toBe("Your evening flight is booked.");
+  });
 });
 
 describe("streamRun replay after the output limit", () => {

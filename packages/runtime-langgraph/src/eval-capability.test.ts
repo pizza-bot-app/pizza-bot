@@ -214,9 +214,10 @@ describe("Pizza Bot graph assembly", () => {
     const subagentParams = dispatchedRoster()[0]!;
     expect(subagentParams).toEqual(
       expect.objectContaining({
-        tools: [send],
+        tools: [send, expect.objectContaining({ name: "ask_user" })],
         interruptOn: {
           outlook__send: { allowedDecisions: ["approve", "edit", "reject"] },
+          ask_user: { allowedDecisions: ["respond"] },
         },
       }),
     );

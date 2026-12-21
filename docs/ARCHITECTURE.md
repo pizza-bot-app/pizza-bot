@@ -273,7 +273,10 @@ in `core/src/protocol-types.ts`:
   The packaged server emits the worker as a second esbuild entry beside `index.js`,
   since both resolve the QuickJS wasm as a sibling file.
   The QuickJS guest has no filesystem of its own. Its bridges are the `task()` global
-  and the `tools.*` namespace, into which the runtime exposes exactly the
+  and the `tools.*` namespace. A pause can't suspend guest code, so `task()`
+  refuses a subagent whose tools need approval, and the subagents it does start are
+  not offered `ask_user` (`NO_ASK_USER_CONFIG_KEY`, `ask-user.ts`). The namespace
+  exposes exactly the
   DeepAgents filesystem tools (`ls`/`read_file`/`glob`/`grep`/`write_file`/
   `edit_file`) as camelCase functions. Paging a large file through `read_file`'s
   `offset`/`limit` inside `eval` is how bulk data is processed without entering the
@@ -309,6 +312,14 @@ in `core/src/protocol-types.ts`:
   decision back as a resume run (`command: { resume: { [interruptId]: answer } }`)
   → a `ResumeCommand` → `Command({ resume })`. Because a node re-runs from the
   top on resume, pre-interrupt tool side effects must be idempotent.
+- **`ask_user`** (`runtime-langgraph/src/ask-user.ts`): every checkpointed agent —
+  the orchestrator, an agent thread's root agent, a background check-in, a graph's
+  agent node, and each subagent — holds `ask_user`, paused by the same middleware
+  with only `respond` allowed. The typed answer becomes the tool's result, so a
+  subagent that asks resumes in place under its `task` call instead of returning
+  early and losing its work. A pause marks the thread `awaitingAction` like an
+  approval, so it lists under Waiting; the chat shows a question card in place of
+  the open tool card.
 - **Agent roster**: there is one selectable identity, the built-in **Pizza Bot**,
   which is the orchestrator. The `task` roster is exactly the ready subagents:
   DeepAgents' `general-purpose` subagent is disabled, because it heads the roster
@@ -570,8 +581,7 @@ repeat.
 The work thread has the owner's `agentId` and `background: true`, and runs the
 agent with the ambient tools (`runtime-langgraph/src/ambient-tools.ts`):
 `update_todo` writes the timeline, `notify_user` posts an update on it,
-`ask_user` pauses through `HumanInTheLoopMiddleware` with only `respond`
-allowed, `snooze_until` sets the Todo aside, and `read_origin_conversation`
+`ask_user` (shared with every agent, §4) asks the user and waits, `snooze_until` sets the Todo aside, and `read_origin_conversation`
 returns the newest messages of the Todo's origin conversation (at most 30, each
 cut to 2,000 characters, within 16,000 in all), framed as a record like the
 check-in prompt. It reads no other thread; a work thread is never accepted as

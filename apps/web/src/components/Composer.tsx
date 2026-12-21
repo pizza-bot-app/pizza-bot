@@ -324,7 +324,7 @@ export function Composer({
           onCompositionEnd={() => (composing.current = false)}
           placeholder={
             interrupted
-              ? "Queue until approval is resolved…"
+              ? "Queue until you respond above…"
               : streaming
               ? "Steer… Enter to queue, ⌘/Ctrl+Enter to send now"
               : `Message ${recipientName}…`
@@ -391,7 +391,7 @@ export function Composer({
               aria-label={streaming || interrupted ? "Queue message" : "Send message"}
               title={
                 interrupted
-                  ? "Queue until approval is resolved"
+                  ? "Queue until you respond above"
                   : streaming
                     ? "Queue for next turn (⌘/Ctrl+Enter to send now)"
                     : "Send"

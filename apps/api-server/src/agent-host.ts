@@ -149,15 +149,20 @@ function stateAwaitsAction(state: ThreadState): boolean {
   return (state.tasks ?? []).some((task) => task.interrupts.length > 0);
 }
 
+/** Root and subgraph interrupts, once each: a subagent's pause appears in both. */
+function pendingInterrupts(state: ThreadState): Array<{ id: string; value: unknown }> {
+  const byId = new Map<string, { id: string; value: unknown }>();
+  for (const interrupt of [
+    ...(state.interrupts ?? []),
+    ...(state.tasks ?? []).flatMap((task) => task.interrupts),
+  ]) {
+    if (!byId.has(interrupt.id)) byId.set(interrupt.id, interrupt);
+  }
+  return [...byId.values()];
+}
+
 function interruptIdsOf(state: ThreadState): string[] {
-  return [
-    ...new Set([
-      ...(state.interrupts ?? []).map((interrupt) => interrupt.id),
-      ...(state.tasks ?? []).flatMap((task) =>
-        task.interrupts.map((interrupt) => interrupt.id),
-      ),
-    ]),
-  ];
+  return pendingInterrupts(state).map((interrupt) => interrupt.id);
 }
 
 /** What a paused run waits on: an `ask_user` question, or the gated tools awaiting approval. */
@@ -681,7 +686,7 @@ export class AgentHost {
             if (background) {
               await this.isolated("record a check-in pause", async () => {
                 const state = await (await this.threadGraph(threadId)).getState(threadId);
-                this.todoService.recordPause(threadId, pauseOf(state.interrupts));
+                this.todoService.recordPause(threadId, pauseOf(pendingInterrupts(state)));
               });
             }
             await this.runMaintenance.reindexThread(threadId);

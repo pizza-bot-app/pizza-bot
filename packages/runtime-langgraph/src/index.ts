@@ -46,7 +46,8 @@ import { createWorkerCodeInterpreterMiddleware } from "./code-interpreter-middle
 import { taskDispatchMiddleware } from "./task-dispatch-middleware.js";
 import { OWNED_TODO_PROMPT, ownedTodoTools } from "./owned-todo-tools.js";
 import { todoTools } from "./todo-tools.js";
-import { AMBIENT_INTERRUPT_ON, AMBIENT_PROMPT, ambientTools } from "./ambient-tools.js";
+import { AMBIENT_PROMPT, ambientTools } from "./ambient-tools.js";
+import { ASK_USER_INTERRUPT_ON, askUserGuardMiddleware, askUserTool, gatesApproval } from "./ask-user.js";
 import { toLangGraphInput, withoutResentTurn } from "./run-input.js";
 import { LangGraphThreadGraph, contentText, type CompiledGraph } from "./thread-graph.js";
 
@@ -264,7 +265,10 @@ export async function resolveAgentSubagents(
       if (!model) throw new Error("no model resolved");
       // Declarative subagents bypass createDeepAgent's per-subagent defaults, so
       // filesystem and skills middleware are mounted here, on the shared backend.
-      const middleware: unknown[] = [createFilesystemMiddleware({ backend })];
+      const middleware: unknown[] = [
+        ...(deps.checkpointer ? [askUserGuardMiddleware()] : []),
+        createFilesystemMiddleware({ backend }),
+      ];
       const skillSources = collectSkillPaths(agent.skills, deps.skills);
       if (skillSources.length > 0) {
         middleware.push(createSkillsMiddleware({ backend, sources: skillSources }));
@@ -285,8 +289,14 @@ export async function resolveAgentSubagents(
       }
       middleware.push(...subagentPromptCaching());
       const who = `agent "${agent.id}"`;
-      const tools = resolveToolRefs(mcpToolRefs(agent.declaredTools), deps, who);
-      const interruptOn = qualifyInterruptOn(agent.interruptOn, deps.catalog, who, logger);
+      const tools = [
+        ...resolveToolRefs(mcpToolRefs(agent.declaredTools), deps, who),
+        ...(deps.checkpointer ? [askUserTool()] : []),
+      ];
+      const interruptOn = {
+        ...qualifyInterruptOn(agent.interruptOn, deps.catalog, who, logger),
+        ...(deps.checkpointer ? ASK_USER_INTERRUPT_ON : {}),
+      };
       return {
         name: agent.id,
         description: agent.description,
@@ -294,7 +304,7 @@ export async function resolveAgentSubagents(
         model,
         tools,
         middleware,
-        ...(interruptOn && Object.keys(interruptOn).length > 0 ? { interruptOn } : {}),
+        ...(Object.keys(interruptOn).length > 0 ? { interruptOn } : {}),
       } as unknown as SubAgent;
     } catch (err) {
       logger?.warn(
@@ -384,7 +394,7 @@ async function assemblePizzaBot(systemPrompt: string, deps: RuntimeDeps): Promis
   // The sandbox's task() global only has somewhere to dispatch when subagents exist.
   middleware.push(await codeInterpreterMiddleware(
     Boolean(subagents?.length),
-    (subagents ?? []).filter((subagent) => subagent.interruptOn).map((subagent) => subagent.name),
+    (subagents ?? []).filter((subagent) => gatesApproval(subagent.interruptOn)).map((subagent) => subagent.name),
   ));
 
   const params: Record<string, unknown> = {
@@ -395,7 +405,11 @@ async function assemblePizzaBot(systemPrompt: string, deps: RuntimeDeps): Promis
   if (model) params.model = model;
   if (deps.checkpointer) params.checkpointer = deps.checkpointer;
   if (deps.store) params.store = deps.store;
-  if (deps.todos) params.tools = [...todoTools(deps.todos)];
+  params.tools = [
+    ...(deps.todos ? todoTools(deps.todos) : []),
+    ...(deps.checkpointer ? [askUserTool()] : []),
+  ];
+  if (deps.checkpointer) params.interruptOn = ASK_USER_INTERRUPT_ON;
   const rootSkills = collectSkillPaths(deps.rootSkills, deps.skills);
   if (rootSkills.length > 0) params.skills = rootSkills;
 
@@ -482,12 +496,8 @@ export async function createAgentRootAgent(
   const who = `agent "${agent.id}"`;
   const { ambient, ownedTodos } = options;
   if (!deps.model) throw new Error(`${who}: no model resolved`);
-  const interruptOn = {
-    ...qualifyInterruptOn(agent.interruptOn, deps.catalog, who, deps.logger),
-    ...(ambient ? AMBIENT_INTERRUPT_ON : {}),
-  };
-  const approvals = Object.keys(interruptOn).length > 0 ? interruptOn : undefined;
-  if (approvals && !deps.checkpointer) {
+  const declared = qualifyInterruptOn(agent.interruptOn, deps.catalog, who, deps.logger);
+  if (declared && Object.keys(declared).length > 0 && !deps.checkpointer) {
     throw new Error(`${who} declares interruptOn; a checkpointer is required for HITL but none was provided.`);
   }
   const agentMemoryDir = deps.agentMemoryDir ? agentMemoryPath(deps.agentMemoryDir, agent.id) : undefined;
@@ -519,7 +529,7 @@ export async function createAgentRootAgent(
         backend,
       )
     : undefined;
-  if (roster?.some((subagent) => (subagent as { interruptOn?: unknown }).interruptOn) && !deps.checkpointer) {
+  if (roster?.some((subagent) => gatesApproval(subagent.interruptOn)) && !deps.checkpointer) {
     throw new Error(`${who} delegates to an agent that declares interruptOn; a checkpointer is required for HITL.`);
   }
   // Always mounted: with an empty roster it replaces DeepAgents' default by name, removing `task`.
@@ -527,7 +537,7 @@ export async function createAgentRootAgent(
   if (hasEvalTool(agent.declaredTools)) {
     middleware.push(await codeInterpreterMiddleware(
       Boolean(roster?.length),
-      (roster ?? []).filter((subagent) => subagent.interruptOn).map((subagent) => subagent.name),
+      (roster ?? []).filter((subagent) => gatesApproval(subagent.interruptOn)).map((subagent) => subagent.name),
     ));
   }
 
@@ -541,9 +551,11 @@ export async function createAgentRootAgent(
       ...resolveToolRefs(mcpToolRefs(agent.declaredTools), deps, who),
       ...(ambient ? ambientTools(ambient) : []),
       ...(ownedTodos ? ownedTodoTools(ownedTodos, agent.id) : []),
+      ...(deps.checkpointer ? [askUserTool()] : []),
     ],
   };
-  if (approvals) params.interruptOn = approvals;
+  const interruptOn = { ...declared, ...(deps.checkpointer ? ASK_USER_INTERRUPT_ON : {}) };
+  if (Object.keys(interruptOn).length > 0) params.interruptOn = interruptOn;
   if (agentMemoryDir) params.memory = [AGENT_MEMORY_FILE];
   if (deps.checkpointer) params.checkpointer = deps.checkpointer;
   if (deps.store) params.store = deps.store;
