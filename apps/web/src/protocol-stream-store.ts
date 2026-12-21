@@ -77,6 +77,7 @@ interface ThreadEntry {
   threadId: string;
   client: Client;
   controller: StreamController<DefaultValues>;
+  transport: HttpAgentServerAdapter;
   release: () => void;
   unsub: Array<() => void>;
   needsInitialBinding: boolean;
@@ -88,6 +89,8 @@ interface ThreadEntry {
   runId?: string;
   queued: QueuedSteer[];
   steerCancellationPending: boolean;
+  // An approval or answer still being sent; closing the transport would abort it.
+  respondsInFlight: number;
   // HITL resumes require one decision per gated call in the current interrupt.
   pendingInterruptCount?: number;
   // Replayed delegation timestamps reflect page load, not actual execution.
@@ -155,6 +158,8 @@ export class ProtocolStreamStore {
   private readonly activeRunThreads = new Set<string>();
   private readonly pendingRunThreads: string[] = [];
   private readonly pendingRunThreadSet = new Set<string>();
+  /** Input queued behind a released paused thread's approval, restored when it reattaches. */
+  private readonly parkedQueues = new Map<string, QueuedSteer[]>();
   private knownSnapshot: string[] = [];
   private runningSnapshot: string[] = [];
   private readonly apiBase = resolveApiBase();
@@ -329,17 +334,20 @@ export class ProtocolStreamStore {
       threadId,
       client,
       controller,
+      transport,
       release,
       unsub,
       needsInitialBinding: !serverBacked,
       draftHydration,
       hydrationStatus: "unattached",
-      queued: [],
+      queued: this.parkedQueues.get(threadId) ?? [],
       steerCancellationPending: false,
+      respondsInFlight: 0,
       liveDelegationIds: new Set(),
       delegationCompletedAt: new Map(),
       lastAccessed: Date.now(),
     };
+    this.parkedQueues.delete(threadId);
     this.entries.set(threadId, e);
     this.evictInactiveControllers(threadId);
     return e;
@@ -347,6 +355,7 @@ export class ProtocolStreamStore {
 
   disposeThread(threadId: string): void {
     this.disposeController(threadId);
+    this.parkedQueues.delete(threadId);
     this.activeRunThreads.delete(threadId);
     this.pendingRunThreadSet.delete(threadId);
     this.persistedThreadIds.delete(threadId);
@@ -363,52 +372,46 @@ export class ProtocolStreamStore {
     if (!entry) return;
     for (const unsub of entry.unsub) unsub();
     entry.release();
+    // The SDK's dispose waits seconds on a paused thread's parked pump before it
+    // aborts the SSE fetches; closing the transport we own frees the sockets now.
+    void entry.transport.close().catch(() => undefined);
+    if (entry.queued.length > 0) this.parkedQueues.set(threadId, entry.queued);
     this.entries.delete(threadId);
   }
 
   private disposeIdleController(threadId: string): void {
     const entry = this.entries.get(threadId);
-    if (!entry) return;
-    const status = this.slices.get(threadId)?.status;
-    if (
-      entry.runId ||
-      this.activeRunThreads.has(threadId) ||
-      entry.hydrationPromise ||
-      entry.steerCancellationPending ||
-      entry.queued.length > 0 ||
-      (this.listeners.get(threadId)?.size ?? 0) > 0 ||
-      status === "streaming" ||
-      status === "interrupted"
-    ) {
-      return;
-    }
-    this.disposeController(threadId);
+    // A paused thread's controller holds two SSE sockets until disposed; its
+    // waiting state comes from the server's thread rows, and reopening rehydrates.
+    if (entry && this.releasable(threadId, entry)) this.disposeController(threadId);
   }
 
-  // Bound live controllers: evict only fully-idle, unobserved threads (their
-  // slice survives for reopen; the SDK rehydrates from the server on demand).
+  // Bound live controllers: evict only unobserved threads with no run in flight
+  // (their slice survives for reopen; the SDK rehydrates from the server on demand).
   private evictInactiveControllers(preserveThreadId?: string): void {
     if (this.entries.size <= this.maxInactiveControllers) return;
     const candidates = [...this.entries.entries()]
-      .filter(([threadId, entry]) => {
-        if (threadId === preserveThreadId) return false;
-        const status = this.slices.get(threadId)?.status;
-        return (
-          !entry.runId &&
-          !this.activeRunThreads.has(threadId) &&
-          !entry.hydrationPromise &&
-          !entry.steerCancellationPending &&
-          entry.queued.length === 0 &&
-          (this.listeners.get(threadId)?.size ?? 0) === 0 &&
-          status !== "streaming" &&
-          status !== "interrupted"
-        );
-      })
+      .filter(([threadId, entry]) => threadId !== preserveThreadId && this.releasable(threadId, entry))
       .sort(([, left], [, right]) => left.lastAccessed - right.lastAccessed);
     for (const [threadId] of candidates) {
       if (this.entries.size <= this.maxInactiveControllers) break;
       this.disposeController(threadId);
     }
+  }
+
+  private releasable(threadId: string, entry: ThreadEntry): boolean {
+    const status = this.slices.get(threadId)?.status;
+    return (
+      !entry.runId &&
+      !this.activeRunThreads.has(threadId) &&
+      !entry.hydrationPromise &&
+      !entry.steerCancellationPending &&
+      entry.respondsInFlight === 0 &&
+      // Input queued behind an approval cannot drain until the interrupt clears, so it can be parked.
+      (entry.queued.length === 0 || status === "interrupted") &&
+      (this.listeners.get(threadId)?.size ?? 0) === 0 &&
+      status !== "streaming"
+    );
   }
 
   private recompute(threadId: string): void {
@@ -525,6 +528,13 @@ export class ProtocolStreamStore {
     this.slices.set(threadId, next);
     const set = this.listeners.get(threadId);
     if (set) for (const l of set) l();
+    // A resumed or rejoined run can settle without the SDK calling onCompleted.
+    if (prev?.status === "streaming" && next.status !== "streaming") {
+      queueMicrotask(() => {
+        this.disposeIdleController(threadId);
+        this.evictInactiveControllers();
+      });
+    }
     // Global subscribers derive only thread membership and streaming status.
     if (!prev || prev.status !== next.status) {
       for (const l of this.globalListeners) l();
@@ -567,6 +577,8 @@ export class ProtocolStreamStore {
       } finally {
         e.hydrationPromise = undefined;
         this.recompute(threadId);
+        // A queue parked behind an approval that was answered elsewhere can run now.
+        this.drainQueued(threadId);
         // Its subscriber may have unmounted while hydration held the controller.
         this.disposeIdleController(threadId);
       }
@@ -855,7 +867,14 @@ export class ProtocolStreamStore {
     const count = e.pendingInterruptCount ?? 1;
     // The middleware rejects a batch whose decision count does not match.
     const command = buildBatchResumeCommand(interruptId, decision, count, editedArgs, editedName, message);
-    await e.controller.respond(command, { interruptId, namespace: [] });
+    e.respondsInFlight++;
+    try {
+      await e.controller.respond(command, { interruptId, namespace: [] });
+    } finally {
+      e.respondsInFlight--;
+      // The pane may have closed while the answer was being sent.
+      this.disposeIdleController(threadId);
+    }
   }
 
   openSubagentTranscript(threadId: string, delegationId: string): SubagentTranscriptHandle | null {

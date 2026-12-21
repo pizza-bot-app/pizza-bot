@@ -12,6 +12,7 @@ interface FakeController {
   projectionReleaseCalls: number;
   submitError?: Error;
   completeDuringStop: boolean;
+  respondPromise?: Promise<void>;
   interrupt?: { id: string; value: unknown };
   rootError?: unknown;
   hydrateCalls: number;
@@ -33,6 +34,7 @@ let controllers: FakeController[] = [];
 let clientStateReads: string[] = [];
 let transportStateReads: string[] = [];
 let protocolStopCalls: Array<{ url: string; body: unknown }> = [];
+let transportCloses: string[] = [];
 
 vi.mock("@langchain/langgraph-sdk", () => ({
   Client: class {
@@ -61,6 +63,9 @@ vi.mock("@langchain/langgraph-sdk", () => ({
       transportStateReads.push(this.threadId);
       return null;
     }
+    async close() {
+      transportCloses.push(this.threadId);
+    }
   },
 }));
 
@@ -83,6 +88,7 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
     resolveNamespacePromise?: Promise<void>;
     resolveNamespaceCalls: string[] = [];
     completeDuringStop = false;
+    respondPromise?: Promise<void>;
     submitError?: Error;
     interrupt?: { id: string; value: unknown };
     rootError?: unknown;
@@ -175,7 +181,9 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
       if (this.completeDuringStop) this.onCompleted?.();
       this.isLoading = false;
     }
-    async respond() {}
+    async respond() {
+      await this.respondPromise;
+    }
     async hydrate() {
       this.hydrateCalls++;
       await this.hydratePromise;
@@ -219,6 +227,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     clientStateReads = [];
     transportStateReads = [];
     protocolStopCalls = [];
+    transportCloses = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       protocolStopCalls.push({
         url: String(input),
@@ -1089,6 +1098,116 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     expect(original.hydrateCalls).toBe(1);
     expect(original.releaseCalls).toBe(1);
     expect(controllers[1]!.hydrateCalls).toBe(1);
+  });
+
+  it("releases each paused conversation's streams once nothing observes it", async () => {
+    const paused = ["one", "two", "three"];
+    for (const threadId of paused) {
+      const unsubscribe = store.subscribe(threadId, vi.fn());
+      await store.attach(threadId, true);
+      last.interrupt = { id: `int-${threadId}`, value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+      last.notify();
+      expect(store.getSlice(threadId).status).toBe("interrupted");
+      unsubscribe();
+    }
+
+    expect(controllers.map((c) => c.releaseCalls)).toEqual([1, 1, 1]);
+    expect(transportCloses).toEqual(paused);
+    expect(store.getSlice("two").status).toBe("interrupted");
+
+    store.subscribe("two", vi.fn());
+    await store.attach("two", true);
+    expect(controllers).toHaveLength(4);
+    expect(controllers[3]!.hydrateCalls).toBe(1);
+  });
+
+  it("parks input queued behind a released approval and drains it once the interrupt clears", async () => {
+    const pause = { id: "int-1", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    last.interrupt = pause;
+    last.notify();
+    await store.send(TID, "after approval");
+    unsubscribe();
+
+    expect(controllers[0]!.releaseCalls).toBe(1);
+    expect(transportCloses).toEqual([TID]);
+
+    store.subscribe(TID, vi.fn());
+    const reopened = store.attach(TID, true);
+    const fresh = last;
+    fresh.interrupt = pause;
+    await reopened;
+    expect(store.getSlice(TID).queued).toEqual(["after approval"]);
+    expect(fresh.submits).toHaveLength(0);
+
+    fresh.interrupt = undefined;
+    fresh.fireCompleted();
+    await flush();
+    expect(fresh.submits).toHaveLength(1);
+    expect(store.getSlice(TID).queued).toEqual([]);
+  });
+
+  it("drains a parked queue on reattach when the approval was answered elsewhere", async () => {
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+    last.notify();
+    await store.send(TID, "after approval");
+    unsubscribe();
+
+    store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    await flush();
+    expect(last.submits).toHaveLength(1);
+  });
+
+  it("keeps a paused conversation's controller until its answer is sent", async () => {
+    let send!: () => void;
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+    last.notify();
+    last.respondPromise = new Promise<void>((resolve) => (send = resolve));
+
+    const answer = store.decide(TID, "int-1", "approve");
+    unsubscribe();
+    expect(last.releaseCalls).toBe(0);
+    expect(transportCloses).toEqual([]);
+
+    send();
+    await answer;
+    expect(last.releaseCalls).toBe(1);
+    expect(transportCloses).toEqual([TID]);
+  });
+
+  it("releases an unobserved run that stops streaming without a completion callback", async () => {
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    last.isLoading = true;
+    last.notify();
+    unsubscribe();
+    expect(last.releaseCalls).toBe(0);
+
+    last.isLoading = false;
+    last.interrupt = { id: "int-2", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+    last.notify();
+    await flush();
+    expect(last.releaseCalls).toBe(1);
+    expect(transportCloses).toEqual([TID]);
+  });
+
+  it("releases a background run's controller when the run pauses for input", async () => {
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    await store.send(TID, "draft a reply");
+    unsubscribe();
+    expect(last.releaseCalls).toBe(0);
+
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+    last.fireCompleted();
+
+    expect(last.releaseCalls).toBe(1);
+    expect(store.getSlice(TID).status).toBe("interrupted");
   });
 
   it("releases a controller whose observer unmounted during hydration", async () => {
