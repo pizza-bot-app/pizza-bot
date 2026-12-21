@@ -382,7 +382,7 @@ export async function main(): Promise<void> {
 
 /** Resolves once the parent has the message, because the process ends right after. */
 async function reportStartupFailure(error: unknown): Promise<void> {
-  if (!process.send) return;
+  if (!process.send || !process.connected) return;
   const failure: SidecarStartupFailure = {
     type: "startup.failed",
     message: error instanceof Error ? error.message : String(error),

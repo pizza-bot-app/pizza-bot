@@ -87,6 +87,17 @@ describe("openAppDatabase: backup before an upgrade", () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'app_settings'").all()).toEqual([]);
     db.close();
   });
+
+  it("still explains the failure when the partial backup cannot be removed", () => {
+    const root = tmpRoot();
+    seedPre2(root);
+    fs.writeFileSync(path.join(root, "backups"), "a file where the directory should go");
+    vi.spyOn(fs, "rmSync").mockImplementationOnce(() => {
+      throw new Error("EACCES");
+    });
+
+    expect(() => open(root)).toThrow(/could not back up its data/);
+  });
 });
 
 describe("openAppDatabase: a database from a newer version", () => {

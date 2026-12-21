@@ -10,7 +10,7 @@ export interface UpgradeBackupOptions {
   directories?: Record<string, string>;
 }
 
-/** Returns the backup's directory. Throws, leaving no partial backup, when it cannot be completed. */
+/** Returns the backup's directory. Throws when it cannot be completed. */
 export function backupBeforeUpgrade(
   db: Database.Database,
   fromVersion: number,
@@ -39,7 +39,11 @@ export function backupBeforeUpgrade(
     fs.renameSync(partial, target);
     return target;
   } catch (error) {
-    fs.rmSync(partial, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    try {
+      fs.rmSync(partial, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch {
+      // The reason the backup failed matters more than the leftovers.
+    }
     throw new Error(
       `Pizza Bot could not back up its data to ${backupsDir} before upgrading, so nothing was changed. ` +
         `Check free disk space and permissions, then start it again. (${error instanceof Error ? error.message : String(error)})`,
