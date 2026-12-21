@@ -159,6 +159,9 @@ export class GraphRunStore {
       {
         assistantId: ASSISTANT_ID,
         client,
+        // respond() takes no submit options; only this makes resumes ask for the
+        // subgraph events agent-node transcripts stream from.
+        scopedSubagents: true,
         throttle: true,
         onTaskEvent: (data, { namespace }) => {
           const frame = taskFrameFromChunk(data, namespace ?? []);

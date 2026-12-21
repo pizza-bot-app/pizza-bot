@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 interface FakeOrchestrator {
+  options: { scopedSubagents?: boolean };
   releaseCalls: number;
   respondPromise?: Promise<void>;
   responds: Array<{ value: unknown; interruptId?: string }>;
@@ -34,7 +35,12 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
     values = {};
     streamError = undefined;
     historyData = {};
-    constructor(private options: { onTaskEvent?: (data: unknown, meta: { namespace?: string[] }) => void }) {
+    constructor(
+      readonly options: {
+        scopedSubagents?: boolean;
+        onTaskEvent?: (data: unknown, meta: { namespace?: string[] }) => void;
+      },
+    ) {
       controllers.push(this as unknown as FakeOrchestrator);
     }
     trackStreamMode() {}
@@ -91,6 +97,12 @@ describe("GraphRunStore", () => {
     unsubscribe();
     expect(controllers[0]!.releaseCalls).toBe(1);
     expect(watches.map((w) => w.aborted)).toEqual([true]);
+  });
+
+  it("asks resumes for the subgraph events agent-node transcripts stream from", () => {
+    // The SDK's respond() takes no submit options and requests stream_subgraphs only when scoped.
+    store.subscribe("run", vi.fn());
+    expect(controllers[0]!.options.scopedSubagents).toBe(true);
   });
 
   it("keeps the run's streams until an answer sent from the closing pane is delivered", async () => {

@@ -92,7 +92,7 @@ interface ThreadEntry {
   /** Settles the submit waiting for its run to be created. */
   pendingCreate?: { resolve: () => void; reject: (error: unknown) => void };
   queued: QueuedSteer[];
-  steerCancellationPending: boolean;
+  cancellationPending: boolean;
   // An approval or answer still being sent; closing the transport would abort it.
   respondsInFlight: number;
   // HITL resumes require one decision per gated call in the current interrupt.
@@ -326,7 +326,7 @@ export class ProtocolStreamStore {
       unsub: [orchestrator.subscribe(() => this.recompute(threadId))],
       hydrationStatus: "unattached",
       queued: this.parkedQueues.get(threadId) ?? [],
-      steerCancellationPending: false,
+      cancellationPending: false,
       respondsInFlight: 0,
       tasks: new Map(),
       lastAccessed: Date.now(),
@@ -405,7 +405,7 @@ export class ProtocolStreamStore {
       !entry.runId &&
       !this.activeRunThreads.has(threadId) &&
       !entry.hydrationPromise &&
-      !entry.steerCancellationPending &&
+      !entry.cancellationPending &&
       entry.respondsInFlight === 0 &&
       // Input queued behind an approval cannot drain until the interrupt clears, so it can be parked.
       (entry.queued.length === 0 || status === "interrupted") &&
@@ -645,7 +645,7 @@ export class ProtocolStreamStore {
   private drainQueued(threadId: string): void {
     const e = this.entries.get(threadId);
     if (!e || e.queued.length === 0) return;
-    if (e.steerCancellationPending) return;
+    if (e.cancellationPending) return;
     const status = this.getSlice(threadId).status;
     if (status === "streaming" || status === "interrupted") return;
     if (this.activeRunThreads.has(threadId)) return;
@@ -668,7 +668,7 @@ export class ProtocolStreamStore {
       if (!e || e.queued.length === 0 || this.activeRunThreads.has(threadId)) continue;
       const status = this.getSlice(threadId).status;
       if (
-        e.steerCancellationPending ||
+        e.cancellationPending ||
         status === "streaming" ||
         status === "interrupted"
       ) {
@@ -749,25 +749,41 @@ export class ProtocolStreamStore {
       ...(attachments?.length ? { attachments } : {}),
     });
     this.recompute(threadId);
-    // The orchestrator's stop() cancels without waiting or reporting a missed
-    // cancellation deadline, so cancel first and only then drop the stream.
-    e.steerCancellationPending = true;
+    // Keep the steer queued on failure; a later terminal event may drain it safely.
+    await this.cancelActiveRun(threadId, e);
+  }
+
+  /**
+   * Cancels the thread's run and then drops its stream. Queued input waits until
+   * both settle: the cancelled run's terminal event can arrive first, and a
+   * follow-up started then would be the stream the local stop drops.
+   */
+  private async cancelActiveRun(threadId: string, e: ThreadEntry): Promise<void> {
+    e.cancellationPending = true;
     try {
-      if (!e.runId) {
-        throw new Error("cannot steer until the active run id is available");
+      const runId = e.runId ?? e.streamingRunId;
+      if (runId) {
+        await e.client.runs.cancel(threadId, runId, true);
+      } else {
+        // A load can find a running run before its join reports the run's id.
+        const running = await e.client.runs.list(threadId, { status: "running", select: ["run_id"] });
+        await Promise.all(running.map((run) => e.client.runs.cancel(threadId, run.run_id, true)));
       }
-      await e.client.runs.cancel(threadId, e.runId, true);
+      // The orchestrator's stop() cancels without waiting or reporting a missed
+      // cancellation deadline, so the server cancel above goes first.
       await e.orchestrator.stop({ cancel: false });
     } catch (err) {
-      e.steerCancellationPending = false;
+      e.cancellationPending = false;
       this.recompute(threadId);
-      // Keep the steer queued. A later terminal event may drain it safely.
+      // The run's terminal event may have arrived while the cancel was pending.
+      this.drainQueued(threadId);
       throw err;
     }
-    e.steerCancellationPending = false;
+    e.cancellationPending = false;
     this.activeRunThreads.delete(threadId);
     this.recompute(threadId);
     this.drainQueued(threadId);
+    this.disposeIdleController(threadId);
     this.pumpRunQueue();
   }
 
@@ -805,21 +821,12 @@ export class ProtocolStreamStore {
     const e = this.entries.get(threadId);
     if (!e) return;
     try {
-      const runId = e.runId ?? e.streamingRunId;
-      if (runId) {
-        await e.client.runs.cancel(threadId, runId, true);
-      } else {
-        // A load can find a running run before its join reports the run's id.
-        const running = await e.client.runs.list(threadId, { status: "running", select: ["run_id"] });
-        await Promise.all(running.map((run) => e.client.runs.cancel(threadId, run.run_id, true)));
-      }
-      await e.orchestrator.stop({ cancel: false });
+      await this.cancelActiveRun(threadId, e);
     } catch (error) {
       // Keep the loading state truthful when the server misses its cancellation
       // deadline; a later terminal event can still settle the stream.
       console.error(`[stream] failed to stop run for ${threadId}:`, error);
     }
-    this.recompute(threadId);
   }
 
   async decide(
@@ -861,7 +868,8 @@ export class ProtocolStreamStore {
     let released = false;
     let saved: RawMessage[] | undefined;
     // useSyncExternalStore requires stable snapshots between actual updates.
-    let lastKey: unknown;
+    let lastVersion: unknown;
+    let lastSaved: RawMessage[] | undefined;
     let lastFolded: UIMessageLike[] = [];
     const unsubscribe = o.subscribe(notify);
     void (async () => {
@@ -881,9 +889,10 @@ export class ProtocolStreamStore {
         return () => listeners.delete(cb);
       },
       getMessages: () => {
-        const key = saved ?? o.getSnapshot();
-        if (key !== lastKey) {
-          lastKey = key;
+        const version = o.getSnapshot();
+        if (version !== lastVersion || saved !== lastSaved) {
+          lastVersion = version;
+          lastSaved = saved;
           const live = o.getSubagent(delegationId)?.messages ?? [];
           lastFolded = messagesToUI((live.length > 0 ? live : (saved ?? [])) as unknown as RawMessage[]);
         }

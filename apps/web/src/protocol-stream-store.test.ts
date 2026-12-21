@@ -12,6 +12,7 @@ interface FakeOrchestrator {
   rootValues: Record<string, unknown>;
   subagents: Map<string, unknown>;
   submits: Array<{ input: unknown; opts: unknown }>;
+  submit: (input: unknown, opts: Record<string, unknown>) => Promise<void>;
   submitThreadIds: Array<string | undefined>;
   submitStreamSubgraphs: unknown[];
   submitError?: Error;
@@ -42,6 +43,7 @@ interface FakeClient {
 let last: FakeOrchestrator;
 let cancelCalls: Array<{ threadId: string; runId: string; wait: boolean | undefined }> = [];
 let cancelError: Error | undefined;
+let cancelPromise: Promise<void> | undefined;
 let runningRuns: string[] = [];
 let checkpointMessages = new Map<string, unknown[]>();
 let nextHydrateErrors: unknown[] = [];
@@ -68,6 +70,7 @@ vi.mock("@langchain/langgraph-sdk", () => ({
     runs = {
       cancel: async (threadId: string, runId: string, wait?: boolean) => {
         cancelCalls.push({ threadId, runId, wait });
+        await cancelPromise;
         if (cancelError) throw cancelError;
       },
       list: async () => runningRuns.map((run_id) => ({ run_id })),
@@ -219,6 +222,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
   beforeEach(() => {
     cancelCalls = [];
     cancelError = undefined;
+    cancelPromise = undefined;
     runningRuns = [];
     checkpointMessages = new Map();
     nextHydrateErrors = [];
@@ -457,6 +461,56 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     expect(cancelCalls).toEqual([{ threadId: TID, runId: "joined-1", wait: true }]);
     expect(last.stopCalls).toBe(1);
     expect(store.getSlice(TID).status).toBe("idle");
+  });
+
+  it("steers a rejoined run whose id this page did not create", async () => {
+    store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    last.isLoading = true;
+    last.notify();
+    runningRuns = ["joined-1"];
+
+    await store.steerNow(TID, "now!");
+    await flush();
+
+    expect(cancelCalls).toEqual([{ threadId: TID, runId: "joined-1", wait: true }]);
+    expect(last.submits.map((s) => s.input)).toEqual([{ messages: [{ role: "user", content: "now!" }] }]);
+    expect(store.getSlice(TID).queued).toEqual([]);
+  });
+
+  it("starts a queued follow-up only after a stop whose run ended before its cancel answered", async () => {
+    await store.send(TID, "A");
+    last.isLoading = true;
+    last.notify();
+    await store.send(TID, "B");
+    let answerCancel!: () => void;
+    cancelPromise = new Promise<void>((resolve) => (answerCancel = resolve));
+
+    const stopping = store.stop(TID);
+    await flush();
+    // A's terminal SSE event arrives before the cancel response.
+    last.isLoading = false;
+    last.fireCompleted();
+    await flush();
+    expect(last.submits).toHaveLength(1);
+
+    const stopCallsAtSubmit: number[] = [];
+    const submit = last.submit.bind(last);
+    last.submit = async (input, opts) => {
+      stopCallsAtSubmit.push(last.stopCalls);
+      return submit(input, opts);
+    };
+    answerCancel();
+    await stopping;
+    await flush();
+
+    expect(last.submits.map((s) => s.input)).toEqual([
+      { messages: [{ role: "user", content: "A" }] },
+      { messages: [{ role: "user", content: "B" }] },
+    ]);
+    // B's stream opened after the local stop, so the stop cannot have dropped it.
+    expect(stopCallsAtSubmit).toEqual([1]);
+    expect(store.getSlice(TID).queued).toEqual([]);
   });
 
   it("queues ordinary input while interrupted and drains after HITL resolves", async () => {
@@ -865,6 +919,27 @@ describe("ProtocolStreamStore steering-enqueue", () => {
 
     unsubscribe();
     handle!.release();
+  });
+
+  it("switches a checkpoint-read transcript to the subagent's live messages once it streams", async () => {
+    store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    last.subagents = new Map([["task-1", sdkSubagent("task-1", "running")]]);
+    last.namespaces.set("task-1", ["tools:worker-1"]);
+    checkpointMessages.set("tools:worker-1", [{ id: "assistant-0", type: "ai", content: "old checkpoint text" }]);
+
+    const handle = store.openSubagentTranscript(TID, "task-1")!;
+    await flush();
+    expect(JSON.stringify(handle.getMessages())).toContain("old checkpoint text");
+
+    last.subagents = new Map([
+      ["task-1", sdkSubagent("task-1", "running", { messages: [{ id: "assistant-1", type: "ai", content: "resumed live text" }] })],
+    ]);
+    last.notify();
+
+    expect(JSON.stringify(handle.getMessages())).toContain("resumed live text");
+    expect(handle.getMessages()).toBe(handle.getMessages());
+    handle.release();
   });
 
   it("reads a streamed delegation's checkpoint under its tasks namespace", async () => {
