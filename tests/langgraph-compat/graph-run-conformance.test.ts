@@ -102,6 +102,52 @@ describe("compiled GraphSpec run stream (offline)", () => {
     expect(state.next).toEqual([]);
   });
 
+  it("resumes an agent node's ask_user question with the typed answer", async () => {
+    const checkpointer = new MemorySaver();
+    const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+      model: new ScriptedModel([
+        new AIMessage({
+          content: "",
+          tool_calls: [{ id: "ask-1", name: "ask_user", args: { question: "Which quarter?" }, type: "tool_call" }],
+        }),
+        new AIMessage({ content: "Q3 report drafted." }),
+      ]),
+      checkpointer,
+    });
+    const parsed = parseGraphSpec({
+      id: "report",
+      name: "Report",
+      nodes: [{ id: "assistant", type: "agent", prompt: "Draft the report", output: "reply" }],
+      edges: [{ from: "start", to: "assistant" }, { from: "assistant", to: "end" }],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const graph = compileGraphSpec(parsed.spec, {
+      checkpointer,
+      agentFor: async () => agent,
+      modelFor: async () => { throw new Error("unused"); },
+      decisionModelFor: async () => { throw new Error("unused"); },
+      tool: () => undefined,
+    });
+    const threadId = `graph_ask_${Math.random().toString(36).slice(2)}`;
+    const paused: StreamRunChunk[] = [];
+    for await (const chunk of graph.streamRun({ graphInput: {} }, { threadId })) paused.push(chunk);
+    const [requested] = rootInterrupts(paused);
+    expect(requested?.value).toMatchObject({
+      actionRequests: [{ name: "ask_user", args: { question: "Which quarter?" } }],
+      reviewConfigs: [{ actionName: "ask_user", allowedDecisions: ["respond"] }],
+    });
+
+    for await (const _ of graph.streamRun(
+      { command: { interruptId: requested!.id, decisions: [{ decision: "respond", message: "Q3" }] } },
+      { threadId },
+    )) {
+      // drain
+    }
+    const state = await graph.getState(threadId);
+    expect(state.values).toMatchObject({ reply: "Q3 report drafted." });
+    expect(state.next).toEqual([]);
+  });
+
   it("resumes only the approval it names while a parallel human step waits", async () => {
     const checkpointer = new MemorySaver();
     const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {

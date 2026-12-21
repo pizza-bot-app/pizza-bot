@@ -25,7 +25,8 @@ export function askUserTool() {
       name: ASK_USER_TOOL,
       description:
         "Ask the user a question and wait for their answer, which comes back as this tool's result. " +
-        "Use only when you are blocked on a decision only the user can make.",
+        "Use only when you are blocked on a decision only the user can make; otherwise make a sensible " +
+        "assumption and say so. Ask one thing at a time, and never ask for passwords, keys or other secrets.",
       schema: z.object({
         question: z
           .string()

@@ -318,8 +318,10 @@ in `core/src/protocol-types.ts`:
   with only `respond` allowed. The typed answer becomes the tool's result, so a
   subagent that asks resumes in place under its `task` call instead of returning
   early and losing its work. A pause marks the thread `awaitingAction` like an
-  approval, so it lists under Waiting; the chat shows a question card in place of
-  the open tool card.
+  approval, so it lists under Waiting; the chat and graph panes show a question
+  card in place of the open tool card. A batched interrupt takes one decision per
+  action, so its questions are answered while its other calls are approved or
+  rejected together (`buildBatchResumeCommand`, `apps/web/src/projection`).
 - **Agent roster**: there is one selectable identity, the built-in **Pizza Bot**,
   which is the orchestrator. The `task` roster is exactly the ready subagents:
   DeepAgents' `general-purpose` subagent is disabled, because it heads the roster

@@ -102,12 +102,17 @@ export class GraphRunStore {
     await this.sending(threadId, e, () => e.orchestrator.respond(response, { interruptId }));
   }
 
-  async decide(threadId: string, interrupt: PendingInterrupt, decision: "approve" | "reject"): Promise<void> {
+  /** Answers an agent node's tool pause; each question in it takes its entry in `answers`. */
+  async decide(
+    threadId: string,
+    interrupt: PendingInterrupt,
+    decision: "approve" | "reject" | "respond",
+    answers?: ReadonlyArray<string | undefined>,
+  ): Promise<void> {
     const e = this.entries.get(threadId);
     if (!e) return;
-    // The approval middleware rejects a batch whose decision count does not match.
     const { actions } = parseInterruptActions(interrupt.value);
-    const { decisions } = buildBatchResumeCommand(interrupt.id, decision, actions.length);
+    const { decisions } = buildBatchResumeCommand(interrupt.id, decision, actions, undefined, undefined, undefined, answers);
     await this.sending(threadId, e, () => e.orchestrator.respond({ decisions }, { interruptId: interrupt.id }));
   }
 

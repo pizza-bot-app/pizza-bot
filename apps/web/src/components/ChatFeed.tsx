@@ -8,7 +8,10 @@ import {
 } from "react";
 import { ExternalLink, Forward, MessageCircle } from "lucide-react";
 import {
+  DISMISSED_ANSWER,
   isForkableTurn,
+  isQuestionAction,
+  questionText,
   rawIndexOf,
   type UIMessageLike,
   type UIPartLike,
@@ -69,6 +72,8 @@ export type DecisionHandler = (
   editedArgs?: unknown,
   editedName?: string,
   message?: string,
+  /** One per batched action; only questions read theirs. */
+  answers?: ReadonlyArray<string | undefined>,
 ) => Promise<void>;
 
 export interface ChatFeedProps {
@@ -85,7 +90,6 @@ export interface ChatFeedProps {
 }
 
 /** What an agent receives when the user declines a question instead of answering it. */
-const DISMISSED_ANSWER = "The user dismissed this question without answering. Do not ask it again; proceed without an answer or stop if you cannot.";
 
 export function ChatFeed({
   messages,
@@ -382,12 +386,24 @@ export function InterruptConfirmation({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string>();
 
-  const decide = (decision: HitlDecision, editedArgs?: unknown, editedName?: string, message?: string) => {
+  const questionCount = isBatch ? batch!.filter(isQuestionAction).length : 0;
+  const allQuestions = isBatch && questionCount === batch!.length;
+  const [answers, setAnswers] = useState<string[]>([]);
+  const setAnswer = (index: number, value: string) =>
+    setAnswers((prev) => Object.assign([...prev], { [index]: value }));
+
+  const decide = (
+    decision: HitlDecision,
+    editedArgs?: unknown,
+    editedName?: string,
+    message?: string,
+    batchAnswers: ReadonlyArray<string | undefined> = answers,
+  ) => {
     if (!onDecision || submitting) return;
     setSubmitting(true);
     setSubmitError(undefined);
     Promise.resolve()
-      .then(() => onDecision(part.toolCallId, decision, editedArgs, editedName, message))
+      .then(() => onDecision(part.toolCallId, decision, editedArgs, editedName, message, isBatch ? batchAnswers : undefined))
       .catch((err: unknown) => {
         setSubmitting(false);
         setSubmitError(errorMessage(err) || "Could not send your decision.");
@@ -470,6 +486,58 @@ export function InterruptConfirmation({
     );
   }
 
+  const answerField = (index: number, question: string | undefined, args: unknown) => (
+    <>
+      {question !== undefined ? <p className="hitl-question">{question}</p> : <ApprovalArguments value={args} />}
+      <div className="hitl-response-wrap">
+        <textarea
+          disabled={submitting}
+          className="hitl-response-editor"
+          rows={2}
+          aria-label={question ?? L.agentQuestionPlaceholder}
+          data-answer-field=""
+          value={answers[index] ?? ""}
+          onChange={(e) => setAnswer(index, e.target.value)}
+          placeholder={L.agentQuestionPlaceholder}
+        />
+      </div>
+    </>
+  );
+
+  if (allQuestions) {
+    return (
+      <Confirmation approval={{ id: part.toolCallId }} state="approval-requested" className="hitl-confirmation">
+        <ConfirmationTitle className="hitl-confirmation-title">
+          <span>{L.agentQuestion}</span>
+        </ConfirmationTitle>
+        <ConfirmationRequest>
+          <ul className="approval-batch">
+            {batch!.map((call, i) => (
+              <li key={i}>{answerField(i, questionText(call.args), call.args)}</li>
+            ))}
+          </ul>
+          {submitError && <p className="hitl-submit-error" role="alert">{submitError}</p>}
+          <ConfirmationActions className="hitl-actions">
+            <ConfirmationAction
+              disabled={submitting || !answers.some((answer) => answer?.trim())}
+              onClick={() => decide("respond")}
+            >
+              {L.agentQuestionSend}
+            </ConfirmationAction>
+            <ConfirmationAction
+              variant="outline"
+              title="Tell the agent you are not answering"
+              disabled={submitting}
+              onClick={() => decide("respond", undefined, undefined, DISMISSED_ANSWER, [])}
+            >
+              {L.agentQuestionDismiss}
+            </ConfirmationAction>
+          </ConfirmationActions>
+        </ConfirmationRequest>
+      </Confirmation>
+    );
+  }
+
   return (
     <Confirmation
       approval={{ id: part.toolCallId }}
@@ -478,7 +546,12 @@ export function InterruptConfirmation({
     >
       <ConfirmationTitle className="hitl-confirmation-title">
         <span>
-          {isBatch ? (
+          {isBatch && questionCount > 0 ? (
+            <>
+              Approve <b>{batch!.length - questionCount}</b> {batch!.length - questionCount === 1 ? "call" : "calls"} and
+              answer <b>{questionCount}</b> {questionCount === 1 ? "question" : "questions"}?
+            </>
+          ) : isBatch ? (
             <>
               Approve <b>{batch!.length}</b> <b>{toolLabel}</b> calls?
             </>
@@ -494,6 +567,7 @@ export function InterruptConfirmation({
         {isBatch && (
           <ul className="approval-batch">
             {batch!.map((call, i) => {
+              if (isQuestionAction(call)) return <li key={i}>{answerField(i, questionText(call.args), call.args)}</li>;
               const callLabel = formatArgumentLabel(call.toolName);
               return (
                 <li key={i}>
@@ -586,11 +660,4 @@ export function InterruptConfirmation({
       </ConfirmationRequest>
     </Confirmation>
   );
-}
-
-/** An agent question's text when the tool call carries one as `question`. */
-export function questionText(input: unknown): string | undefined {
-  if (!input || typeof input !== "object") return undefined;
-  const question = (input as { question?: unknown }).question;
-  return typeof question === "string" && question.trim() ? question : undefined;
 }

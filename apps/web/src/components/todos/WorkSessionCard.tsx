@@ -53,12 +53,18 @@ export function WorkSessionCard(props: WorkSessionCardProps) {
   const pending =
     status === "waiting" && snapshot.pending?.card.toolCallId !== answered?.interruptId ? snapshot.pending : undefined;
   // Failures reject into InterruptConfirmation, which unlocks and shows them on the card.
-  const answer = async (decision: HitlDecision, editedArgs?: unknown, editedName?: string, message?: string) => {
+  const answer = async (
+    decision: HitlDecision,
+    editedArgs?: unknown,
+    editedName?: string,
+    message?: string,
+    answers?: ReadonlyArray<string | undefined>,
+  ) => {
     if (!pending || sending) return;
     const interruptId = pending.card.toolCallId;
     setSending(true);
     try {
-      await streamStore.answerSnapshot(props.threadId, pending, decision, editedArgs, editedName, message);
+      await streamStore.answerSnapshot(props.threadId, pending, decision, editedArgs, editedName, message, answers);
       setAnswered({ at: new Date().toISOString(), interruptId });
     } finally {
       setSending(false);
@@ -80,8 +86,8 @@ export function WorkSessionCard(props: WorkSessionCardProps) {
           <InterruptConfirmation
             key={pending.card.toolCallId}
             part={pending.card}
-            onDecision={(_interruptId, decision, editedArgs, editedName, message) =>
-              answer(decision, editedArgs, editedName, message)
+            onDecision={(_interruptId, decision, editedArgs, editedName, message, answers) =>
+              answer(decision, editedArgs, editedName, message, answers)
             }
           />
         </div>

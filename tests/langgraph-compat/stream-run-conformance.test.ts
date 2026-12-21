@@ -551,6 +551,79 @@ describe("streamRun ask_user", () => {
     expect(messages.at(-1)?.content).toBe("Booked aisle.");
   });
 
+  it("pauses parallel questions as one batch that resumes with an answer each", async () => {
+    const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+      model: new ScriptedModel([
+        new AIMessage({
+          content: "",
+          tool_calls: [
+            { id: "ask-a", name: "ask_user", args: { question: "Which city?" }, type: "tool_call" },
+            { id: "ask-b", name: "ask_user", args: { question: "How many nights?" }, type: "tool_call" },
+          ],
+        }),
+        new AIMessage({ content: "Two nights in Lisbon." }),
+      ]),
+      checkpointer: new MemorySaver(),
+    });
+    const threadId = newThread("ask_batch");
+    const [interrupt] = rootInterrupts(await collect(agent.streamRun(say("book a hotel"), { threadId })));
+    expect(actionRequests(interrupt)?.map((request) => request.name)).toEqual(["ask_user", "ask_user"]);
+
+    const resumed = await collect(agent.streamRun({
+      command: {
+        interruptId: interrupt!.id,
+        decisions: [{ decision: "respond", message: "Lisbon" }, { decision: "respond", message: "Two" }],
+      },
+    }, { threadId }));
+    const messages = lastRootValues(resumed)?.messages as Array<{ content: unknown; tool_call_id?: string }>;
+    expect(messages.find((m) => m.tool_call_id === "ask-a")?.content).toBe("Lisbon");
+    expect(messages.find((m) => m.tool_call_id === "ask-b")?.content).toBe("Two");
+    expect(messages.at(-1)?.content).toBe("Two nights in Lisbon.");
+  });
+
+  it("batches a question with a gated call, resuming each with its own decision", async () => {
+    let sends = 0;
+    const send = tool(() => {
+      sends++;
+      return "sent";
+    }, { name: "mailer__send", description: "send", schema: z.object({}) });
+    const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+      model: new ScriptedModel([
+        delegate("task-mixed", "send it"),
+        new AIMessage({
+          content: "",
+          tool_calls: [
+            { id: "ask-m", name: "ask_user", args: { question: "Add a signature?" }, type: "tool_call" },
+            { id: "send-m", name: "mailer__send", args: {}, type: "tool_call" },
+          ],
+        }),
+        new AIMessage({ content: "Sent with a signature." }),
+        new AIMessage({ content: "Done." }),
+      ]),
+      tools: { "mcp:mailer:send": send },
+      catalog: { mailer: ["send"] },
+      agents: mailerAgents,
+      checkpointer: new MemorySaver(),
+    });
+    const threadId = newThread("ask_mixed");
+    const [interrupt] = rootInterrupts(await collect(agent.streamRun(say("send it"), { threadId })));
+    expect(interrupt?.value).toMatchObject({
+      actionRequests: [{ name: "ask_user" }, { name: "mailer__send" }],
+      reviewConfigs: expect.arrayContaining([
+        { actionName: "ask_user", allowedDecisions: ["respond"] },
+        { actionName: "mailer__send", allowedDecisions: ["approve", "reject"] },
+      ]),
+    });
+
+    const resumed = await collect(agent.streamRun({
+      command: { interruptId: interrupt!.id, decisions: [{ decision: "respond", message: "Yes" }, { decision: "approve" }] },
+    }, { threadId }));
+    expect(sends).toBe(1);
+    const messages = lastRootValues(resumed)?.messages as Array<{ content: unknown; tool_call_id?: string }>;
+    expect(messages.find((m) => m.tool_call_id === "task-mixed")?.content).toBe("Sent with a signature.");
+    expect(messages.at(-1)?.content).toBe("Done.");
+  });
+
   it("resumes a subagent's question in place, keeping the work it did before asking", async () => {
     let lookups = 0;
     const lookup = tool(() => {

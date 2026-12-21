@@ -496,6 +496,9 @@ export async function createAgentRootAgent(
   const who = `agent "${agent.id}"`;
   const { ambient, ownedTodos } = options;
   if (!deps.model) throw new Error(`${who}: no model resolved`);
+  if (ambient && !deps.checkpointer) {
+    throw new Error(`${who}: a check-in needs a checkpointer, since ask_user is how it reaches the user.`);
+  }
   const declared = qualifyInterruptOn(agent.interruptOn, deps.catalog, who, deps.logger);
   if (declared && Object.keys(declared).length > 0 && !deps.checkpointer) {
     throw new Error(`${who} declares interruptOn; a checkpointer is required for HITL but none was provided.`);
