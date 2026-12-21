@@ -3,7 +3,14 @@ import { execFileSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
 import { build } from "esbuild";
@@ -50,6 +57,11 @@ function serverEntry(): string {
   const pkgJson = require.resolve("@pizza-bot/api-server/package.json");
   return path.join(path.dirname(pkgJson), "src", "index.ts");
 }
+
+const DELAYED_MCP_SERVER = path.resolve(
+  shellRoot,
+  "../../packages/plugin-sdk/src/__fixtures__/mcp-delayed-server.mjs",
+);
 
 function emptyContributionDirs(dataRoot: string): {
   pluginsDir: string;
@@ -139,6 +151,56 @@ describe("startSidecar (real api-server)", () => {
 
     await new Promise((r) => setTimeout(r, 250));
     await expect(fetch(`http://127.0.0.1:${deadPort}/ping`)).rejects.toThrow();
+  }, 90_000);
+
+  it("launches node MCP servers in Electron's Node mode when the shell chose the Electron fallback", async () => {
+    const dataRoot = tempRoot("electron-shell-mcp-node-");
+    const { pluginsDir, builtinSkillsDir } = emptyContributionDirs(dataRoot);
+    const mcpConfig = path.join(dataRoot, ".mcp.json");
+    writeFileSync(
+      mcpConfig,
+      JSON.stringify({
+        mcpServers: {
+          fallback: {
+            command: "node",
+            args: [DELAYED_MCP_SERVER],
+            env: { MCP_REQUIRE_ELECTRON_RUN_AS_NODE: "1" },
+          },
+        },
+      }),
+    );
+    vi.stubEnv("PIZZA_MCP_CONFIG", mcpConfig);
+    try {
+      sidecar = await startSidecar({
+        serverModulePath: serverEntry(),
+        dataRoot,
+        apiToken: "sidecar-secret",
+        pluginsDir,
+        builtinSkillsDir,
+        // The sidecar runs on system Node here, so only the shell's flag can
+        // turn Electron's Node mode on.
+        mcpNodePath: process.execPath,
+        mcpNodeIsElectron: true,
+        expectedApiVersion: "1",
+        handshakeTimeoutMs: 60_000,
+        healthIntervalMs: 60_000,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const headers = { authorization: "Bearer sidecar-secret" };
+    type ServerStatus = { id: string; status: string; detail?: string };
+    let server: ServerStatus | undefined;
+    for (let i = 0; i < 150; i++) {
+      const { servers } = await (
+        await fetch(`${sidecar.baseUrl}/mcp-servers`, { headers })
+      ).json() as { servers: ServerStatus[] };
+      server = servers.find((s) => s.id === "fallback");
+      if (!["missing", "loading", "retrying"].includes(server?.status ?? "missing")) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    expect(server).toMatchObject({ status: "connected" });
   }, 90_000);
 
   it("builds and forks the packaged server bundle with its runtime dependencies", async () => {

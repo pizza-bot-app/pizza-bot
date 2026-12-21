@@ -287,10 +287,12 @@ function sameStringRecord(
 
 function mcpElectronRunAsNode(): boolean {
   const nodePath = process.env.PIZZA_MCP_NODE_PATH;
-  if (!process.versions.electron || !nodePath) return false;
-  // A macOS sidecar can run from the Helper binary while MCP uses the main executable.
+  if (!nodePath) return false;
+  // The shell knows which binary it chose; a path comparison can't, because a
+  // macOS sidecar runs from the Helper binary and a dev sidecar from system Node.
   const flag = process.env.PIZZA_MCP_ELECTRON_RUN_AS_NODE;
-  return flag === undefined ? nodePath === process.execPath : flag === "1";
+  if (flag !== undefined) return flag === "1";
+  return Boolean(process.versions.electron) && nodePath === process.execPath;
 }
 
 function positiveInt(value: string | undefined, fallback: number): number {
