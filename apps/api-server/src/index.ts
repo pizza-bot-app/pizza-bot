@@ -25,6 +25,7 @@ import { threadRoutes } from "./routes-threads.js";
 import { pluginRoutes } from "./routes-plugins.js";
 import { statusRoutes } from "./routes-status.js";
 import { toolsRoutes } from "./routes-tools.js";
+import { runsRoutes } from "./routes-runs.js";
 import { protocolRoutes } from "./routes-protocol.js";
 import { attachmentRoutes } from "./routes-attachments.js";
 import { folderRoutes } from "./routes-folders.js";
@@ -144,7 +145,9 @@ export function buildApp(
     "*",
     cors({
       origin: allowedOrigins,
-      allowHeaders: ["Authorization", "Content-Type", "X-Trigger-Secret"],
+      // The SDK sends Last-Event-ID to rejoin streams and reads where a created run lives.
+      allowHeaders: ["Authorization", "Content-Type", "X-Trigger-Secret", "Last-Event-ID"],
+      exposeHeaders: ["Content-Location", "Location"],
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     }),
   );
@@ -237,6 +240,7 @@ export function buildApp(
   app.route("/", folderRoutes(host));
   app.route("/", todoRoutes(host));
   app.route("/", protocolRoutes(host));
+  app.route("/", runsRoutes(host));
   app.route("/", langGraphRoutes(host));
   app.route("/", graphRoutes(host));
   app.route(

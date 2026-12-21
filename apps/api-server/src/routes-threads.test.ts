@@ -128,6 +128,9 @@ function fakeHost(history: ForkMessage[], runningThreads: Set<string> = new Set(
         },
       },
     },
+    isThreadRunning(threadId: string) {
+      return runningThreads.has(threadId);
+    },
     protocolRuns: {
       isRunning(threadId: string) {
         return runningThreads.has(threadId);

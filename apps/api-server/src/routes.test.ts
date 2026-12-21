@@ -9,7 +9,7 @@ import {
   parseLocalFolderBrowseRoots,
   resolveServerNetworkConfig,
 } from "./index.js";
-import type { AgentHost } from "./agent-host.js";
+import { GraphSpecMissingError, type AgentHost } from "./agent-host.js";
 
 function fakeHost(
   readiness: "warming" | "ready" | "failed" = "ready",
@@ -135,6 +135,11 @@ function fakeHost(
       cancelAndWait: async () => ({ accepted: false, settled: false }),
       async *observe() {},
     },
+    runs: {
+      isRunning: () => false,
+      get: () => undefined,
+    },
+    isThreadRunning: () => false,
   } as unknown as AgentHost;
   return host;
 }
@@ -383,6 +388,25 @@ describe("api-server: network safety", () => {
     );
   });
 
+  it("lets an allowed cross-origin client rejoin a stream with Last-Event-ID and read where its run lives", async () => {
+    const app = buildApp(fakeHost(), { allowedOrigins: ["https://pizza.example"] });
+    const preflight = await app.request("/threads/t1/runs/r1/stream", {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://pizza.example",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "last-event-id",
+      },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-headers")?.toLowerCase()).toContain("last-event-id");
+
+    const res = await app.request("/threads/t1/runs/r1", { headers: { origin: "https://pizza.example" } });
+    const exposed = res.headers.get("access-control-expose-headers")?.toLowerCase() ?? "";
+    expect(exposed).toContain("content-location");
+    expect(exposed).toContain("location");
+  });
+
   it("requires the configured bearer token except for health checks", async () => {
     const app = buildApp(fakeHost(), { apiToken: "correct horse" });
     expect((await app.request("/ping")).status).toBe(200);
@@ -408,6 +432,25 @@ describe("api-server: checkpoint-shaped state surface", () => {
     const body = (await res.json()) as { thread_id: string; status: string };
     expect(body.thread_id).toMatch(/^thread_/);
     expect(body.status).toBe("idle");
+  });
+
+  it("answers 404 graph_missing, not 500, for a graph thread whose spec is gone", async () => {
+    const host = fakeHost();
+    Object.assign(host, {
+      threadGraph: async () => {
+        throw new GraphSpecMissingError("digest");
+      },
+    });
+    const app = buildApp(host);
+    for (const [method, path] of [
+      ["GET", "/threads/graph-thread/state"],
+      ["GET", "/threads/graph-thread/history"],
+      ["POST", "/threads/graph-thread/history"],
+    ] as const) {
+      const res = await app.request(path, { method, ...(method === "POST" ? { body: "{}" } : {}) });
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ error: "graph_missing" });
+    }
   });
 
   it("GET /threads/:id/state returns snake_case state", async () => {

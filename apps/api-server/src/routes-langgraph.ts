@@ -1,7 +1,8 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import type { LangGraphThreadGraph } from "@pizza-bot/runtime-langgraph";
 import type { StateHistoryOptions } from "@pizza-bot/core";
-import type { AgentHost } from "./agent-host.js";
-import { toProtocolState } from "./protocol-commands.js";
+import { GraphSpecMissingError, type AgentHost } from "./agent-host.js";
+import { toProtocolState } from "./thread-state-wire.js";
 import { readJsonObject } from "./request-body.js";
 
 let threadCounter = 0;
@@ -9,6 +10,18 @@ const newThreadId = () => `thread_${Date.now().toString(36)}_${threadCounter++}`
 
 export function langGraphRoutes(host: AgentHost): Hono {
   const app = new Hono();
+
+  app.get("/threads/:thread_id/state", async (c) => {
+    await host.whenReady();
+    const threadId = c.req.param("thread_id");
+    const graph = await threadGraphOrMissing(host, threadId);
+    if (!graph) return graphMissing(c, threadId);
+    const state = await graph.getState(threadId);
+    return c.json({
+      ...toProtocolState(state),
+      running: host.isThreadRunning(threadId),
+    });
+  });
 
   app.post("/threads", async (c) => {
     const body = (await readJsonObject(c)) as {
@@ -66,15 +79,18 @@ export function langGraphRoutes(host: AgentHost): Hono {
     const body = await readJsonObject(c);
     const { values, as_node } = body as { values?: unknown; as_node?: string };
     const threadId = c.req.param("thread_id");
-    const cp = await (await host.threadGraph(threadId)).updateState(threadId, values, as_node);
+    const graph = await threadGraphOrMissing(host, threadId);
+    if (!graph) return graphMissing(c, threadId);
+    const cp = await graph.updateState(threadId, values, as_node);
     return c.json({ checkpoint_id: cp.checkpointId, thread_id: cp.threadId });
   });
 
   app.get("/threads/:thread_id/history", async (c) => {
     await host.whenReady();
-    return c.json(
-      await collectHistory(host, c.req.param("thread_id"), { limit: DEFAULT_HISTORY_LIMIT }),
-    );
+    const threadId = c.req.param("thread_id");
+    const graph = await threadGraphOrMissing(host, threadId);
+    if (!graph) return graphMissing(c, threadId);
+    return c.json(await collectHistory(graph, threadId, { limit: DEFAULT_HISTORY_LIMIT }));
   });
 
   // The LangGraph SDK uses POST for paginated history queries.
@@ -91,8 +107,11 @@ export function langGraphRoutes(host: AgentHost): Hono {
     // transcript; without it the SDK's scoped projection would seed from the
     // root thread and mirror the whole conversation into the delegation card.
     const checkpointNs = body.checkpoint?.checkpoint_ns;
+    const threadId = c.req.param("thread_id");
+    const graph = await threadGraphOrMissing(host, threadId);
+    if (!graph) return graphMissing(c, threadId);
     return c.json(
-      await collectHistory(host, c.req.param("thread_id"), {
+      await collectHistory(graph, threadId, {
         limit: resolveHistoryLimit(body.limit),
         ...(beforeCheckpointId != null ? { beforeCheckpointId } : {}),
         ...(checkpointNs ? { checkpointNs } : {}),
@@ -117,13 +136,29 @@ function resolveHistoryLimit(requested: unknown): number {
   return Math.min(Math.floor(requested), MAX_HISTORY_LIMIT);
 }
 
+/** Undefined for a graph thread whose spec is gone: nothing can compile the graph its checkpoints need. */
+async function threadGraphOrMissing(host: AgentHost, threadId: string) {
+  try {
+    return await host.threadGraph(threadId);
+  } catch (error) {
+    if (error instanceof GraphSpecMissingError) return undefined;
+    throw error;
+  }
+}
+
+function graphMissing(c: Context, threadId: string): Response {
+  return c.json(
+    { error: "graph_missing", message: `The graph thread ${threadId} runs no longer exists, so its state can't be read.` },
+    404,
+  );
+}
+
 async function collectHistory(
-  host: AgentHost,
+  graph: Pick<LangGraphThreadGraph, "getStateHistory">,
   threadId: string,
   options: StateHistoryOptions & { limit: number },
 ): Promise<unknown[]> {
   const out: unknown[] = [];
-  const graph = await host.threadGraph(threadId);
   for await (const s of graph.getStateHistory(threadId, options)) {
     out.push(toProtocolState(s));
     if (out.length >= options.limit) break;
