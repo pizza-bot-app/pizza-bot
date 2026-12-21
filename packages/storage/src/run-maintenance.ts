@@ -2,6 +2,7 @@
 import type { ThreadStore } from "./threads.js";
 import type { SearchStore, IndexableMessage } from "./search.js";
 import { messageText, messageRole } from "./search.js";
+import { markdownToPlainText } from "./plain-text.js";
 import {
   isDefaultTitle,
   cleanTitle,
@@ -27,8 +28,10 @@ export function previewOf(
     const m = messages[i]!;
     const role = messageRole(m);
     if (role === "tool" || role === "system") continue;
-    const text = messageText(m).trim().replace(/\s+/g, " ");
-    if (!text) continue;
+    const raw = messageText(m).trim();
+    if (!raw) continue;
+    // A message that is only markers, such as "---", still needs a preview.
+    const text = markdownToPlainText(raw) || raw.replace(/\s+/g, " ");
     return {
       lastMessage: text.length > PREVIEW_MAX ? `${text.slice(0, PREVIEW_MAX)}…` : text,
       lastMessageRole: role,
