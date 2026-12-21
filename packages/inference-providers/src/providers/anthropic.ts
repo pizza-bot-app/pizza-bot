@@ -1,5 +1,6 @@
 /** Anthropic-direct provider backed by lazy-loaded `ChatAnthropic`. */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import type { ModelProvider, ModelDescriptor, ResolvedProviderConfig, ProviderAuthMethod } from "@pizza-bot/core";
 import { ProviderBuildError, resolveMaxTokens, statusOf } from "../provider-helpers.js";
 import {
@@ -251,6 +252,19 @@ export async function createAnthropicChatModel(
     override get profile() {
       return withContextWindow(super.profile, descriptor?.contextWindow);
     }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    override async _generate(messages: BaseMessage[], ...rest: [options: any, runManager?: any]) {
+      return super._generate(dropUnreplayableAssistantTurns(messages), rest[0], rest[1]);
+    }
+
+    override _streamResponseChunks(
+      messages: BaseMessage[],
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ...rest: [options: any, runManager?: any]
+    ) {
+      return super._streamResponseChunks(dropUnreplayableAssistantTurns(messages), rest[0], rest[1]);
+    }
   }
 
   return new ContextAwareChatAnthropic({
@@ -263,6 +277,25 @@ export async function createAnthropicChatModel(
       ...(fetchFn ? { fetch: fetchFn } : {}),
     },
   });
+}
+
+/**
+ * Drops assistant turns with neither content nor tool calls, which Anthropic rejects;
+ * a turn whose only call was cut off at the output limit keeps nothing to replay.
+ */
+export function dropUnreplayableAssistantTurns(messages: BaseMessage[]): BaseMessage[] {
+  const kept = messages.filter((message) => {
+    if (!AIMessage.isInstance(message) || message.tool_calls?.length) return true;
+    const { content } = message;
+    return typeof content === "string" ? content.trim() !== "" : content.some((block) => !isEmptyBlock(block));
+  });
+  return kept.length === messages.length ? messages : kept;
+}
+
+function isEmptyBlock(block: unknown): boolean {
+  if (typeof block !== "object" || block === null) return false;
+  const { type, text } = block as { type?: unknown; text?: unknown };
+  return type === "text" && (typeof text !== "string" || text.trim() === "");
 }
 
 export function normalizeBaseUrl(value: string | undefined): string | undefined {

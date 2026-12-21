@@ -482,4 +482,54 @@ describe("withCutOffToolCallsInvalid", () => {
     const message = streamed("stop", '{"old_string":"unfin');
     expect(withCutOffToolCallsInvalid(message)).toBe(message);
   });
+
+  it("drops a cut-off call's provider-native copies and keeps the completed call's", () => {
+    // Replay builds calls from content blocks and additional_kwargs too, so a copy left
+    // there would reach the provider as a call with no result.
+    const message = new AIMessageChunk({
+      content: [
+        { type: "text", text: "Writing it now.", index: 0 },
+        { type: "tool_use", id: "a", name: "ls", input: '{"path":"/"}', index: 1 },
+        { type: "tool_use", id: "b", name: "write_file", input: '{"content":"unfin', index: 2 },
+        { type: "input_json_delta", input: "", index: 2 },
+      ],
+      additional_kwargs: {
+        tool_calls: [
+          { id: "a", type: "function", function: { name: "ls", arguments: '{"path":"/"}' } },
+          { id: "b", type: "function", function: { name: "write_file", arguments: '{"content":"unfin' } },
+        ],
+      },
+      response_metadata: { stop_reason: "max_tokens" },
+      tool_call_chunks: [
+        { type: "tool_call_chunk", id: "a", name: "ls", args: '{"path":"/"}', index: 1 },
+        { type: "tool_call_chunk", id: "b", name: "write_file", args: '{"content":"unfin', index: 2 },
+      ],
+    });
+
+    const repaired = withCutOffToolCallsInvalid(message);
+
+    expect(repaired.tool_calls?.map((call) => call.id)).toEqual(["a"]);
+    expect(repaired.invalid_tool_calls?.map((call) => call.id)).toEqual(["b"]);
+    expect(repaired.content).toEqual([
+      { type: "text", text: "Writing it now.", index: 0 },
+      { type: "tool_use", id: "a", name: "ls", input: '{"path":"/"}', index: 1 },
+    ]);
+    expect(repaired.additional_kwargs.tool_calls?.map((call) => call.id)).toEqual(["a"]);
+  });
+
+  it("drops the native tool_calls entry entirely when every call was cut off", () => {
+    const message = new AIMessageChunk({
+      content: "",
+      additional_kwargs: {
+        tool_calls: [{ id: "b", type: "function", function: { name: "write_file", arguments: '{"content":"unfin' } }],
+      },
+      response_metadata: { finish_reason: "length" },
+      tool_call_chunks: [{ type: "tool_call_chunk", id: "b", name: "write_file", args: '{"content":"unfin', index: 0 }],
+    });
+
+    const repaired = withCutOffToolCallsInvalid(message);
+
+    expect(repaired.tool_calls).toEqual([]);
+    expect(repaired.additional_kwargs).not.toHaveProperty("tool_calls");
+  });
 });

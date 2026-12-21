@@ -10,6 +10,7 @@ import {
   type RunInput,
 } from "@pizza-bot/core";
 import { MemorySaver } from "@langchain/langgraph";
+import { ChatAnthropic } from "@langchain/anthropic";
 import { AIMessage, AIMessageChunk } from "@langchain/core/messages";
 import { ChatGenerationChunk } from "@langchain/core/outputs";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
@@ -500,5 +501,64 @@ describe("streamRun tool surface", () => {
     expect(rootInterrupts(chunks)).toEqual([]);
     expect(toolEvents(chunks).some((e) => e.name === "task")).toBe(false);
     expect(sends).toBe(0);
+  });
+});
+
+describe("streamRun replay after the output limit", () => {
+  const anthropicStream = (events: Array<Record<string, unknown> & { type: string }>) =>
+    new Response(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""), {
+      headers: { "content-type": "text/event-stream" },
+    });
+  const messageStart = {
+    type: "message_start",
+    message: { id: "msg", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } },
+  };
+
+  it("replays only the completed call of a turn cut off mid-call, each with its result", async () => {
+    // The runtime keeps the provider's tool_use blocks in content, and Anthropic
+    // rejects a replayed tool_use that no tool_result answers.
+    const mixedTurn = [
+      messageStart,
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Writing it now." } },
+      { type: "content_block_stop", index: 0 },
+      { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_a", name: "ls", input: {} } },
+      { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"path":"/"}' } },
+      { type: "content_block_stop", index: 1 },
+      { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "toolu_b", name: "write_file", input: {} } },
+      { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '{"file_path":"/r.md","content":"unfin' } },
+      { type: "message_delta", delta: { stop_reason: "max_tokens" }, usage: { output_tokens: 9 } },
+      { type: "message_stop" },
+    ];
+    const doneTurn = [
+      messageStart,
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Done." } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ];
+    const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+    const fetchFn = (async (_input: unknown, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return anthropicStream(requests.length === 1 ? mixedTurn : doneTurn);
+    }) as typeof fetch;
+    const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+      model: new ChatAnthropic({ model: "claude-test", apiKey: "test", clientOptions: { fetch: fetchFn } }),
+      checkpointer: new MemorySaver(),
+    });
+
+    await collect(agent.streamRun(say("go"), { threadId: newThread("anthropic-replay") }));
+
+    expect(requests).toHaveLength(2);
+    const blocks = requests[1]!.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])) as Array<{
+      type: string;
+      id?: string;
+      tool_use_id?: string;
+    }>;
+    const calls = blocks.filter((b) => b.type === "tool_use").map((b) => b.id);
+    const results = blocks.filter((b) => b.type === "tool_result").map((b) => b.tool_use_id);
+    expect(calls).toEqual(["toolu_a"]);
+    expect(results).toEqual(["toolu_a"]);
   });
 });

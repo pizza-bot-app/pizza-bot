@@ -86,10 +86,15 @@ function cutOffToolCallNames(message: AIMessage): string[] {
   return named.map((call) => (typeof call.name === "string" && call.name ? call.name : "tool"));
 }
 
+// Provider-native spellings of a call that replay builds from `content` or `additional_kwargs`.
+const TOOL_CALL_BLOCK_TYPES = new Set(["tool_use", "input_json_delta", "tool_call", "tool_call_chunk", "function_call"]);
+
 /**
  * Streamed chunks concatenate a cut-off call's partial JSON into a parsed, runnable
  * `tool_calls` entry; at the output limit, a call whose raw argument chunks do not
- * parse never finished, so it becomes an invalid call that does not run.
+ * parse never finished, so it becomes an invalid call that does not run. Its
+ * provider-native copies go too: replay would send them as a call with no result,
+ * which Anthropic and OpenAI reject.
  */
 export function withCutOffToolCallsInvalid(message: AIMessage): AIMessage {
   if (!reachedOutputLimit(message) || !message.tool_calls?.length) return message;
@@ -104,11 +109,25 @@ export function withCutOffToolCallsInvalid(message: AIMessage): AIMessage {
     [...raw].filter(([, args]) => args.trim().length > 0 && !parses(args)).map(([id]) => id),
   );
   if (cutOff.size === 0) return message;
+  const cutOffIndexes = new Set(
+    chunks.flatMap((chunk) => (chunk.id && cutOff.has(chunk.id) && typeof chunk.index === "number" ? [chunk.index] : [])),
+  );
+  const isCutOffBlock = (block: unknown): boolean => {
+    if (typeof block !== "object" || block === null) return false;
+    const { type, id, index } = block as { type?: unknown; id?: unknown; index?: unknown };
+    if (typeof type !== "string" || !TOOL_CALL_BLOCK_TYPES.has(type)) return false;
+    return typeof id === "string" ? cutOff.has(id) : typeof index === "number" && cutOffIndexes.has(index);
+  };
+  const { tool_calls: nativeCalls, ...otherKwargs } = message.additional_kwargs;
+  const keptNativeCalls = nativeCalls?.filter((call) => !cutOff.has(call.id));
   return new AIMessage({
     ...(message.id ? { id: message.id } : {}),
     ...(message.name ? { name: message.name } : {}),
-    content: message.content,
-    additional_kwargs: message.additional_kwargs,
+    content: Array.isArray(message.content) ? message.content.filter((block) => !isCutOffBlock(block)) : message.content,
+    additional_kwargs:
+      !keptNativeCalls?.length
+        ? otherKwargs
+        : { ...otherKwargs, tool_calls: keptNativeCalls },
     response_metadata: message.response_metadata,
     ...(message.usage_metadata ? { usage_metadata: message.usage_metadata } : {}),
     tool_calls: message.tool_calls.filter((call) => !call.id || !cutOff.has(call.id)),
