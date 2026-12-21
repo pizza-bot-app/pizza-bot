@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AIMessageChunk } from "@langchain/core/messages";
 import { AnthropicLangChainModelProvider, normalizeBaseUrl } from "./anthropic.js";
 
 afterEach(() => {
@@ -322,7 +323,12 @@ describe("Anthropic refusals", () => {
       models: [{ id: "claude-opus-5", provider: "anthropic", displayName: "Claude Opus 5" }],
     });
     const model = await provider.buildModel("claude-opus-5");
-    return await model.streamEvents("hello");
+    let message: AIMessageChunk | undefined;
+    for await (const chunk of await model.stream("hello")) {
+      message = message ? message.concat(chunk) : chunk;
+    }
+    if (!message) throw new Error("Expected a streamed message");
+    return message;
   }
 
   it("keeps a streamed refusal as a refusal content block", async () => {

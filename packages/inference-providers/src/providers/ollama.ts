@@ -4,7 +4,6 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { AIMessage, AIMessageChunk, type BaseMessage } from "@langchain/core/messages";
 import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import type { ChatGenerationChunk, ChatResult } from "@langchain/core/outputs";
-import type { ChatModelStreamEvent } from "@langchain/core/language_models/event";
 import type {
   DecisionCapability,
   ModelProvider,
@@ -17,8 +16,6 @@ import {
   buildToolArgNames,
   coerceOllamaMessageContent,
   coerceStringifiedToolArgs,
-  coerceStringifiedToolArgsEvent,
-  ensureToolCallId,
 } from "./ollama-tool-call-fix.js";
 import { withContextWindow } from "../model-profile.js";
 import { SystemOneDecisionModel } from "./system-one.js";
@@ -217,28 +214,6 @@ export class OllamaLangChainModelProvider implements ModelProvider {
             coerceStringifiedToolArgs(chunk.message, toolArgNames);
           }
           yield chunk;
-        }
-      }
-
-      // `streamEvents(v3)` dispatches here, not through `_streamResponseChunks`,
-      // so the coercion above never fires on the path production uses.
-      override async *_streamChatModelEvents(
-        messages: BaseMessage[],
-        options: this["ParsedCallOptions"],
-        runManager?: CallbackManagerForLLMRun,
-      ): AsyncGenerator<ChatModelStreamEvent> {
-        const toolCallIds = new Map<number, string>();
-        const toolArgNames = buildToolArgNames(options.tools);
-        const source = super._streamChatModelEvents(
-          coerceOllamaMessageContent(messages, supportsVision),
-          options,
-          runManager,
-        );
-        for await (const event of iterateInRunSignal(source, runSignal, options.signal)) {
-          yield ensureToolCallId(
-            coerceStringifiedToolArgsEvent(event, toolArgNames),
-            toolCallIds,
-          );
         }
       }
     }

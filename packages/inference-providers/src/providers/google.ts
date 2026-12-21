@@ -1,6 +1,5 @@
 /** Google Gemini provider backed by the unified `ChatGoogle` integration. */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import type { ChatModelStreamEvent } from "@langchain/core/language_models/event";
 import type { BaseMessage } from "@langchain/core/messages";
 import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import type { ChatGenerationChunk, ChatResult } from "@langchain/core/outputs";
@@ -16,10 +15,7 @@ import type {
   ResolvedProviderConfig,
 } from "@pizza-bot/core";
 import { positiveInteger, ProviderBuildError, statusOf } from "../provider-helpers.js";
-import {
-  convertGoogleChunksToEvents,
-  prepareGoogleMessages,
-} from "./google-tool-call-fix.js";
+import { prepareGoogleMessages } from "./google-tool-call-fix.js";
 import { sanitizeGeminiTools } from "./google-schema-fix.js";
 import {
   enrichModelDescriptor,
@@ -385,20 +381,6 @@ export class GoogleLangChainModelProvider implements ModelProvider {
           () => super._streamResponseChunks(prepareGoogleMessages(messages), options, runManager),
           routeToProject,
           normalizeError,
-        );
-      }
-
-      override async *_streamChatModelEvents(
-        messages: BaseMessage[],
-        options: this["ParsedCallOptions"],
-        runManager?: CallbackManagerForLLMRun,
-      ): AsyncGenerator<ChatModelStreamEvent> {
-        yield* convertGoogleChunksToEvents(
-          withProjectRetry(
-            () => super._streamResponseChunks(prepareGoogleMessages(messages), options, runManager),
-            routeToProject,
-            normalizeError,
-          ),
         );
       }
     }
