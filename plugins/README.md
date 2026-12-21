@@ -32,7 +32,9 @@ declarative bundles that contribute four resource kinds:
   Requires the `agents/v1` capability. See
   [../docs/EXTENDING.md](../docs/EXTENDING.md#agents).
 - **Agent Skills** — one `SKILL.md` per playbook under `skills/<id>/`, mounted by
-  the agents that list them. See [../skills/README.md](../skills/README.md).
+  the agents that list them. A skill grants no tools: `tools` and `interruptOn`
+  in a plugin skill's frontmatter are ignored, so declare them on the agent that
+  mounts it. See [../skills/README.md](../skills/README.md).
 - **Graphs** — one `<local-id>.json` graph spec per file under the manifest's
   `graphs` directory, in the same format as `<data-root>/graphs`. Each is keyed
   `<plugin-name>/<local-id>`, where the local id is the file name and follows
@@ -55,6 +57,9 @@ Pizza Bot distinguishes four independent compatibility facts:
 - `version` is the plugin's own release version. It does not select a manifest
   schema or guarantee host compatibility.
 - `engines.pizzaBot` is a semver range for compatible Pizza Bot host releases.
+  Bound it below the next major release you have not tested, such as
+  `<3.0.0`; a plugin whose range excludes the running host, such as
+  `>=1.0.0 <2.0.0` on Pizza Bot 2, is reported as incompatible.
 - `capabilities.required` lists versioned host features needed for activation.
   Unknown required capabilities make the plugin incompatible; unknown entries
   under `capabilities.optional` are ignored.
