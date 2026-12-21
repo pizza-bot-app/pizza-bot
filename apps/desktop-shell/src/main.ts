@@ -89,10 +89,11 @@ const EXPECTED_API_VERSION = String(PROTOCOL_VERSION);
  * Prefer system Node for stdio MCP servers. Electron-as-Node is a fallback for
  * pure-JS servers when no system runtime is available.
  */
-function resolveMcpNodePath(): string | undefined {
+function resolveMcpNodePath(): { path: string; isElectronFallback: boolean } {
   const system = findMcpNode();
-  if (system) return system;
-  return process.execPath || undefined;
+  return system
+    ? { path: system, isElectronFallback: false }
+    : { path: process.execPath, isElectronFallback: true };
 }
 
 /** Select the packaged JS bundle or development TS server entry. */
@@ -431,7 +432,7 @@ function filterDesktopSecrets(values: Record<string, string>): Record<string, st
 async function bootSidecar(dataRoot: string, apiToken: string): Promise<Sidecar> {
   // The child, and every stdio MCP server it spawns, inherits this process's PATH.
   await loginShellPathApplied;
-  const mcpNodePath = resolveMcpNodePath();
+  const mcpNode = resolveMcpNodePath();
   return startSidecar({
     serverModulePath: resolveServerEntry(),
     dataRoot,
@@ -440,7 +441,8 @@ async function bootSidecar(dataRoot: string, apiToken: string): Promise<Sidecar>
     ...(secretStore
       ? { getExtraEnv: () => filterDesktopSecrets(secretStore?.decryptAll() ?? {}) }
       : {}),
-    ...(mcpNodePath ? { mcpNodePath } : {}),
+    mcpNodePath: mcpNode.path,
+    mcpNodeIsElectron: mcpNode.isElectronFallback,
     allowedOrigins: rendererOrigin(),
     // Packaged paths pin native ABI resolution and locate shipped contributions.
     ...(app.isPackaged
