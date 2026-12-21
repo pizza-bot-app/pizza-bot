@@ -232,7 +232,7 @@ curl -s -X PUT \
 
 A green backend connection alongside a red inference-provider status means the
 connection succeeded but no usable model provider is configured on the server.
-An unavailable skill usually means its required MCP server or tools are not
+An unavailable agent usually means its required MCP server or tools are not
 configured there.
 
 ## Deploy on Linux
@@ -490,7 +490,8 @@ messages from Todos.
 - Persist and back up `PIZZA_DATA_ROOT`, not the application artifact. Stop the
   service or use a SQLite-aware snapshot before copying live database files.
 - Upgrade by replacing the artifact or container image, then restarting the one
-  process. Keep a data backup before upgrades.
+  process. Keep a data backup before upgrades. Moving from 1.x to 2.0 has
+  [breaking changes](../README.md#upgrading-from-1x).
 - Provider credentials and MCP environment variables must be supplied to the
   server process. They are not forwarded from remote Electron clients.
 - Local-folder grants refer to backend-host paths. Restore or deploy those paths
@@ -510,5 +511,5 @@ messages from Todos.
 | Runs or sidebar updates stall | Disable reverse-proxy buffering for both SSE endpoints. |
 | Backend green, provider red | Configure a model provider and credentials on the backend. |
 | Playwright reports `browser_not_found` | Install a browser where the backend runs, or set `PIZZA_PLAYWRIGHT_BROWSER_PATH`; a host browser is not visible inside a container. |
-| Skill unavailable | Configure the required server-side MCP server and tools. |
+| Agent unavailable | Configure the required server-side MCP server and tools. |
 | Container cannot write the data root | Run it as the account that owns the directory, or set `fsGroup` on the pod. |

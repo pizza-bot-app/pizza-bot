@@ -80,11 +80,12 @@ Pizza Bot was developed at Amazon and is released under the Apache 2.0 license.
 | **Agents** | Specialists Pizza Bot delegates to. Each agent keeps its own **Notes**, which you can read and edit, plus the Todos it owns. **Message** starts a conversation addressed to it. |
 | **Skills**, **MCP Servers**, **Plugins** | Playbooks, external tools, and installable bundles; see [Extend it](#extend-it). |
 
-Memory is on for new installations. A data root created by Pizza Bot 1.x keeps
-its earlier memory setting, which was off unless you turned it on. Routines have
-no global switch, so a 1.x data root that had automations turned off runs its
-enabled schedules and webhooks again; disable individual routines to keep them
-paused.
+Any agent can pause to ask you a question, including a specialist working under
+another conversation. The question waits under **Waiting**, and the agent carries
+on from where it stopped once you answer.
+
+Memory is on for new installations. If you are coming from Pizza Bot 1.x, read
+[Upgrading from 1.x](#upgrading-from-1x) first.
 
 ## Download
 
@@ -101,6 +102,41 @@ Installers are attached to every
 Each release also publishes a multi-architecture backend image,
 `ghcr.io/pizza-bot-app/pizza-bot`; see the
 [backend guide](docs/STANDALONE_BACKEND.md) for running it.
+
+## Upgrading from 1.x
+
+Pizza Bot 2.0 opens a 1.x data root and upgrades it on first start. Your
+conversations, folders, schedules, webhooks, and provider settings carry over.
+Back up the data root (`~/.pizza-bot-oss` by default) before upgrading: the
+upgrade changes the database, rewrites skill files, and adds agent files, and 1.x
+does not understand the result.
+
+### Breaking changes in 2.0
+
+- **Routines have no global switch.** Automations are now called Routines. If you
+  had automations turned off in 1.x, every schedule and webhook that is still
+  enabled starts firing after the upgrade. To keep one paused, disable it under
+  **Routines**.
+- **Skills no longer grant tools; agents do.** A skill of yours that lists `tools`,
+  `mcp`, or `interruptOn` is converted into an agent with the same id, tools, and
+  approvals. Two kinds of skill are not converted, and their grants are ignored:
+  - Linked (symlinked) skills. Move the grants into an agent that mounts the
+    skill; the skill's page lists what to move.
+  - Plugin skills. The plugin's author must ship an agent that mounts the skill.
+- **Plugins must support 2.x.** A plugin whose `engines.pizzaBot` range excludes
+  2.x, such as `>=1.0.0 <2.0.0`, does not load and shows as incompatible until
+  its author updates it. See the [plugin guide](plugins/README.md).
+- **Upgrade the backend and every client together.** The protocol version is now
+  2. The 1.x desktop app refuses a 2.0 backend, and a 1.x web client or CLI gets
+  `404` responses when it tries to run anything.
+- **The run API changed.** `POST /threads/:id/commands` and
+  `POST /threads/:id/stream/events` are gone, replaced by the LangGraph runs
+  routes such as `POST /threads/:id/runs/stream`. Run input takes LangChain
+  messages with `content`; the `prompt` shorthand and message `parts` are no
+  longer accepted.
+
+Memory stays as you had it in 1.x, which is off unless you turned it on. Change
+it under **Settings > General > Features**.
 
 ## Quick start
 
