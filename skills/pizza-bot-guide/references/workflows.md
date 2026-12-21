@@ -54,7 +54,8 @@ check-in, and an agent step in a graph.
   responds, and the question survives a restart or a closed window.
 - Type an answer on the question card. The agent continues from where it stopped,
   with the work it had already done.
-- **Dismiss** on a conversation's card tells the agent to go on without an answer.
+- **Dismiss** tells the agent to go on without an answer. Conversation and Todo
+  question cards have it; graph runs do not.
 - Several questions can arrive together, each with its own answer box. If tool
   approvals arrive with them, one Approve or Reject covers those tools.
 - The terminal CLI shows that a run is paused but cannot answer; use the desktop

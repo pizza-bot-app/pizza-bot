@@ -108,7 +108,8 @@ Each release also publishes a multi-architecture backend image,
 Pizza Bot 2.0 opens a 1.x data root and upgrades it on first start. Your
 conversations, folders, schedules, webhooks, and provider settings carry over.
 Back up the data root (`~/.pizza-bot-oss` by default) before upgrading: the
-upgrade rewrites skill files, and 1.x does not understand the result.
+upgrade changes the database, rewrites skill files, and adds agent files, and 1.x
+does not understand the result.
 
 ### Breaking changes in 2.0
 
