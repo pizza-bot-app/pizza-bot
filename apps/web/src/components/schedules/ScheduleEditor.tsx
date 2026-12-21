@@ -14,12 +14,15 @@ import {
 } from "../../lib/cron.js";
 import { useAppToast } from "../AppToast.js";
 import { initialWebhookSecret } from "./webhook-secret.js";
+import { graphOptionLabel, missingGraphReason } from "./trigger-label.js";
 import { recipientOptions, savedRecipient } from "../../lib/thread-agent.js";
 
 export interface ScheduleEditorProps {
   kind: Extract<TriggerKind, "cron" | "webhook">;
   defaultTimezone?: string;
   graphs: GraphSpec[];
+  /** False until the graph list first loads, so an empty list is not read as every graph gone. */
+  graphsLoaded?: boolean;
   agents: readonly AgentCatalogEntryInfo[];
   trigger: TriggerDef | null;
   onSave: (patch: Partial<TriggerDef>) => Promise<void>;
@@ -39,6 +42,7 @@ export function ScheduleEditor({
   kind,
   defaultTimezone,
   graphs,
+  graphsLoaded = true,
   agents,
   trigger,
   onSave,
@@ -76,9 +80,8 @@ export function ScheduleEditor({
   const cronValid = useMemo(() => (kind === "cron" ? parseCron(cron) !== null : true), [kind, cron]);
   const effectiveTimezone = trigger?.timezone ?? defaultTimezone;
   const runsGraph = target === "graph";
-  // An empty list may still be loading, so only a loaded list marks the graph missing.
   const missingGraph =
-    runsGraph && graphId !== "" && graphs.length > 0 && !graphs.some((g) => g.id === graphId);
+    runsGraph && graphId !== "" && graphsLoaded && !graphs.some((g) => g.id === graphId);
   const agentOptions = useMemo(() => {
     const options = recipientOptions(agents, PIZZA_BOT_AGENT.name);
     // A saved agent that is gone or off stays selectable so editing other fields keeps it.
@@ -233,19 +236,19 @@ export function ScheduleEditor({
             >
               {graphId === "" && <option value="">Choose a graph</option>}
               {graphId !== "" && !graphs.some((g) => g.id === graphId) && (
-                <option value={graphId}>{missingGraph ? `${graphId} (not found)` : graphId}</option>
+                <option value={graphId}>{missingGraph ? `${graphId} (not available)` : graphId}</option>
               )}
               {graphs.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name}
+                  {graphOptionLabel(g)}
                 </option>
               ))}
             </select>
             <span className={`field-hint${graphValid && !missingGraph ? "" : " error"}`}>
-              {graphs.length === 0
-                ? <>No graphs yet. Add one with <code>PUT /graphs/&lt;id&gt;</code>.</>
-                : missingGraph
-                  ? "This graph no longer exists. Choose another one."
+              {missingGraph
+                ? `This graph is unavailable because ${missingGraphReason(graphId)}. Choose another one.`
+                : graphs.length === 0
+                  ? <>No graphs yet. Add one with <code>PUT /graphs/&lt;id&gt;</code>.</>
                   : !graphValid
                     ? "Choose the graph this runs."
                     : kind === "cron"

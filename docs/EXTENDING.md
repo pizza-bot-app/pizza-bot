@@ -6,8 +6,8 @@ Pizza Bot combines MCP servers, agents, Agent Skills, and plugins:
 - **Agents** are specialist subagents Pizza Bot delegates to, each with its own
   instructions, model, tools, skills, and approvals.
 - **Skills** are playbooks an agent reads on demand.
-- **Plugins** package MCP servers, agents, and skills for installation and
-  distribution.
+- **Plugins** package MCP servers, agents, skills, and graphs for installation
+  and distribution.
 
 All of them can be managed from the application UI.
 
@@ -57,7 +57,9 @@ Claude Code subagent layout: frontmatter, then the system prompt.
 
 User agents live at `<PIZZA_DATA_ROOT>/agents/<id>.md`, and a plugin ships them
 from the directory its manifest names in `agents`. A user agent overrides a plugin
-agent with the same id.
+agent with the same id. A `<id>.md` entry may be a symlink to a file kept
+elsewhere; linked agents are read-only in the app (edit them at the source), and
+Unlink removes only the link.
 
 ```markdown
 ---
@@ -134,7 +136,8 @@ skills, Plugin skills, sibling resources, and editing behavior.
 ## Plugins
 
 The **Plugins** screen installs ZIP bundles containing
-`.claude-plugin/plugin.json`. Plugins may contribute MCP servers, agents, and skills;
+`.claude-plugin/plugin.json`. Plugins may contribute MCP servers, agents, skills,
+and read-only graphs (duplicate one in the Graphs view to edit a copy);
 their MCP commands and optional materializers execute with the current user's
 permissions. A custom agent or skill can replace a plugin-provided one with the
 same id; removing the customization restores the plugin version. Plugin MCP server

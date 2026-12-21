@@ -4,7 +4,7 @@ import { Bot, CalendarClock, Copy, MessageSquareText, Network, Play, Webhook } f
 import { CapabilityEnablement, CapabilityStatusDot } from "../CapabilityControls.js";
 import { EditAction, ResourceSection, ResourceView } from "../ResourceView.js";
 import { L } from "../../lexicon.js";
-import { triggerLabel } from "./trigger-label.js";
+import { graphOptionLabel, missingGraphReason, triggerLabel } from "./trigger-label.js";
 import { describeCron, formatCronRun, nextCronRun } from "../../lib/cron.js";
 import { relativeTime } from "../../lib/conversation.js";
 import {
@@ -29,6 +29,7 @@ export function TriggerView({
   defaultTimezone,
   revealedWebhookSecret,
   graphs,
+  graphsLoaded = true,
   agents,
   onOpenGraph,
   onEnabledChange,
@@ -40,6 +41,7 @@ export function TriggerView({
   defaultTimezone?: string;
   revealedWebhookSecret?: string;
   graphs: GraphSpec[];
+  graphsLoaded?: boolean;
   agents: readonly AgentCatalogEntryInfo[];
   onOpenGraph: (graphId: string) => void;
   onEnabledChange: (enabled: boolean) => Promise<void>;
@@ -122,15 +124,15 @@ export function TriggerView({
         <ResourceSection title="Runs graph" icon={<Network size={14} />}>
           {graph ? (
             <button type="button" className="resource-card-link trigger-graph-link" onClick={() => onOpenGraph(graph.id)}>
-              {graph.name}
+              {graphOptionLabel(graph)}
               <code>{graph.id}</code>
             </button>
-          ) : graphs.length === 0 ? (
-            // The graph list may still be loading; only a loaded list can show the graph is gone.
+          ) : !graphsLoaded ? (
             <code>{trigger.graphId}</code>
           ) : (
             <p className="resource-card-empty">
-              Graph <code>{trigger.graphId}</code> doesn’t exist, so runs will fail. Choose another one from Edit.
+              Graph <code>{trigger.graphId}</code> is unavailable because {missingGraphReason(trigger.graphId)}, so
+              runs will fail. Choose another one from Edit.
             </p>
           )}
           {!isCron && (

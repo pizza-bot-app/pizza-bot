@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { graphStateKeys, graphSuccessors, parseGraphSpec, GRAPH_SPEC_VERSION } from "./graph-spec.js";
+import { GRAPH_REF_MAX_LENGTH, GRAPH_SPEC_VERSION, graphStateKeys, graphSuccessors, parseGraphRef, parseGraphSpec } from "./graph-spec.js";
+
+describe("parseGraphRef", () => {
+  it("tells flat user ids from qualified plugin ids", () => {
+    expect(parseGraphRef("triage")).toEqual({ source: "user", id: "triage" });
+    expect(parseGraphRef("mail-tools/triage")).toEqual({
+      source: "plugin",
+      id: "mail-tools/triage",
+      pluginName: "mail-tools",
+      localId: "triage",
+    });
+  });
+
+  it("refuses anything else", () => {
+    for (const bad of ["", "a/b/c", "/triage", "mail/", "Mail/triage", "mail/../x", "mail_x/triage", "../etc"]) {
+      expect(parseGraphRef(bad)).toBeUndefined();
+    }
+    const longPlugin = "p".repeat(GRAPH_REF_MAX_LENGTH);
+    expect(parseGraphRef(`${longPlugin}/x`)).toBeUndefined();
+  });
+});
 
 const valid = {
   id: "triage",

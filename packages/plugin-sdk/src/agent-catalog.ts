@@ -1,5 +1,5 @@
 /** Loads `agents/<id>.md` definitions (Claude Code subagent layout) into the runtime catalog. */
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { stringify } from "yaml";
 import {
@@ -131,11 +131,24 @@ async function loadAgentsDirectory(
   const catalog: AgentCatalog = new Map();
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
-    if (!entry.isFile() || extname(entry.name) !== AGENT_FILE_EXT) continue;
+    if (extname(entry.name) !== AGENT_FILE_EXT) continue;
     const id = entry.name.slice(0, -AGENT_FILE_EXT.length);
     const path = join(dir, entry.name);
+    // Only the top-level file may be a link, matching user skills and plugins.
+    let linkTarget: string | undefined;
+    if (entry.isSymbolicLink()) {
+      linkTarget = await realpath(path).catch(() => undefined);
+      const target = linkTarget ? await stat(linkTarget).catch(() => null) : null;
+      if (!target?.isFile()) {
+        log(`skipping ${source} agent "${id}": ${path} is a symlink that does not resolve to a file`);
+        continue;
+      }
+    } else if (!entry.isFile()) {
+      continue;
+    }
     try {
-      const agent = parseAgentMd(id, await readFile(path, "utf8"), { source });
+      const parsed = parseAgentMd(id, await readFile(path, "utf8"), { source });
+      const agent = parsed && linkTarget ? { ...parsed, linked: true, linkTarget } : parsed;
       if (agent) {
         catalog.set(id, agent);
         log(`${source} agent "${id}"`);

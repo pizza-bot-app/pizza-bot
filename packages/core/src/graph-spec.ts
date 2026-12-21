@@ -2,6 +2,26 @@
 import { z } from "zod";
 
 export const GRAPH_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+// The plugin half is plugin-api's `pluginNameSchema`; the slash keeps plugin ids
+// disjoint from user ids, which never contain one.
+const PLUGIN_GRAPH_REF_PATTERN = /^([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9_-]{0,63})$/;
+export const GRAPH_REF_MAX_LENGTH = 128;
+
+/** A graph id as triggers and threads hold it: a flat user id, or `<plugin>/<local-id>`. */
+export type GraphRef =
+  | { source: "user"; id: string }
+  | { source: "plugin"; id: string; pluginName: string; localId: string };
+
+export function parseGraphRef(id: string): GraphRef | undefined {
+  if (GRAPH_ID_PATTERN.test(id)) return { source: "user", id };
+  if (id.length > GRAPH_REF_MAX_LENGTH) return undefined;
+  const match = PLUGIN_GRAPH_REF_PATTERN.exec(id);
+  return match ? { source: "plugin", id, pluginName: match[1]!, localId: match[2]! } : undefined;
+}
+
+export function pluginGraphId(pluginName: string, localId: string): string {
+  return `${pluginName}/${localId}`;
+}
 const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 // `start`/`end` are edge markers, `input` holds the run input, and a `messages`
 // key would be decoded as a chat transcript by the protocol state projection.
@@ -113,6 +133,9 @@ export type GraphNodeSpec = z.infer<typeof nodeSchema>;
 export type GraphNodeType = GraphNodeSpec["type"];
 export type GraphEdgeSpec = z.infer<typeof specSchema>["edges"][number];
 export type GraphSpec = z.infer<typeof specSchema>;
+
+/** A spec as `GET /graphs` lists it, with where it comes from; plugin graphs are read-only. */
+export type ListedGraph = GraphSpec & ({ source: "user" } | { source: "plugin"; pluginName: string });
 
 export type GraphSpecParse =
   | { ok: true; spec: GraphSpec }

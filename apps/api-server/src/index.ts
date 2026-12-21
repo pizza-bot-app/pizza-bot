@@ -244,7 +244,7 @@ export function buildApp(
     triggerRoutes(
       host.triggers,
       host.triggerService,
-      async (id) => (await host.graphRegistry.get(id)) !== undefined,
+      async (id) => (await host.graphCatalog.get(id)) !== undefined,
       async (id) => {
         if (!(await host.agentDefinition(id))) return `agent ${id} does not exist`;
         const entry = (await host.agentCatalog()).find((agent) => agent.id === id);

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { access, rm, writeFile, mkdir, readFile, stat } from "node:fs/promises";
+import { access, lstat, readlink, realpath, rm, unlink, writeFile, mkdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   INHERIT_MODEL,
@@ -98,6 +98,14 @@ function agentPath(agentsDir: string, id: string): string {
   return join(agentsDir, `${id}${AGENT_FILE_EXT}`);
 }
 
+/** The resolved target when the agent file is a symlink; such agents are edited at the source. */
+async function agentLinkTarget(agentsDir: string, id: string): Promise<string | undefined> {
+  const path = agentPath(agentsDir, id);
+  const st = await lstat(path).catch(() => null);
+  if (!st?.isSymbolicLink()) return undefined;
+  return realpath(path).catch(() => readlink(path));
+}
+
 export function agentRoutes(host: AgentHost): Hono {
   const app = fileResourceRoutes<string, AgentFields>({
     base: "/agents",
@@ -109,12 +117,20 @@ export function agentRoutes(host: AgentHost): Hono {
       host.agentDefinition(id).then((entry) => entry !== undefined && entry.source !== "user"),
     reserved: async (_agentsDir, id) =>
       id === PIZZA_BOT_AGENT.id || Boolean(await host.agentDefinition(id)),
+    writeConflict: async (agentsDir, id) => {
+      const target = await agentLinkTarget(agentsDir, id);
+      return target
+        ? { error: "linked", detail: `This agent is linked from ${target}; edit it at the source.` }
+        : undefined;
+    },
     write: async (agentsDir, id, fields) => {
       await mkdir(agentsDir, { recursive: true });
       await writeFile(agentPath(agentsDir, id), composeAgentMd({ id, ...fields }), "utf8");
     },
     remove: async (agentsDir, id) => {
-      await rm(agentPath(agentsDir, id), { force: true });
+      // Deleting a linked agent drops only the link; the target is the user's own file.
+      if (await agentLinkTarget(agentsDir, id)) await unlink(agentPath(agentsDir, id));
+      else await rm(agentPath(agentsDir, id), { force: true });
       host.clearUserAgentPreference(id);
     },
     reload: () => host.reloadAgents(),

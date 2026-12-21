@@ -1,6 +1,6 @@
 /** Graph specs stored one JSON file per graph under `<dataRoot>/graphs`. */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GRAPH_ID_PATTERN, parseGraphSpec, type GraphSpec } from "@pizza-bot/core";
 
@@ -46,6 +46,25 @@ export class GraphRegistry {
         throw error;
       }
     });
+  }
+
+  /** Saves a graph only if no file holds its id; false when one does. */
+  async create(spec: GraphSpec): Promise<boolean> {
+    if (!GRAPH_ID_PATTERN.test(spec.id)) throw new Error(`invalid graph id ${spec.id}`);
+    await mkdir(this.dir, { recursive: true });
+    const target = join(this.dir, `${spec.id}.json`);
+    const temp = `${target}.${randomUUID()}.tmp`;
+    await writeFile(temp, `${JSON.stringify(spec, null, 2)}\n`, "utf8");
+    // link() fails with EEXIST instead of replacing, so the check and the write are one step.
+    try {
+      await this.serialized(spec.id, () => link(temp, target));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    } finally {
+      await rm(temp, { force: true });
+    }
   }
 
   /** Deletes any file `list` reports, including one that does not parse. */

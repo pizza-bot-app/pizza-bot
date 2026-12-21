@@ -4,6 +4,7 @@ import {
   BookOpen,
   Cable,
   LoaderCircle,
+  Network,
   Puzzle,
   RefreshCw,
   Trash2,
@@ -27,6 +28,7 @@ export interface PluginsModuleProps {
   onOpenAgents?: () => void;
   onOpenSkills?: () => void;
   onOpenMcpServers?: () => void;
+  onOpenGraphs?: () => void;
 }
 
 const matches = (plugin: PluginInfo, q: string) =>
@@ -48,6 +50,7 @@ export function PluginsModule({
   onOpenAgents,
   onOpenSkills,
   onOpenMcpServers,
+  onOpenGraphs,
 }: PluginsModuleProps) {
   return (
     <ResourceModule
@@ -71,7 +74,7 @@ export function PluginsModule({
           label={L.pluginsSection}
           searchPlaceholder="Search plugins..."
           emptyTitle={L.noPlugins}
-          emptySub="Import a plugin ZIP to add skills and MCP servers."
+          emptySub="Import a plugin ZIP to add agents, skills, MCP servers, or graphs."
           noMatchSub={(q) => `No plugins match “${q}”`}
           renderRow={(plugin) => (
             <span className="resource-row-main">
@@ -98,9 +101,10 @@ export function PluginsModule({
             onOpenAgents={onOpenAgents}
             onOpenSkills={onOpenSkills}
             onOpenMcpServers={onOpenMcpServers}
+            onOpenGraphs={onOpenGraphs}
             onRemove={() =>
               void confirmAction(
-                `Remove “${selected.displayName ?? selected.name}”? Its skills and MCP servers will no longer be available.${
+                `Remove “${selected.displayName ?? selected.name}”? Its agents, skills, MCP servers, and graphs will no longer be available.${
                   selected.linked ? " Only the link is removed; the linked folder stays in place." : ""
                 }`,
                 () => onDelete(selected.name),
@@ -126,6 +130,7 @@ function PluginView({
   onOpenAgents,
   onOpenSkills,
   onOpenMcpServers,
+  onOpenGraphs,
 }: {
   plugin: PluginInfo;
   onRefresh: (name: string) => Promise<void>;
@@ -133,6 +138,7 @@ function PluginView({
   onOpenAgents?: () => void;
   onOpenSkills?: () => void;
   onOpenMcpServers?: () => void;
+  onOpenGraphs?: () => void;
 }) {
   const [refreshing, setRefreshing] = useState(false);
   const notify = useAppToast();
@@ -148,6 +154,7 @@ function PluginView({
       icon: Cable,
       open: onOpenMcpServers,
     },
+    { singular: "graph", plural: "graphs", count: plugin.contributions.graphs, icon: Network, open: onOpenGraphs },
   ].filter((entry) => entry.count > 0);
 
   const refresh = async () => {
@@ -215,7 +222,7 @@ function PluginView({
                   : "Sync failed"}
             </div>
             <div className="resource-inline-action-detail">
-              {plugin.materialization.detail ?? "Regenerate this plugin’s skills and MCP servers from its sources."}
+              {plugin.materialization.detail ?? "Regenerate this plugin’s agents, skills, MCP servers, and graphs from its sources."}
             </div>
           </div>
           <button type="button" className="btn-secondary" onClick={() => void refresh()} disabled={refreshing}>
@@ -225,7 +232,7 @@ function PluginView({
       )}
       <ResourceSection title="Adds" icon={<Puzzle size={14} />}>
         {contributions.length === 0 ? (
-          <p className="resource-card-empty">This plugin doesn’t add any skills or MCP servers.</p>
+          <p className="resource-card-empty">This plugin doesn’t add any agents, skills, MCP servers, or graphs.</p>
         ) : (
           <ul className="skill-card-files">
             {contributions.map(({ singular, plural, count, icon: Icon, open }) => (

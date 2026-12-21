@@ -15,6 +15,7 @@ import type {
   LocalFolderBrowseResult,
   LocalFolderList,
   GraphSpec,
+  ListedGraph,
   Todo,
   TodoAssignment,
   TodoCreateInput,
@@ -25,6 +26,7 @@ import type {
 } from "@pizza-bot/core";
 import type { ResumeCommand, ThreadStateValues } from "@pizza-bot/core";
 import {
+  parseGraphRef,
   threadStateWireSchema,
   type ThreadStateWire,
 } from "@pizza-bot/core";
@@ -534,14 +536,20 @@ export class ApiClient {
     return this.optional("get run graph", `/threads/${encodeURIComponent(threadId)}/graph`);
   }
 
-  /** Replaces any graph saved under the spec's id. */
+  /** Replaces any user graph saved under the spec's id; plugin graphs are read-only. */
   async saveGraph(spec: GraphSpec): Promise<GraphSpec> {
-    return this.json("save graph", `/graphs/${encodeURIComponent(spec.id)}`, { method: "PUT", body: spec });
+    return this.json("save graph", userGraphPath(spec.id), { method: "PUT", body: spec });
   }
 
-  /** Refused (409) while a trigger targets the graph or any of its runs exist. */
+  /** Saves only under a free id; refused (409) when a graph already holds it. */
+  async createGraph(spec: GraphSpec): Promise<GraphSpec> {
+    assertUserGraph(spec.id);
+    return this.json("create graph", "/graphs", { method: "POST", body: spec });
+  }
+
+  /** Refused (409) while a trigger targets the graph. */
   async deleteGraph(id: string): Promise<boolean> {
-    return deletedFlag(await this.json("delete graph", `/graphs/${encodeURIComponent(id)}`, { method: "DELETE" }));
+    return deletedFlag(await this.json("delete graph", userGraphPath(id), { method: "DELETE" }));
   }
 
   /** Drafts a graph from a description; a draft the model could not make valid carries its errors. */
@@ -550,7 +558,7 @@ export class ApiClient {
   }
 
   async listGraphRuns(id: string): Promise<ThreadInfo[]> {
-    return this.json("list graph runs", `/graphs/${encodeURIComponent(id)}/runs`);
+    return this.json("list graph runs", `${graphPath(id)}/runs`);
   }
 
   /** Returns highlighted FTS hits. */
@@ -887,8 +895,29 @@ export interface AgentMemory {
   available: boolean;
 }
 
+/**
+ * A plugin graph lives under its plugin's prefix, so its qualified id never
+ * travels as an encoded `%2F` that a reverse proxy may refuse or decode.
+ */
+export function graphPath(id: string): string {
+  const ref = parseGraphRef(id);
+  if (ref?.source === "plugin") {
+    return `/plugins/${encodeURIComponent(ref.pluginName)}/graphs/${encodeURIComponent(ref.localId)}`;
+  }
+  return `/graphs/${encodeURIComponent(id)}`;
+}
+
+function assertUserGraph(id: string): void {
+  if (parseGraphRef(id)?.source === "plugin") throw new Error(`Graph ${id} comes from a plugin and is read-only.`);
+}
+
+function userGraphPath(id: string): string {
+  assertUserGraph(id);
+  return `/graphs/${encodeURIComponent(id)}`;
+}
+
 export interface GraphListing {
-  graphs: GraphSpec[];
+  graphs: ListedGraph[];
   invalid: Array<{ file: string; errors: string[] }>;
 }
 
@@ -1043,6 +1072,9 @@ export interface AgentCatalogEntryInfo {
   source: "plugin" | "builtin" | "user";
   overrides?: "plugin" | "builtin";
   pluginName?: string;
+  /** The agent file is a symlink; it is read-only here and edited at `linkTarget`. */
+  linked?: boolean;
+  linkTarget?: string;
   /** Provider-qualified model id; absent inherits the conversation model. */
   model?: string;
   declaredTools: string[];
@@ -1140,7 +1172,7 @@ export interface PluginInfo {
   /** The plugin folder is a symlink; removing it drops only the link. */
   linked?: boolean;
   linkTarget?: string;
-  contributions: { agents: number; skills: number; mcpServers: number };
+  contributions: { agents: number; skills: number; mcpServers: number; graphs: number };
   materialization?: {
     state: "synced" | "stale" | "error";
     sourceRoots: string[];

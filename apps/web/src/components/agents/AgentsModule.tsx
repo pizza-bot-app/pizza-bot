@@ -17,7 +17,7 @@ import { ResourceList } from "../ResourceList.js";
 import { ResourceEditorSkeleton } from "../ResourceDetailSkeleton.js";
 import { useKeyedDoc } from "../../use-keyed-doc.js";
 import { L } from "../../lexicon.js";
-import { agentRemovalPresentation } from "./agent-actions.js";
+import { agentRemovalPresentation, agentUnlinkAction } from "./agent-actions.js";
 import {
   CapabilityEnablement,
   CapabilityStatusDot,
@@ -180,7 +180,7 @@ function AgentDetail({
   }
   if (!selected) return null;
 
-  if (selection?.mode === "edit") {
+  if (selection?.mode === "edit" && !selected.linked) {
     const customizing = selected.source !== "user";
     if (!definition) {
       return (
@@ -225,6 +225,7 @@ function AgentDetail({
     );
   }
 
+  const unlink = agentUnlinkAction(selected, confirmAction, onDelete);
   return (
     <AgentView
       agent={selected}
@@ -244,6 +245,7 @@ function AgentDetail({
         />
       }
       onEdit={() => setSelection({ mode: "edit", id: selected.id })}
+      {...(unlink ? { onUnlink: unlink } : {})}
       {...(onMessage ? { onMessage: () => onMessage(selected.id) } : {})}
       {...(todosFor ? { todos: todosFor(selected.id) } : {})}
       {...(onOpenTodo ? { onOpenTodo } : {})}

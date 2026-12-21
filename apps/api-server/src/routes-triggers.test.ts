@@ -432,6 +432,51 @@ describe("trigger routes: graph targets", () => {
   });
 });
 
+describe("trigger routes: plugin graph targets", () => {
+  const json = (body: unknown) => ({
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  it("targets a plugin graph by its qualified id and refuses ids that are neither form", async () => {
+    const store = memStore();
+    const app = new Hono();
+    app.route("/", triggerRoutes(store, fakeService(store).service, async (id) => id === "mail-tools/triage"));
+
+    const created = await app.request("/triggers", {
+      method: "POST",
+      ...json({ id: "p1", kind: "cron", cron: "0 9 * * *", graphId: "mail-tools/triage" }),
+    });
+    expect(created.status).toBe(201);
+    expect(store.get("p1")?.graphId).toBe("mail-tools/triage");
+
+    for (const graphId of ["mail-tools/../x", "a/b/c", "Mail/triage"]) {
+      const bad = await app.request("/triggers", { method: "POST", ...json({ kind: "cron", cron: "0 9 * * *", graphId }) });
+      expect(bad.status, graphId).toBe(400);
+    }
+  });
+
+  it("keeps a trigger editable after its plugin graph is uninstalled", async () => {
+    const store = memStore();
+    const app = new Hono();
+    app.route("/", triggerRoutes(store, fakeService(store).service, async (id) => id === "digest"));
+    store.create({ id: "p1", kind: "cron", cron: "0 9 * * *", graphId: "gone/triage", enabled: true });
+
+    const renamed = await app.request("/triggers/p1", {
+      method: "PATCH",
+      ...json({ name: "Morning triage", graphId: "gone/triage", enabled: false }),
+    });
+    expect(renamed.status).toBe(200);
+    expect(store.get("p1")).toMatchObject({ name: "Morning triage", graphId: "gone/triage", enabled: false });
+
+    const repointed = await app.request("/triggers/p1", { method: "PATCH", ...json({ graphId: "other/missing" }) });
+    expect(repointed.status).toBe(400);
+    const fixed = await app.request("/triggers/p1", { method: "PATCH", ...json({ graphId: "digest" }) });
+    expect(fixed.status).toBe(200);
+    expect(store.get("p1")?.graphId).toBe("digest");
+  });
+});
+
 describe("trigger routes: Todo check-in schedules", () => {
   it("leaves a Todo's schedule to the Todo", async () => {
     const store = memStore();

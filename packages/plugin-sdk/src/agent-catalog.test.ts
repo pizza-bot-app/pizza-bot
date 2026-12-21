@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -71,6 +71,29 @@ describe("agent catalogs", () => {
     await mkdir(join(dir, "nested"));
     const catalog = await loadUserAgents(dir);
     expect([...catalog.keys()]).toEqual(["planner"]);
+  });
+
+  // File symlinks need elevation on Windows.
+  it.skipIf(process.platform === "win32")("loads a symlinked agent file as linked and skips a broken link", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agents-"));
+    const elsewhere = await mkdtemp(join(tmpdir(), "agents-src-"));
+    await writeFile(join(elsewhere, "planner.md"), PLANNER);
+    await symlink(join(elsewhere, "planner.md"), join(dir, "planner.md"));
+    await symlink(join(elsewhere, "gone.md"), join(dir, "gone.md"));
+    await mkdir(join(elsewhere, "folder.md"));
+    await symlink(join(elsewhere, "folder.md"), join(dir, "folder.md"));
+    const log: string[] = [];
+    const catalog = await loadUserAgents(dir, (m) => log.push(m));
+    expect([...catalog.keys()]).toEqual(["planner"]);
+    expect(catalog.get("planner")).toMatchObject({
+      source: "user",
+      linked: true,
+      linkTarget: await realpath(join(elsewhere, "planner.md")),
+    });
+    expect(log).toEqual(expect.arrayContaining([
+      expect.stringContaining('skipping user agent "gone"'),
+      expect.stringContaining('skipping user agent "folder"'),
+    ]));
   });
 
   it("loads plugin contributions with plugin provenance", async () => {

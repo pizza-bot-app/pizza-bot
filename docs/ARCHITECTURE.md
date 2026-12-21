@@ -624,7 +624,8 @@ Refinements on top of check-ins:
 A trigger either starts a conversation with its `prompt` or, when it names a
 `graphId`, runs a declarative graph. Specs (`packages/core/src/graph-spec.ts`)
 live one JSON file per graph under `<dataRoot>/graphs` (`graphsDir`), each with a
-`version` (`GRAPH_SPEC_VERSION`; an unversioned file reads as 1), and are compiled by
+`version` (`GRAPH_SPEC_VERSION`; an unversioned file reads as 1), or ship read-only in a
+plugin (§8), and are compiled by
 `compileGraphSpec` (`runtime-langgraph/src/graph-compiler.ts`) into a
 checkpointed `StateGraph`. Node types are `transform`, `branch`, `tool`, `llm`,
 `agent`, `decide`, and `human`. Their fields use `{{path}}` templates over graph
@@ -646,7 +647,8 @@ deterministic.
   LRU, since paused runs keep several versions of a graph in use.
 - **Input.** The run starts from `input` state: `{ trigger, prompt?, body? }`
   for a trigger (a webhook body is delivered as JSON, not mined for a prompt), or
-  the caller's object for `POST /graphs/:id/runs`.
+  the caller's object for `POST /graphs/:id/runs` (or
+  `POST /plugins/:plugin/graphs/:id/runs`).
 - **The agent node** runs the assistant (or, with `agentId`, that agent definition as its
   root agent) inside the node with the node's config,
   so its checkpoints, stream frames, and approval pauses nest under the
@@ -731,7 +733,19 @@ using a supported subset of the Claude Code plugin format:
   catalog: plugin-shipped agents (`loadAgentCatalog`) and user agents under
   `<data-root>/agents` (`loadUserAgents`), merged with the user winning on an id
   collision. User agents are editable via `POST/PATCH/DELETE /agents` →
-  `host.reloadAgents()`.
+  `host.reloadAgents()`, except a top-level symlinked `<id>.md`, which is
+  reported `linked` and read-only; deleting it removes only the link.
+- **Graphs** — `<local-id>.json` graph specs (`graph-catalog.ts`), the one
+  contribution kind keyed by its qualified `<plugin>/<local-id>` id rather than a
+  flat one, so a plugin graph can never collide with a user graph, whose ids have
+  no `/`. `GraphCatalog` (api-server) resolves either form for triggers, threads,
+  and runs; `GET /graphs` lists both with their `source`. Plugin graphs are
+  served read-only under `/plugins/:plugin/graphs/:id[/runs]`, so a qualified id
+  never travels as `%2F`; the flat `/graphs/:id/runs` routes take only flat ids.
+  The web Duplicate action saves an editable user copy with create-only
+  `POST /graphs` (`409 exists` when the id is taken, then it tries the next free
+  id), so a stale listing can never replace a user graph. A trigger whose plugin graph disappears stays editable; its runs fail
+  until it points at a graph that exists, and earlier runs keep their pinned spec.
 - **Skills** — `SKILL.md` bundles are playbooks agents read on demand.
   **Three sources** feed one catalog: built-in skills under the repo/package
   `skills/` directory (`loadBuiltinSkills`), plugin-shipped skills
@@ -756,19 +770,21 @@ on it. External configuration absence, loading, and connection health affect
 readiness without changing saved enablement intent, so an enabled agent can be
 temporarily unavailable and recovers when its dependencies return.
 
-Plugins contribute agents, skills, and MCP servers only — there is no web-UI contribution
+Plugins contribute agents, skills, MCP servers, and graphs only — there is no web-UI contribution
 kind. A plugin may declare the namespaced
 `extensions["dev.pizzabot.materializer"]` lifecycle hook to generate those same
 declarative resources from local source roots. The host runs its root-confined
 entrypoint with `process.execPath` on install, startup, or manual refresh, as
 selected by the manifest. It validates the generated plugin tree before
 atomically activating a versioned snapshot under
-`<data-root>/plugin-materializations`; a failed later run retains the last good
+`<data-root>/plugin-materializations`. Validation fails when the loaders would
+skip any emitted skill, agent, or graph; a failed later run retains the last good
 snapshot and reports stale status. There is no source watcher.
 
 `GET /plugins` (`routes-plugins.ts`) reports every discovered plugin, including
 its loaded, disabled, incompatible, or failed status and diagnostic detail.
-Loaded entries also report manifest metadata, skill + MCP-server counts, and
+Loaded entries also report manifest metadata, agent, skill, MCP-server, and
+graph counts, and
 materialization status. Unsupported manifest fields (`commands`, the
 `pizzaBot.ui` slot/tool-view block) are parsed and dropped rather than rejected,
 so a Claude Code plugin that carries them still loads.
@@ -943,8 +959,8 @@ standard-client compatibility.
 
 ### External plugin contributions are declarative
 
-A plugin contributes three declarative resource kinds — MCP servers, agents, and
-skills —
+A plugin contributes four declarative resource kinds — MCP servers, agents,
+skills, and graphs —
 using a supported subset of the Claude Code plugin format. An optional trusted
 materializer can produce those resources before they are loaded, but there is no
 executable-web-UI contribution kind; the manifest ignores unsupported fields

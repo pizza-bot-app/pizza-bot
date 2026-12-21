@@ -66,6 +66,19 @@ describe("GraphRegistry", () => {
     expect(fs.readdirSync(graphs.dir)).toEqual([]);
   });
 
+  it("creates a graph only under a free id, even when two creates race", async () => {
+    const graphs = registry();
+    const results = await Promise.all([
+      graphs.create({ ...spec, name: "First" }),
+      graphs.create({ ...spec, name: "Second" }),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const winner = results[0] ? "First" : "Second";
+    expect(await graphs.create({ ...spec, name: "Third" })).toBe(false);
+    expect((await graphs.get("digest"))?.name).toBe(winner);
+    expect(fs.readdirSync(graphs.dir)).toEqual(["digest.json"]);
+  });
+
   it("never renames two saves of one graph onto its file at once", async () => {
     const graphs = registry();
     const names = Array.from({ length: 20 }, (_, i) => `Digest ${i}`);

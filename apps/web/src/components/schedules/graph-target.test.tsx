@@ -39,6 +39,7 @@ const editor = (
   kind: "cron" | "webhook" = "cron",
   graphs = [digest],
   agents: AgentCatalogEntryInfo[] = [researcher],
+  graphsLoaded = true,
 ) =>
   renderToStaticMarkup(
     <AppToastProvider>
@@ -46,6 +47,7 @@ const editor = (
         kind={kind}
         defaultTimezone="UTC"
         graphs={graphs}
+        graphsLoaded={graphsLoaded}
         agents={agents}
         trigger={t}
         onSave={vi.fn()}
@@ -54,13 +56,19 @@ const editor = (
     </AppToastProvider>,
   );
 
-const view = (t: TriggerDef, graphs = [digest], agents: AgentCatalogEntryInfo[] = [researcher]) =>
+const view = (
+  t: TriggerDef,
+  graphs = [digest],
+  agents: AgentCatalogEntryInfo[] = [researcher],
+  graphsLoaded = true,
+) =>
   renderToStaticMarkup(
     <AppToastProvider>
       <TriggerView
         trigger={t}
         apiBase="http://127.0.0.1:8787"
         graphs={graphs}
+        graphsLoaded={graphsLoaded}
         agents={agents}
         onOpenGraph={vi.fn()}
         onEnabledChange={vi.fn()}
@@ -83,8 +91,25 @@ describe("schedule editor graph target", () => {
   });
 
   it("flags a target graph that no longer exists once graphs have loaded", () => {
-    expect(editor(trigger({ graphId: "gone" }))).toContain("gone (not found)");
-    expect(editor(trigger({ graphId: "gone" }), "cron", [])).not.toContain("not found");
+    expect(editor(trigger({ graphId: "gone" }))).toContain("gone (not available)");
+    expect(editor(trigger({ graphId: "gone" }), "cron", [], [researcher], false)).not.toContain("not available");
+  });
+
+  it("offers plugin graphs by name and plugin, and keeps a removed one selected", () => {
+    const triage: GraphSpec = { ...digest, id: "mail-tools/triage", name: "Triage" };
+    expect(editor(trigger({ graphId: "digest" }), "cron", [digest, triage])).toContain(
+      '<option value="mail-tools/triage">Triage (mail-tools plugin)</option>',
+    );
+    const html = editor(trigger({ graphId: "mail-tools/triage" }));
+    expect(html).toMatch(/value="mail-tools\/triage"[^>]*selected=""[^>]*>mail-tools\/triage \(not available\)/);
+    expect(html).toContain("mail-tools plugin that provided it");
+  });
+
+  it("says a plugin graph is gone when the plugin supplied the only graph", () => {
+    const html = editor(trigger({ graphId: "mail-tools/triage" }), "cron", []);
+    expect(html).toContain("mail-tools/triage (not available)");
+    expect(html).toContain("mail-tools plugin that provided it");
+    expect(html).not.toContain("No graphs yet");
   });
 
   it("explains that a webhook's body reaches the graph as input", () => {
@@ -108,7 +133,21 @@ describe("trigger view graph target", () => {
 
   it("warns when the graph is gone, but not while graphs are still loading", () => {
     expect(view(trigger({ graphId: "gone" }))).toContain("doesn’t exist");
-    expect(view(trigger({ graphId: "gone" }), [])).not.toContain("doesn’t exist");
+    expect(view(trigger({ graphId: "gone" }), [], [researcher], false)).not.toContain("doesn’t exist");
+  });
+
+  it("names a plugin graph's plugin, and says when the plugin is gone", () => {
+    const triage: GraphSpec = { ...digest, id: "mail-tools/triage", name: "Triage" };
+    expect(view(trigger({ graphId: "mail-tools/triage" }), [digest, triage])).toContain("Triage (mail-tools plugin)");
+    const gone = view(trigger({ graphId: "mail-tools/triage" }));
+    expect(gone).toContain("the mail-tools plugin that provided it is not installed");
+    expect(gone).toContain("runs will fail");
+  });
+
+  it("says a plugin graph is gone when the plugin supplied the only graph", () => {
+    const html = view(trigger({ graphId: "mail-tools/triage" }), []);
+    expect(html).toContain("the mail-tools plugin that provided it is not installed");
+    expect(html).toContain("runs will fail");
   });
 
   it("keeps conversation schedules as they are", () => {

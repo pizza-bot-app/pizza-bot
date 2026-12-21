@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, History, Network, Waypoints } from "lucide-react";
-import type { GraphSpec } from "@pizza-bot/core";
+import { AlertTriangle, Copy, History, Network, Waypoints } from "lucide-react";
+import type { GraphSpec, ListedGraph } from "@pizza-bot/core";
 import { graphLayout } from "@/projection";
 import { errorMessage, type ApiClient, type GraphDraft, type GraphListing, type ThreadInfo } from "@/api-client";
 import { ResourceModule } from "../ResourceModule.js";
 import { ResourceList } from "../ResourceList.js";
-import { EditAction, ResourceSection, ResourceView } from "../ResourceView.js";
+import { EditAction, PluginLink, ResourceSection, ResourceView } from "../ResourceView.js";
+import { ProvenanceBadge } from "../ProvenanceBadge.js";
+import { useAppToast } from "../AppToast.js";
 import { L } from "../../lexicon.js";
 import { GraphCanvas } from "./GraphCanvas.js";
 import { GraphEditor } from "./GraphEditor.js";
+import { graphSpecOf, saveDuplicate } from "./graph-editor.js";
 
 const RUNS_POLL_MS = 5_000;
 
-const matches = (g: GraphSpec, q: string) =>
+const matches = (g: ListedGraph, q: string) =>
   g.name.toLowerCase().includes(q) ||
   g.id.toLowerCase().includes(q) ||
   (g.description ?? "").toLowerCase().includes(q);
@@ -23,17 +26,23 @@ export function GraphsModule({
   focusId,
   onOpenRun,
   onSave,
+  onCreate,
   onDelete,
   onGenerate,
+  onOpenPlugin,
 }: {
   client: ApiClient;
   listing: GraphListing;
   focusId?: string;
   onOpenRun: (run: ThreadInfo) => void;
   onSave: (spec: GraphSpec) => Promise<unknown>;
+  /** Refuses an id a graph already holds, rather than replacing it. */
+  onCreate: (spec: GraphSpec) => Promise<unknown>;
   onDelete: (id: string) => Promise<unknown>;
   onGenerate: (prompt: string) => Promise<GraphDraft>;
+  onOpenPlugin?: (pluginName: string) => void;
 }) {
+  const notify = useAppToast();
   const graphs = listing.graphs;
   // An unparseable file still owns its id, so a new graph must not overwrite it.
   const takenIds = useMemo(
@@ -83,6 +92,7 @@ export function GraphsModule({
               <span className="resource-row-line1">
                 <span className="resource-row-name">{g.name}</span>
                 <span className="resource-row-badges">
+                  {g.source === "plugin" && <ProvenanceBadge provenance="plugin" />}
                   <span className="graph-step-count">{g.nodes.length} steps</span>
                 </span>
               </span>
@@ -102,18 +112,21 @@ export function GraphsModule({
               key="new"
               graph={null}
               takenIds={takenIds}
-              onSave={save}
+              onSave={async (spec) => {
+                await onCreate(spec);
+                setSelection({ mode: "view", id: spec.id });
+              }}
               onGenerate={onGenerate}
               onCancel={() => setSelection(null)}
             />
           );
         }
         if (!selected) return null;
-        if (selection?.mode === "edit") {
+        if (selection?.mode === "edit" && selected.source === "user") {
           return (
             <GraphEditor
               key={selected.id}
-              graph={selected}
+              graph={graphSpecOf(selected)}
               takenIds={takenIds}
               onSave={save}
               onGenerate={onGenerate}
@@ -142,6 +155,18 @@ export function GraphsModule({
             graph={selected}
             onOpenRun={onOpenRun}
             onEdit={() => setSelection({ mode: "edit", id: selected.id })}
+            onDuplicate={async () => {
+              let copy: GraphSpec;
+              try {
+                copy = await saveDuplicate(selected, takenIds, onCreate);
+              } catch (e) {
+                notify({ title: "Could not duplicate graph", description: errorMessage(e), tone: "error" });
+                return;
+              }
+              notify({ title: "Graph duplicated", description: `Saved as ${copy.id}`, tone: "success" });
+              setSelection({ mode: "edit", id: copy.id });
+            }}
+            {...(onOpenPlugin ? { onOpenPlugin } : {})}
           />
         );
       }}
@@ -154,12 +179,17 @@ function GraphDetail({
   graph,
   onOpenRun,
   onEdit,
+  onDuplicate,
+  onOpenPlugin,
 }: {
   client: ApiClient;
-  graph: GraphSpec;
+  graph: ListedGraph;
   onOpenRun: (run: ThreadInfo) => void;
   onEdit: () => void;
+  onDuplicate: () => Promise<void>;
+  onOpenPlugin?: (pluginName: string) => void;
 }) {
+  const [duplicating, setDuplicating] = useState(false);
   const layout = useMemo(() => graphLayout(graph), [graph]);
   const [runs, setRuns] = useState<ThreadInfo[] | null>(null);
   useEffect(() => {
@@ -186,8 +216,35 @@ function GraphDetail({
       glyph={<Network size={20} />}
       name={graph.name}
       status={graph.description}
-      provenance={<code>{graph.id}</code>}
-      headerAction={<EditAction onEdit={onEdit} />}
+      {...(graph.source === "plugin" ? { badge: <ProvenanceBadge provenance="plugin" /> } : {})}
+      provenance={
+        graph.source === "plugin" ? (
+          <>
+            <code>{graph.id}</code> · read-only ·{" "}
+            <PluginLink pluginName={graph.pluginName} {...(onOpenPlugin ? { onOpenPlugin } : {})} />
+          </>
+        ) : (
+          <code>{graph.id}</code>
+        )
+      }
+      headerAction={
+        graph.source === "plugin" ? (
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={duplicating}
+            title="Save an editable copy as your own graph"
+            onClick={() => {
+              setDuplicating(true);
+              void onDuplicate().finally(() => setDuplicating(false));
+            }}
+          >
+            <Copy size={14} /> {duplicating ? "Duplicating…" : "Duplicate"}
+          </button>
+        ) : (
+          <EditAction onEdit={onEdit} />
+        )
+      }
     >
       <ResourceSection title="Steps" icon={<Waypoints size={14} />}>
         <div className="graph-preview">

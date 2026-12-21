@@ -10,6 +10,7 @@ import {
 } from "./loader.js";
 import { loadSkillCatalog } from "./skill-catalog.js";
 import { loadAgentCatalog } from "./agent-catalog.js";
+import { loadGraphCatalog, type PluginGraphCatalog } from "./graph-catalog.js";
 import { ContributionRegistry } from "./registry.js";
 import type {
   PluginManifest,
@@ -41,6 +42,7 @@ export interface LoadedPlugins {
   readonly catalog: ToolCatalog;
   readonly skills: SkillCatalog;
   readonly agents: AgentCatalog;
+  readonly graphs: PluginGraphCatalog;
   readonly materializations: Readonly<Record<string, PluginMaterializationStatus>>;
   /** The host must close the client to reap MCP subprocesses. */
   readonly client?: McpClientPool;
@@ -297,6 +299,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<LoadedPlugi
 
   const skills = await loadSkillCatalog(registry, log);
   const agents = await loadAgentCatalog(registry, log);
+  const graphs = await loadGraphCatalog(registry, log);
 
   const pluginEntries = mcpEntriesFromRegistry(registry);
   const mergedEntries = { ...pluginEntries, ...(opts.extraMcpServers ?? {}) };
@@ -312,6 +315,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<LoadedPlugi
       catalog: {},
       skills,
       agents,
+      graphs,
       materializations,
     };
   }
@@ -337,6 +341,7 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<LoadedPlugi
     catalog,
     skills,
     agents,
+    graphs,
     materializations,
     ...(client ? { client } : {}),
   };

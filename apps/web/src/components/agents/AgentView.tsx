@@ -1,6 +1,6 @@
 import type { AgentCatalogEntryInfo, AgentDefinition, ModelsInfo, SkillCatalogInfo, ToolCatalogInfo } from "@/api-client";
 import type { ReactNode } from "react";
-import { BookOpen, Bot, Cable, Circle, CircleCheck, Cpu, Hand, ListTodo, MessageSquare, ScrollText, Wrench } from "lucide-react";
+import { BookOpen, Bot, Cable, Circle, CircleCheck, Cpu, Hand, ListTodo, MessageSquare, ScrollText, Unlink, Wrench } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
 import { CapabilityStatusDot, type CapabilityVisualState } from "../CapabilityControls.js";
 import { EditAction, PluginLink, ResourceSection, ResourceView } from "../ResourceView.js";
@@ -27,6 +27,7 @@ export function AgentView({
   statusLabel,
   enablement,
   onEdit,
+  onUnlink,
   onMessage,
   todos = [],
   onOpenTodo,
@@ -42,6 +43,7 @@ export function AgentView({
   statusLabel: string;
   enablement?: ReactNode;
   onEdit: () => void;
+  onUnlink?: () => void;
   /** Starts a new conversation with the agent. */
   onMessage?: () => void;
   /** The Todos this agent owns, open ones first. */
@@ -62,6 +64,9 @@ export function AgentView({
     ) : shippedFrom === "builtin" ? (
       <span>{agent.overrides ? "Customized from the built-in version" : "Built in to Pizza Bot"}</span>
     ) : undefined;
+  const linkedNote = agent.linked ? (
+    <span>Linked from {agent.linkTarget ?? "another file"}; edit it at the source</span>
+  ) : undefined;
   const interruptRefs = Object.entries(agent.interruptOn)
     .filter(([, config]) => config !== false)
     .map(([ref]) => ref);
@@ -80,11 +85,17 @@ export function AgentView({
           <CapabilityStatusDot state={visualState} label={statusLabel} /> {statusLabel}
         </>
       }
-      provenance={provenance}
+      provenance={linkedNote ?? provenance}
       headerAction={
         <>
           {onMessage && <MessageAgentAction onMessage={onMessage} />}
-          <EditAction label={shipped ? "Customize" : "Edit"} onEdit={onEdit} />
+          {!agent.linked ? (
+            <EditAction label={shipped ? "Customize" : "Edit"} onEdit={onEdit} />
+          ) : onUnlink ? (
+            <button type="button" className="btn-secondary" onClick={onUnlink}>
+              <Unlink size={14} /> Unlink
+            </button>
+          ) : null}
         </>
       }
     >
