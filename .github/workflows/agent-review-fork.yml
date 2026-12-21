@@ -156,7 +156,7 @@ jobs:
           plugins: "code-review@claude-code-plugins"
           prompt: ${{ steps.missed.outputs.prompt || steps.prompt.outputs.text }}
           claude_args: |
-            --model global.anthropic.claude-opus-5-6
+            --model global.anthropic.claude-sonnet-5-6
             --max-turns 120
             ${{ steps.missed.outputs.prompt && format('--resume {0}', steps.review.outputs.session_id) || '' }}
             --allowedTools "Agent,Task,Skill,Glob,Grep,LS,Read,Write,mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(npx vitest:*),Bash(npx tsx:*),Bash(npx tsc:*),Bash(npm test:*),Bash(npm run:*)"

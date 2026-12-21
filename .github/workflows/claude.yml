@@ -127,7 +127,7 @@ jobs:
           use_bedrock: "true"
           # Pinning the full model ID stops Claude Code from deriving a us.
           # profile from AWS_REGION. It does not confine the run to one model:
-          # background tasks also invoke Haiku and Sonnet, inheriting the
+          # background tasks also invoke other models, inheriting the
           # global. prefix, so the role's policy must allow those profiles too.
           #
           # Overshooting --max-turns fails the job even when the review itself
@@ -137,7 +137,7 @@ jobs:
           # defaults rather than replacing them; the extra tools run the pull
           # request's code, so they are granted only on same-repository branches.
           claude_args: |
-            --model global.anthropic.claude-opus-5-6
+            --model global.anthropic.claude-sonnet-5-6
             --max-turns 100
             ${{ steps.pr.outputs.same_repo == 'true' && '--allowedTools "Bash(npm test:*),Bash(npx vitest:*),Bash(npx tsx:*),Bash(npx tsc:*),Bash(npm run:*),mcp__playwright"' || '' }}
             ${{ steps.ui.outputs.started == 'true' && format('--mcp-config ''{0}'' --append-system-prompt-file .github/prompts/ui-screenshots.md', steps.ui.outputs.mcp_config) || '' }}
