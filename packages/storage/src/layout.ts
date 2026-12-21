@@ -16,6 +16,7 @@ export interface DataRootLayout {
   appDb: string;
   attachmentsDir: string;
   logsDir: string;
+  backupsDir: string;
 }
 
 export function resolveLayout(root: string): DataRootLayout {
@@ -34,5 +35,6 @@ export function resolveLayout(root: string): DataRootLayout {
     appDb: path.join(root, "app.sqlite"),
     attachmentsDir: path.join(root, "attachments"),
     logsDir: path.join(root, "logs"),
+    backupsDir: path.join(root, "backups"),
   };
 }

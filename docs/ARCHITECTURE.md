@@ -413,7 +413,9 @@ FTS message index, and attachment metadata — lives in one
 handle per store on the same file. Its `PRAGMA user_version` is the app schema
 version (`APP_DB_SCHEMA_VERSION`): `openAppDatabase()` reads it, builds the stores'
 schemas, and runs any upgrade step in one transaction, so a one-time step can tell
-a 1.x database from a fresh one even after an interrupted first start. The data-root layout
+a 1.x database from a fresh one even after an interrupted first start. Before an upgrade it copies
+the database, skills, and agents to `backups/`, and it refuses a database whose version is newer
+than its own. The data-root layout
 (`storage/src/layout.ts`) maps a root path to these files; a `:memory:` root
 keeps everything in-process for tests, and because the stores share the one
 handle they coexist in that single in-memory db.

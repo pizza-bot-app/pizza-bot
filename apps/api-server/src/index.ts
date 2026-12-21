@@ -45,6 +45,7 @@ import {
   applySidecarSecretUpdate,
   isSidecarSecretUpdate,
   type SidecarSecretUpdateResult,
+  type SidecarStartupFailure,
 } from "./sidecar-ipc.js";
 
 export const API_VERSION = String(PROTOCOL_VERSION);
@@ -302,7 +303,15 @@ export async function main(): Promise<void> {
 
   // Listen while initialization continues; interactive runs await the model and
   // automations await the bounded initial MCP connection pass.
-  const host = AgentHost.createPhased({ dataRoot });
+  let host: AgentHost;
+  try {
+    host = AgentHost.createPhased({ dataRoot });
+  } catch (error) {
+    console.error("[api-server] could not start:", error);
+    await reportStartupFailure(error);
+    process.exitCode = 1;
+    return;
+  }
   const app = buildApp(host, network, { dataRoot }, { ...(webDir ? { dir: webDir } : {}) });
   void host
     .startAutomations()
@@ -369,6 +378,16 @@ export async function main(): Promise<void> {
     }, 1_000);
     watch.unref();
   }
+}
+
+/** Resolves once the parent has the message, because the process ends right after. */
+async function reportStartupFailure(error: unknown): Promise<void> {
+  if (!process.send || !process.connected) return;
+  const failure: SidecarStartupFailure = {
+    type: "startup.failed",
+    message: error instanceof Error ? error.message : String(error),
+  };
+  await new Promise<void>((resolve) => process.send!(failure, () => resolve()));
 }
 
 function isQuietRoute(method: string, path: string): boolean {

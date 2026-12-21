@@ -131,7 +131,8 @@ A compatible backend returns:
 ```
 
 The desktop client refuses a backend whose `apiVersion` differs from its own,
-so upgrade the backend and its desktop clients together.
+so upgrade the backend and its desktop clients together. The web app and CLI make
+the same check: the web app shows a banner, and the CLI exits with an error.
 
 ## Browser UI quickstart
 
@@ -490,7 +491,9 @@ messages from Todos.
 - Persist and back up `PIZZA_DATA_ROOT`, not the application artifact. Stop the
   service or use a SQLite-aware snapshot before copying live database files.
 - Upgrade by replacing the artifact or container image, then restarting the one
-  process. Keep a data backup before upgrades. Moving from 1.x to 2.0 has
+  process. The backend copies its database, skills, and agents to `backups/`
+  before a schema upgrade, but not conversation history, so keep a full data backup
+  too. Moving from 1.x to 2.0 has
   [breaking changes](../README.md#upgrading-from-1x).
 - Provider credentials and MCP environment variables must be supplied to the
   server process. They are not forwarded from remote Electron clients.

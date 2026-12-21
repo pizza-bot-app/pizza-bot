@@ -947,6 +947,8 @@ export interface FolderInfo {
 }
 
 export interface StatusInfo {
+  /** Absent from servers older than 2.0. */
+  protocolVersion?: number;
   model: string;
   timezone: string;
   contextWindow?: number;
