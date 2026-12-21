@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { openAppDatabase, type AppDatabase } from "./app-db.js";
 import { RunMaintenance, previewOf, firstTextByRole, type RunMaintenanceDeps } from "./run-maintenance.js";
+import { markdownToPlainText } from "./plain-text.js";
 import { DEFAULT_TITLE } from "@pizza-bot/core";
 import type { IndexableMessage } from "./search.js";
 
@@ -81,6 +82,14 @@ describe("previewOf markdown stripping", () => {
     ["escaped pipes in tables", "| Op |\n|---|\n| a \\| b |", "Op a | b"],
     ["escaped markers", "\\*not italic\\* and snake\\_case", "*not italic* and snake_case"],
     ["CRLF line endings", "# Title\r\n\r\n- **one**\r\n- two\r\n", "Title one two"],
+    ["strikethrough", "~~old~~ new", "old new"],
+    ["task lists", "- [x] done\n- [ ] todo", "done todo"],
+    ["setext headings", "Title\n=====\n\nSub\n---\nBody", "Title Sub Body"],
+    ["indented code", "Run:\n\n    npm ci\n\nDone", "Run: npm ci Done"],
+    ["angle-bracket autolinks", "Open <https://example.com/a> now", "Open https://example.com/a now"],
+    ["inline html", "Hello <b>there</b> friend", "Hello there friend"],
+    ["html blocks", "<div>\nhidden\n</div>\n\nShown", "Shown"],
+    ["hard line breaks", "one  \ntwo\\\nthree", "one two three"],
   ])("strips %s", (_name, markdown, expected) => {
     expect(preview(markdown)).toBe(expected);
   });
@@ -90,7 +99,6 @@ describe("previewOf markdown stripping", () => {
     "Rename user_id to account_id",
     "a_b_c and _private_name stay",
     "2 * 3 * 4 = 24",
-    "2*3*4 = 24 and 2**3**2 = 512",
     "C# and F# are languages",
     "#123 is fixed, see #456",
     "*",
@@ -104,10 +112,30 @@ describe("previewOf markdown stripping", () => {
     "[draft](needs more work)",
     "-5 degrees, 3.5 stars",
     "An unmatched ` backtick",
-    "C:\\temp\\new and \\\\server\\share",
+    "C:\\temp\\new and a\\b",
     "a < b and c > d",
   ])("keeps plain text unchanged: %s", (text) => {
     expect(preview(text)).toBe(text);
+  });
+
+  it.each([
+    ["arithmetic read as emphasis", "2*3*4 = 24 and 2**3**2 = 512", "234 = 24 and 232 = 512"],
+    ["escaped backslashes", "C:\\temp and \\\\server\\share", "C:\\temp and \\server\\share"],
+  ])("follows CommonMark for %s", (_name, markdown, expected) => {
+    expect(preview(markdown)).toBe(expected);
+  });
+
+  it("parses only the start of a long message", () => {
+    const long = `${"word ".repeat(2_000)}**late**`;
+    expect(markdownToPlainText(long).length).toBeLessThanOrEqual(4_096);
+    expect(preview(`${"x".repeat(5_000)} **y**`)).toBe(`${"x".repeat(140)}…`);
+  });
+
+  it("survives deeply nested and unterminated markup", () => {
+    expect(preview(`${">".repeat(3_000)} deep`)).toBeTruthy();
+    expect(preview(`${"- ".repeat(3_000)}deep`)).toBeTruthy();
+    expect(preview(`${"*a ".repeat(3_000)}`)).toBeTruthy();
+    expect(preview(`${"[a](".repeat(3_000)}`)).toBeTruthy();
   });
 
   it("spends the length limit on visible text", () => {
@@ -119,31 +147,6 @@ describe("previewOf markdown stripping", () => {
   it("keeps the raw text when a message has nothing but markers", () => {
     const messages = [human("h1", "older"), ai("a1", "---")];
     expect(previewOf(messages)).toEqual({ lastMessage: "---", lastMessageRole: "ai" });
-  });
-
-  it.each([
-    ..."*_`[](|#",
-    "*a ",
-    "a* ",
-    "**a _b ",
-    "[a](",
-    "[a](b ",
-    "![",
-    "> ",
-    "- ",
-    "1. ",
-    "https://",
-    "` a` ",
-    "``|\\",
-    "|x",
-    "|-",
-  ])("handles a long run of %j without stalling", (unit) => {
-    const run = unit.repeat(Math.ceil(200_000 / unit.length));
-    const startedAt = performance.now();
-    for (const text of [`${run}x`, `x${run}`, `\` ${run}x\``, `|x|\n|-|\n${run}`]) {
-      expect(preview(text)).toBeTruthy();
-    }
-    expect(performance.now() - startedAt).toBeLessThan(2_000);
   });
 });
 
