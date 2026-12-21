@@ -1,14 +1,36 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { parseGraphSpec } from "@pizza-bot/core";
+import { parseGraphRef, parseGraphSpec, pluginGraphId } from "@pizza-bot/core";
+import type { Context } from "hono";
 import { redactDiagnosticText } from "@pizza-bot/logging";
 import type { AgentHost } from "./agent-host.js";
 import { readJsonObject } from "./request-body.js";
 
+const READ_ONLY = {
+  error: "read_only",
+  detail: "Plugin graphs are read-only; duplicate one to edit it.",
+};
+
 export function graphRoutes(host: AgentHost): Hono {
   const app = new Hono();
 
-  app.get("/graphs", async (c) => c.json(await host.graphRegistry.list()));
+  const startRun = async (c: Context, id: string) => {
+    if (!(await host.graphCatalog.get(id))) return c.json({ error: "not_found" }, 404);
+    const body = (await readJsonObject(c)) as { input?: unknown };
+    const input = body.input ?? {};
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return c.json({ error: "invalid", detail: ["input must be an object"] }, 400);
+    }
+    const threadId = `thread_graph_${randomUUID()}`;
+    const { runId } = host.protocolRuns.start(
+      threadId,
+      { graphInput: input as Record<string, unknown> },
+      { configurable: { graph_id: id } },
+    );
+    return c.json({ thread_id: threadId, run_id: runId }, 201);
+  };
+
+  app.get("/graphs", async (c) => c.json(await host.graphCatalog.list()));
 
   app.post("/graphs/generate", async (c) => {
     const body = (await readJsonObject(c)) as { prompt?: unknown };
@@ -30,6 +52,7 @@ export function graphRoutes(host: AgentHost): Hono {
 
   app.put("/graphs/:id", async (c) => {
     const id = c.req.param("id");
+    if (parseGraphRef(id)?.source === "plugin") return c.json(READ_ONLY, 400);
     const body: unknown = await c.req.json().catch(() => undefined);
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return c.json({ error: "invalid", detail: ["body must be a graph spec object"] }, 400);
@@ -42,6 +65,7 @@ export function graphRoutes(host: AgentHost): Hono {
 
   app.delete("/graphs/:id", async (c) => {
     const id = c.req.param("id");
+    if (parseGraphRef(id)?.source === "plugin") return c.json(READ_ONLY, 400);
     const targetedBy = host.triggers.list().filter((t) => t.graphId === id).map((t) => t.id);
     if (targetedBy.length > 0) {
       return c.json({ error: "in_use", detail: `triggers ${targetedBy.join(", ")} run this graph` }, 409);
@@ -63,22 +87,19 @@ export function graphRoutes(host: AgentHost): Hono {
     return spec ? c.json(spec) : c.json({ error: "not_found" }, 404);
   });
 
-  app.post("/graphs/:id/runs", async (c) => {
-    const id = c.req.param("id");
-    if (!(await host.graphRegistry.get(id))) return c.json({ error: "not_found" }, 404);
-    const body = (await readJsonObject(c)) as { input?: unknown };
-    const input = body.input ?? {};
-    if (!input || typeof input !== "object" || Array.isArray(input)) {
-      return c.json({ error: "invalid", detail: ["input must be an object"] }, 400);
-    }
-    const threadId = `thread_graph_${randomUUID()}`;
-    const { runId } = host.protocolRuns.start(
-      threadId,
-      { graphInput: input as Record<string, unknown> },
-      { configurable: { graph_id: id } },
-    );
-    return c.json({ thread_id: threadId, run_id: runId }, 201);
+  app.post("/graphs/:id/runs", (c) => startRun(c, c.req.param("id")));
+
+  // Plugin graphs get their own prefix so a qualified id never travels as `%2F`.
+  const pluginGraph = (c: Context) => pluginGraphId(c.req.param("plugin")!, c.req.param("id")!);
+
+  app.get("/plugins/:plugin/graphs/:id", async (c) => {
+    const spec = await host.graphCatalog.get(pluginGraph(c));
+    return spec ? c.json(spec) : c.json({ error: "not_found" }, 404);
   });
+
+  app.get("/plugins/:plugin/graphs/:id/runs", (c) => c.json(host.threadStore.listByGraph(pluginGraph(c))));
+
+  app.post("/plugins/:plugin/graphs/:id/runs", (c) => startRun(c, pluginGraph(c)));
 
   return app;
 }

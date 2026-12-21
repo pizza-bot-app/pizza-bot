@@ -864,6 +864,7 @@ export function App() {
                 onSave={graphs.save}
                 onDelete={graphs.remove}
                 onGenerate={graphs.generate}
+                onOpenPlugin={openPlugin}
               />
             </div>
           ) : view === "memories" ? (
@@ -944,6 +945,7 @@ export function App() {
                 onOpenAgents={() => setView("agents")}
                 onOpenSkills={() => setView("skills")}
                 onOpenMcpServers={() => setView("mcp")}
+                onOpenGraphs={() => setView("graphs")}
                 onImport={pluginsAdmin.importPlugin}
                 onDelete={pluginsAdmin.remove}
                 onRefresh={pluginsAdmin.refreshPlugin}

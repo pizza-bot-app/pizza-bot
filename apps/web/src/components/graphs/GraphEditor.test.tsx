@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { GraphSpec } from "@pizza-bot/core";
 import { AppToastProvider } from "../AppToast.js";
 import { GraphEditor } from "./GraphEditor.js";
-import { checkGraphText, formatGraphJson } from "./graph-editor.js";
+import { checkGraphText, duplicateGraph, formatGraphJson, graphSpecOf } from "./graph-editor.js";
 
 const spec: GraphSpec = {
   version: 1,
@@ -16,6 +16,25 @@ const spec: GraphSpec = {
   ],
 };
 const none = new Set<string>();
+
+describe("duplicateGraph", () => {
+  const triage = { ...spec, id: "mail-tools/triage", name: "Triage", source: "plugin", pluginName: "mail-tools" } as const;
+
+  it("copies a plugin graph to a flat user id that passes the editor's own check", () => {
+    const copy = duplicateGraph(triage, none);
+    expect(copy).toEqual({ ...spec, id: "triage", name: "Triage (copy)" });
+    expect(checkGraphText(formatGraphJson(copy), { takenIds: none }).errors).toEqual([]);
+  });
+
+  it("picks a free id when the local id is taken", () => {
+    expect(duplicateGraph(triage, new Set(["triage"])).id).toBe("triage-copy");
+    expect(duplicateGraph(triage, new Set(["triage", "triage-copy"])).id).toBe("triage-copy-2");
+  });
+
+  it("strips listing provenance from a spec", () => {
+    expect(graphSpecOf({ ...spec, source: "user" })).toEqual(spec);
+  });
+});
 
 describe("checkGraphText", () => {
   it("accepts a valid spec and says nothing about empty text", () => {

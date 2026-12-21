@@ -139,7 +139,7 @@ JSON** merged into every request, such as `{"service_tier": "flex"}`.
 
 Add MCP servers from the UI or `<PIZZA_DATA_ROOT>/.mcp.json`. Design agents under
 `<PIZZA_DATA_ROOT>/agents` and Agent Skills under `<PIZZA_DATA_ROOT>/skills`, or
-install plugins that package MCP servers, agents, and skills together. An agent
+install plugins that package MCP servers, agents, skills, and graphs together. An agent
 becomes available after its declared tools are enabled and connected. A custom
 agent or skill can replace a Plugin or Built-in one with the same id without
 modifying the original; removing the customization reveals the original again. The Built-in **Pizza Bot Guide** can explain

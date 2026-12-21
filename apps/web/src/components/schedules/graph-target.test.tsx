@@ -83,8 +83,18 @@ describe("schedule editor graph target", () => {
   });
 
   it("flags a target graph that no longer exists once graphs have loaded", () => {
-    expect(editor(trigger({ graphId: "gone" }))).toContain("gone (not found)");
-    expect(editor(trigger({ graphId: "gone" }), "cron", [])).not.toContain("not found");
+    expect(editor(trigger({ graphId: "gone" }))).toContain("gone (not available)");
+    expect(editor(trigger({ graphId: "gone" }), "cron", [])).not.toContain("not available");
+  });
+
+  it("offers plugin graphs by name and plugin, and keeps a removed one selected", () => {
+    const triage: GraphSpec = { ...digest, id: "mail-tools/triage", name: "Triage" };
+    expect(editor(trigger({ graphId: "digest" }), "cron", [digest, triage])).toContain(
+      '<option value="mail-tools/triage">Triage (mail-tools plugin)</option>',
+    );
+    const html = editor(trigger({ graphId: "mail-tools/triage" }));
+    expect(html).toMatch(/value="mail-tools\/triage"[^>]*selected=""[^>]*>mail-tools\/triage \(not available\)/);
+    expect(html).toContain("mail-tools plugin that provided it");
   });
 
   it("explains that a webhook's body reaches the graph as input", () => {
@@ -109,6 +119,14 @@ describe("trigger view graph target", () => {
   it("warns when the graph is gone, but not while graphs are still loading", () => {
     expect(view(trigger({ graphId: "gone" }))).toContain("doesn’t exist");
     expect(view(trigger({ graphId: "gone" }), [])).not.toContain("doesn’t exist");
+  });
+
+  it("names a plugin graph's plugin, and says when the plugin is gone", () => {
+    const triage: GraphSpec = { ...digest, id: "mail-tools/triage", name: "Triage" };
+    expect(view(trigger({ graphId: "mail-tools/triage" }), [digest, triage])).toContain("Triage (mail-tools plugin)");
+    const gone = view(trigger({ graphId: "mail-tools/triage" }));
+    expect(gone).toContain("the mail-tools plugin that provided it is not installed");
+    expect(gone).toContain("runs will fail");
   });
 
   it("keeps conversation schedules as they are", () => {

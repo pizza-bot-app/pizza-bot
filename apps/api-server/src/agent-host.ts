@@ -110,6 +110,7 @@ import { lstat, mkdir, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { ProtocolRunManager } from "./protocol-run-manager.js";
 import { GraphRegistry } from "./graph-registry.js";
+import { GraphCatalog } from "./graph-catalog.js";
 import type { ImportedPlugin } from "./plugin-import.js";
 import { protocolRunLauncher } from "./protocol-run-launcher.js";
 import { TriggerService } from "./trigger-service.js";
@@ -461,6 +462,7 @@ export class AgentHost {
   readonly triggers: TriggerStore;
   readonly triggerService: TriggerService;
   readonly graphRegistry: GraphRegistry;
+  readonly graphCatalog: GraphCatalog;
   /** Keyed by spec contents, least recently used first: paused runs keep older versions of a graph alive. */
   private readonly compiledGraphs = new Map<string, LangGraphThreadGraph>();
 
@@ -555,6 +557,10 @@ export class AgentHost {
     this.modelId = this.selectDefaultModel();
     if (this.appDb.attachments) this.attachments = this.appDb.attachments;
     this.graphRegistry = new GraphRegistry(resolveLayout(dataRoot).graphsDir);
+    this.graphCatalog = new GraphCatalog(this.graphRegistry, async () => {
+      await this.warmup.catch(() => {});
+      return this.pluginsImpl?.graphs;
+    });
     this.triggerService = new TriggerService(protocolRunLauncher(this.protocolRuns), this.triggers, {
       awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
       bindAgent: (threadId, agentId) => {
@@ -1195,7 +1201,7 @@ export class AgentHost {
   async threadGraphSpec(threadId: string): Promise<GraphSpec | undefined> {
     const graphId = this.threadStore.get(threadId)?.graphId;
     if (!graphId) return undefined;
-    return this.threadStore.graphSpec(threadId) ?? (await this.graphRegistry.get(graphId));
+    return this.threadStore.graphSpec(threadId) ?? (await this.graphCatalog.get(graphId));
   }
 
   private async runSpec(threadId: string, graphId: string): Promise<GraphSpec> {

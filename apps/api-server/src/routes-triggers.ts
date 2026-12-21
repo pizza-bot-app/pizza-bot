@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { CronTime } from "cron";
 import { z } from "zod";
-import { GRAPH_ID_PATTERN, type TriggerDef } from "@pizza-bot/core";
+import { parseGraphRef, type TriggerDef } from "@pizza-bot/core";
 import type { TriggerStore } from "@pizza-bot/storage";
 import type { TriggerService } from "./trigger-service.js";
 import { RESOURCE_ID_RE as ID_RE } from "./resource-crud.js";
@@ -16,7 +16,9 @@ const triggerFieldsSchema = z.object({
   prompt: z.string().optional(),
   // An empty string clears the graph target, returning the trigger to its prompt;
   // an empty prompt or timezone clears that field the same way.
-  graphId: z.union([z.string().regex(GRAPH_ID_PATTERN), z.literal("")]).optional(),
+  graphId: z
+    .union([z.string().refine((id) => parseGraphRef(id) !== undefined, "not a graph id"), z.literal("")])
+    .optional(),
   // An empty string returns the conversation to Pizza Bot.
   agentId: z.union([z.string().regex(ID_RE), z.literal("")]).optional(),
   cron: z.string().trim().min(1).optional(),
@@ -166,8 +168,8 @@ export function triggerRoutes(
     if (merged.prompt === "") delete merged.prompt;
     const invalid =
       validateTrigger(merged, defaultTimezone) ??
-      (data.graphId ? await unknownGraph(data.graphId, graphExists) : undefined) ??
-      // A saved agent that has since gone or been turned off must not block editing other fields.
+      // A saved graph or agent that has since gone (or been turned off) must not block editing other fields.
+      (data.graphId && data.graphId !== existing.graphId ? await unknownGraph(data.graphId, graphExists) : undefined) ??
       (data.agentId && data.agentId !== existing.agentId
         ? await unavailableAgent(data.agentId, agentProblem)
         : undefined);

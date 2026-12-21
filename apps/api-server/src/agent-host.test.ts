@@ -870,6 +870,79 @@ describe("AgentHost graph run specs", () => {
   });
 });
 
+describe("AgentHost plugin graphs", () => {
+  let dataRoot: string;
+  let pluginsDir: string;
+  let host: AgentHost;
+
+  beforeEach(async () => {
+    dataRoot = mkdtempSync(join(tmpdir(), "plugin-graph-data-"));
+    pluginsDir = mkdtempSync(join(tmpdir(), "plugin-graph-plugins-"));
+    const root = join(pluginsDir, "greetings");
+    mkdirSync(join(root, ".claude-plugin"), { recursive: true });
+    mkdirSync(join(root, "graphs"));
+    writeFileSync(
+      join(root, ".claude-plugin", "plugin.json"),
+      JSON.stringify({ name: "greetings", capabilities: { required: ["graphs/v1"] }, graphs: "./graphs" }),
+    );
+    writeFileSync(
+      join(root, "graphs", "hello.json"),
+      JSON.stringify({
+        name: "Hello",
+        nodes: [{ id: "greet", type: "transform", set: { text: "hi {{input.who}}" } }],
+        edges: [{ from: "start", to: "greet" }, { from: "greet", to: "end" }],
+      }),
+    );
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+    await host.agentFor();
+  });
+
+  afterEach(async () => {
+    await host.close();
+    for (const d of [dataRoot, pluginsDir]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  function run(threadId: string, graphId: string) {
+    const ended = new Promise<{ status: string; error?: string }>((resolve) => {
+      const off = host.protocolRuns.onEnd((end) => {
+        if (end.threadId !== threadId) return;
+        off();
+        resolve(end);
+      });
+    });
+    host.protocolRuns.start(threadId, { graphInput: { who: "ada" } }, { configurable: { graph_id: graphId } });
+    return ended;
+  }
+
+  it("runs a plugin graph by its qualified id and keeps the run readable after the plugin goes", async () => {
+    expect((await host.graphCatalog.get("greetings/hello"))?.name).toBe("Hello");
+    expect(await run("plugin-run", "greetings/hello")).toMatchObject({ status: "success" });
+    expect(host.threadStore.get("plugin-run")).toMatchObject({ graphId: "greetings/hello", title: "Hello" });
+    expect((await (await host.threadGraph("plugin-run")).getState("plugin-run")).values).toMatchObject({ text: "hi ada" });
+
+    rmSync(join(pluginsDir, "greetings"), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await host.reloadPlugins("manual");
+    expect(await host.graphCatalog.get("greetings/hello")).toBeUndefined();
+    expect((await host.threadGraphSpec("plugin-run"))?.id).toBe("greetings/hello");
+    expect((await (await host.threadGraph("plugin-run")).getState("plugin-run")).values).toMatchObject({ text: "hi ada" });
+  });
+
+  it("fails a trigger's run when its plugin graph is gone, and keeps the trigger", async () => {
+    host.triggers.create({ id: "orphan", kind: "cron", cron: "0 9 * * *", graphId: "gone/hello", enabled: true });
+    const ended = new Promise<{ status: string; error?: string; threadId: string }>((resolve) => {
+      const off = host.protocolRuns.onEnd((end) => {
+        off();
+        resolve(end);
+      });
+    });
+    const started = host.triggerService.runNow("orphan");
+    expect(started).toBeDefined();
+    expect(await ended).toMatchObject({ status: "error", error: expect.stringContaining("gone/hello does not exist") });
+    expect(host.threadStore.get(started!.handle.threadId)?.graphId).toBe("gone/hello");
+    expect(host.triggers.get("orphan")).toMatchObject({ graphId: "gone/hello", enabled: true });
+  });
+});
+
 describe("AgentHost.deleteThread", () => {
   let dataRoot: string;
   let pluginsDir: string;

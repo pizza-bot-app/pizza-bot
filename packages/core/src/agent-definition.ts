@@ -62,6 +62,9 @@ export interface AgentCatalogEntry {
   /** Shipped source hidden by this user override, if any. */
   overrides?: Exclude<AgentSource, "user">;
   pluginName?: string;
+  /** The user agent file is a symlink; it is read-only here and edited at `linkTarget`. */
+  linked?: boolean;
+  linkTarget?: string;
 }
 
 export type AgentCatalog = Map<string, AgentCatalogEntry>;

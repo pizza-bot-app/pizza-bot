@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { ApiClient, ApiError, errorMessage } from "./api-client.js";
+import { ApiClient, ApiError, errorMessage, graphPath } from "./api-client.js";
 
 describe("ApiClient", () => {
   afterEach(() => {
@@ -795,6 +795,24 @@ describe("ApiClient", () => {
       code: "boom",
       message: "list models failed: 503 backend unavailable",
     });
+  });
+
+  it("routes plugin graphs under their plugin and keeps them read-only", async () => {
+    const urls: string[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async (url: string) => {
+        urls.push(url);
+        return new Response("[]", { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    await client.listGraphRuns("mail-tools/triage");
+    await client.listGraphRuns("digest");
+    expect(urls).toEqual(["http://x/plugins/mail-tools/graphs/triage/runs", "http://x/graphs/digest/runs"]);
+    expect(graphPath("mail-tools/triage")).toBe("/plugins/mail-tools/graphs/triage");
+    await expect(client.saveGraph({ id: "mail-tools/triage", name: "T", nodes: [], edges: [] })).rejects.toThrow(/read-only/);
+    await expect(client.deleteGraph("mail-tools/triage")).rejects.toThrow(/read-only/);
+    expect(urls).toHaveLength(2);
   });
 
   it("joins a list of validation problems into one detail", async () => {

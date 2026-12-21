@@ -17,7 +17,7 @@ read-only. The install and removal reconnect MCP servers and re-scan agents and
 skills in place.
 
 Plugins use a supported subset of the Claude Code plugin format. Most are
-declarative bundles that contribute three resource kinds:
+declarative bundles that contribute four resource kinds:
 
 - **MCP servers** — a `.mcp.json` in Claude Code's `{ mcpServers }` shape. Tools
   convert to LangChain tools the runtime consumes directly. String fields expand
@@ -33,6 +33,12 @@ declarative bundles that contribute three resource kinds:
   [../docs/EXTENDING.md](../docs/EXTENDING.md#agents).
 - **Agent Skills** — one `SKILL.md` per playbook under `skills/<id>/`, mounted by
   the agents that list them. See [../skills/README.md](../skills/README.md).
+- **Graphs** — one `<local-id>.json` graph spec per file under the manifest's
+  `graphs` directory, in the same format as `<data-root>/graphs`. Each is keyed
+  `<plugin-name>/<local-id>`, where the local id is the file name and follows
+  the user graph id rules. Plugin graphs are read-only: the Graphs view offers
+  **Duplicate** to make an editable user copy, and schedules and webhooks can
+  run them directly. Requires the `graphs/v1` capability.
 
 A manifest lives at `<plugin>/.claude-plugin/plugin.json`. Unsupported fields
 (such as `commands` or a `pizzaBot.ui` block) are parsed and dropped rather than
@@ -63,9 +69,9 @@ them.
   "apiVersion": "pizza-bot/v1",
   "name": "example-tools",
   "version": "1.2.0",
-  "engines": { "pizzaBot": ">=1.0.0 <2.0.0" },
+  "engines": { "pizzaBot": ">=1.5.0 <3.0.0" },
   "capabilities": {
-    "required": ["mcp-servers/v1", "agents/v1", "skills/v1"],
+    "required": ["mcp-servers/v1", "agents/v1", "skills/v1", "graphs/v1"],
     "optional": ["mcp-apps/v1"]
   }
 }
@@ -73,8 +79,11 @@ them.
 
 Agent, skill, and MCP server references retain their existing local identifiers for
 configuration compatibility. Every registered contribution also has a
-`<plugin-name>/<local-id>` identity; new contribution kinds must use that
-plugin-qualified identity as their canonical key.
+`<plugin-name>/<local-id>` identity, which graphs use as their canonical key;
+new contribution kinds must do the same. The server serves plugin graphs under
+`/plugins/:plugin/graphs/:id[/runs]`, beside the flat user `/graphs/:id[/runs]`.
+A schedule whose plugin graph is removed stays editable and shows the graph as
+unavailable; its runs fail until it points at a graph that exists.
 
 The complete [MCP status example](../examples/plugins/mcp-status) is a small,
 self-contained reference plugin with a manifest, MCP server, and matching
@@ -182,7 +191,7 @@ by declaring the `dev.pizzabot.materializer` extension:
   "apiVersion": "pizza-bot/v1",
   "name": "generated-tools",
   "version": "1.0.0",
-  "engines": { "pizzaBot": ">=1.0.0 <2.0.0" },
+  "engines": { "pizzaBot": ">=1.5.0 <3.0.0" },
   "capabilities": {
     "required": ["materializer/v1"]
   },

@@ -23,7 +23,7 @@ const host = {
   settings: { get: () => ({}), patch: () => ({}) },
   folderStore: { update: () => undefined },
   threadStore: { update: () => undefined },
-  graphRegistry: { get: async () => ({ id: "g" }) },
+  graphCatalog: { get: async () => ({ id: "g" }) },
   threadGraph: async () => ({
     updateState: async (threadId: string) => ({ threadId, checkpointId: "c" }),
     async *getStateHistory() {},

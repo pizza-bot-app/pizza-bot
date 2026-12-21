@@ -46,6 +46,25 @@ describe("AgentView", () => {
     expect(render()).not.toContain("Agent notes");
   });
 
+  it("shows a linked agent as read-only with an Unlink action", () => {
+    const html = renderToStaticMarkup(
+      <AgentView
+        agent={{ ...agent, linked: true, linkTarget: "/src/research.md" }}
+        definition={null}
+        tools={{ builtins: [], servers: [] }}
+        models={{ models: [] }}
+        skills={{ skills: [] } as never}
+        visualState="active"
+        statusLabel="Ready"
+        onEdit={vi.fn()}
+        onUnlink={vi.fn()}
+      />,
+    );
+    expect(html).toContain("Linked from /src/research.md");
+    expect(html).toContain("Unlink");
+    expect(html).not.toContain(">Edit<");
+  });
+
   it("names the delegation grant", () => {
     expect(render()).toContain("task");
   });

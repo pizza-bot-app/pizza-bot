@@ -14,6 +14,7 @@ import {
 } from "../../lib/cron.js";
 import { useAppToast } from "../AppToast.js";
 import { initialWebhookSecret } from "./webhook-secret.js";
+import { graphOptionLabel, missingGraphReason } from "./trigger-label.js";
 import { recipientOptions, savedRecipient } from "../../lib/thread-agent.js";
 
 export interface ScheduleEditorProps {
@@ -233,11 +234,11 @@ export function ScheduleEditor({
             >
               {graphId === "" && <option value="">Choose a graph</option>}
               {graphId !== "" && !graphs.some((g) => g.id === graphId) && (
-                <option value={graphId}>{missingGraph ? `${graphId} (not found)` : graphId}</option>
+                <option value={graphId}>{missingGraph ? `${graphId} (not available)` : graphId}</option>
               )}
               {graphs.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name}
+                  {graphOptionLabel(g)}
                 </option>
               ))}
             </select>
@@ -245,7 +246,7 @@ export function ScheduleEditor({
               {graphs.length === 0
                 ? <>No graphs yet. Add one with <code>PUT /graphs/&lt;id&gt;</code>.</>
                 : missingGraph
-                  ? "This graph no longer exists. Choose another one."
+                  ? `This graph is unavailable because ${missingGraphReason(graphId)}. Choose another one.`
                   : !graphValid
                     ? "Choose the graph this runs."
                     : kind === "cron"

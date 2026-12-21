@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,6 +104,35 @@ describe("agent routes", () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: "invalid", detail: expect.stringContaining(detail) });
   }, 30_000);
+
+  // File symlinks need elevation on Windows.
+  it.skipIf(process.platform === "win32")("serves a symlinked agent read-only and unlinks it without touching the source", async () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), "route-agents-src-"));
+    try {
+      const source = join(elsewhere, "linked.md");
+      writeFileSync(source, "---\nname: linked\ndescription: Lives elsewhere.\n---\n\nBe helpful.\n");
+      mkdirSync(join(dataRoot, "agents"), { recursive: true });
+      symlinkSync(source, join(dataRoot, "agents", "linked.md"));
+      await host.reloadAgents();
+
+      expect(await (await app.request("/agents/linked")).json()).toMatchObject({
+        source: "user",
+        linked: true,
+        linkTarget: realpathSync.native(source),
+      });
+      const edit = await app.request("/agents/linked", json("PATCH", { ...planner, name: "Changed" }));
+      expect(edit.status).toBe(409);
+      expect(await edit.json()).toMatchObject({ error: "linked" });
+      expect(readFileSync(source, "utf8")).toContain("Lives elsewhere.");
+
+      expect((await app.request("/agents/linked", { method: "DELETE" })).status).toBe(200);
+      expect(existsSync(join(dataRoot, "agents", "linked.md"))).toBe(false);
+      expect(existsSync(source)).toBe(true);
+      expect((await app.request("/agents/linked")).status).toBe(404);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
 
   it("reads and edits an agent's own notes", async () => {
     await app.request("/agents", json("POST", { id: "planner", ...planner }));

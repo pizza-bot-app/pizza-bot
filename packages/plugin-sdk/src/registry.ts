@@ -13,7 +13,7 @@ export interface PluginContribution<T> {
   value: T;
 }
 
-export type ContributionKind = "skill" | "agent" | "MCP server";
+export type ContributionKind = "skill" | "agent" | "MCP server" | "graph";
 
 export class PluginContributionCollisionError extends Error {
   constructor(
@@ -35,6 +35,8 @@ export class ContributionRegistry {
   readonly skills = new Map<string, PluginContribution<string>>();
   readonly agents = new Map<string, PluginContribution<string>>();
   readonly mcpServers = new Map<string, PluginContribution<McpServerEntry>>();
+  /** Keyed by the qualified `<plugin>/<local-id>`, unlike the flat-keyed kinds above. */
+  readonly graphs = new Map<string, PluginContribution<string>>();
   private readonly pluginNames = new Set<string>();
 
   registerPlugin(pluginName: string): void {
@@ -66,6 +68,15 @@ export class ContributionRegistry {
     this.registerUnique(this.mcpServers, "MCP server", pluginName, root, id, entry);
   }
 
+  registerGraph(pluginName: string, root: string, localId: string, path: string): void {
+    const id = qualifyPluginContributionId(pluginName, localId);
+    const existing = this.graphs.get(id);
+    if (existing) {
+      throw new PluginContributionCollisionError("graph", id, existing.pluginName, pluginName);
+    }
+    this.graphs.set(id, { qualifiedId: id, pluginName, root, value: path });
+  }
+
   /**
    * Preflights every collision before committing, preserving the destination
    * registry if any contribution in the plugin conflicts.
@@ -87,6 +98,7 @@ export class ContributionRegistry {
     mergeMap(this.skills, incoming.skills);
     mergeMap(this.agents, incoming.agents);
     mergeMap(this.mcpServers, incoming.mcpServers);
+    mergeMap(this.graphs, incoming.graphs);
   }
 
   private registerUnique<T>(
@@ -125,6 +137,7 @@ export class ContributionRegistry {
       ["skill", this.skills, incoming.skills],
       ["agent", this.agents, incoming.agents],
       ["MCP server", this.mcpServers, incoming.mcpServers],
+      ["graph", this.graphs, incoming.graphs],
     ];
     for (const [kind, current, next] of pairs) {
       for (const [id, contribution] of next) {
