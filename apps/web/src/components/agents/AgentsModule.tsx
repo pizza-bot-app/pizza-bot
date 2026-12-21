@@ -36,6 +36,8 @@ export interface AgentsModuleProps {
   onGetDefinition: (id: string) => Promise<AgentDefinition | undefined>;
   onGenerate: (prompt: string) => Promise<AgentDraft>;
   onOpenPlugin?: (pluginName: string) => void;
+  /** Opens on a new agent that starts with these tool refs. */
+  newAgentTools?: readonly string[];
   /** Starts a new conversation with the agent. */
   onMessage?: (id: string) => void;
   /** The Todos each agent owns. */
@@ -72,6 +74,7 @@ export function AgentsModule(props: AgentsModuleProps) {
     <ResourceModule
       items={catalog}
       getId={(a) => a.id}
+      startNew={props.newAgentTools !== undefined}
       icon={<Bot size={18} />}
       emptyIcon={<Bot size={40} strokeWidth={1} />}
       title={L.agentsSection}
@@ -129,6 +132,7 @@ function AgentDetail({
   onGetDefinition,
   onGenerate,
   onOpenPlugin,
+  newAgentTools,
   onMessage,
   todosFor,
   onOpenTodo,
@@ -176,7 +180,11 @@ function AgentDetail({
   const editorProps = { tools, models, skills, onSave: handleSave, onGenerate };
 
   if (selection?.mode === "new") {
-    return <AgentEditor key="new" agent={null} {...editorProps} onCancel={() => setSelection(null)} />;
+    return <AgentEditor
+        key="new"
+        agent={null}
+        {...(newAgentTools ? { initialTools: newAgentTools } : {})}
+        {...editorProps} onCancel={() => setSelection(null)} />;
   }
   if (!selected) return null;
 

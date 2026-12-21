@@ -18,6 +18,8 @@ import { ToolGrantsField } from "../tools/ToolGrantsField.js";
 
 export interface AgentEditorProps {
   agent: AgentDefinition | null;
+  /** Tool refs a new agent starts with. */
+  initialTools?: readonly string[];
   tools: ToolCatalogInfo;
   models: Pick<ModelsInfo, "models" | "providerLabels">;
   skills: SkillCatalogInfo;
@@ -35,6 +37,7 @@ export interface AgentEditorProps {
 
 export function AgentEditor({
   agent,
+  initialTools = [],
   tools,
   models,
   skills,
@@ -52,7 +55,9 @@ export function AgentEditor({
   const [description, setDescription] = useState(agent?.description ?? "");
   const [systemPrompt, setSystemPrompt] = useState(agent?.systemPrompt ?? "");
   const [model, setModel] = useState(agent?.model ?? "");
-  const [declaredTools, setDeclaredTools] = useState<string[]>(agent?.declaredTools ?? []);
+  const [declaredTools, setDeclaredTools] = useState<string[]>(
+    agent?.declaredTools ?? [...initialTools],
+  );
   const [interruptOn, setInterruptOn] = useState<InterruptOnPolicy>(agent?.interruptOn ?? {});
   const [mountedSkills, setMountedSkills] = useState<string[]>(agent?.skills ?? []);
 

@@ -24,6 +24,8 @@ export interface McpServersModuleProps {
   onGetDoc: (id: string) => Promise<McpServerDoc | undefined>;
   onGetTools: (id: string) => Promise<McpToolInfo[]>;
   onOpenPlugin?: (pluginName: string) => void;
+  /** Opens a new agent with every tool of the server granted. */
+  onCreateAgent?: (serverId: string) => void;
 }
 
 function transportSummary(entry: McpServerRow["entry"]): string {
@@ -44,6 +46,7 @@ export function McpServersModule({
   onGetDoc,
   onGetTools,
   onOpenPlugin,
+  onCreateAgent,
 }: McpServersModuleProps) {
   return (
     <ResourceModule
@@ -92,6 +95,7 @@ export function McpServersModule({
           onGetDoc={onGetDoc}
           onGetTools={onGetTools}
           onOpenPlugin={onOpenPlugin}
+          onCreateAgent={onCreateAgent}
         />
       )}
     />
@@ -111,10 +115,11 @@ function McpServerDetail({
   onGetDoc,
   onGetTools,
   onOpenPlugin,
+  onCreateAgent,
 }: ResourceDetailArgs<McpServerRow> &
   Pick<
     McpServersModuleProps,
-    "onCreate" | "onUpdate" | "onSetEnabled" | "onReconnect" | "onDelete" | "onGetDoc" | "onGetTools" | "onOpenPlugin"
+    "onCreate" | "onUpdate" | "onSetEnabled" | "onReconnect" | "onDelete" | "onGetDoc" | "onGetTools" | "onOpenPlugin" | "onCreateAgent"
   >) {
   const isUser = selected?.source === "user";
   const editing = selection?.mode === "edit" && isUser;
@@ -187,7 +192,12 @@ function McpServerDetail({
   const reconnectControl = selected ? (
     <McpReconnectControl server={selected} onReconnect={onReconnect} />
   ) : undefined;
-  const dependents = selected ? <McpDependents agents={selected.dependentAgents} /> : undefined;
+  const dependents = selected ? (
+    <McpDependents
+      agents={selected.dependentAgents}
+      {...(onCreateAgent ? { onCreateAgent: () => onCreateAgent(selected.id) } : {})}
+    />
+  ) : undefined;
 
   if (selection?.mode === "new") {
     return <McpServerEditor key="new" server={null} onSave={handleSave} onCancel={leaveEditor} />;

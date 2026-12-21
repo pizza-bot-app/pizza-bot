@@ -50,6 +50,8 @@ export interface ResourceModuleProps<T> {
   getId: (item: T) => string;
   /** Opens on this item instead of the first one. */
   focusId?: string;
+  /** Opens on the new-item editor; wins over `focusId`. */
+  startNew?: boolean;
   icon: ReactNode;
   emptyIcon: ReactNode;
   title: string;
@@ -81,6 +83,7 @@ export function ResourceModule<T>({
   items,
   getId,
   focusId,
+  startNew = false,
   icon,
   emptyIcon,
   title,
@@ -97,7 +100,7 @@ export function ResourceModule<T>({
 }: ResourceModuleProps<T>) {
   const notify = useAppToast();
   const [selection, setSelection] = useState<ResourceSelection>(
-    focusId ? { mode: "view", id: focusId } : null,
+    startNew ? { mode: "new" } : focusId ? { mode: "view", id: focusId } : null,
   );
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
   const [confirming, setConfirming] = useState(false);
