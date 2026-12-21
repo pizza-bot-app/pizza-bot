@@ -27,10 +27,12 @@
 
 ## A skill lost its tools
 
-Skills carry no tools; agents do. A user skill that listed `tools` or
-`interruptOn` is converted on startup into an agent with the same id. A linked
-(symlinked) skill is not converted: move its `tools` and `interruptOn` into an
-agent that mounts it, at the skill's source.
+Skills carry no tools; agents do. A user skill that listed `tools` (or the older
+`mcp`) or `interruptOn` is converted on startup or import into an agent with the
+same id. A linked (symlinked) skill is not converted: add its `tools` and
+`interruptOn` to an agent that mounts it, then remove them from the skill's
+source `SKILL.md`. The skill's page in the Skills library lists the grants it
+ignores.
 
 ## A plugin is incompatible
 

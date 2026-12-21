@@ -144,6 +144,9 @@ screen can generate a draft from a description, edit the spec with a live
 preview, and show each run. A spec without a `version` field is read as
 `version: 1`.
 
+This example is driven by a webhook routine: it reads the text of the request
+the webhook receives, such as `{"text": "Checkout is down"}`.
+
 ```json
 {
   "version": 1,
@@ -160,7 +163,12 @@ preview, and show each run. A spec without a `version` field is read as
       },
       "output": "triage"
     },
-    { "id": "summarize", "type": "llm", "prompt": "Summarize: {{input.body.text}}", "output": "summary" }
+    {
+      "id": "summarize",
+      "type": "llm",
+      "prompt": "Summarize this report in one line. Urgency check: {{triage.urgent}}\n\n{{input.body.text}}",
+      "output": "summary"
+    }
   ],
   "edges": [
     { "from": "start", "to": "classify" },
@@ -174,10 +182,22 @@ Steps are `transform`, `branch`, `tool`, `llm` (a model call), `agent`,
 `decide`, and `human`. A `decide` step asks a decision model, named by its
 `provider:model` id, yes/no (`noul`), `choice`, or `score` questions; there is no
 default decision model. A `human` step pauses the run until you answer it from
-the Inbox's **Waiting** view. Run a graph by choosing it as what a schedule or
-webhook runs under **Routines**. A run's `input` holds the routine's `prompt`, a
-webhook's request `body`, and `trigger` details, which steps read with
-`{{path}}` templates such as `{{input.body.text}}`.
+the Inbox's **Waiting** view.
+
+Run a graph by choosing it as what a schedule or webhook runs under
+**Routines**, or start one with `POST /graphs/:id/runs` (plugin graphs:
+`POST /plugins/:plugin/graphs/:id/runs`) and a body of `{"input": {...}}`. Steps
+read the run's `input` with `{{path}}` templates. A routine's run gets:
+
+- `input.prompt`: the routine's **Seed prompt**, when it has one.
+- `input.body`: the JSON body of the request, only when a webhook receives one.
+  A schedule coming due and **Run now** have no body.
+- `input.trigger`: the routine's `id`, `name`, `reason`, and `scheduledAt`.
+
+To run the example on a schedule, give the routine a seed prompt holding the
+text to judge and use `{{input.prompt}}` in place of `{{input.body.text}}`. A
+`decide` step whose `state` template resolves to nothing fails the run; omit `state` to judge
+the whole run state instead.
 
 ## Plugins
 

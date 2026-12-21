@@ -6,8 +6,8 @@
 
 <p align="center">
   <strong>A local-first inbox for long-running AI work.</strong><br />
-  Start or schedule a task, walk away, and come back to finished work and the
-  decisions waiting for you in <b>Waiting</b>.
+  Start or schedule a task, walk away, and come back to finished work in <b>All</b>
+  and decisions waiting for you in <b>Waiting</b>.
 </p>
 
 <p align="center">
@@ -74,14 +74,17 @@ Pizza Bot was developed at Amazon and is released under the Apache 2.0 license.
 | --- | --- |
 | **Inbox** | Conversations, with **Waiting** and **All** views and folder filters. A Todo appears here while its agent waits on you or has an update you haven't opened. |
 | **Todos** | Your to-do list (Today, Planned, Important, All, Completed). Assign a Todo to an agent, optionally with a check-in schedule, and follow its timeline. |
-| **Routines** | Schedules (cron) and webhooks that run a conversation or a graph. Routines fire whenever the api-server is running. |
+| **Routines** | Schedules (cron) and webhooks that run a conversation or a graph. While the api-server is running, an enabled schedule fires when it comes due and an enabled webhook fires when it receives a request. |
 | **Graphs** | Declarative workflows, generated with AI or written as JSON, with a live view of each run. A **Decision** step asks a decision model a yes/no, choice, or score question. |
 | **Memories** | The shared notes Pizza Bot reads and updates across conversations. Turn memory off under **Settings > General**. |
 | **Agents** | Specialists Pizza Bot delegates to. Each agent keeps its own **Notes**, which you can read and edit, plus the Todos it owns. **Message** starts a conversation addressed to it. |
 | **Skills**, **MCP Servers**, **Plugins** | Playbooks, external tools, and installable bundles; see [Extend it](#extend-it). |
 
 Memory is on for new installations. A data root created by Pizza Bot 1.x keeps
-its earlier memory setting, which was off unless you turned it on.
+its earlier memory setting, which was off unless you turned it on. Routines have
+no global switch, so a 1.x data root that had automations turned off runs its
+enabled schedules and webhooks again; disable individual routines to keep them
+paused.
 
 ## Download
 
@@ -147,7 +150,7 @@ configuration persists only environment-variable references.
 | llama.cpp | `llamacpp` | `llama-server` base URL (default `http://localhost:8080/v1`); a key only if started with `--api-key`. Also serves decision models. |
 | LLMTR | `llmtr` | — |
 | Morse | `morse` | — |
-| Ollama | `ollama` | No key; optional host. Ollama 0.35+ also serves decision models. |
+| Ollama | `ollama` | No key; optional host. Also serves decision models when the Ollama server supports them. |
 | OpenAI | `openai` | Optional base URL; Responses or Chat Completions. Also serves decision models (`gpt-6-luna`). |
 | OpenRouter | `openrouter` | Also serves decision models. |
 | Opper | `opper` | — |

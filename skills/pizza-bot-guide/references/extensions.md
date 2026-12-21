@@ -29,9 +29,9 @@ itself. The Skills library shows where each skill came from:
 Editing a Built-in or Plugin skill creates a custom override without changing
 the original. Deleting the override reveals the original version again.
 
-A skill carries no tools. A user skill whose frontmatter still lists `tools` or
-`interruptOn` is converted on startup into an agent with the same id that mounts
-the skill. A linked (symlinked) skill is never rewritten, so its `tools` and
+A skill carries no tools. A user skill whose frontmatter still lists `tools`
+(or the older `mcp`) or `interruptOn` is converted on startup or import into an
+agent with the same id that mounts the skill. A linked (symlinked) skill is never rewritten, so its `tools` and
 `interruptOn` are ignored until the user moves them into an agent that mounts
 it.
 

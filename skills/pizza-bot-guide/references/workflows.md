@@ -49,8 +49,11 @@ The paused run is checkpointed so the decision can be made later.
 Routines are schedules (cron expressions with a time zone) and webhooks that
 start work without an open conversation; set them up under **Routines**. Each
 one runs either a conversation, with Pizza Bot or a chosen agent, or a graph.
-**Run now** fires a routine immediately. Routines are always on, and the
-api-server must be running when one fires. This is useful for recurring summaries, checks, and other background tasks.
+**Run now** fires a routine immediately. There is no global switch: while the
+api-server is running, an enabled schedule fires when it comes due and an
+enabled webhook fires when it receives a request. A data root first used by
+Pizza Bot 1.x with automations turned off runs its enabled routines again after
+the upgrade; disable individual routines to keep them paused. This is useful for recurring summaries, checks, and other background tasks.
 
 ## Graphs
 
