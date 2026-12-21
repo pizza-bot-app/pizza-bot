@@ -1,7 +1,14 @@
-/** Guards `streamRun()`: stream-mode chunks for chat and graph runs, cancel, HITL, and parallel delegation. */
+/** Guards `streamRun()`: stream-mode chunks for chat and graph runs, cancel, HITL, delegation, and the eval bridge. */
 import { describe, expect, it } from "vitest";
 import { compileGraphSpec, createPizzaBotAgent, type StreamRunChunk } from "@pizza-bot/runtime-langgraph";
-import { PIZZA_BOT_AGENT, parseGraphSpec, type AgentCatalog, type RunInput } from "@pizza-bot/core";
+import {
+  BUILTIN_EVAL_TOOL_REF,
+  PIZZA_BOT_AGENT,
+  parseGraphSpec,
+  type AgentCatalog,
+  type InterruptOnPolicy,
+  type RunInput,
+} from "@pizza-bot/core";
 import { MemorySaver } from "@langchain/langgraph";
 import { AIMessage, AIMessageChunk } from "@langchain/core/messages";
 import { ChatGenerationChunk } from "@langchain/core/outputs";
@@ -12,6 +19,7 @@ import { z } from "zod";
 class ScriptedModel extends BaseChatModel<Record<string, never>> {
   private i = 0;
   calls = 0;
+  readonly boundToolSets: string[][] = [];
   constructor(
     private readonly script: AIMessage[],
     private readonly gate?: { at: number; entered: () => void; release: Promise<void> },
@@ -21,7 +29,8 @@ class ScriptedModel extends BaseChatModel<Record<string, never>> {
   _llmType(): string {
     return "scripted-native-spike";
   }
-  override bindTools(): this {
+  override bindTools(tools: Array<{ name: string }>): this {
+    this.boundToolSets.push(tools.map((item) => item.name));
     return this;
   }
   async _generate() {
@@ -92,6 +101,65 @@ const lastRootValues = (chunks: StreamRunChunk[]) =>
     { messages?: Array<{ content: unknown }> } | undefined;
 
 const lgToolCallId = (data: unknown) => (data as { input?: { lg_tool_call?: { id?: unknown } } }).input?.lg_tool_call?.id;
+
+interface ToolEvent {
+  event: string;
+  toolCallId?: string;
+  name?: string;
+  input?: unknown;
+  output?: { content?: unknown };
+}
+
+const toolEvents = (chunks: StreamRunChunk[]) =>
+  chunks.filter((c) => c.mode === "tools").map((c) => ({ namespace: c.namespace, ...(c.data as ToolEvent) }));
+
+const toolOutput = (chunks: StreamRunChunk[], toolCallId: string, name: string) =>
+  toolEvents(chunks)
+    .filter((e) => e.event === "on_tool_end" && e.toolCallId === toolCallId && e.name === name)
+    .map((e) => String(e.output?.content ?? ""))
+    .join("");
+
+const rootFiles = (chunks: StreamRunChunk[]) =>
+  (chunks.filter((c) => c.namespace.length === 0 && c.mode === "values").at(-1)?.data as
+    { files?: Record<string, unknown> } | undefined)?.files ?? {};
+
+function agentCatalog(
+  id: string,
+  description: string,
+  systemPrompt: string,
+  declaredTools: string[],
+  interruptOn: InterruptOnPolicy = {},
+): AgentCatalog {
+  return new Map([[
+    id,
+    { id, name: id, description, systemPrompt, source: "user", declaredTools, skills: [], interruptOn },
+  ]]);
+}
+
+const delegate = (id: string, description = "run the check") =>
+  new AIMessage({
+    content: "",
+    tool_calls: [{ id, name: "task", args: { description, subagent_type: "specialist" }, type: "tool_call" }],
+  });
+
+const callTool = (id: string, name: string, args: Record<string, unknown> = {}) =>
+  new AIMessage({ content: "", tool_calls: [{ id, name, args, type: "tool_call" }] });
+
+async function runOnce(model: ScriptedModel, deps: Omit<Parameters<typeof createPizzaBotAgent>[1], "model"> = {}) {
+  const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+    model,
+    checkpointer: new MemorySaver(),
+    ...deps,
+  });
+  return collect(agent.streamRun(say("go"), { threadId: newThread("tools") }));
+}
+
+const externalReadFile = () =>
+  tool(() => "external file", {
+    name: "filesystem-mcp-server__read_file",
+    description: "read an external file",
+    schema: z.object({}),
+  });
 
 function mailerAgent() {
   return createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
@@ -263,5 +331,174 @@ describe("streamRun", () => {
     const state = await graph.getState(threadId);
     expect(state.values).toMatchObject({ reply: "Delegation completed." });
     expect(state.next).toEqual(["ask"]);
+  });
+});
+
+describe("streamRun tool surface", () => {
+  it("does not expose the opt-in write_todos tool", async () => {
+    const model = new ScriptedModel([new AIMessage({ content: "Done." })]);
+    await runOnce(model);
+    expect(model.boundToolSets.flat()).not.toContain("write_todos");
+  });
+
+  it("streams write_file on the tools mode and lands it in values.files", async () => {
+    const chunks = await runOnce(
+      new ScriptedModel([
+        callTool("wf1", "write_file", { file_path: "/artifact.txt", content: "hello" }),
+        new AIMessage({ content: "Done." }),
+      ]),
+    );
+    expect(toolEvents(chunks).some((e) => e.event === "on_tool_start" && e.name === "write_file")).toBe(true);
+    expect(rootFiles(chunks)).toHaveProperty(["/artifact.txt"]);
+  });
+
+  it("lets a subagent handle its own tool error before completing the delegated task", async () => {
+    const boomTool = tool(
+      () => {
+        throw new Error("kaboom inside subagent");
+      },
+      { name: "boom", description: "always throws", schema: z.object({}) },
+    );
+    const chunks = await runOnce(
+      new ScriptedModel([
+        delegate("task-1"),
+        callTool("boom-1", "boom"),
+        new AIMessage({ content: "Subagent recovered." }),
+        new AIMessage({ content: "Delegation completed." }),
+      ]),
+      {
+        tools: { "mcp:test:boom": boomTool },
+        catalog: { test: ["boom"] },
+        agents: agentCatalog("specialist", "Handles delegated checks.", "Complete the delegated check.", ["mcp:test:boom"]),
+      },
+    );
+    expect(toolEvents(chunks).some((e) => e.toolCallId === "boom-1" && e.namespace.length > 0)).toBe(true);
+    expect(JSON.stringify(chunks.filter((c) => c.namespace.length > 0 && c.mode === "values").at(-1)?.data))
+      .toContain("kaboom inside subagent");
+    expect(lastRootValues(chunks)?.messages?.at(-1)?.content).toBe("Delegation completed.");
+  });
+
+  it("hands a subagent an MCP tool whose original name is reserved", async () => {
+    const model = new ScriptedModel([
+      delegate("task-reserved-1"),
+      new AIMessage({ content: "Subagent completed." }),
+      new AIMessage({ content: "Delegation completed." }),
+    ]);
+    const chunks = await runOnce(model, {
+      tools: { "mcp:filesystem-mcp-server:read_file": externalReadFile() },
+      catalog: { "filesystem-mcp-server": ["read_file"] },
+      agents: agentCatalog("specialist", "Handles delegated checks.", "Complete the delegated check.", [
+        "mcp:filesystem-mcp-server:read_file",
+      ]),
+    });
+    expect(model.boundToolSets.some((tools) =>
+      tools.includes("filesystem-mcp-server__read_file") && tools.includes("read_file")
+    )).toBe(true);
+    expect(lastRootValues(chunks)?.messages?.at(-1)?.content).toBe("Delegation completed.");
+  });
+
+  it("bridges only the builtin filesystem tools into the eval sandbox, never a bound MCP tool", async () => {
+    // `ptc` names tools by string, and an MCP server whose own tool is also called
+    // read_file binds as filesystem-mcp-server__read_file. If upstream ever resolved
+    // those names loosely, generated code could reach an MCP tool and bypass the HITL
+    // approval an agent declares through `interruptOn`.
+    const model = new ScriptedModel([
+      delegate("task-bridge-1", "list the bridge"),
+      callTool("eval-bridge-1", "eval", { code: "Object.keys(tools).sort().join(',')" }),
+      new AIMessage({ content: "Listed the bridge." }),
+      new AIMessage({ content: "Delegation completed." }),
+    ]);
+    const chunks = await runOnce(model, {
+      tools: { "mcp:filesystem-mcp-server:read_file": externalReadFile() },
+      catalog: { "filesystem-mcp-server": ["read_file"] },
+      agents: agentCatalog("specialist", "Handles delegated checks.", "Complete the delegated check.", [
+        BUILTIN_EVAL_TOOL_REF,
+        "mcp:filesystem-mcp-server:read_file",
+      ]),
+    });
+    // The worker really was handed both colliding names, so the filter had a choice.
+    expect(model.boundToolSets.some((tools) =>
+      tools.includes("filesystem-mcp-server__read_file") && tools.includes("read_file")
+    )).toBe(true);
+    // The exact sorted set, so an extra reachable tool fails too.
+    expect(toolOutput(chunks, "eval-bridge-1", "eval")).toBe("→ editFile,glob,grep,ls,readFile,writeFile");
+  });
+
+  it("lands a bridged write from inside the sandbox in values.files", async () => {
+    // The guest runs on a worker thread, so its tool calls are satisfied back on
+    // this one, outside the eval call's async context. If that hop ever lost the
+    // run config, the write would succeed in the sandbox and vanish from state.
+    const chunks = await runOnce(
+      new ScriptedModel([
+        callTool("eval-write-1", "eval", {
+          code: "await tools.writeFile({ file_path: '/guest.txt', content: 'from the guest' })",
+        }),
+        new AIMessage({ content: "Wrote it." }),
+      ]),
+    );
+    expect(rootFiles(chunks)).toHaveProperty(["/guest.txt"]);
+  });
+
+  it("finishes parallel evals in one turn and lands both bridged writes", async () => {
+    const write = (id: string, path: string) => ({
+      id,
+      name: "eval",
+      args: { code: `await tools.writeFile({ file_path: '${path}', content: '${id}' })` },
+      type: "tool_call" as const,
+    });
+    const chunks = await runOnce(
+      new ScriptedModel([
+        new AIMessage({ content: "", tool_calls: [write("eval-par-1", "/first.txt"), write("eval-par-2", "/second.txt")] }),
+        new AIMessage({ content: "Wrote both." }),
+      ]),
+    );
+    expect(Object.keys(rootFiles(chunks))).toEqual(expect.arrayContaining(["/first.txt", "/second.txt"]));
+  });
+
+  it("gives each task() dispatched from one eval its own tool call id", async () => {
+    // The web keys delegations on the task call's id, so siblings sharing the eval
+    // call's id would collapse into one Activity card.
+    const chunks = await runOnce(
+      new ScriptedModel([
+        callTool("eval-dispatch-1", "eval", {
+          code: `(await Promise.all(["fact a", "fact b"].map((d) => task({ description: d, subagentType: "specialist" })))).join(" | ")`,
+        }),
+        new AIMessage({ content: "done" }),
+      ]),
+      { agents: agentCatalog("specialist", "Answers facts.", "Answer the fact.", []) },
+    );
+    const taskStarts = toolEvents(chunks).filter((e) => e.event === "on_tool_start" && e.name === "task");
+    const ids = taskStarts.map((e) => e.toolCallId);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids).not.toContain("eval-dispatch-1");
+    expect(taskStarts.map((e) => JSON.stringify(e.input)).sort()).toEqual([
+      expect.stringContaining("fact a"),
+      expect.stringContaining("fact b"),
+    ]);
+  });
+
+  it("refuses task() from eval for a subagent whose tools need approval", async () => {
+    // A pause inside the bridge can't suspend guest code: the run would finish and
+    // leave behind an approval that resumes nothing.
+    let sends = 0;
+    const gatedSend = tool(() => {
+      sends++;
+      return "sent";
+    }, { name: "mailer__send", description: "send mail", schema: z.object({}) });
+    const chunks = await runOnce(
+      new ScriptedModel([
+        callTool("eval-gated-1", "eval", {
+          code: `try { await task({ description: "send the mail", subagentType: "specialist" }) } catch (e) { console.log("refused: " + e.message) }`,
+        }),
+        callTool("send-1", "mailer__send"),
+        new AIMessage({ content: "Done." }),
+      ]),
+      { tools: { "mcp:mailer:send": gatedSend }, catalog: { mailer: ["send"] }, agents: mailerAgents },
+    );
+    expect(toolOutput(chunks, "eval-gated-1", "eval")).toContain('refused: subagent "specialist" asks for approval');
+    expect(rootInterrupts(chunks)).toEqual([]);
+    expect(toolEvents(chunks).some((e) => e.name === "task")).toBe(false);
+    expect(sends).toBe(0);
   });
 });
