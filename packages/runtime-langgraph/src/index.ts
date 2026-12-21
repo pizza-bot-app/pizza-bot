@@ -557,6 +557,7 @@ export async function createAgentRootAgent(
 export type { LangGraphAgent, LangGraphThreadGraph };
 
 export { buildBackend } from "./backend.js";
+export { UnknownInterruptError } from "./thread-graph.js";
 
 // Export the production stream path for protocol conformance tests.
 export { streamProtocolEvents, type ProtocolCapableGraph } from "./stream-protocol.js";

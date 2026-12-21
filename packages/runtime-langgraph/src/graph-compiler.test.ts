@@ -121,8 +121,13 @@ describe("compileGraphSpec", () => {
     await expect(h.run({ command: both })).rejects.toThrow("takes a response, not an approval decision");
     await expect(h.run({ command: { interruptId: "bogus", decisions: [{ decision: "approve" }] } }))
       .rejects.toThrow("No pending step has interrupt id bogus");
-    await expect(h.run({ command: { interruptId: "bogus", response: "yes" } }))
-      .rejects.toThrow("No pending step has interrupt id bogus");
+    await expect(h.run({ command: { interruptId: "bogus", response: "yes" } })).rejects.toMatchObject({
+      name: "UnknownInterruptError",
+      reason: "not_pending",
+      message: "No pending step has interrupt id bogus.",
+      interruptIds: ["bogus"],
+      pendingIds: [data.interrupt_id],
+    });
     expect((await h.graph.getState(h.threadId)).next).toEqual(["ask"]);
 
     const resumed = await h.run({ command: { interruptId: data.interrupt_id, response: "yes" } });

@@ -173,9 +173,14 @@ describe("streamRun", () => {
     const threadId = newThread("stale");
     const interrupts = rootInterrupts(await collect(agent.streamRun(say("send it"), { threadId })));
 
-    await expect(collect(agent.streamRun(approve("stale-interrupt"), { threadId }))).rejects.toThrow(
-      /no pending step has interrupt id stale-interrupt/i,
-    );
+    // The SDK treats only this name and reason as a stale answer it reloads past.
+    await expect(collect(agent.streamRun(approve("stale-interrupt"), { threadId }))).rejects.toMatchObject({
+      name: "UnknownInterruptError",
+      reason: "not_pending",
+      message: "No pending step has interrupt id stale-interrupt.",
+      interruptIds: ["stale-interrupt"],
+      pendingIds: [interrupts[0]!.id],
+    });
     expect((await agent.getState(threadId)).awaitingInput).toBe(true);
 
     const resumed = await collect(agent.streamRun(approve(interrupts[0]!.id), { threadId }));

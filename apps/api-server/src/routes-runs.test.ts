@@ -257,6 +257,47 @@ describe("standard runs routes", () => {
     expect(thread[4]!.data).toMatchObject({ status: "run_done" });
   });
 
+  it("refuses a stale answer without recording it as answered or as a failed run", async () => {
+    const ends: Array<{ status: string; staleResume?: boolean }> = [];
+    const { client, runs, cleared } = harness(async function* (input) {
+      if ("command" in input) {
+        throw Object.assign(new Error(`No pending step has interrupt id ${input.command.interruptId}.`), {
+          name: "UnknownInterruptError",
+          reason: "not_pending",
+          interruptIds: [input.command.interruptId],
+          pendingIds: ["int-2"],
+        });
+      }
+      yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: "int-2", value: { action: "send" } }] } };
+    });
+    runs.onEnd((end) => ends.push({ status: end.status, ...(end.staleResume ? { staleResume: true } : {}) }));
+    await collect(client.runs.stream("thread_stale", "pizza-bot", { streamMode: ["updates"] }));
+
+    const watcher = new AbortController();
+    const lifecycle = client.threads.joinStream("thread_stale", { streamMode: "lifecycle", lastEventId: "-", signal: watcher.signal });
+    const refused = await collect(
+      client.runs.stream("thread_stale", "pizza-bot", {
+        command: { resume: { "int-1": { decisions: [{ decision: "approve" }] } } },
+        streamMode: ["updates"],
+      }),
+    );
+
+    expect(refused.find((e) => e.event === "error")!.data).toMatchObject({
+      error: "UnknownInterruptError",
+      reason: "not_pending",
+      interrupt_ids: ["int-1"],
+      pending_ids: ["int-2"],
+    });
+    expect(cleared).toEqual([]);
+    expect(ends).toEqual([{ status: "interrupted" }, { status: "error", staleResume: true }]);
+    const thread: Array<{ event: string }> = [];
+    for await (const event of lifecycle) {
+      thread.push(event);
+      if (thread.length === 4) watcher.abort();
+    }
+    expect(thread.map((e) => e.event)).not.toContain("interrupts");
+  });
+
   it("refuses resumes that don't name one interrupt", async () => {
     const { app } = harness(chat);
     const res = await app.request("/threads/thread_f/runs", {
