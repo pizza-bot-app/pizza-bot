@@ -570,9 +570,13 @@ linked source annotations. The
 Activity panel renders observed subagent delegations and transcript drill-downs,
 not model-maintained progress state.
 
-The SDK preserves only the message of a failed run. The store matches the root
-failure's code to the completed run by its `runId:seq` event ID. The banner
-falls back to `classifyError` for uncoded, hydration, and transport errors.
+The SDK keeps the failure message but drops the code from the root error.
+The store matches root failure frames to submitted runs by `runId:seq` and
+binds the code to the SDK error object as soon as the run ID is known.
+For approval resumes, the SDK returns on dispatch without a run ID. The store
+tracks the resumed root lifecycle separately and ignores replayed interrupts
+until it sees `running`. The banner falls back to `classifyError` for uncoded,
+hydration, and transport errors.
 
 The inbox sidebar treats `All`, `Unread`, and `Action` as global smart views.
 User folders are an orthogonal, single-folder organization layer over thread

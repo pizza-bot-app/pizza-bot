@@ -11,6 +11,8 @@ interface FakeController {
   projectionMessages: Map<string, unknown[]>;
   projectionReleaseCalls: number;
   submitError?: Error;
+  beforeCreated?: () => Promise<void>;
+  respondError?: Error;
   completeDuringStop: boolean;
   interrupt?: { id: string; value: unknown };
   rootError?: unknown;
@@ -21,7 +23,9 @@ interface FakeController {
   resolveNamespaceCalls: string[];
   stopCalls: number;
   releaseCalls: number;
-  fireCompleted: () => void;
+  fireCompleted: (runId?: string | null) => void;
+  lifecycle: (runId: string, event: "running" | "completed" | "interrupted") => void;
+  rebind: () => void;
   failFrame: (runId: string, code?: string, namespace?: string[]) => void;
   transportError: () => void;
   notify: () => void;
@@ -86,10 +90,12 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
     resolveNamespaceCalls: string[] = [];
     completeDuringStop = false;
     submitError?: Error;
+    beforeCreated?: () => Promise<void>;
+    respondError?: Error;
     interrupt?: { id: string; value: unknown };
     rootError?: unknown;
     private onCreated?: (info: { runId: string }) => void;
-    private onCompleted?: (info: { runId: string; reason: string }) => void;
+    private onCompleted?: (info: { runId?: string; reason: string }) => void;
     private currentThreadId?: string;
     private transport?: {
       getState?: () => Promise<unknown>;
@@ -144,7 +150,7 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
         setThreadId?: (threadId: string) => void;
       };
       onCreated?: (info: { runId: string }) => void;
-      onCompleted?: (info: { runId: string; reason: string }) => void;
+      onCompleted?: (info: { runId?: string; reason: string }) => void;
     }) {
       this.initialThreadId = opts.threadId;
       this.currentThreadId = opts.threadId;
@@ -170,6 +176,7 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
       }
       this.submits.push({ input, opts });
       if (this.submitError) throw this.submitError;
+      if (this.beforeCreated) await this.beforeCreated();
       this.onCreated?.({ runId: `r${this.submits.length}` });
     }
     async stop(_options?: { cancel?: boolean }) {
@@ -177,7 +184,11 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
       if (this.completeDuringStop) this.fireCompleted();
       this.isLoading = false;
     }
-    async respond() {}
+    async respond() {
+      this.rootError = this.respondError;
+      this.notify();
+      if (this.respondError) throw this.respondError;
+    }
     async hydrate() {
       this.hydrateCalls++;
       await this.hydratePromise;
@@ -193,8 +204,9 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
     }
     private event?: (frame: unknown) => void;
     transportError = () => {};
+    rebind = () => {};
     subscribeThread(listener: (thread: unknown) => void) {
-      listener({
+      this.rebind = () => listener({
         onEvent: (cb: (frame: unknown) => void) => {
           this.event = cb;
           return () => { this.event = undefined; };
@@ -204,7 +216,15 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
           return () => { this.transportError = () => {}; };
         },
       });
+      this.rebind();
       return () => {};
+    }
+    lifecycle(runId: string, event: "running" | "completed" | "interrupted") {
+      this.event?.({
+        event_id: `${runId}:1`,
+        method: "lifecycle",
+        params: { namespace: [], data: { event } },
+      });
     }
     failFrame(runId: string, code?: string, namespace: string[] = []) {
       this.event?.({
@@ -213,8 +233,8 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
         params: { namespace, data: { event: "failed", error: "opaque failure", code } },
       });
     }
-    fireCompleted() {
-      this.onCompleted?.({ runId: `r${this.submits.length}`, reason: this.rootError ? "error" : "success" });
+    fireCompleted(runId: string | null = `r${this.submits.length}`) {
+      this.onCompleted?.({ runId: runId ?? undefined, reason: this.rootError ? "error" : "success" });
     }
     notify() {
       this.subs.forEach((cb) => cb());
@@ -569,6 +589,163 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     last.failFrame("r1", "MODEL_UNAVAILABLE");
     last.transportError();
     last.rootError = new Error("opaque failure");
+    last.fireCompleted();
+    expect(store.getSlice(TID).errorCode).toBe("GENERAL");
+  });
+
+  it("shows the tagged code on the first error notification before completion", async () => {
+    const codes: string[] = [];
+    store.subscribe(TID, () => {
+      const code = store.getSlice(TID).errorCode;
+      if (code) codes.push(code);
+    });
+    await store.send(TID, "hello");
+    last.failFrame("r1", "MODEL_UNAVAILABLE");
+    last.rootError = new Error("opaque failure");
+    last.notify();
+    await flush();
+    expect(codes).toEqual(["MODEL_UNAVAILABLE"]);
+    last.fireCompleted();
+    expect(store.getSlice(TID).errorCode).toBe("MODEL_UNAVAILABLE");
+    expect(codes).not.toContain("GENERAL");
+  });
+
+  it("waits for a matching run ID when failure precedes onCreated", async () => {
+    await store.attach(TID, false);
+    last.beforeCreated = async () => {
+      last.failFrame("other", "AUTH_EXPIRED");
+      last.failFrame("r1", "MODEL_UNAVAILABLE");
+      last.rootError = new Error("opaque failure");
+      last.notify();
+      await flush();
+      expect(store.getSlice(TID).errorCode).toBe("GENERAL");
+    };
+    await store.send(TID, "hello");
+    expect(store.getSlice(TID).errorCode).toBe("MODEL_UNAVAILABLE");
+    last.fireCompleted();
+    expect(store.getSlice(TID).errorCode).toBe("MODEL_UNAVAILABLE");
+  });
+
+  it("ignores a delayed failure and completion from a different submit", async () => {
+    await store.send(TID, "hello");
+    last.failFrame("old", "MODEL_UNAVAILABLE");
+    last.rootError = new Error("opaque failure");
+    last.notify();
+    last.fireCompleted("old");
+    expect(store.getSlice(TID).errorCode).toBe("GENERAL");
+  });
+
+  it("keeps listening after decide resolves without taking a submit slot", async () => {
+    store = new ProtocolStreamStore(12, 1);
+    await store.attach(TID, true);
+    await store.decide(TID, "int-1", "approve");
+    const resumed = last;
+    await store.send("other", "hello");
+    expect(store.getSlice("other").queued).toEqual([]);
+    resumed.failFrame("resume", "MODEL_UNAVAILABLE");
+    resumed.rootError = new Error("opaque failure");
+    resumed.notify();
+    await flush();
+    expect(store.getSlice(TID).errorCode).toBe("MODEL_UNAVAILABLE");
+    resumed.rootError = new Error("opaque failure");
+    resumed.notify();
+    expect(store.getSlice(TID).errorCode).toBe("GENERAL");
+  });
+
+  it("ignores stale interrupts and preserves a resume code across a no-ID completion", async () => {
+    store.subscribe(TID, () => {});
+    await store.attach(TID, true);
+    await store.decide(TID, "int-1", "approve");
+    last.lifecycle("old", "interrupted");
+    last.fireCompleted("old");
+    last.lifecycle("resume", "running");
+    last.failFrame("other", "AUTH_EXPIRED");
+    last.failFrame("resume", "AUTH_EXPIRED", ["child"]);
+    last.failFrame("resume", "MODEL_UNAVAILABLE");
+    last.fireCompleted(null);
+    last.rootError = new Error("opaque failure");
+    last.notify();
+    await flush();
+    expect(store.getSlice(TID).errorCode).toBe("MODEL_UNAVAILABLE");
+    last.fireCompleted(null);
+    expect(store.getSlice(TID).errorCode).toBe("MODEL_UNAVAILABLE");
+  });
+
+  it.each(["completed", "interrupted", "stop", "rejection", "rebind"] as const)(
+    "ignores later tagged frames after resume %s",
+    async (boundary) => {
+      await store.attach(TID, true);
+      if (boundary === "rejection") {
+        last.respondError = new Error("dispatch failed");
+        await expect(store.decide(TID, "int-1", "approve")).rejects.toBe(last.respondError);
+      } else {
+        await store.decide(TID, "int-1", "approve");
+        last.lifecycle("resume", "running");
+        if (boundary === "stop") await store.stop(TID);
+        else if (boundary === "rebind") last.rebind();
+        else last.lifecycle("resume", boundary);
+      }
+      last.failFrame("resume", "MODEL_UNAVAILABLE");
+      last.rootError = new Error("opaque failure");
+      last.notify();
+      await flush();
+      expect(store.getSlice(TID).errorCode).toBe("GENERAL");
+    },
+  );
+
+  it.each([undefined, "UNKNOWN_CODE"])("classifies a resumed failure with code %s", async (code) => {
+    await store.attach(TID, true);
+    await store.decide(TID, "int-1", "approve");
+    last.lifecycle("resume", "running");
+    last.failFrame("other", "MODEL_UNAVAILABLE");
+    last.failFrame("resume", "MODEL_UNAVAILABLE", ["child"]);
+    last.failFrame("resume", code);
+    last.failFrame("later", "MODEL_UNAVAILABLE");
+    last.rootError = new Error("opaque failure");
+    last.notify();
+    await flush();
+    expect(store.getSlice(TID).errorCode).toBe("GENERAL");
+  });
+
+  it.each(["before", "after"])("isolates a transport error signalled %s root notification", async (order) => {
+    const codes: string[] = [];
+    store.subscribe(TID, () => {
+      const code = store.getSlice(TID).errorCode;
+      if (code) codes.push(code);
+    });
+    await store.attach(TID, true);
+    await store.decide(TID, "int-1", "approve");
+    last.failFrame("resume", "MODEL_UNAVAILABLE");
+    if (order === "before") last.transportError();
+    last.rootError = new Error("opaque failure");
+    last.notify();
+    if (order === "after") last.transportError();
+    await flush();
+    expect(codes).toEqual(["GENERAL"]);
+  });
+
+  it("does not bind a pending resume code to a hydration error", async () => {
+    store.subscribe(TID, () => {});
+    await store.send(TID, "hello");
+    last.fireCompleted();
+    await store.decide(TID, "int-1", "approve");
+    last.failFrame("resume", "MODEL_UNAVAILABLE");
+    last.hydrateErrors.push(new Error("opaque failure"));
+    await expect(store.attach(TID, true)).rejects.toThrow("opaque failure");
+    expect(store.getSlice(TID).errorCode).toBe("GENERAL");
+  });
+
+  it("drops a pending resume code before a new submit can fail", async () => {
+    await store.attach(TID, true);
+    await store.decide(TID, "int-1", "approve");
+    last.failFrame("resume", "MODEL_UNAVAILABLE");
+    last.beforeCreated = async () => {
+      last.rootError = new Error("opaque failure");
+      last.notify();
+      await flush();
+      expect(store.getSlice(TID).errorCode).toBe("GENERAL");
+    };
+    await store.send(TID, "next");
     last.fireCompleted();
     expect(store.getSlice(TID).errorCode).toBe("GENERAL");
   });

@@ -75,6 +75,8 @@ interface ThreadEntry {
   hydrationError?: unknown;
   hydrationPromise?: Promise<void>;
   resolvedHydrationError?: unknown;
+  failureCodes: Map<string, ErrorCode>;
+  resumeCapture?: { sawRunning: boolean; runId?: string; pendingCode?: ErrorCode };
   runFailure?: { error: unknown; code: ErrorCode };
   runId?: string;
   queued: QueuedSteer[];
@@ -202,7 +204,7 @@ export class ProtocolStreamStore {
         return getState();
       };
     }
-    // A fast failure can precede onCreated. Match the server's runId:seq at completion.
+    // A fast failure can precede onCreated, so retain codes by the server's runId:seq.
     const failureCodes = new Map<string, ErrorCode>();
     const controller = new StreamController({
       assistantId: ASSISTANT_ID,
@@ -222,9 +224,11 @@ export class ProtocolStreamStore {
         const ent = this.entries.get(threadId);
         const completedLocalRun = ent?.runId !== undefined;
         if (ent) {
-          const code = reason === "error" && runId ? failureCodes.get(runId) : undefined;
           const error = ent.controller.rootStore.getSnapshot().error;
-          ent.runFailure = code && error ? { code, error } : undefined;
+          const code = reason === "error" && runId && (!ent.runId || ent.runId === runId)
+            ? failureCodes.get(runId)
+            : undefined;
+          if (code && error && ent.runFailure?.error !== error) ent.runFailure = { code, error };
           ent.runId = undefined;
         }
         failureCodes.clear();
@@ -241,23 +245,51 @@ export class ProtocolStreamStore {
     });
     // The store owns controller lifetime independently of the active pane.
     const release = controller.activate();
-    const recompute = () => this.recompute(threadId);
+    const recompute = () => {
+      // The SDK can publish a transport error before our thread.onError listener runs.
+      if ((failureCodes.size || e?.resumeCapture?.pendingCode) && controller.rootStore.getSnapshot().error) {
+        queueMicrotask(() => this.recompute(threadId));
+      } else {
+        this.recompute(threadId);
+      }
+    };
+    const clearPendingFailures = () => {
+      failureCodes.clear();
+      if (e) e.resumeCapture = undefined;
+    };
     let detach: (() => void) | undefined;
     const unsub = [
-      // The SDK builds root.error from lifecycle.error alone, dropping the provider code.
+      // TODO(https://github.com/langchain-ai/langgraphjs/issues/3622): Remove capture when root.error carries lifecycle.code.
       controller.subscribeThread((thread) => {
         detach?.();
-        failureCodes.clear();
+        clearPendingFailures();
         if (!thread) return;
         const offEvent = thread.onEvent((event) => {
-          if (event.method !== "lifecycle" || event.params.namespace.length !== 0) return;
+          if (!e || event.method !== "lifecycle" || event.params.namespace.length !== 0) return;
           const data = event.params.data;
-          if (data.event !== "failed" || !("code" in data) || !this.activeRunThreads.has(threadId)) return;
-          const code = ERROR_CODES.find((value) => value === data.code);
           const runId = event.event_id?.split(":")[0];
-          if (runId && code) failureCodes.set(runId, code);
+          const resume = e.resumeCapture;
+          if (resume) {
+            if (resume.pendingCode || (resume.runId && resume.runId !== runId)) return;
+            if (data.event === "running") {
+              resume.sawRunning = true;
+              resume.runId = runId;
+            }
+            // The original interrupt can replay before the resumed run starts.
+            if (data.event === "completed" || (data.event === "interrupted" && resume.sawRunning)) {
+              e.resumeCapture = undefined;
+            }
+          }
+          if (data.event !== "failed") return;
+          const code = "code" in data ? ERROR_CODES.find((value) => value === data.code) : undefined;
+          if (resume) {
+            if (code) resume.pendingCode = code;
+            else e.resumeCapture = undefined;
+          } else if (runId && code && this.activeRunThreads.has(threadId)) {
+            failureCodes.set(runId, code);
+          }
         });
-        const offError = thread.onError(() => failureCodes.clear());
+        const offError = thread.onError(clearPendingFailures);
         detach = () => {
           offEvent();
           offError();
@@ -276,6 +308,7 @@ export class ProtocolStreamStore {
       needsInitialBinding: !serverBacked,
       draftHydration,
       hydrationStatus: "unattached",
+      failureCodes,
       queued: [],
       steerCancellationPending: false,
       liveDelegationIds: new Set(),
@@ -424,6 +457,16 @@ export class ProtocolStreamStore {
       rootError ?? (e.hydrationStatus === "error" ? e.hydrationError : undefined);
     const errorText = status === "error" ? errorMessage(surfacedError) : undefined;
     if (e.runFailure?.error !== rootError) e.runFailure = undefined;
+    if (rootError && !e.runFailure && e.hydrationStatus !== "loading" && rootError !== e.hydrationError) {
+      const code = e.runId ? e.failureCodes.get(e.runId) : undefined;
+      if (code && e.runId) {
+        e.runFailure = { error: rootError, code };
+        e.failureCodes.delete(e.runId);
+      } else if (e.resumeCapture?.pendingCode) {
+        e.runFailure = { error: rootError, code: e.resumeCapture.pendingCode };
+        e.resumeCapture = undefined;
+      }
+    }
     const errorCode = errorText !== undefined ? e.runFailure?.code ?? classifyError(surfacedError) : undefined;
     const values = root.values as ThreadStateValues | undefined;
     const blankTurn = values?.[BLANK_TURN_CHANNEL] ?? null;
@@ -486,6 +529,8 @@ export class ProtocolStreamStore {
         e.hydrationStatus = "ready";
         e.hydrationError = undefined;
       } catch (err) {
+        e.resumeCapture = undefined;
+        e.failureCodes.clear();
         if (httpStatus(err) === 404) {
           e.resolvedHydrationError = err;
           e.hydrationStatus = "ready";
@@ -549,6 +594,7 @@ export class ProtocolStreamStore {
     model?: string,
     attachments?: AttachmentMeta[],
   ): Promise<void> {
+    e.resumeCapture = undefined;
     const configurable = { ...(model ? { model } : {}) };
     const bindDraft = e.needsInitialBinding;
     if (bindDraft) {
@@ -587,6 +633,7 @@ export class ProtocolStreamStore {
   }
 
   private async submitRetry(e: ThreadEntry, model?: string): Promise<void> {
+    e.resumeCapture = undefined;
     await e.controller.submit(
       { messages: [] },
       model ? { config: { configurable: { model } } } : undefined,
@@ -763,6 +810,7 @@ export class ProtocolStreamStore {
         await this.apiClient.stopRun(threadId);
       }
       await e.controller.stop({ cancel: false });
+      e.resumeCapture = undefined;
     } catch (error) {
       // Keep the loading state truthful when the server misses its cancellation
       // deadline; a later terminal event can still settle the controller.
@@ -784,7 +832,14 @@ export class ProtocolStreamStore {
     const count = e.pendingInterruptCount ?? 1;
     // The middleware rejects a batch whose decision count does not match.
     const command = buildBatchResumeCommand(interruptId, decision, count, editedArgs, editedName, message);
-    await e.controller.respond(command, { interruptId, namespace: [] });
+    // respond resolves on dispatch, before the SDK reports the resumed run's terminal error.
+    e.resumeCapture = { sawRunning: false };
+    try {
+      await e.controller.respond(command, { interruptId, namespace: [] });
+    } catch (error) {
+      e.resumeCapture = undefined;
+      throw error;
+    }
   }
 
   openSubagentTranscript(threadId: string, delegationId: string): SubagentTranscriptHandle | null {
