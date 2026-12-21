@@ -216,7 +216,11 @@ export function blankTurnMiddleware() {
             jumpTo: "model",
           };
         }
-        return { [BLANK_TURN_CHANNEL]: blankTurnReason(last), [CUT_OFF_TOOL_CALLS_CHANNEL]: [] };
+        // A cut-off call dropped beside completed ones leaves no result to show it failed,
+        // so the next model call carries the instruction instead of repeating the turn.
+        const droppedBesideRunnable =
+          AIMessage.isInstance(last) && reachedOutputLimit(last) && last.tool_calls?.length ? cutOffToolCallNames(last) : [];
+        return { [BLANK_TURN_CHANNEL]: blankTurnReason(last), [CUT_OFF_TOOL_CALLS_CHANNEL]: droppedBesideRunnable };
       },
     },
   });

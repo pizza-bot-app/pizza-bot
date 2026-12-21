@@ -411,6 +411,27 @@ describe("blankTurnMiddleware", () => {
     expect(update).not.toHaveProperty("messages");
   });
 
+  it("keeps a turn whose cut-off call was dropped beside a completed one, and tells the next model call", () => {
+    const turn = new AIMessage({
+      id: "a",
+      content: "",
+      response_metadata: { finish_reason: "length" },
+      tool_calls: [{ id: "call-2", name: "ls", args: {} }],
+      invalid_tool_calls: [{ id: "call-1", name: "write_file", args: '{"content":"', error: "cut off" }],
+    });
+
+    const update = afterModel({ messages: [turn], cutOffRetries: MAX_CUT_OFF_RETRIES });
+
+    expect(update).not.toHaveProperty("jumpTo");
+    expect(update).toMatchObject({ cutOffToolCalls: ["write_file"], [BLANK_TURN_CHANNEL]: null });
+  });
+
+  it("clears the instruction once a turn completes without a cut-off call", () => {
+    const turn = new AIMessage({ id: "a", content: "Done.", response_metadata: { finish_reason: "stop" } });
+
+    expect(afterModel({ messages: [turn] })).toMatchObject({ cutOffToolCalls: [] });
+  });
+
   it("adds the hidden instruction to the system prompt only while a retry is pending", async () => {
     const seen: ModelRequestLike[] = [];
     const handler = async (request: ModelRequestLike) => {
