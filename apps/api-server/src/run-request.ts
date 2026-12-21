@@ -53,7 +53,7 @@ export interface StandardRunRequest {
   assistantId?: string;
   metadata?: Record<string, unknown>;
   /** What `GET /threads/:id/runs` reports and joins default to. */
-  kwargs: { input?: unknown; command?: unknown; config?: unknown; stream_mode: string[]; subgraphs: boolean };
+  kwargs: { input?: unknown; command?: unknown; config?: unknown; stream_mode?: string[]; subgraphs: boolean };
 }
 
 export function parseRunRequest(body: Record<string, unknown>, threadId: string): StandardRunRequest {
@@ -87,7 +87,8 @@ export function parseRunRequest(body: Record<string, unknown>, threadId: string)
       ...(body.input !== undefined ? { input: body.input } : {}),
       ...(body.command != null ? { command: body.command } : {}),
       ...(config ? { config } : {}),
-      stream_mode: streamMode,
+      // An absent stream_mode streams every mode; the SDK reads `[]` as asking for no `values`.
+      ...(streamMode.length > 0 ? { stream_mode: streamMode } : {}),
       subgraphs: body.stream_subgraphs === true,
     },
   };

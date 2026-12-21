@@ -46,7 +46,7 @@ function normalizeMessage(raw: unknown, i: number): NormalizedMessage {
   }
   // LangChain message dicts, as the LangGraph SDK sends them, carry string or block content.
   if (Array.isArray(m.content)) {
-    return { id, role, parts: m.content.map(normalizePart).filter((p): p is MessagePart => p?.type === "text") };
+    return { id, role, parts: m.content.map(normalizePart).filter((p): p is MessagePart => p !== null) };
   }
   const content = typeof m.content === "string" ? m.content : "";
   return { id, role, parts: [{ type: "text", text: content }] };

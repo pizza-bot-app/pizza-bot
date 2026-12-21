@@ -24,7 +24,7 @@ export function standardRunLauncher(runs: RunManager): RunLauncher {
   return {
     start(threadId: string, input: RunInput, opts?: Partial<RunOptions>): RunHandle {
       const { signal: _signal, threadId: _threadId, ...rest } = opts ?? {};
-      const { run_id } = runs.start(threadId, input, { ...rest, kwargs: { stream_mode: [], subgraphs: true } });
+      const { run_id } = runs.start(threadId, input, { ...rest, kwargs: { subgraphs: true } });
       return { runId: run_id, threadId, status: "running", startedAt: Date.now() };
     },
     isRunning: (threadId: string) => runs.isRunning(threadId),

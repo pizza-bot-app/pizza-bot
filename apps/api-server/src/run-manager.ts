@@ -385,7 +385,7 @@ export class RunManager {
       for await (const chunk of this.streamFn(input, opts)) {
         if (opts.signal?.aborted) break;
         if (chunk.namespace.length === 0 && chunk.mode === "updates" && hasInterrupt(chunk.data)) interrupted = true;
-        this.append(run, chunk.mode, chunk.namespace, serialiseAsDict(chunk.data));
+        this.append(run, chunk.mode, chunk.namespace, serialiseAsDict(chunk.data, { keepChunkTypes: chunk.mode === "messages" }));
       }
     } catch (err) {
       if (!opts.signal?.aborted) {
@@ -545,13 +545,21 @@ function hasInterrupt(data: unknown): boolean {
   return data !== null && typeof data === "object" && "__interrupt__" in data;
 }
 
-/** JSON with LangChain messages written as their dicts (`{ ...kwargs, type }`), as the SDK reads them. */
-export function serialiseAsDict(value: unknown): string {
+/**
+ * JSON with LangChain messages written as their dicts (`{ ...kwargs, type }`), as the SDK
+ * reads them. With `keepChunkTypes`, a message chunk keeps its class name (`AIMessageChunk`):
+ * the SDK replays a `messages` chunk over a message it already read only when the type
+ * says it is a chunk, and overwrites it with the partial otherwise.
+ */
+export function serialiseAsDict(value: unknown, opts: { keepChunkTypes?: boolean } = {}): string {
   return JSON.stringify(value, function (this: Record<string, unknown>, key, replaced: unknown) {
     const raw = this[key];
     if (raw !== null && typeof raw === "object" && typeof (raw as { toDict?: unknown }).toDict === "function") {
       const { type, data } = (raw as { toDict: () => { type: string; data: Record<string, unknown> } }).toDict();
-      return { ...data, type };
+      const className = (raw as { lc_id?: unknown }).lc_id;
+      const chunkType = Array.isArray(className) ? className.at(-1) : undefined;
+      const keepChunk = opts.keepChunkTypes && typeof chunkType === "string" && chunkType.endsWith("MessageChunk");
+      return { ...data, type: keepChunk ? chunkType : type };
     }
     return replaced;
   }) ?? "null";

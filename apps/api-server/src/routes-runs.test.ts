@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { Client } from "@langchain/langgraph-sdk";
-import { AIMessageChunk } from "@langchain/core/messages";
+import { AIMessage, AIMessageChunk } from "@langchain/core/messages";
+import { MessageTupleManager, StreamManager, toMessageDict } from "@langchain/langgraph-sdk/ui";
 import type { RunInput, RunOptions } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
 import { RunManager, type RunChunk, type StreamRunFn } from "./run-manager.js";
@@ -95,12 +96,53 @@ describe("standard runs routes", () => {
     expect(events.map((e) => e.event)).toEqual(["metadata", "values", "messages", "updates|tools:call-1", "updates", "end"]);
     expect(events[0]!.data).toEqual({ run_id: created, attempt: 1 });
     const [message, metadata] = events[2]!.data as [Record<string, unknown>, unknown];
-    expect(message).toMatchObject({ id: "ai-1", content: "Hello", type: "ai" });
+    expect(message).toMatchObject({ id: "ai-1", content: "Hello", type: "AIMessageChunk" });
     expect(metadata).toEqual({ langgraph_node: "model" });
     expect(events.at(-1)!.data).toEqual({ run_id: created, status: "success" });
     expect(started[0]!.input).toEqual({
       messages: [{ id: "m_0", role: "user", parts: [{ type: "text", text: "hi" }] }],
     });
+  });
+
+  it("lets the SDK replay message chunks over a message it already read without overwriting it", async () => {
+    const reply = async function* (): AsyncIterable<RunChunk> {
+      for (const text of ["Hel", "lo ", "world"]) {
+        yield { namespace: [], mode: "messages", data: [new AIMessageChunk({ id: "ai-1", content: text }), {}] };
+      }
+      yield {
+        namespace: [],
+        mode: "values",
+        data: { messages: [new AIMessage({ id: "ai-1", content: "Hello world" })] },
+      };
+    };
+    const { client } = harness(reply);
+    const run = await client.runs.create("thread_replay", "pizza-bot", { streamMode: ["messages-tuple", "values"] });
+    await collect(client.runs.joinStream("thread_replay", run.run_id, { lastEventId: "-1" }));
+
+    const shownDuring = async (initialValues: { messages: unknown[] } | undefined, isReplaying: boolean) => {
+      const stream = new StreamManager(new MessageTupleManager(), { throttle: false });
+      const shown: string[] = [];
+      stream.subscribe(() => {
+        const messages = (stream.values as { messages?: Array<{ content: unknown }> } | null)?.messages;
+        const text = messages?.[0]?.content;
+        if (typeof text === "string") shown.push(text);
+      });
+      await stream.start(
+        async (signal: AbortSignal) => client.runs.joinStream("thread_replay", run.run_id, { lastEventId: "-1", signal }) as never,
+        {
+          getMessages: (values: { messages?: unknown[] }) => values.messages ?? [],
+          setMessages: (values: Record<string, unknown>, messages: unknown[]) => ({ ...values, messages }),
+          initialValues,
+          callbacks: {},
+          isReplaying,
+        } as never,
+      );
+      return shown;
+    };
+
+    const read = [toMessageDict(new AIMessage({ id: "ai-1", content: "Hello world" }))];
+    expect(new Set(await shownDuring({ messages: read }, true))).toEqual(new Set(["Hello world"]));
+    expect((await shownDuring(undefined, false)).at(-1)).toBe("Hello world");
   });
 
   it("drops subgraph output and unrequested modes unless the run asked for them", async () => {
@@ -117,6 +159,7 @@ describe("standard runs routes", () => {
       yield { namespace: [], mode: "values", data: { step: 2 } };
     });
     const run = await client.runs.create("thread_b", "pizza-bot", { streamMode: ["values"] });
+    expect(run.kwargs).toMatchObject({ stream_mode: ["values"] });
     expect(run).toMatchObject({ thread_id: "thread_b", status: expect.stringMatching(/pending|running/) });
 
     const joined = client.runs.joinStream("thread_b", run.run_id, { lastEventId: "-1" });
@@ -298,6 +341,8 @@ describe("standard runs routes", () => {
       order.push(`end ${opts.runId}`);
     });
     const first = await client.runs.create("thread_h", "pizza-bot");
+    // The SDK reads an empty stream_mode as a run without `values`.
+    expect(first.kwargs).not.toHaveProperty("stream_mode");
     const second = await client.runs.create("thread_h", "pizza-bot");
     expect(await client.runs.get("thread_h", second.run_id)).toMatchObject({ status: "pending" });
     release.open();
@@ -319,7 +364,9 @@ describe("standard runs routes", () => {
     const { runId } = standardRunLauncher(runs).start("thread_t", { messages: [] }, { configurable: { source: "trigger" } });
 
     expect((await firstEvent).value).toMatchObject({ event: "metadata", data: { run_id: runId } });
-    expect(await client.runs.list("thread_t", { status: "running" })).toEqual([expect.objectContaining({ run_id: runId })]);
+    const [listed] = await client.runs.list("thread_t", { status: "running" });
+    expect(listed).toMatchObject({ run_id: runId });
+    expect(listed!.kwargs).not.toHaveProperty("stream_mode");
     const joined = collect(client.runs.joinStream("thread_t", runId, { lastEventId: "-1" }));
     release.open();
     expect((await joined).map((e) => e.event)).toEqual(["metadata", "values|tools:t1", "end"]);

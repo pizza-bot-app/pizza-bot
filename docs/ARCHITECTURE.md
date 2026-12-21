@@ -489,7 +489,9 @@ and `POST /threads/:id/runs` (create), `GET /threads/:id/runs[/:run_id]`,
 `GET /threads/:id/stream`, a thread's lifecycle events. SSE events are named
 `<mode>` or `<mode>|<namespace…>` (subgraph output, only when the run asked for
 `stream_subgraphs`), open with `metadata` and close with `end`; `messages` events
-carry the SDK's `[message, metadata]` tuple with messages written as their dicts.
+carry the SDK's `[message, metadata]` tuple with messages written as their dicts; a
+chunk keeps its `AIMessageChunk` type there, which the SDK needs to replay chunks over
+a message it already read without overwriting it.
 A resume is the standard `command: { resume: { [interruptId]: answer } }`, mapped
 to the runtime's `RunInput` command so `runInput()` validates it against the
 pending interrupt. A paused run ends `success` (the pause is its root

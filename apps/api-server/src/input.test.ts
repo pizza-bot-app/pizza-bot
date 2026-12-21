@@ -80,4 +80,34 @@ describe("toRunInput: request-body normalization", () => {
     });
     expect(out).toEqual({ messages: [{ id: "m_0", role: "user", parts: [] }] });
   });
+
+  it("keeps text and attachment parts of a LangChain content array", () => {
+    expect(
+      toRunInput({
+        input: {
+          messages: [
+            {
+              type: "human",
+              content: [
+                { type: "text", text: "see this" },
+                { type: "file", url: "attachment://att-1", mediaType: "image/png", name: "a.png" },
+                { type: "file", url: "https://evil.example/x.png", mediaType: "image/png" },
+              ],
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      messages: [
+        {
+          id: "m_0",
+          role: "user",
+          parts: [
+            { type: "text", text: "see this" },
+            { type: "file", url: "attachment://att-1", mediaType: "image/png", name: "a.png", attachmentId: "att-1" },
+          ],
+        },
+      ],
+    });
+  });
 });
