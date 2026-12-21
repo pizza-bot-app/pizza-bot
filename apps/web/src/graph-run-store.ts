@@ -60,8 +60,11 @@ const HISTORY_LIMIT = 100;
 interface Entry {
   client: Client;
   controller: StreamController<DefaultValues>;
+  transport: HttpAgentServerAdapter;
   tasks: AcquiredProjection<Event[]>;
   release: () => void;
+  // An answer or approval still being sent; closing the transport would abort it.
+  respondsInFlight: number;
   unsub: Array<() => void>;
   historyFrames: TaskFrame[];
   historyError?: unknown;
@@ -100,7 +103,7 @@ export class GraphRunStore {
   async respond(threadId: string, interruptId: string, response: unknown): Promise<void> {
     const e = this.entries.get(threadId);
     if (!e) return;
-    await e.controller.respond({ interruptId, response }, { interruptId, namespace: [] });
+    await this.sending(threadId, e, () => e.controller.respond({ interruptId, response }, { interruptId, namespace: [] }));
   }
 
   async decide(threadId: string, interrupt: PendingInterrupt, decision: "approve" | "reject"): Promise<void> {
@@ -109,7 +112,18 @@ export class GraphRunStore {
     // The approval middleware rejects a batch whose decision count does not match.
     const { actions } = parseInterruptActions(interrupt.value);
     const command = buildBatchResumeCommand(interrupt.id, decision, actions.length);
-    await e.controller.respond(command, { interruptId: interrupt.id, namespace: [] });
+    await this.sending(threadId, e, () => e.controller.respond(command, { interruptId: interrupt.id, namespace: [] }));
+  }
+
+  private async sending(threadId: string, e: Entry, send: () => Promise<unknown>): Promise<void> {
+    e.respondsInFlight++;
+    try {
+      await send();
+    } finally {
+      e.respondsInFlight--;
+      // The pane may have closed while the answer was being sent.
+      if (!this.listeners.has(threadId) && this.entries.get(threadId) === e) this.dispose(threadId);
+    }
   }
 
   async stop(threadId: string): Promise<void> {
@@ -149,15 +163,16 @@ export class GraphRunStore {
   private attach(threadId: string): void {
     if (this.entries.has(threadId)) return;
     const client = new Client({ apiUrl: this.apiBase, defaultHeaders: this.apiHeaders });
+    const transport = new HttpAgentServerAdapter({
+      apiUrl: this.apiBase,
+      threadId,
+      defaultHeaders: this.apiHeaders,
+    });
     const controller = new StreamController<DefaultValues>({
       assistantId: ASSISTANT_ID,
       client,
       threadId,
-      transport: new HttpAgentServerAdapter({
-        apiUrl: this.apiBase,
-        threadId,
-        defaultHeaders: this.apiHeaders,
-      }),
+      transport,
     });
     const release = controller.activate();
     const tasks = controller.registry.acquire(channelProjection(["tasks"], []));
@@ -165,8 +180,10 @@ export class GraphRunStore {
     const e: Entry = {
       client,
       controller,
+      transport,
       tasks,
       release,
+      respondsInFlight: 0,
       unsub: [controller.rootStore.subscribe(recompute), tasks.store.subscribe(recompute)],
       historyFrames: [],
       hydrated: false,
@@ -236,10 +253,13 @@ export class GraphRunStore {
 
   private dispose(threadId: string): void {
     const e = this.entries.get(threadId);
-    if (!e) return;
+    if (!e || e.respondsInFlight > 0) return;
     for (const unsub of e.unsub) unsub();
     e.tasks.release();
     e.release();
+    // The SDK's dispose waits seconds on a paused run's parked pump before it
+    // aborts the SSE fetches; closing the transport we own frees the sockets now.
+    void e.transport.close().catch(() => undefined);
     this.entries.delete(threadId);
     this.snapshots.delete(threadId);
   }

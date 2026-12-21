@@ -12,6 +12,7 @@ interface FakeController {
   projectionReleaseCalls: number;
   submitError?: Error;
   completeDuringStop: boolean;
+  respondPromise?: Promise<void>;
   interrupt?: { id: string; value: unknown };
   rootError?: unknown;
   hydrateCalls: number;
@@ -87,6 +88,7 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
     resolveNamespacePromise?: Promise<void>;
     resolveNamespaceCalls: string[] = [];
     completeDuringStop = false;
+    respondPromise?: Promise<void>;
     submitError?: Error;
     interrupt?: { id: string; value: unknown };
     rootError?: unknown;
@@ -179,7 +181,9 @@ vi.mock("@langchain/langgraph-sdk/stream", () => {
       if (this.completeDuringStop) this.onCompleted?.();
       this.isLoading = false;
     }
-    async respond() {}
+    async respond() {
+      await this.respondPromise;
+    }
     async hydrate() {
       this.hydrateCalls++;
       await this.hydratePromise;
@@ -1117,7 +1121,34 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     expect(controllers[3]!.hydrateCalls).toBe(1);
   });
 
-  it("keeps a paused conversation's controller while input waits on its approval", async () => {
+  it("parks input queued behind a released approval and drains it once the interrupt clears", async () => {
+    const pause = { id: "int-1", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    last.interrupt = pause;
+    last.notify();
+    await store.send(TID, "after approval");
+    unsubscribe();
+
+    expect(controllers[0]!.releaseCalls).toBe(1);
+    expect(transportCloses).toEqual([TID]);
+
+    store.subscribe(TID, vi.fn());
+    const reopened = store.attach(TID, true);
+    const fresh = last;
+    fresh.interrupt = pause;
+    await reopened;
+    expect(store.getSlice(TID).queued).toEqual(["after approval"]);
+    expect(fresh.submits).toHaveLength(0);
+
+    fresh.interrupt = undefined;
+    fresh.fireCompleted();
+    await flush();
+    expect(fresh.submits).toHaveLength(1);
+    expect(store.getSlice(TID).queued).toEqual([]);
+  });
+
+  it("drains a parked queue on reattach when the approval was answered elsewhere", async () => {
     const unsubscribe = store.subscribe(TID, vi.fn());
     await store.attach(TID, true);
     last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
@@ -1125,8 +1156,45 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     await store.send(TID, "after approval");
     unsubscribe();
 
+    store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    await flush();
+    expect(last.submits).toHaveLength(1);
+  });
+
+  it("keeps a paused conversation's controller until its answer is sent", async () => {
+    let send!: () => void;
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+    last.notify();
+    last.respondPromise = new Promise<void>((resolve) => (send = resolve));
+
+    const answer = store.decide(TID, "int-1", "approve");
+    unsubscribe();
     expect(last.releaseCalls).toBe(0);
-    expect(store.getSlice(TID).queued).toEqual(["after approval"]);
+    expect(transportCloses).toEqual([]);
+
+    send();
+    await answer;
+    expect(last.releaseCalls).toBe(1);
+    expect(transportCloses).toEqual([TID]);
+  });
+
+  it("releases an unobserved run that stops streaming without a completion callback", async () => {
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    last.isLoading = true;
+    last.notify();
+    unsubscribe();
+    expect(last.releaseCalls).toBe(0);
+
+    last.isLoading = false;
+    last.interrupt = { id: "int-2", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+    last.notify();
+    await flush();
+    expect(last.releaseCalls).toBe(1);
+    expect(transportCloses).toEqual([TID]);
   });
 
   it("releases a background run's controller when the run pauses for input", async () => {
