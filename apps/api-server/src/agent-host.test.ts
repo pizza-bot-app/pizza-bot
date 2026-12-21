@@ -9,7 +9,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { ProtocolEvent } from "@langchain/langgraph";
 import {
   PIZZA_BOT_AGENT,
   parseGraphSpec,
@@ -22,6 +21,7 @@ import { pluginManifestSchema } from "@pizza-bot/plugin-api";
 import { AgentHost } from "./agent-host.js";
 import { toolsRoutes } from "./routes-tools.js";
 import type { ImportedPlugin } from "./plugin-import.js";
+import type { RunChunk } from "./run-manager.js";
 
 function deferred() {
   let resolve!: () => void;
@@ -419,22 +419,13 @@ writeFileSync(
     const complete = vi.spyOn(maintenance, "onRunEnd");
     (
       host as unknown as {
-        streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent>;
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk>;
       }
-    ).streamProtocolReady = async function* () {
-      yield {
-        type: "event",
-        seq: 0,
-        method: "lifecycle",
-        params: {
-          namespace: [],
-          timestamp: 0,
-          data: { event: "interrupted", graph_name: "root" },
-        },
-      } as ProtocolEvent;
+    ).streamRunReady = async function* () {
+      yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: "approval-1", value: {} }] } };
     };
 
-    host.protocolRuns.start("paused-thread", { messages: [] });
+    host.runs.start("paused-thread", { messages: [] });
 
     await vi.waitFor(() => {
       expect(host.threadStore.get("paused-thread")).toMatchObject({
@@ -451,55 +442,6 @@ writeFileSync(
         threadTitle: "Approve the quarterly report",
       }),
     ]);
-  });
-
-  it("records a standard-wire run's pause like a protocol run's", async () => {
-    const maintenance = (
-      host as unknown as { runMaintenance: { reindexThread(threadId: string): Promise<void> } }
-    ).runMaintenance;
-    vi.spyOn(maintenance, "reindexThread").mockImplementation(async (threadId) => {
-      host.threadStore.ensure({ threadId });
-    });
-    (
-      host as unknown as {
-        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<unknown>;
-      }
-    ).streamRunReady = async function* () {
-      yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: "approval-1", value: {} }] } };
-    };
-
-    host.runs.start("standard-paused", { messages: [] });
-
-    await vi.waitFor(() => {
-      expect(host.threadStore.get("standard-paused")).toMatchObject({ unread: true, awaitingAction: true });
-    });
-    expect(host.threadActivity.listAfter(0)).toEqual([
-      expect.objectContaining({ threadId: "standard-paused", outcome: "interrupted" }),
-    ]);
-  });
-
-  it("lets a protocol run supersede a standard-wire run on the same thread", async () => {
-    let aborted = false;
-    let entered!: () => void;
-    const streaming = new Promise<void>((resolve) => (entered = resolve));
-    (
-      host as unknown as {
-        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<unknown>;
-      }
-    ).streamRunReady = async function* (_input, opts) {
-      entered();
-      await new Promise<void>((resolve) => opts.signal?.addEventListener("abort", () => resolve(), { once: true }));
-      aborted = true;
-      yield* [];
-    };
-    host.runs.start("shared-thread", { messages: [] });
-    await streaming;
-
-    host.protocolRuns.start("shared-thread", { messages: [] });
-
-    await vi.waitFor(() => expect(host.runs.isRunning("shared-thread")).toBe(false));
-    expect(aborted).toBe(true);
-    await host.protocolRuns.cancelAndWait("shared-thread");
   });
 
   it("keeps a thread in the Action filter when a run is cancelled while paused", async () => {
@@ -523,9 +465,9 @@ writeFileSync(
     const started = deferred();
     (
       host as unknown as {
-        streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent>;
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk>;
       }
-    ).streamProtocolReady = (_input, opts) => ({
+    ).streamRunReady = (_input, opts) => ({
       [Symbol.asyncIterator]: () => ({
         next: async () => {
           started.resolve();
@@ -537,9 +479,9 @@ writeFileSync(
       }),
     });
 
-    const { runId } = host.protocolRuns.start("cancelled-while-paused", { messages: [] });
+    const { run_id: runId } = host.runs.start("cancelled-while-paused", { messages: [] });
     await started.promise;
-    await host.protocolRuns.cancelAndWait("cancelled-while-paused", runId);
+    await host.runs.cancelAndWait("cancelled-while-paused", runId);
 
     await vi.waitFor(() => {
       expect(host.threadStore.get("cancelled-while-paused")).toMatchObject({
@@ -565,22 +507,13 @@ writeFileSync(
     });
     (
       host as unknown as {
-        streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent>;
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk>;
       }
-    ).streamProtocolReady = async function* () {
-      yield {
-        type: "event",
-        seq: 0,
-        method: "lifecycle",
-        params: {
-          namespace: [],
-          timestamp: 0,
-          data: { event: "interrupted", graph_name: "root" },
-        },
-      } as ProtocolEvent;
+    ).streamRunReady = async function* () {
+      yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: "approval-1", value: {} }] } };
     };
 
-    host.protocolRuns.start("paused-thread", { messages: [] });
+    host.runs.start("paused-thread", { messages: [] });
     await reindexStarted.promise;
     const clearing = host.clearThreadAwaitingAction("paused-thread");
 
@@ -608,15 +541,15 @@ writeFileSync(
     } satisfies ThreadState);
     (
       host as unknown as {
-        streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent>;
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk>;
       }
-    ).streamProtocolReady = () => ({
+    ).streamRunReady = () => ({
       [Symbol.asyncIterator]: () => ({
         next: () => Promise.reject(new Error("resume failed")),
       }),
     });
 
-    host.protocolRuns.start("failed-response", { command: {} as never });
+    host.runs.start("failed-response", { command: {} as never });
 
     await vi.waitFor(() => {
       expect(host.threadStore.get("failed-response")).toMatchObject({
@@ -639,15 +572,15 @@ writeFileSync(
     vi.spyOn(host.agent, "getState").mockRejectedValue(new Error("checkpoint unavailable"));
     (
       host as unknown as {
-        streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent>;
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk>;
       }
-    ).streamProtocolReady = () => ({
+    ).streamRunReady = () => ({
       [Symbol.asyncIterator]: () => ({
         next: () => Promise.reject(new Error("resume failed")),
       }),
     });
 
-    host.protocolRuns.start("unreadable-response", { command: {} as never });
+    host.runs.start("unreadable-response", { command: {} as never });
 
     await vi.waitFor(() => {
       expect(host.threadStore.get("unreadable-response")).toMatchObject({
@@ -707,7 +640,7 @@ describe("AgentHost agent threads", () => {
     host.threadStore.create({ threadId: "waiting", agentId: "orphaned" });
     host.threadStore.update("waiting", { awaitingAction: true });
 
-    host.protocolRuns.start("waiting", {
+    host.runs.start("waiting", {
       messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }],
     });
     await vi.waitFor(() => expect(host.threadStore.get("waiting")?.unread).toBe(true), { timeout: 10_000 });
@@ -756,13 +689,13 @@ describe("AgentHost turn routing", () => {
   // The model is chosen and recorded before the first model call, so the run can be
   // cancelled as soon as the thread shows it; no provider is contacted for the assertion.
   async function startAndReadModel(threadId: string, model: string): Promise<string | undefined> {
-    host.protocolRuns.start(
+    host.runs.start(
       threadId,
       { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }] },
       { configurable: { model } },
     );
     await vi.waitFor(() => expect(host.threadStore.get(threadId)?.modelId).toBeDefined(), { timeout: 10_000 });
-    await host.protocolRuns.cancelAndWait(threadId);
+    await host.runs.cancelAndWait(threadId);
     return host.threadStore.get(threadId)?.modelId;
   }
 
@@ -781,13 +714,13 @@ describe("AgentHost turn routing", () => {
   it("refuses to compile a turn for an agent that is not ready", async () => {
     host.threadStore.create({ threadId: "t-ghost", agentId: "ghost" });
     const ended = new Promise<{ status: string; error?: string }>((resolve) => {
-      const off = host.protocolRuns.onEnd((end) => {
+      const off = host.runs.onEnd((end) => {
         if (end.threadId !== "t-ghost") return;
         off();
         resolve(end);
       });
     });
-    host.protocolRuns.start(
+    host.runs.start(
       "t-ghost",
       { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }] },
       {},
@@ -839,13 +772,13 @@ describe("AgentHost graph run specs", () => {
 
   function run(threadId: string, input: RunInput, graphId?: string) {
     const ended = new Promise<{ status: string; error?: string }>((resolve) => {
-      const off = host.protocolRuns.onEnd((end) => {
+      const off = host.runs.onEnd((end) => {
         if (end.threadId !== threadId) return;
         off();
         resolve(end);
       });
     });
-    host.protocolRuns.start(threadId, input, graphId ? { configurable: { graph_id: graphId } } : {});
+    host.runs.start(threadId, input, graphId ? { configurable: { graph_id: graphId } } : {});
     return ended;
   }
 
@@ -978,13 +911,13 @@ describe("AgentHost plugin graphs", () => {
 
   function run(threadId: string, graphId: string) {
     const ended = new Promise<{ status: string; error?: string }>((resolve) => {
-      const off = host.protocolRuns.onEnd((end) => {
+      const off = host.runs.onEnd((end) => {
         if (end.threadId !== threadId) return;
         off();
         resolve(end);
       });
     });
-    host.protocolRuns.start(threadId, { graphInput: { who: "ada" } }, { configurable: { graph_id: graphId } });
+    host.runs.start(threadId, { graphInput: { who: "ada" } }, { configurable: { graph_id: graphId } });
     return ended;
   }
 
@@ -1004,7 +937,7 @@ describe("AgentHost plugin graphs", () => {
   it("fails a trigger's run when its plugin graph is gone, and keeps the trigger", async () => {
     host.triggers.create({ id: "orphan", kind: "cron", cron: "0 9 * * *", graphId: "gone/hello", enabled: true });
     const ended = new Promise<{ status: string; error?: string; threadId: string }>((resolve) => {
-      const off = host.protocolRuns.onEnd((end) => {
+      const off = host.runs.onEnd((end) => {
         off();
         resolve(end);
       });
@@ -1122,8 +1055,8 @@ describe("AgentHost.deleteThread", () => {
     host.threadStore.create({ threadId: "t1", title: "Order" });
     let beginCount = 0;
     let releaseCount = 0;
-    const realBegin = host.protocolRuns.beginThreadDeletion.bind(host.protocolRuns);
-    host.protocolRuns.beginThreadDeletion = async (threadId: string) => {
+    const realBegin = host.runs.beginThreadDeletion.bind(host.runs);
+    host.runs.beginThreadDeletion = async (threadId: string) => {
       beginCount += 1;
       const release = await realBegin(threadId);
       return () => {

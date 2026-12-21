@@ -76,7 +76,7 @@ describe("Todo flows through the host", () => {
 
   const history = (todoId: string): TodoEvent[] => host.todoService.get(todoId)!.history;
   const kinds = (todoId: string) => history(todoId).map((event) => event.kind);
-  const settled = (threadId: string) => vi.waitFor(() => expect(host.protocolRuns.isRunning(threadId)).toBe(false), { timeout: 10_000 });
+  const settled = (threadId: string) => vi.waitFor(() => expect(host.runs.isRunning(threadId)).toBe(false), { timeout: 10_000 });
 
   async function messagesOf(threadId: string) {
     const graph = await host.threadGraph(threadId);
@@ -126,7 +126,7 @@ describe("Todo flows through the host", () => {
     const todo = host.todoService.create({ title: "Send the invite" });
     const assigned = await host.todoService.assign(todo.id, { owner: "researcher" });
     const thread = assigned!.backgroundThreadId!;
-    await vi.waitFor(() => expect(host.protocolRuns.isRunning(thread)).toBe(true), { timeout: 10_000 });
+    await vi.waitFor(() => expect(host.runs.isRunning(thread)).toBe(true), { timeout: 10_000 });
 
     host.todoService.comment(todo.id, "Mention it is walking distance.");
     release();
@@ -159,7 +159,7 @@ describe("Todo flows through the host", () => {
     const todo = host.todoService.create({ title: "Renew the passport" });
     const assigned = await host.todoService.assign(todo.id, { owner: "researcher" });
     const thread = assigned!.backgroundThreadId!;
-    await vi.waitFor(() => expect(host.protocolRuns.isRunning(thread)).toBe(true), { timeout: 10_000 });
+    await vi.waitFor(() => expect(host.runs.isRunning(thread)).toBe(true), { timeout: 10_000 });
     await host.close();
 
     host = await AgentHost.create({ dataRoot, pluginsDir });
@@ -177,7 +177,7 @@ describe("Todo flows through the host", () => {
     const todo = host.todoService.create({ title: "Compare note apps" });
     const assigned = await host.todoService.assign(todo.id, { owner: "researcher" });
     const thread = assigned!.backgroundThreadId!;
-    await vi.waitFor(() => expect(host.protocolRuns.isRunning(thread)).toBe(true), { timeout: 10_000 });
+    await vi.waitFor(() => expect(host.runs.isRunning(thread)).toBe(true), { timeout: 10_000 });
 
     await host.todoService.assign(todo.id, { owner: null });
     await settled(thread);
@@ -190,7 +190,7 @@ describe("Todo flows through the host", () => {
     const todo = host.todoService.create({ title: "Renew the domain" });
     const assigned = await host.todoService.assign(todo.id, { owner: "researcher" });
     const thread = assigned!.backgroundThreadId!;
-    await vi.waitFor(() => expect(host.protocolRuns.isRunning(thread)).toBe(true), { timeout: 10_000 });
+    await vi.waitFor(() => expect(host.runs.isRunning(thread)).toBe(true), { timeout: 10_000 });
 
     host.todoService.delete(todo.id);
     await settled(thread);

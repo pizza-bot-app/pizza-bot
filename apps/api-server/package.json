@@ -3,12 +3,11 @@
   "version": "1.5.0",
   "private": true,
   "type": "module",
-  "description": "Hono server for the Pizza Bot thread protocol and checkpoint-shaped state API.",
+  "description": "Hono server for the Pizza Bot runs wire and checkpoint-shaped state API.",
   "exports": {
     ".": "./src/index.ts",
     "./agent-host": "./src/agent-host.ts",
     "./trigger-service": "./src/trigger-service.ts",
-    "./protocol-run-manager": "./src/protocol-run-manager.ts",
     "./sidecar-ipc": "./src/sidecar-ipc.ts",
     "./plugins-dir": "./src/plugins-dir.ts",
     "./package.json": "./package.json"

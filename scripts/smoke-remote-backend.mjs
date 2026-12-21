@@ -96,7 +96,7 @@ try {
   assert.equal(handshake.status, 200);
   assert.deepEqual(
     await handshake.json(),
-    { service: "pizza-bot", protocolVersion: 1, apiVersion: "1" },
+    { service: "pizza-bot", protocolVersion: 2, apiVersion: "2" },
     "root endpoint must advertise the expected protocol",
   );
 
@@ -178,28 +178,25 @@ try {
   assert.equal(created.status, 200);
   assert.equal((await created.json()).thread_id, threadId);
 
-  const started = await fetch(`${baseUrl}/threads/${threadId}/commands`, {
+  const started = await fetch(`${baseUrl}/threads/${threadId}/runs`, {
     method: "POST",
     headers: { ...authHeaders, "content-type": "application/json" },
     body: JSON.stringify({
-      id: 1,
-      method: "run.start",
-      params: {
-        input: {
-          messages: [
-            { id: "smoke-message", role: "user", content: "backend smoke test" },
-          ],
-        },
+      assistant_id: "pizza-bot",
+      input: {
+        messages: [
+          { id: "smoke-message", role: "user", content: "backend smoke test" },
+        ],
       },
     }),
   });
   assert.equal(started.status, 200);
   const startedBody = await started.json();
-  assert.equal(startedBody.type, "success");
+  assert.equal(typeof startedBody.run_id, "string");
   assert.equal((await streamReader.next()).event, "changed");
 
   const cancelled = await fetch(
-    `${baseUrl}/threads/${threadId}/runs/${startedBody.result.run_id}/cancel`,
+    `${baseUrl}/threads/${threadId}/runs/${startedBody.run_id}/cancel?wait=1`,
     {
       method: "POST",
       headers: authHeaders,

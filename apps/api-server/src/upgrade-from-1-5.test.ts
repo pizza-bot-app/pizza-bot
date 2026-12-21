@@ -193,8 +193,20 @@ describe("booting 2.0 on a 1.5 data root", () => {
     ]);
   });
 
-  // TODO(#251): once PROTOCOL_VERSION = 2, assert a 1.x client expecting apiVersion "1" is rejected.
-  it.todo("rejects a 1.x client handshake");
+  it("rejects a 1.x client handshake", async () => {
+    const body = (await (await app.request("/")).json()) as { service: string; apiVersion: string };
+    expect(body).toMatchObject({ service: "pizza-bot", apiVersion: "2" });
+    // The 1.x desktop shell's probe refuses any backend whose apiVersion is not its own.
+    const accepted1x = body.service === "pizza-bot" && body.apiVersion === "1";
+    expect(accepted1x).toBe(false);
+    // A 1.x web client's command endpoint is gone rather than half-served.
+    const command = await app.request("/threads/t1/commands", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: 1, method: "run.start", params: {} }),
+    });
+    expect(command.status).toBe(404);
+  });
 
   it("leaves the upgraded root unchanged on the next start", async () => {
     const agentFile = join(root, "agents", "release-check.md");

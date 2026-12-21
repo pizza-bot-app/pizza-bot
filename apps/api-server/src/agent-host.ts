@@ -41,7 +41,6 @@ import {
   type LangGraphAgent,
   type LangGraphThreadGraph,
 } from "@pizza-bot/runtime-langgraph";
-import type { ProtocolEvent } from "@langchain/langgraph";
 import type { StructuredToolInterface } from "@langchain/core/tools";
 import {
   openPersistence,
@@ -108,12 +107,11 @@ import {
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
-import { ProtocolRunManager } from "./protocol-run-manager.js";
 import { RunManager, type RunChunk, type RunEnd } from "./run-manager.js";
 import { GraphRegistry } from "./graph-registry.js";
 import { GraphCatalog } from "./graph-catalog.js";
 import type { ImportedPlugin } from "./plugin-import.js";
-import { protocolRunLauncher } from "./protocol-run-launcher.js";
+import { standardRunLauncher } from "./run-launcher.js";
 import { TriggerService } from "./trigger-service.js";
 import { TodoService, type AgentStatus, type CheckInPause } from "./todo-service.js";
 import { SystemMessage, HumanMessage, type AIMessage } from "@langchain/core/messages";
@@ -466,8 +464,6 @@ export class GraphSpecMissingError extends Error {
 }
 
 export class AgentHost {
-  readonly protocolRuns: ProtocolRunManager;
-  /** Runs on the standard runs wire; one run per thread across both managers. */
   readonly runs: RunManager;
 
   readonly triggers: TriggerStore;
@@ -542,10 +538,7 @@ export class AgentHost {
     warm: (host: AgentHost) => Promise<GraphManager>,
     pushSend: PushSend | undefined,
   ) {
-    this.protocolRuns = new ProtocolRunManager((input, opts) => this.streamProtocolReady(input, opts));
-    this.runs = new RunManager((input, opts) => this.streamRunReady(input, opts), {
-      admit: (threadId, signal) => this.afterProtocolRun(threadId, signal),
-    });
+    this.runs = new RunManager((input, opts) => this.streamRunReady(input, opts));
     // All app stores share one SQLite handle and one close owner.
     this.appDb = openAppDatabase(appDbPath, attachmentsDir || undefined);
     this.triggers = this.appDb.triggers;
@@ -575,7 +568,7 @@ export class AgentHost {
       await this.warmup.catch(() => {});
       return this.pluginsImpl?.graphs;
     });
-    this.triggerService = new TriggerService(protocolRunLauncher(this.protocolRuns), this.triggers, {
+    this.triggerService = new TriggerService(standardRunLauncher(this.runs), this.triggers, {
       awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
       bindAgent: (threadId, agentId) => {
         this.threadStore.ensure({ threadId, agentId, source: "trigger" });
@@ -592,7 +585,6 @@ export class AgentHost {
       // Until its end is recorded, a paused check-in has not yet marked its thread as waiting.
       isRunning: (threadId) => this.isThreadRunning(threadId) || this.endingRuns.has(threadId),
       cancelRun: (threadId) => {
-        this.protocolRuns.cancel(threadId);
         this.runs.cancel(threadId);
       },
       agentStatus: (agentId) => this.agentStatus(agentId),
@@ -737,12 +729,7 @@ export class AgentHost {
         }
       });
     };
-    const protocolEndUnsub = this.protocolRuns.onEnd(recordRunEnd);
-    const runsEndUnsub = this.runs.onEnd(recordRunEnd);
-    this.runEndUnsub = () => {
-      protocolEndUnsub();
-      runsEndUnsub();
-    };
+    this.runEndUnsub = this.runs.onEnd(recordRunEnd);
     this.warmup = warm(this).then(
       (graphs) => {
         this.graphs = graphs;
@@ -785,14 +772,7 @@ export class AgentHost {
   private async deleteThreadResources(threadId: string): Promise<boolean> {
     let releaseRunDeletion = this.deletionFences.get(threadId);
     if (!releaseRunDeletion) {
-      const [releaseProtocol, releaseRuns] = await Promise.all([
-        this.protocolRuns.beginThreadDeletion(threadId),
-        this.runs.beginThreadDeletion(threadId),
-      ]);
-      releaseRunDeletion = () => {
-        releaseProtocol();
-        releaseRuns();
-      };
+      releaseRunDeletion = await this.runs.beginThreadDeletion(threadId);
       this.deletionFences.set(threadId, releaseRunDeletion);
     }
     let completed = false;
@@ -1137,34 +1117,9 @@ export class AgentHost {
     await this.initialMcpStartup;
   }
 
-  /** Whether either wire has a run pending or in progress on the thread. */
+  /** Whether the thread has a run pending or in progress. */
   isThreadRunning(threadId: string): boolean {
-    return this.protocolRuns.isRunning(threadId) || this.runs.isRunning(threadId);
-  }
-
-  /**
-   * One run writes a thread's checkpoints, whichever wire started it. A standard run
-   * waits out the thread's protocol run; a protocol run supersedes standard runs, and
-   * any standard run created meanwhile waits for it here.
-   */
-  private async afterProtocolRun(threadId: string, signal: AbortSignal): Promise<void> {
-    while (this.protocolRuns.isRunning(threadId) && !signal.aborted) {
-      await Promise.race([
-        this.protocolRuns.whenThreadSettled(threadId),
-        new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
-      ]);
-    }
-  }
-
-  private async *streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent> {
-    if (this.runs.isRunning(opts.threadId)) {
-      const { accepted, settled } = await this.runs.cancelAndWait(opts.threadId);
-      if (accepted && !settled) {
-        throw new Error("The thread's previous run did not stop before the cancellation deadline; try again.");
-      }
-    }
-    const target = await this.runTarget(input, opts);
-    yield* target.graph.streamProtocol(input, target.opts);
+    return this.runs.isRunning(threadId);
   }
 
   private async *streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk> {
@@ -1938,8 +1893,7 @@ export class AgentHost {
 
   private retireMcpClient(client: McpClientPool | undefined): void {
     if (!client || client === this.mcpClient) return;
-    const retirement = Promise.all([this.protocolRuns.whenIdle(), this.runs.whenIdle()])
-      .then(() => client.close());
+    const retirement = this.runs.whenIdle().then(() => client.close());
     this.mcpRetirements.add(retirement);
     void retirement
       .catch((err) => console.error("[mcp] failed to retire replaced client:", err))
@@ -2525,7 +2479,7 @@ export class AgentHost {
     await this.warmup.catch(() => {});
     // Refuse new runs, abort in-flight ones, and drain them; run-end side effects
     // fire through the still-subscribed onEnd listener before we detach it.
-    await Promise.all([this.protocolRuns.shutdown(), this.runs.shutdown()]);
+    await this.runs.shutdown();
     this.runEndUnsub();
     // Run-end and pending-delete maintenance write through the app stores, so let
     // them settle before any store closes.

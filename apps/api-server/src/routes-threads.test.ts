@@ -131,12 +131,9 @@ function fakeHost(history: ForkMessage[], runningThreads: Set<string> = new Set(
     isThreadRunning(threadId: string) {
       return runningThreads.has(threadId);
     },
-    protocolRuns: {
+    runs: {
       isRunning(threadId: string) {
         return runningThreads.has(threadId);
-      },
-      async discardThread(threadId: string) {
-        runningThreads.delete(threadId);
       },
     },
     agent: {
@@ -154,7 +151,7 @@ function fakeHost(history: ForkMessage[], runningThreads: Set<string> = new Set(
       return host.agent;
     },
     async deleteThread(threadId: string) {
-      await host.protocolRuns.discardThread(threadId);
+      runningThreads.delete(threadId);
       const deleted = threadStore.delete(threadId);
       search.deleteThread(threadId);
       await host.persistence.checkpointer.deleteThread(threadId);

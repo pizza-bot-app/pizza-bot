@@ -37,17 +37,6 @@ export function runsRoutes(host: AgentHost): Hono {
     if (request.multitaskStrategy === "reject" && host.isThreadRunning(threadId)) {
       return c.json({ error: "busy", message: `Thread ${threadId} already has a run in progress.` }, 409);
     }
-    // An enqueued run waits out the protocol run (RunManager's admission); a superseding one stops it first.
-    const supersedes = request.multitaskStrategy === "interrupt" || request.multitaskStrategy === "rollback";
-    if (supersedes && host.protocolRuns.isRunning(threadId)) {
-      const { accepted, settled } = await host.protocolRuns.cancelAndWait(threadId);
-      if (accepted && !settled) {
-        return c.json(
-          { error: "cancellation_pending", message: "The thread's run did not stop before the cancellation deadline." },
-          409,
-        );
-      }
-    }
     let run: RunRecord;
     try {
       run = host.runs.start(threadId, request.input, {
@@ -107,17 +96,16 @@ export function runsRoutes(host: AgentHost): Hono {
     return streamRun(c, host, run, c.req.header("Last-Event-ID") || undefined, modes, cancelOnDisconnect);
   });
 
-  // Also the v3 SDK's stop(). Matching runId keeps a late cancel from aborting a replacement run.
+  // Matching runId keeps a late cancel from aborting a replacement run.
   app.post("/threads/:thread_id/runs/:run_id/cancel", async (c) => {
     const threadId = c.req.param("thread_id");
     const runId = c.req.param("run_id");
+    if (!host.runs.get(threadId, runId)) return c.json({ run_id: runId, status: "no_run" });
     const wait = ["1", "true"].includes(c.req.query("wait") ?? "");
-    if (host.runs.get(threadId, runId) && !wait) {
+    if (!wait) {
       return c.json({ run_id: runId, status: host.runs.cancel(threadId, runId) ? "cancelling" : "no_run" }, 202);
     }
-    const result = host.runs.get(threadId, runId)
-      ? await host.runs.cancelAndWait(threadId, runId)
-      : await host.protocolRuns.cancelAndWait(threadId, runId);
+    const result = await host.runs.cancelAndWait(threadId, runId);
     if (result.accepted && !result.settled) {
       return c.json(
         { run_id: runId, status: "cancellation_pending", error: "run did not stop before the cancellation deadline" },

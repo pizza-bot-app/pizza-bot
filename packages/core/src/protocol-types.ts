@@ -5,7 +5,7 @@ import { z } from "zod";
  * Increment for breaking wire changes. Additive changes retain the current
  * version so clients can detect incompatibility before decoding responses.
  */
-export const PROTOCOL_VERSION = 1 as const;
+export const PROTOCOL_VERSION = 2 as const;
 
 /**
  * The SDK `ThreadStream`/`StreamController` require a non-empty assistant
