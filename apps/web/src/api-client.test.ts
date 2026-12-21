@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { ApiClient, ApiError, errorMessage } from "./api-client.js";
+import { ApiClient, ApiError, errorMessage, graphPath } from "./api-client.js";
 
 describe("ApiClient", () => {
   afterEach(() => {
@@ -66,26 +66,48 @@ describe("ApiClient", () => {
     expect(state).toEqual({ threadId: "t1", checkpointId: "c9", values: { a: 1 }, next: ["tools"], createdAt: "ts" });
   });
 
-  it("stops the current thread run through the protocol command endpoint", async () => {
-    const captured: { url?: string; method?: string; body?: unknown } = {};
+  it("stops the thread's running runs through the standard runs wire", async () => {
+    const calls: Array<{ url: string; method?: string | undefined }> = [];
     const client = new ApiClient({
       baseUrl: "http://x",
       fetch: (async (url: string, init?: RequestInit) => {
-        captured.url = url;
-        captured.method = init?.method;
-        captured.body = init?.body ? JSON.parse(init.body as string) : undefined;
-        return new Response(null, { status: 204 });
+        calls.push({ url, method: init?.method });
+        return url.includes("/cancel")
+          ? new Response(JSON.stringify({ status: "cancelled" }), { status: 200 })
+          : new Response(JSON.stringify([{ run_id: "run 1" }]), { status: 200 });
       }) as unknown as typeof fetch,
     });
 
     await client.stopRun("thread/1");
 
-    expect(captured).toMatchObject({
-      url: "http://x/threads/thread%2F1/commands",
-      method: "POST",
-      body: { method: "run.stop", params: {} },
+    expect(calls).toEqual([
+      { url: "http://x/threads/thread%2F1/runs?status=running&select=run_id", method: undefined },
+      { url: "http://x/threads/thread%2F1/runs/run%201/cancel?wait=1", method: "POST" },
+    ]);
+  });
+
+  it("answers a paused thread with a resume command keyed by interrupt id", async () => {
+    const captured: { url?: string; body?: unknown } = {};
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async (url: string, init?: RequestInit) => {
+        captured.url = url;
+        captured.body = init?.body ? JSON.parse(init.body as string) : undefined;
+        return new Response(JSON.stringify({ run_id: "r" }), { status: 200 });
+      }) as unknown as typeof fetch,
     });
-    expect((captured.body as { id?: unknown }).id).toEqual(expect.any(Number));
+
+    await client.respond("t1", { interruptId: "int-1", decisions: [{ decision: "approve" }] });
+
+    expect(captured).toEqual({
+      url: "http://x/threads/t1/runs",
+      body: {
+        assistant_id: "pizza-bot",
+        command: { resume: { "int-1": { decisions: [{ decision: "approve" }] } } },
+        multitask_strategy: "enqueue",
+        stream_subgraphs: true,
+      },
+    });
   });
 
   it("generateSkill POSTs the prompt to /skills/generate and returns the draft", async () => {
@@ -256,6 +278,26 @@ describe("ApiClient", () => {
     });
   });
 
+  it("creates a thread addressed to an agent, with or without a folder", async () => {
+    const bodies: unknown[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async (_url: string, init?: RequestInit) => {
+        bodies.push(JSON.parse(init!.body as string));
+        return new Response(JSON.stringify({ thread_id: "t", status: "idle" }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+
+    await client.createThread("t1", undefined, "researcher");
+    await client.createThread("t2", "projects", "researcher");
+    await client.createThread("t3");
+    expect(bodies).toEqual([
+      { thread_id: "t1", metadata: { agent_id: "researcher" } },
+      { thread_id: "t2", metadata: { folder_id: "projects", agent_id: "researcher" } },
+      { thread_id: "t3" },
+    ]);
+  });
+
   it("moves a thread back to Unfiled with an explicit null folder", async () => {
     const captured: { url?: string; method?: string; body?: unknown } = {};
     const client = new ApiClient({
@@ -414,6 +456,130 @@ describe("ApiClient", () => {
         body: undefined,
       },
     ]);
+  });
+
+  it("creates, edits, links, and deletes todos", async () => {
+    const calls: Array<{ url: string; method?: string; body?: string }> = [];
+    const todo = {
+      id: "t/1",
+      title: "Reply",
+      notes: "",
+      importance: "normal",
+      steps: [],
+      completed: false,
+      originThreadId: "th 1",
+      createdAt: "now",
+      updatedAt: "now",
+    };
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async (url: string, init?: RequestInit) => {
+        calls.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? init.body : undefined,
+        });
+        const body = init?.method === "DELETE"
+          ? { deleted: true }
+          : url === "http://x/todos" && !init?.method
+            ? [todo]
+            : todo;
+        return new Response(JSON.stringify(body), { status: init?.method === "POST" ? 201 : 200 });
+      }) as unknown as typeof fetch,
+    });
+
+    expect(await client.listTodos()).toEqual([todo]);
+    expect(await client.createTodo({ title: "Reply", originThreadId: "th 1" })).toEqual(todo);
+    expect(await client.updateTodo("t/1", { dueDate: null, completed: true })).toEqual(todo);
+    expect(await client.deleteTodo("t/1")).toBe(true);
+    expect(calls).toEqual([
+      { url: "http://x/todos", method: undefined, body: undefined },
+      {
+        url: "http://x/todos",
+        method: "POST",
+        body: JSON.stringify({ title: "Reply", originThreadId: "th 1" }),
+      },
+      {
+        url: "http://x/todos/t%2F1",
+        method: "PATCH",
+        body: JSON.stringify({ dueDate: null, completed: true }),
+      },
+      { url: "http://x/todos/t%2F1", method: "DELETE", body: undefined },
+    ]);
+  });
+
+  it("surfaces a rejected todo as an ApiError with the server's sentence", async () => {
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async () =>
+        new Response(JSON.stringify({ error: "title must not be empty" }), {
+          status: 400,
+        })) as unknown as typeof fetch,
+    });
+
+    const failure = await client.createTodo({ title: " " }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(errorMessage(failure)).toBe("title must not be empty");
+  });
+
+  it("assigns a todo and sets its check-in", async () => {
+    const calls: Array<{ url: string; method?: string; body?: string }> = [];
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async (url: string, init?: RequestInit) => {
+        calls.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? init.body : undefined,
+        });
+        return new Response(JSON.stringify({ id: "t/1" }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+
+    await client.updateTodo("t/1", { owner: "researcher", checkIn: "0 9 * * 1-5" });
+    await client.updateTodo("t/1", { owner: null });
+    expect(calls).toEqual([
+      {
+        url: "http://x/todos/t%2F1",
+        method: "PATCH",
+        body: JSON.stringify({ owner: "researcher", checkIn: "0 9 * * 1-5" }),
+      },
+      { url: "http://x/todos/t%2F1", method: "PATCH", body: JSON.stringify({ owner: null }) },
+    ]);
+  });
+
+  it("sends a graph owner, a snooze, the updates mode, and a check-in limit", async () => {
+    const bodies: unknown[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async (_url: string, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ id: "t1" }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+
+    await client.updateTodo("t1", { owner: "researcher" });
+    await client.updateTodo("t1", { snoozedUntil: "2026-12-01T09:00:00.000Z" });
+    await client.updateTodo("t1", { snoozedUntil: null });
+    expect(bodies).toEqual([
+      { owner: "researcher" },
+      { snoozedUntil: "2026-12-01T09:00:00.000Z" },
+      { snoozedUntil: null },
+    ]);
+  });
+
+  it("surfaces a refused comment with the server's sentence", async () => {
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({ error: "conflict", detail: "The owner is waiting for your answer to its question; answer that first." }),
+          { status: 409 },
+        )) as unknown as typeof fetch,
+    });
+
+    const failure = await client.commentOnTodo("t1", "hi").catch((error: unknown) => error);
+    expect(errorMessage(failure)).toBe("The owner is waiting for your answer to its question; answer that first.");
   });
 
   it("watches authenticated thread-change events over SSE", async () => {
@@ -610,6 +776,19 @@ describe("ApiClient", () => {
     await expect(client.listTriggers()).rejects.toThrow("list triggers failed: 500");
   });
 
+  it("reads a run's graph from its thread, not from the graph's current spec", async () => {
+    const urls: string[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://pizza.test",
+      fetch: (async (url: string) => {
+        urls.push(url);
+        return Response.json({ id: "digest" });
+      }) as unknown as typeof fetch,
+    });
+    expect(await client.getThreadGraph("run 1")).toEqual({ id: "digest" });
+    expect(urls).toEqual(["http://pizza.test/threads/run%201/graph"]);
+  });
+
   it("optional GET resolves to undefined on 404 but rejects other failures", async () => {
     const absent = new ApiClient({
       baseUrl: "http://x",
@@ -638,6 +817,57 @@ describe("ApiClient", () => {
       code: "boom",
       message: "list models failed: 503 backend unavailable",
     });
+  });
+
+  it("routes plugin graphs under their plugin and keeps them read-only", async () => {
+    const urls: string[] = [];
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async (url: string) => {
+        urls.push(url);
+        return new Response("[]", { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    await client.listGraphRuns("mail-tools/triage");
+    await client.listGraphRuns("digest");
+    expect(urls).toEqual(["http://x/plugins/mail-tools/graphs/triage/runs", "http://x/graphs/digest/runs"]);
+    expect(graphPath("mail-tools/triage")).toBe("/plugins/mail-tools/graphs/triage");
+    await expect(client.saveGraph({ version: 1, id: "mail-tools/triage", name: "T", nodes: [], edges: [] })).rejects.toThrow(/read-only/);
+    await expect(client.deleteGraph("mail-tools/triage")).rejects.toThrow(/read-only/);
+    expect(urls).toHaveLength(2);
+  });
+
+  it("asks the server to create a graph without replacing one", async () => {
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async (url: string, init: RequestInit) => {
+        requests.push({ url, init });
+        return new Response(JSON.stringify({ error: "exists", detail: "a graph named g already exists" }), { status: 409 });
+      }) as unknown as typeof fetch,
+    });
+    const error = await client
+      .createGraph({ version: 1, id: "g", name: "G", nodes: [], edges: [] })
+      .catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ status: 409 });
+    expect(requests[0]).toMatchObject({ url: "http://x/graphs", init: { method: "POST" } });
+    await expect(client.createGraph({ version: 1, id: "mail-tools/triage", name: "T", nodes: [], edges: [] })).rejects.toThrow(/read-only/);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("joins a list of validation problems into one detail", async () => {
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({ error: "invalid", detail: ["no edge leaves start", 'node "a" has no outgoing edge'] }),
+          { status: 400 },
+        )) as unknown as typeof fetch,
+    });
+    const error = await client
+      .saveGraph({ version: 1, id: "g", name: "G", nodes: [], edges: [] })
+      .catch((cause: unknown) => cause);
+    expect(errorMessage(error)).toBe('no edge leaves start; node "a" has no outgoing edge');
   });
 
   it("shows a rejected request's own sentence as the user message", () => {
@@ -733,22 +963,6 @@ describe("ApiClient", () => {
     expect(await client.deleteTrigger("trg_1")).toBe(true);
     expect(captured.url).toBe("http://x/triggers/trg_1");
     expect(captured.method).toBe("DELETE");
-  });
-
-  it("invokeTrigger POSTs the secret-guarded invoke route and maps the run ids", async () => {
-    const captured: { url?: string; headers?: Record<string, string> } = {};
-    const client = new ApiClient({
-      baseUrl: "http://x",
-      fetch: (async (url: string, init?: RequestInit) => {
-        captured.url = url;
-        captured.headers = init?.headers as Record<string, string>;
-        return new Response(JSON.stringify({ run_id: "r9", thread_id: "t9", status: "running" }), { status: 200 });
-      }) as unknown as typeof fetch,
-    });
-    const res = await client.invokeTrigger("trg_hook", "s3cret", { hello: "world" });
-    expect(captured.url).toBe("http://x/triggers/trg_hook/invoke");
-    expect(captured.headers?.["x-trigger-secret"]).toBe("s3cret");
-    expect(res).toEqual({ runId: "r9", threadId: "t9", status: "running" });
   });
 
   it("runTrigger POSTs the manual /run route (no secret) and maps the run ids", async () => {

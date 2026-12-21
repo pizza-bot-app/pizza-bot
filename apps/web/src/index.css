@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
 /* Streamdown ships its own utility classes (e.g. pointer-events-auto on
    renderer toolbars); Tailwind v4 skips node_modules, so register its dist as a

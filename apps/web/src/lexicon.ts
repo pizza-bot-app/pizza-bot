@@ -1,11 +1,14 @@
 export const L = {
   inboxSection: "Inbox",
+  todosSection: "Todos",
   memoriesSection: "Memories",
+  agentsSection: "Agents",
   skillsSection: "Skills",
   mcpSection: "MCP Servers",
   schedulesSection: "Schedules",
   webhooksSection: "Webhooks",
-  automationsSection: "Automations",
+  routinesSection: "Routines",
+  graphsSection: "Graphs",
   pluginsSection: "Plugins",
   settingsSection: "Settings",
   settingsCategoriesLabel: "Settings categories",
@@ -33,8 +36,6 @@ export const L = {
   featuresTitle: "Features",
   enableMemoriesLabel: "Memories",
   enableMemoriesHint: "A durable notes pool the assistant reads and updates across conversations. Adds a Memories button to the rail.",
-  enableAutomationsLabel: "Automations",
-  enableAutomationsHint: "Scheduled and event-driven runs (cron, webhooks). Adds an Automations button to the rail.",
   agentTitle: "Agent",
   maxToolCallsLabel: "Orchestrator tool calls per turn",
   maxToolCallsHint: "Most tool calls the orchestrator agent can make per message; the budget resets every turn. At the limit further tool calls are refused and the turn ends. Leave empty for no limit. Applies to new runs.",
@@ -46,7 +47,22 @@ export const L = {
   notifyOnRunCompletionLabel: "Run finished",
   notifyOnRunCompletionHint: "Show a system notification when an agent run finishes, fails, or times out.",
   notifyOnActionRequiredLabel: "Action required",
-  notifyOnActionRequiredHint: "Show a system notification when a conversation is waiting for your input.",
+  notifyOnActionRequiredHint: "Show a system notification when a conversation is waiting for your input or a Todo sends you a message.",
+  pushDeviceLabel: "Notifications on this device",
+  pushDeviceHint: "Push alerts reach this browser or installed app even while Pizza Bot is closed.",
+  pushInstallHint: "On iPhone and iPad, add Pizza Bot to your Home Screen with Share > Add to Home Screen, then open it from there to turn on notifications.",
+  pushInsecureHint: "Push notifications need Pizza Bot to be served over HTTPS.",
+  pushDeniedHint: "Notifications are blocked for this site. Allow them in your browser or system settings, then reload.",
+  pushEnable: "Turn on",
+  pushDisable: "Turn off",
+  pushSendTest: "Send test",
+  pushTestSent: "Test notification sent",
+  pushEnableFailed: "Couldn't turn on notifications",
+  pushNotReady: "Pizza Bot couldn't set up notifications on this device. Reload and try again.",
+  pushSaveFailed: "Couldn't save notification settings",
+  pushTestFailed: "Couldn't send a test notification",
+  notifyOnUnreadLabel: "Unread results",
+  notifyOnUnreadHint: "Alert when a run finishes, fails, or times out and its result waits in Unread.",
 
   providersTitle: "Inference providers",
   defaultModelLabel: "Default model",
@@ -78,6 +94,8 @@ export const L = {
   providerSaving: "Saving…",
   providerRemove: "Remove",
 
+  agent: "Agent",
+  agents: "Agents",
   skill: "Skill",
   skills: "Skills",
   mcpServer: "MCP server",
@@ -89,6 +107,43 @@ export const L = {
   webhook: "Webhook",
   webhooks: "Webhooks",
   run: "Run",
+  todo: "Todo",
+  todos: "Todos",
+
+  todoViewToday: "Today",
+  todoViewPlanned: "Planned",
+  todoViewImportant: "Important",
+  todoViewAll: "All",
+  todoViewCompleted: "Completed",
+  addTodoPlaceholder: "Add a todo",
+  flagThread: "Make a todo",
+  flaggedThread: "Open todo",
+  todoAssignedTo: "Assigned to",
+  todoAssignedToMe: "Me",
+  todoCheckIn: "Check in",
+  todoNextCheckIn: "Next check-in",
+  todoWorking: "Working on it now",
+  todoWaitingOnYou: "Waiting on you",
+  todoOpenWorkThread: "Open conversation",
+  todoTimeline: "Timeline",
+  todoWaitingForYou: "Waiting for you",
+  todoSnooze: "Snooze",
+  todoSnoozeChoose: "Snooze until…",
+  todoSnoozeCustom: "Snooze until a date and time",
+  todoSnoozedUntil: "Snoozed until",
+  todoUnsnooze: "Unsnooze",
+  agentQuestion: "Question",
+  agentQuestionPlaceholder: "Your answer",
+  agentQuestionSend: "Send answer",
+  agentQuestionDismiss: "Dismiss",
+
+  recipientLabel: "To",
+  recipientPickerLabel: "Send this conversation to",
+  agentUnavailable: "unavailable",
+  agentMissingDescription: "This agent is no longer in your catalog, so it can't reply.",
+  messageAgent: "Message",
+  agentTodos: "Todos",
+  todoUnread: "New update",
 
   cronSchedule: "Scheduled",
   webhookSchedule: "Webhook",
@@ -100,14 +155,27 @@ export const L = {
   hasScheduleTitle: "Has a schedule",
   manageSchedules: "Manage in Schedules →",
 
+  noAgents: "No agents yet",
   noSkills: "No skills yet",
   noMcpServers: "No MCP servers yet",
   noMemories: "No memories yet",
   noSchedules: "No schedules yet",
   noWebhooks: "No webhooks yet",
   noPlugins: "No plugins installed",
+  noTodos: "Nothing here",
 } as const;
 
 export function scheduleKindLabel(kind: "cron" | "webhook"): string {
   return kind === "cron" ? L.cronSchedule : L.webhookSchedule;
 }
+
+export function workThreadNotice(agentName: string, owned: boolean): string {
+  return owned
+    ? `This is ${agentName}'s work on a Todo. Comment on the Todo to steer ${agentName}.`
+    : `This is ${agentName}'s earlier work on a Todo.`;
+}
+
+export const WORK_THREAD_CLOSED = "The Todo moved on before this was answered.";
+
+export const OPEN_TODO_LABEL = "Open the Todo";
+

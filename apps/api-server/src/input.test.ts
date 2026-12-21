@@ -2,12 +2,6 @@ import { describe, it, expect } from "vitest";
 import { toRunInput } from "./input.js";
 
 describe("toRunInput: request-body normalization", () => {
-  it("maps { prompt } shorthand to a single user message", () => {
-    expect(toRunInput({ prompt: "hi" })).toEqual({
-      messages: [{ id: "u_0", role: "user", parts: [{ type: "text", text: "hi" }] }],
-    });
-  });
-
   it("maps a LangGraph { input: { messages } } run", () => {
     const out = toRunInput({ input: { messages: [{ role: "user", content: "yo" }] } });
     expect(out).toEqual({
@@ -37,7 +31,7 @@ describe("toRunInput: request-body normalization", () => {
         messages: [
           {
             role: "user",
-            parts: [
+            content: [
               { type: "text", text: "what is this?" },
               { type: "file", url: "attachment://abc123", mediaType: "image/png", name: "shot.png" },
             ],
@@ -63,7 +57,7 @@ describe("toRunInput: request-body normalization", () => {
     const out = toRunInput({
       input: {
         messages: [
-          { role: "user", parts: [{ type: "tool-call", toolCallId: "x", name: "rm", args: {} }, { type: "text", text: "hi" }] },
+          { role: "user", content: [{ type: "tool-call", toolCallId: "x", name: "rm", args: {} }, { type: "text", text: "hi" }] },
         ],
       },
     });
@@ -74,10 +68,40 @@ describe("toRunInput: request-body normalization", () => {
     const out = toRunInput({
       input: {
         messages: [
-          { role: "user", parts: [{ type: "file", url: "https://example.com/a.png", mediaType: "image/png" }] },
+          { role: "user", content: [{ type: "file", url: "https://example.com/a.png", mediaType: "image/png" }] },
         ],
       },
     });
     expect(out).toEqual({ messages: [{ id: "m_0", role: "user", parts: [] }] });
+  });
+
+  it("keeps text and attachment parts of a LangChain content array", () => {
+    expect(
+      toRunInput({
+        input: {
+          messages: [
+            {
+              type: "human",
+              content: [
+                { type: "text", text: "see this" },
+                { type: "file", url: "attachment://att-1", mediaType: "image/png", name: "a.png" },
+                { type: "file", url: "https://evil.example/x.png", mediaType: "image/png" },
+              ],
+            },
+          ],
+        },
+      }),
+    ).toEqual({
+      messages: [
+        {
+          id: "m_0",
+          role: "user",
+          parts: [
+            { type: "text", text: "see this" },
+            { type: "file", url: "attachment://att-1", mediaType: "image/png", name: "a.png", attachmentId: "att-1" },
+          ],
+        },
+      ],
+    });
   });
 });

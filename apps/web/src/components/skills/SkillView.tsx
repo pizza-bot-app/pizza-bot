@@ -1,36 +1,30 @@
 import type { ReactNode } from "react";
-import type { SkillBundle, SkillCatalogEntryInfo, ToolCatalogInfo } from "@/api-client";
-import { BookOpen, Cable, FileText, Hand, ScrollText, Unlink, Wrench } from "lucide-react";
+import type { SkillBundle, SkillCatalogEntryInfo } from "@/api-client";
+import { AlertTriangle, Bot, BookOpen, FileText, ScrollText, Unlink } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
 import { CapabilityStatusDot, type CapabilityVisualState } from "../CapabilityControls.js";
 import { EditAction, PluginLink, ResourceSection, ResourceView } from "../ResourceView.js";
 import { SkeletonLines } from "../ResourceDetailSkeleton.js";
-import { L } from "../../lexicon.js";
-import { describeGrantedTool } from "../tools/tool-catalog.js";
-import { ToolChip } from "../tools/ToolList.js";
+import { useAgentName } from "../agent-names.js";
 
 export function SkillView({
   skill,
   bundle,
-  tools,
   visualState,
   statusLabel,
   enablement,
   onEdit,
   onUnlink,
   onOpenPlugin,
-  onBack,
 }: {
   skill: SkillCatalogEntryInfo;
   bundle: SkillBundle | null | undefined;
-  tools: ToolCatalogInfo;
   visualState: CapabilityVisualState;
   statusLabel: string;
   enablement?: ReactNode;
   onEdit: () => void;
   onUnlink?: () => void;
   onOpenPlugin?: (pluginName: string) => void;
-  onBack?: () => void;
 }) {
   const shipped = skill.source !== "user";
   const shippedFrom = skill.overrides ?? (shipped ? skill.source : undefined);
@@ -47,7 +41,7 @@ export function SkillView({
   const linkedNote = skill.linked ? (
     <span>Linked from {skill.linkTarget ?? "another folder"}; edit it at the source</span>
   ) : undefined;
-  const interruptRefs = Object.keys(bundle?.interruptOn ?? {});
+  const agentName = useAgentName();
 
   return (
     <ResourceView
@@ -69,10 +63,11 @@ export function SkillView({
           </button>
         ) : undefined
       }
-      backLabel={L.skillsSection}
-      onBack={onBack}
     >
       <p className="resource-card-lede">{skill.description}</p>
+      {skill.ignoredToolGrants && (
+        <IgnoredToolGrantsNotice skill={skill} grants={skill.ignoredToolGrants} />
+      )}
       {enablement}
       <ResourceSection title="Instructions" icon={<ScrollText size={14} />}>
         {bundle === undefined ? (
@@ -83,42 +78,19 @@ export function SkillView({
           <pre className="skill-card-body">{bundle?.body.trim() || "(no instructions)"}</pre>
         )}
       </ResourceSection>
-      <ResourceSection title="Tools" icon={<Wrench size={14} />}>
-        {skill.declaredTools.length === 0 ? (
-          <p className="resource-card-empty">This skill uses only the built-in tools.</p>
-        ) : (
+      <ResourceSection title="Used by" icon={<Bot size={14} />}>
+        {skill.usedBy?.length ? (
           <ul className="resource-chip-list">
-            {skill.declaredTools.map((ref) => (
-              <li key={ref}>
-                <ToolChip tool={describeGrantedTool(ref, tools)} />
+            {skill.usedBy.map((id) => (
+              <li key={id}>
+                <span className="resource-tool-chip">{agentName(id)}</span>
               </li>
             ))}
           </ul>
+        ) : (
+          <p className="resource-card-empty">No agent mounts this skill, so Pizza Bot reads it directly.</p>
         )}
       </ResourceSection>
-      {interruptRefs.length > 0 && (
-        <ResourceSection title="Asks before running" icon={<Hand size={14} />}>
-          <ul className="resource-chip-list">
-            {interruptRefs.map((ref) => (
-              <li key={ref}>
-                <ToolChip tool={describeGrantedTool(ref, tools)} />
-              </li>
-            ))}
-          </ul>
-        </ResourceSection>
-      )}
-      {skill.mcpDependencies.length > 0 && (
-        <ResourceSection title="Requires MCP servers" icon={<Cable size={14} />}>
-          <ul className="skill-card-files">
-            {skill.mcpDependencies.map((dependency) => (
-              <li key={dependency.id} className="skill-card-file">
-                <code>{dependency.id}</code>
-                <span>{dependency.status === "missing" ? "not configured" : dependency.status}</span>
-              </li>
-            ))}
-          </ul>
-        </ResourceSection>
-      )}
       {bundle && bundle.files.length > 0 && (
         <ResourceSection title="Files" icon={<FileText size={14} />}>
           <ul className="skill-card-files">
@@ -131,5 +103,57 @@ export function SkillView({
         </ResourceSection>
       )}
     </ResourceView>
+  );
+}
+
+function DeclaredKeys({ keys }: { keys: string[] }) {
+  return keys.map((key, i) => (
+    <span key={key}>
+      {i > 0 && (i === keys.length - 1 ? " and " : ", ")}
+      <code>{key}</code>
+    </span>
+  ));
+}
+
+function IgnoredToolGrantsNotice({
+  skill,
+  grants,
+}: {
+  skill: SkillCatalogEntryInfo;
+  grants: NonNullable<SkillCatalogEntryInfo["ignoredToolGrants"]>;
+}) {
+  const refs = [...new Set([...grants.tools, ...grants.interruptOn])];
+  const where = skill.linked ? `the source SKILL.md${skill.linkTarget ? ` in ${skill.linkTarget}` : ""}` : "its SKILL.md";
+  return (
+    <div className="mcp-load-error skill-grant-notice" role="note">
+      <AlertTriangle size={16} />
+      <div className="mcp-load-error-copy">
+        {refs.length > 0 ? (
+          <p>
+            <strong>These tool grants are ignored.</strong> This skill still declares{" "}
+            <DeclaredKeys keys={grants.keys} />, but skills no longer grant tools; agents do.
+            Add them to an agent that mounts “{skill.name}”, then remove them from {where}.
+          </p>
+        ) : (
+          <p>
+            <strong>Unused tool settings.</strong> This skill still declares{" "}
+            <DeclaredKeys keys={grants.keys} />, which grants nothing. Skills no longer grant tools;
+            you can remove {grants.keys.length > 1 ? "these keys" : "this key"} from {where}.
+          </p>
+        )}
+        {refs.length > 0 && (
+          <ul className="resource-chip-list">
+            {refs.map((ref) => (
+              <li key={ref}>
+                <span className="resource-tool-chip">
+                  <code>{ref}</code>
+                  {grants.interruptOn.includes(ref) && <span className="skill-grant-asks">asks first</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
   );
 }

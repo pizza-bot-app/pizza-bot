@@ -2,7 +2,6 @@
 import { createParser } from "eventsource-parser";
 import type {
   ThreadState,
-  Checkpoint,
   TriggerDef,
   AppSettings,
   AppSettingsPatch,
@@ -10,16 +9,26 @@ import type {
   ModelCatalogStatus,
   ProviderAuthMethod,
   ProviderFieldOption,
-  SkillInterruptOn,
+  InterruptOnPolicy,
   CreateLocalFolderInput,
   LocalFolder,
   LocalFolderBrowseResult,
   LocalFolderList,
+  GraphSpec,
+  ListedGraph,
+  Todo,
+  TodoAssignment,
+  TodoCreateInput,
+  TodoPatch,
+  PushConfig,
+  PushSubscriptionUpsert,
+  PushSubscriptionView,
 } from "@pizza-bot/core";
-import type { ThreadStateValues } from "@pizza-bot/core";
+import type { ResumeCommand, ThreadStateValues } from "@pizza-bot/core";
 import {
+  ASSISTANT_ID,
+  parseGraphRef,
   threadStateWireSchema,
-  updateStateWireSchema,
   type ThreadStateWire,
 } from "@pizza-bot/core";
 import type { PluginLoadStatus } from "@pizza-bot/plugin-api";
@@ -136,41 +145,48 @@ export class ApiClient {
     return fromWireState(decode(threadStateWireSchema, await res.json(), "getState"));
   }
 
-  async stopRun(threadId: string): Promise<void> {
-    await this.send("stop run", `/threads/${encodeURIComponent(threadId)}/commands`, {
+  /** Resumes a paused thread without attaching a stream; a client watching the thread joins the run. */
+  async respond(threadId: string, response: ResumeCommand): Promise<void> {
+    const { interruptId, ...answer } = response;
+    await this.send("answer", `/threads/${encodeURIComponent(threadId)}/runs`, {
       method: "POST",
-      body: { id: Date.now(), method: "run.stop", params: {} },
+      body: {
+        assistant_id: ASSISTANT_ID,
+        command: { resume: { [interruptId]: answer } },
+        multitask_strategy: "enqueue",
+        stream_subgraphs: true,
+      },
     });
   }
 
-  async *getStateHistory(threadId: string): AsyncIterable<ThreadState> {
-    const res = await this.send("get state history", `/threads/${encodeURIComponent(threadId)}/history`);
-    const list = decode(threadStateWireSchema.array(), await res.json(), "getStateHistory");
-    for (const s of list) yield fromWireState(s);
-  }
-
-  async updateState(threadId: string, values: unknown, asNode?: string): Promise<Checkpoint> {
-    const body = decode(
-      updateStateWireSchema,
-      await this.json("update state", `/threads/${encodeURIComponent(threadId)}/state`, {
-        method: "POST",
-        body: { values, ...(asNode ? { as_node: asNode } : {}) },
-      }),
-      "updateState",
+  /** Cancels the thread's running runs, waiting for each to stop. */
+  async stopRun(threadId: string): Promise<void> {
+    const thread = `/threads/${encodeURIComponent(threadId)}`;
+    const running = await this.json<Array<{ run_id: string }>>(
+      "list runs",
+      `${thread}/runs?status=running&select=run_id`,
     );
-    return { checkpointId: body.checkpoint_id, threadId: body.thread_id };
+    await Promise.all(
+      running.map((run) =>
+        this.send("stop run", `${thread}/runs/${encodeURIComponent(run.run_id)}/cancel?wait=1`, { method: "POST" }),
+      ),
+    );
   }
 
   async listThreads(): Promise<ThreadInfo[]> {
     return this.json("list threads", "/threads/list");
   }
 
-  async createThread(threadId: string, folderId?: string): Promise<void> {
+  async createThread(threadId: string, folderId?: string, agentId?: string): Promise<void> {
+    const metadata = {
+      ...(folderId ? { folder_id: folderId } : {}),
+      ...(agentId ? { agent_id: agentId } : {}),
+    };
     await this.send("create thread", "/threads", {
       method: "POST",
       body: {
         thread_id: threadId,
-        ...(folderId ? { metadata: { folder_id: folderId } } : {}),
+        ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
       },
     });
   }
@@ -199,6 +215,63 @@ export class ApiClient {
         method: "DELETE",
       }),
     );
+  }
+
+  async listTodos(): Promise<Todo[]> {
+    return this.json("list todos", "/todos");
+  }
+
+  async createTodo(input: TodoCreateInput): Promise<Todo> {
+    return this.json("create todo", "/todos", { method: "POST", body: input });
+  }
+
+  async getTodo(todoId: string): Promise<Todo> {
+    return this.json("read todo", `/todos/${encodeURIComponent(todoId)}`);
+  }
+
+  async updateTodo(todoId: string, patch: TodoPatch & TodoAssignment): Promise<Todo> {
+    return this.json("update todo", `/todos/${encodeURIComponent(todoId)}`, {
+      method: "PATCH",
+      body: patch,
+    });
+  }
+
+  async deleteTodo(todoId: string): Promise<boolean> {
+    return deletedFlag(
+      await this.json("delete todo", `/todos/${encodeURIComponent(todoId)}`, {
+        method: "DELETE",
+      }),
+    );
+  }
+
+  async commentOnTodo(todoId: string, text: string): Promise<Todo> {
+    return this.json("comment on todo", `/todos/${encodeURIComponent(todoId)}/comments`, {
+      method: "POST",
+      body: { text },
+    });
+  }
+
+  async getPushConfig(): Promise<PushConfig> {
+    return this.json("read push configuration", "/push");
+  }
+
+  /** Without preferences this registers or refreshes the device and returns its stored ones. */
+  async savePushSubscription(input: PushSubscriptionUpsert): Promise<PushSubscriptionView> {
+    return this.json("save push subscription", "/push/subscription", { method: "PUT", body: input });
+  }
+
+  async removePushSubscription(endpoint: string): Promise<void> {
+    await this.send("remove push subscription", "/push/subscription/remove", {
+      method: "POST",
+      body: { endpoint },
+    });
+  }
+
+  async sendTestPush(endpoint: string): Promise<void> {
+    await this.send("send test notification", "/push/subscription/test", {
+      method: "POST",
+      body: { endpoint },
+    });
   }
 
   async watchThreadChanges(
@@ -300,6 +373,49 @@ export class ApiClient {
     return this.json("generate skill", "/skills/generate", { method: "POST", body: { prompt } });
   }
 
+  async listAgents(): Promise<AgentCatalogInfo> {
+    return this.json("list agents", "/agents");
+  }
+
+  async getAgentMemory(id: string): Promise<AgentMemory> {
+    return this.json("read agent notes", `/agents/${encodeURIComponent(id)}/memory`);
+  }
+
+  async setAgentMemory(id: string, content: string): Promise<AgentMemory> {
+    return this.json("save agent notes", `/agents/${encodeURIComponent(id)}/memory`, {
+      method: "PUT",
+      body: { content },
+    });
+  }
+
+  async getAgent(id: string): Promise<AgentDefinition | undefined> {
+    return this.optional("get agent", `/agents/${encodeURIComponent(id)}`);
+  }
+
+  async createAgent(definition: AgentDefinition): Promise<AgentDefinition> {
+    return this.json("create agent", "/agents", { method: "POST", body: definition });
+  }
+
+  async updateAgent(id: string, definition: AgentDefinition): Promise<AgentDefinition> {
+    return this.json("update agent", `/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: definition });
+  }
+
+  async setAgentEnabled(id: string, enabled: boolean): Promise<AgentCatalogEntryInfo> {
+    return this.json("update agent enablement", `/agents/${encodeURIComponent(id)}/enabled`, {
+      method: "PUT",
+      body: { enabled },
+    });
+  }
+
+  async deleteAgent(id: string): Promise<boolean> {
+    return deletedFlag(await this.json("delete agent", `/agents/${encodeURIComponent(id)}`, { method: "DELETE" }));
+  }
+
+  /** Drafts an agent, with tools chosen from the connected catalog. */
+  async generateAgent(prompt: string): Promise<AgentDraft> {
+    return this.json("generate agent", "/agents/generate", { method: "POST", body: { prompt } });
+  }
+
   async listMcpServers(): Promise<McpServerRow[]> {
     return (await this.json<{ servers: McpServerRow[] }>("list mcp servers", "/mcp-servers")).servers;
   }
@@ -366,11 +482,6 @@ export class ApiClient {
     );
   }
 
-  /** Re-discovers plugins and reconnects their MCP servers after an atomic install. */
-  async reloadPlugins(): Promise<void> {
-    await this.send("reload plugins", "/plugins/reload", { method: "POST" });
-  }
-
   async refreshPlugin(name: string): Promise<void> {
     await this.send(
       "refresh plugin",
@@ -423,26 +534,45 @@ export class ApiClient {
     return deletedFlag(await this.json("delete trigger", `/triggers/${encodeURIComponent(id)}`, { method: "DELETE" }));
   }
 
-  /** Uses the externally exposed, secret-guarded webhook path. */
-  async invokeTrigger(
-    id: string,
-    secret: string,
-    body: unknown = {},
-  ): Promise<{ runId: string; threadId: string; status: string }> {
-    return toRunIds(
-      await this.json("invoke trigger", `/triggers/${encodeURIComponent(id)}/invoke`, {
-        method: "POST",
-        headers: { "x-trigger-secret": secret },
-        body,
-      }),
-    );
-  }
-
   /** Uses the local authenticated path and deliberately omits the webhook secret. */
   async runTrigger(id: string): Promise<{ runId: string; threadId: string; status: string }> {
     return toRunIds(
       await this.json("run trigger", `/triggers/${encodeURIComponent(id)}/run`, { method: "POST", body: {} }),
     );
+  }
+
+  async listGraphs(): Promise<GraphListing> {
+    return this.json("list graphs", "/graphs");
+  }
+
+  /** The spec a run started with, which later edits to the graph do not change. */
+  async getThreadGraph(threadId: string): Promise<GraphSpec | undefined> {
+    return this.optional("get run graph", `/threads/${encodeURIComponent(threadId)}/graph`);
+  }
+
+  /** Replaces any user graph saved under the spec's id; plugin graphs are read-only. */
+  async saveGraph(spec: GraphSpec): Promise<GraphSpec> {
+    return this.json("save graph", userGraphPath(spec.id), { method: "PUT", body: spec });
+  }
+
+  /** Saves only under a free id; refused (409) when a graph already holds it. */
+  async createGraph(spec: GraphSpec): Promise<GraphSpec> {
+    assertUserGraph(spec.id);
+    return this.json("create graph", "/graphs", { method: "POST", body: spec });
+  }
+
+  /** Refused (409) while a trigger targets the graph. */
+  async deleteGraph(id: string): Promise<boolean> {
+    return deletedFlag(await this.json("delete graph", userGraphPath(id), { method: "DELETE" }));
+  }
+
+  /** Drafts a graph from a description; a draft the model could not make valid carries its errors. */
+  async generateGraph(prompt: string): Promise<GraphDraft> {
+    return this.json("generate graph", "/graphs/generate", { method: "POST", body: { prompt } });
+  }
+
+  async listGraphRuns(id: string): Promise<ThreadInfo[]> {
+    return this.json("list graph runs", `${graphPath(id)}/runs`);
   }
 
   /** Returns highlighted FTS hits. */
@@ -473,6 +603,13 @@ export class ApiClient {
     return this.json("move thread", `/threads/${encodeURIComponent(threadId)}`, {
       method: "PATCH",
       body: { folderId },
+    });
+  }
+
+  async snoozeThread(threadId: string, until: string | null): Promise<ThreadInfo> {
+    return this.json("snooze thread", `/threads/${encodeURIComponent(threadId)}`, {
+      method: "PATCH",
+      body: { snoozedUntil: until },
     });
   }
 
@@ -508,10 +645,6 @@ export class ApiClient {
 
   async fetchAttachment(id: string): Promise<Blob> {
     return (await this.send("download attachment", `/attachments/${encodeURIComponent(id)}`)).blob();
-  }
-
-  attachmentSrc(id: string): string {
-    return `${this.baseUrl}/attachments/${encodeURIComponent(id)}`;
   }
 
   /** Returns undefined only when settings have never been written (404). */
@@ -699,9 +832,11 @@ async function apiError(action: string, res: Response): Promise<ApiError> {
     .json()
     .then((body: unknown) => {
       if (body && typeof body === "object") {
-        const b = body as { detail?: string; error?: string; message?: string };
+        const b = body as { detail?: string | string[]; error?: string; message?: string };
+        // Validation routes answer with a list of problems.
+        const detail = Array.isArray(b.detail) ? b.detail.join("; ") : b.detail;
         return {
-          detail: b.detail ?? b.message ?? b.error,
+          detail: detail ?? b.message ?? b.error,
           code: b.error,
         };
       }
@@ -748,13 +883,61 @@ export interface ThreadInfo {
    */
   unread: boolean;
   awaitingAction: boolean;
+  /** While in the future, the user has deferred this waiting thread. */
+  snoozedUntil?: string;
   createdAt: string;
   lastActivityAt: string;
   parentThreadId?: string;
   parentCheckpointId?: string;
   modelId?: string;
+  /** Set for a graph run; the thread renders as a graph, not a conversation. */
+  graphId?: string;
+  /** The agent this thread talks to; absent means Pizza Bot. Fixed at creation. */
+  agentId?: string;
+  /** An agent's work thread for a Todo; listed only while it awaits the user. */
+  background?: true;
+  todoId?: string;
   lastMessage?: string;
   lastMessageRole?: string;
+}
+
+/** An agent's own notes file; `enabled` mirrors the Memory setting, which gates the agent's access. */
+export interface AgentMemory {
+  content: string;
+  updatedAt?: string;
+  enabled: boolean;
+  available: boolean;
+}
+
+/**
+ * A plugin graph lives under its plugin's prefix, so its qualified id never
+ * travels as an encoded `%2F` that a reverse proxy may refuse or decode.
+ */
+export function graphPath(id: string): string {
+  const ref = parseGraphRef(id);
+  if (ref?.source === "plugin") {
+    return `/plugins/${encodeURIComponent(ref.pluginName)}/graphs/${encodeURIComponent(ref.localId)}`;
+  }
+  return `/graphs/${encodeURIComponent(id)}`;
+}
+
+function assertUserGraph(id: string): void {
+  if (parseGraphRef(id)?.source === "plugin") throw new Error(`Graph ${id} comes from a plugin and is read-only.`);
+}
+
+function userGraphPath(id: string): string {
+  assertUserGraph(id);
+  return `/graphs/${encodeURIComponent(id)}`;
+}
+
+export interface GraphListing {
+  graphs: ListedGraph[];
+  invalid: Array<{ file: string; errors: string[] }>;
+}
+
+export interface GraphDraft {
+  spec: Record<string, unknown>;
+  errors: string[];
 }
 
 export interface FolderInfo {
@@ -777,6 +960,7 @@ export interface StatusInfo {
       label: string;
       status: "connected" | "unavailable";
       modelCount: number;
+      decisionModelCount?: number;
     }>;
   };
   mcp: {
@@ -857,15 +1041,15 @@ export interface SkillCatalogEntryInfo {
   /** The skill folder is a symlink; it is read-only here and edited at `linkTarget`. */
   linked?: boolean;
   linkTarget?: string;
-  declaredTools: string[];
+  /** Grants the skill's SKILL.md still declares; skills cannot grant tools, so these are inert. */
+  ignoredToolGrants?: {
+    keys: Array<"tools" | "mcp" | "interruptOn">;
+    tools: string[];
+    interruptOn: string[];
+  };
   enabled: boolean;
-  status: "disabled" | "loading" | "ready" | "unavailable";
-  statusDetail?: string;
-  mcpDependencies: Array<{
-    id: string;
-    enabled: boolean;
-    status: McpServerRow["status"] | "missing";
-  }>;
+  /** Ids of the agents that mount this skill; an unclaimed skill is Pizza Bot's own. */
+  usedBy?: string[];
 }
 
 export interface SkillCatalogInfo {
@@ -881,9 +1065,8 @@ export interface SkillSiblingFile {
 }
 
 /**
- * Name, description, body, and declared tools compose `SKILL.md`; `files`
- * contains sibling resources. Editing a built-in or plugin bundle creates a
- * user override.
+ * Name, description, and body compose `SKILL.md`; `files` contains sibling
+ * resources. Editing a built-in or plugin bundle creates a user override.
  */
 export interface SkillBundle {
   id: string;
@@ -894,19 +1077,65 @@ export interface SkillBundle {
   source: "plugin" | "builtin" | "user";
   overrides?: "plugin" | "builtin";
   pluginName?: string;
-  /** Tool refs (`mcp:<server>:<tool>` / wildcard / `builtin:eval`) the skill declares. */
-  declaredTools: string[];
-  /** Declared tool calls that pause for a human decision before execution. */
-  interruptOn: SkillInterruptOn;
 }
 
-/** A gen-AI skill draft: every editable field, pre-filtered to real tool refs. */
 export interface SkillDraft {
   name: string;
   description: string;
   body: string;
+}
+
+export interface AgentCatalogEntryInfo {
+  id: string;
+  name: string;
+  description: string;
+  source: "plugin" | "builtin" | "user";
+  overrides?: "plugin" | "builtin";
+  pluginName?: string;
+  /** The agent file is a symlink; it is read-only here and edited at `linkTarget`. */
+  linked?: boolean;
+  linkTarget?: string;
+  /** Provider-qualified model id; absent inherits the conversation model. */
+  model?: string;
   declaredTools: string[];
-  interruptOn: SkillInterruptOn;
+  skills: string[];
+  interruptOn: InterruptOnPolicy;
+  enabled: boolean;
+  status: "disabled" | "loading" | "ready" | "unavailable";
+  statusDetail?: string;
+  mcpDependencies: Array<{
+    id: string;
+    enabled: boolean;
+    status: McpServerRow["status"] | "missing";
+  }>;
+}
+
+export interface AgentCatalogInfo {
+  agents: AgentCatalogEntryInfo[];
+}
+
+/** The editable definition: frontmatter fields plus the system prompt body. */
+export interface AgentDefinition {
+  id: string;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  model?: string;
+  declaredTools: string[];
+  skills: string[];
+  interruptOn: InterruptOnPolicy;
+  source: "plugin" | "builtin" | "user";
+  overrides?: "plugin" | "builtin";
+  pluginName?: string;
+}
+
+/** A gen-AI agent draft, pre-filtered to real tool refs. */
+export interface AgentDraft {
+  name: string;
+  description: string;
+  body: string;
+  declaredTools: string[];
+  interruptOn: InterruptOnPolicy;
 }
 
 export type McpServerEntryWire =
@@ -934,7 +1163,7 @@ export interface McpServerRow {
   toolCount: number;
   crashedAt?: string;
   detail?: string;
-  dependentSkills: Array<{
+  dependentAgents: Array<{
     id: string;
     name: string;
     source: "plugin" | "builtin" | "user";
@@ -963,7 +1192,7 @@ export interface PluginInfo {
   /** The plugin folder is a symlink; removing it drops only the link. */
   linked?: boolean;
   linkTarget?: string;
-  contributions: { skills: number; mcpServers: number };
+  contributions: { agents: number; skills: number; mcpServers: number; graphs: number };
   materialization?: {
     state: "synced" | "stale" | "error";
     sourceRoots: string[];
@@ -1091,5 +1320,7 @@ function fromWireState(s: ThreadStateWire): ThreadState {
     next: s.next,
     createdAt: s.created_at,
     ...(s.awaiting_input !== undefined ? { awaitingInput: s.awaiting_input } : {}),
+    ...(s.running !== undefined ? { running: s.running } : {}),
+    ...(s.tasks ? { interrupts: s.tasks.flatMap((task) => task.interrupts ?? []) } : {}),
   };
 }

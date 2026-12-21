@@ -61,4 +61,13 @@ describe("classifyError", () => {
       "RATE_LIMIT",
     );
   });
+
+  it("reads a transport or AWS code off an Error whose message is generic", () => {
+    expect(classifyError(Object.assign(new Error("connect failed"), { code: "ETIMEDOUT" }))).toBe(
+      "TIMEOUT",
+    );
+    expect(
+      classifyError(Object.assign(new Error("UnknownError"), { Code: "AccessDeniedException" })),
+    ).toBe("AUTH_EXPIRED");
+  });
 });

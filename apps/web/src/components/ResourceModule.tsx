@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { ModuleHeader } from "./ModuleHeader.js";
+import { DetailHeader } from "./DetailHeader.js";
+import { MasterDetailLayout } from "./MasterDetailLayout.js";
 import { useIsMobile } from "../use-is-mobile.js";
+import { popsOnReselect, useTabReselect } from "../use-tab-reselect.js";
 import { ConfirmationDialog } from "./ConfirmationDialog.js";
 import { useAppToast } from "./AppToast.js";
 
@@ -24,7 +27,6 @@ export interface ResourceDetailArgs<T> {
   selection: ResourceSelection;
   selected: T | null;
   setSelection: (next: ResourceSelection) => void;
-  backToList?: () => void;
   confirmAction: (
     message: string,
     action: () => Promise<unknown>,
@@ -48,9 +50,16 @@ export interface ResourceModuleProps<T> {
   getId: (item: T) => string;
   /** Opens on this item instead of the first one. */
   focusId?: string;
+  /** Opens on the new-item editor; wins over `focusId`. */
+  startNew?: boolean;
   icon: ReactNode;
   emptyIcon: ReactNode;
   title: string;
+  /** Override the count badge in the header when it differs from `items.length`. */
+  headerCount?: number;
+  /** Section name used in mobile back-button labels; defaults to `title`. */
+  backSectionLabel?: string;
+  subHeader?: ReactNode;
   newLabel: string;
   emptyText: ReactNode;
   canCreate?: boolean;
@@ -74,27 +83,34 @@ export function ResourceModule<T>({
   items,
   getId,
   focusId,
+  startNew = false,
   icon,
   emptyIcon,
   title,
+  headerCount,
+  backSectionLabel,
+  subHeader,
   newLabel,
   emptyText,
   canCreate = true,
   renderHeaderActions,
-  moduleClassName = "module resource-module",
+  moduleClassName = "resource-module",
   renderList,
   renderDetail,
 }: ResourceModuleProps<T>) {
   const notify = useAppToast();
   const [selection, setSelection] = useState<ResourceSelection>(
-    focusId ? { mode: "view", id: focusId } : null,
+    startNew ? { mode: "new" } : focusId ? { mode: "view", id: focusId } : null,
   );
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [confirmationError, setConfirmationError] = useState<string | null>(null);
   const confirmationInFlight = useRef(false);
   const isMobile = useIsMobile();
-  const mobileDetailOpen = selection !== null;
+
+  useTabReselect(() => {
+    if (isMobile && popsOnReselect(selection)) setSelection(null);
+  });
 
   useEffect(() => {
     const initial = initialResourceSelection(selection, items, getId, isMobile);
@@ -104,6 +120,8 @@ export function ResourceModule<T>({
   const selectedId =
     selection?.mode === "view" || selection?.mode === "edit" ? selection.id : null;
   const selected = items.find((item) => getId(item) === selectedId) ?? null;
+  const detailOpen = selection?.mode === "new" || selected !== null;
+  const viewing = selection?.mode === "view" && selected !== null;
 
   const confirmAction = (
     message: string,
@@ -128,9 +146,7 @@ export function ResourceModule<T>({
     });
   };
 
-  const backToList = isMobile ? () => setSelection(null) : undefined;
-
-  const detail = renderDetail({ selection, selected, setSelection, backToList, confirmAction });
+  const detail = renderDetail({ selection, selected, setSelection, confirmAction });
 
   const cancelConfirmation = () => {
     if (confirming) return;
@@ -164,32 +180,41 @@ export function ResourceModule<T>({
 
   return (
     <>
-      <div className={moduleClassName}>
-        <ModuleHeader icon={icon} title={title} count={items.length}>
-          <span className="module-header-spacer" />
-          {renderHeaderActions?.({ setSelection })}
-          {canCreate && (
-            <button className="btn-primary" onClick={() => setSelection({ mode: "new" })}>
-              <Plus size={15} /> {newLabel}
-            </button>
-          )}
-        </ModuleHeader>
-        <div
-          className={`module-body${
-            isMobile ? (mobileDetailOpen ? " mobile-detail" : " mobile-list") : ""
-          }`}
-        >
-          {renderList({ selectedId, onSelect: (id) => setSelection({ mode: "view", id }) })}
-          <div className="module-detail">
-            {detail ?? (
-              <div className="module-detail-empty">
-                {emptyIcon}
-                <p>{emptyText}</p>
-              </div>
+      <MasterDetailLayout
+        className={moduleClassName}
+        detailOpen={detailOpen}
+        canSwipeBack={viewing}
+        onBack={() => setSelection(null)}
+        header={
+          <ModuleHeader icon={icon} title={title} count={headerCount ?? items.length}>
+            <span className="module-header-spacer" />
+            {renderHeaderActions?.({ setSelection })}
+            {canCreate && (
+              <button type="button" className="btn-primary" onClick={() => setSelection({ mode: "new" })}>
+                <Plus size={15} /> {newLabel}
+              </button>
             )}
-          </div>
-        </div>
-      </div>
+          </ModuleHeader>
+        }
+        subHeader={subHeader}
+        list={renderList({ selectedId, onSelect: (id) => setSelection({ mode: "view", id }) })}
+        mobileHeader={
+          viewing ? (
+            <DetailHeader
+              backLabel={backSectionLabel ?? title}
+              onBack={() => setSelection(null)}
+            />
+          ) : undefined
+        }
+        detail={
+          detail ?? (
+            <div className="module-detail-empty">
+              {emptyIcon}
+              <p>{emptyText}</p>
+            </div>
+          )
+        }
+      />
       {confirmation && (
         <ConfirmationDialog
           title={confirmation.title}

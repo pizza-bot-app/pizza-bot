@@ -1,0 +1,120 @@
+/** AgentHost runs on the standard runs wire: one writer per thread, and stale answers change nothing. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { RunInput, RunOptions } from "@pizza-bot/core";
+import { AgentHost } from "./agent-host.js";
+import { buildApp } from "./index.js";
+
+interface Runner {
+  entered: number;
+  /** The next run ignores its abort signal until released, as a stuck tool call would. */
+  hold(): () => void;
+}
+
+function scriptRunners(host: AgentHost): Runner {
+  let held: Promise<void> | undefined;
+  const runner: Runner = {
+    entered: 0,
+    hold() {
+      let release!: () => void;
+      held = new Promise<void>((resolve) => (release = resolve));
+      return release;
+    },
+  };
+  const graph = {
+    async *streamRun(_input: RunInput, opts: RunOptions) {
+      runner.entered++;
+      const hold = held;
+      held = undefined;
+      if (hold) await hold;
+      else await new Promise<void>((resolve) => opts.signal?.addEventListener("abort", () => resolve(), { once: true }));
+      yield* [];
+    },
+  };
+  (host as unknown as { runTarget(input: RunInput, opts: RunOptions): Promise<unknown> }).runTarget = async (
+    _input,
+    opts,
+  ) => ({ graph, opts });
+  return runner;
+}
+
+describe("AgentHost runs", () => {
+  let dataRoot: string;
+  let host: AgentHost;
+
+  beforeEach(async () => {
+    dataRoot = mkdtempSync(join(tmpdir(), "handoff-data-"));
+    host = await AgentHost.create({ dataRoot, pluginsDir: false });
+  });
+
+  afterEach(async () => {
+    await host.close();
+    rmSync(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  const postRun = (body: Record<string, unknown>) =>
+    buildApp(host).request("/threads/shared/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: { messages: [] }, ...body }),
+    });
+
+  it("starts a superseding run only once a run that ignores cancellation has ended", async () => {
+    const runner = scriptRunners(host);
+    const release = runner.hold();
+    host.runs.start("shared", { messages: [] });
+    await vi.waitFor(() => expect(runner.entered).toBe(1));
+
+    const res = await postRun({ multitask_strategy: "interrupt" });
+    expect(res.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(runner.entered).toBe(1);
+
+    release();
+    await vi.waitFor(() => expect(runner.entered).toBe(2));
+    await host.runs.cancelAndWait("shared");
+  });
+
+  it("leaves a thread untouched when the runtime refuses a stale answer", async () => {
+    (host as unknown as { runTarget(input: RunInput, opts: RunOptions): Promise<unknown> }).runTarget = async (
+      _input,
+      opts,
+    ) => ({
+      graph: {
+        // eslint-disable-next-line require-yield
+        async *streamRun() {
+          throw Object.assign(new Error("No pending step has interrupt id int-old."), {
+            name: "UnknownInterruptError",
+            reason: "not_pending",
+          });
+        },
+      },
+      opts,
+    });
+    host.threadStore.ensure({ threadId: "shared" });
+    host.threadStore.update("shared", { awaitingAction: true, unread: false });
+    const before = host.threadActivity.latestSeq();
+
+    const res = await postRun({ input: null, command: { resume: { "int-old": "yes" } } });
+    expect(res.status).toBe(200);
+    await host.runs.whenIdle();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(host.threadStore.get("shared")).toMatchObject({ awaitingAction: true, unread: false });
+    expect(host.threadActivity.listAfter(before)).toEqual([]);
+  });
+
+  it("refuses to fork a thread while a standard run is active", async () => {
+    scriptRunners(host);
+    host.runs.start("shared", { messages: [] });
+    const res = await buildApp(host).request("/threads/shared/fork", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messageIndex: 0 }),
+    });
+    expect(res.status).toBe(409);
+    await host.runs.cancelAndWait("shared");
+  });
+});

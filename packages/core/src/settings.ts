@@ -9,8 +9,6 @@ export interface AppSettings {
   customPromptAddendum: string;
   /** Gates the durable /memories/ pool and its rail button. */
   enableMemories: boolean;
-  /** Gates the triggers/automations feature and its rail button. */
-  enableAutomations: boolean;
   /** Per-run orchestrator tool-call limit; -1 disables the limit. */
   maxToolCalls: number;
   /** Per-run subagent tool-call limit; -1 disables the limit. */
@@ -22,8 +20,7 @@ export type AppSettingsPatch = Partial<AppSettings>;
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   customPromptAddendum: "",
-  enableMemories: false,
-  enableAutomations: false,
+  enableMemories: true,
   maxToolCalls: 100,
   maxSubagentToolCalls: 150,
 };

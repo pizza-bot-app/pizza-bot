@@ -542,10 +542,11 @@ binary has to be signed before the maker runs.
 
 ## Layering discipline (enforced)
 
-The value of this codebase is one clean seam: the runtime emits native
-`@langchain/protocol` frames, and every frontend consumes them through the
-`@langchain/langgraph-sdk` `StreamController`/`ThreadStream` over HTTP/SSE.
-React code stays outside that transport boundary. Please keep it intact:
+The value of this codebase is one clean seam: the runtime streams each run as
+LangGraph `graph.stream()` stream-mode chunks, the server serves them on the
+LangGraph standard runs wire, and every frontend consumes them through the
+`@langchain/langgraph-sdk` `Client`/`StreamOrchestrator` over HTTP/SSE. React
+code stays outside that transport boundary. Please keep it intact:
 
 - **`packages/core`** is nearly pure but may reference
   `@langchain/core` model/agent **types** (`BaseChatModel`) — the app is coupled to
@@ -555,8 +556,8 @@ React code stays outside that transport boundary. Please keep it intact:
 - **`packages/runtime-langgraph` is the only production package that may import
   `deepagents`.** The `tests/langgraph-compat` workspace is the test-only
   exception because it pins DeepAgents' public exports. Storage may use
-  LangGraph checkpoint/store primitives, and the api-server may import protocol
-  event types; runtime graph construction stays in one package.
+  LangGraph checkpoint/store primitives; the api-server imports nothing from
+  `@langchain/langgraph`, and runtime graph construction stays in one package.
 - The frontend (`apps/web`) never imports a runtime or a model
   binding. It MAY import the transport SDK (`@langchain/langgraph-sdk`) — but not
   the runtime graph engine. Its pure projection helpers live in
@@ -572,7 +573,7 @@ See AGENTS.md → "Layering discipline" and ARCHITECTURE §2/§11 for the ration
   `noreply` address), so the merged commits are credited to your profile.
 - Keep the tree green — run the CI checks (or at least the affected workspaces'
   `vitest` + `tsc`) before pushing.
-- For changes at a seam (the runtime↔event mapping, the protocol types, the UI
+- For changes at a seam (the run stream, the protocol types, the UI
   folding), keep comments focused on current, non-obvious constraints. Put
   system-level design decisions in ARCHITECTURE.md instead of source-file essays.
 - Verify UI/runtime-seam changes in the browser, not just via tests: the tests

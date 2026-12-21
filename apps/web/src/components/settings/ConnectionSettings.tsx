@@ -71,7 +71,7 @@ export function ConnectionSettings({
         <div className="settings-row-text">
           <div className="settings-row-label">Backend</div>
           <div className="settings-row-hint">
-            Conversations, providers, MCP servers, automations, and logs belong to the selected backend.
+            Conversations, providers, MCP servers, routines, and logs belong to the selected backend.
           </div>
         </div>
         <div className="segmented settings-connection-mode" role="group" aria-label="Backend">

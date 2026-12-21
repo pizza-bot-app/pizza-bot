@@ -7,16 +7,6 @@ export function resolveRegion(explicit?: string): string {
 }
 
 /**
- * @langchain/aws defaults to 4096 output tokens, which adaptive thinking can
- * exhaust before producing visible content. Keep 8192 unless explicitly set.
- */
-export function resolveMaxTokens(explicit?: number): number {
-  if (typeof explicit === "number" && explicit > 0) return explicit;
-  const env = Number(process.env.PIZZA_MAX_TOKENS);
-  return Number.isFinite(env) && env > 0 ? env : 8192;
-}
-
-/**
  * Bedrock returns only an opaque signature for reasoning unless the request asks
  * for summaries, and each vendor names that field differently.
  */

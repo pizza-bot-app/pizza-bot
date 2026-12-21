@@ -1,4 +1,5 @@
 import type { ModelDescriptor, ReasoningControl } from "@pizza-bot/core";
+import { positiveInteger } from "./provider-helpers.js";
 
 const MODELS_DEV_URL = "https://models.dev/api.json";
 const FETCH_TIMEOUT_MS = 5_000;
@@ -152,7 +153,3 @@ function needsEnrichment(descriptor: ModelDescriptor): boolean {
     descriptor.supportsVision === undefined;
 }
 
-function positiveInteger(value: unknown): number | undefined {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}

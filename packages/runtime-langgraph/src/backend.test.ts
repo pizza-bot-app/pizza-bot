@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CompositeBackend, StateBackend } from "deepagents";
-import { buildBackend } from "./backend.js";
+import type { LocalFolder } from "@pizza-bot/core";
+import { agentMemoryPath, buildBackend, seedAgentMemory } from "./backend.js";
 import {
   mkdtempSync,
   mkdirSync,
@@ -412,5 +413,128 @@ describe("buildBackend", () => {
     enabled = true;
     expect((await backend.read("/memories/preferences.md")).content).toContain("thin crust");
     removeDir(dir);
+  });
+});
+
+describe("paths outside the granted folders", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function threadBackend(
+    folders: LocalFolder[],
+    files: Record<string, string> = {},
+  ): CompositeBackend {
+    const backend = buildBackend({ localFolders: () => folders }) as CompositeBackend;
+    const state = Object.fromEntries(
+      Object.entries(files).map(([path, content]) => [
+        path,
+        { content, mimeType: "text/plain", created_at: "", modified_at: "" },
+      ]),
+    );
+    // StateBackend reads `files` from the running graph, which a unit test has none of.
+    vi.spyOn(StateBackend.prototype as unknown as { files: object }, "files", "get").mockReturnValue(state);
+    return backend;
+  }
+
+  function grant(path: string, id = "notes"): LocalFolder {
+    return { id, label: id, path, virtualPath: `/local/${id}`, readOnly: true, createdAt: "" };
+  }
+
+  it("says an unknown path is not granted instead of only missing", async () => {
+    const backend = threadBackend([]);
+    const results = [
+      await backend.read("/tmp/spend.json"),
+      await backend.readRaw("/tmp/spend.json"),
+      await backend.edit("/tmp/spend.json", "a", "b"),
+      await backend.delete("/tmp/spend.json"),
+      await backend.ls("/tmp"),
+      await backend.glob("*.json", "/tmp"),
+      await backend.grep("spend", "/tmp"),
+    ];
+    for (const { error } of results) {
+      expect(error).toContain("not found in this conversation's files");
+      expect(error).toContain("none are granted");
+      expect(error).toContain("Settings > Files");
+    }
+    expect((await threadBackend([grant(tmpdir())]).read("/elsewhere/a.txt")).error).toContain("ls /local/");
+  });
+
+  it("gives the mounted path when a grant covers the host path", async () => {
+    const outer = join(tmpdir(), "granted");
+    const inner = join(outer, "inner");
+    const backend = threadBackend([grant(outer, "outer"), grant(inner, "inner")]);
+    const toolPath = (host: string) => host.replaceAll("\\", "/").replace(/^(?=[A-Za-z]:)/, "/");
+    expect((await backend.read(toolPath(join(outer, "100% a.txt")))).error).toContain("'/local/outer/100%25 a.txt'");
+    expect((await backend.ls(toolPath(inner))).error).toContain("'/local/inner'");
+    expect((await backend.read(toolPath(`${outer}-sibling/a.txt`))).error).not.toContain("/local/outer");
+  });
+
+  it("does not resolve a relative path against the server's working directory", async () => {
+    const { error } = await threadBackend([grant(process.cwd())]).read("notes.txt");
+    expect(error).toContain("not found");
+    expect(error).not.toContain("/local/notes");
+  });
+
+  it("leaves the conversation's own files and empty searches alone", async () => {
+    const backend = threadBackend([], { "/tmp/draft.md": "hello" });
+    expect((await backend.read("/tmp/draft.md")).content).toBe("hello");
+    expect((await backend.ls("/tmp")).files).toHaveLength(1);
+    expect(await backend.glob("*.json", "/tmp")).toMatchObject({ files: [] });
+    expect(await backend.grep("absent", "/tmp")).toMatchObject({ matches: [] });
+    expect(await backend.grep("absent", "/tmp/draft.md")).toMatchObject({ matches: [] });
+    expect((await backend.edit("/tmp/draft.md", "absent", "x")).error).not.toContain("granted");
+    expect((await threadBackend([]).ls("/")).error).toBeUndefined();
+    expect((await threadBackend([]).glob("*.json")).error).toBeUndefined();
+    expect((await threadBackend([]).read("/memories/a.md")).error).not.toContain("granted");
+  });
+
+  it("tells an ungranted mount apart from a missing path inside a grant", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "local-folder-denial-"));
+    const backend = threadBackend([grant(realpathSync(dir))]);
+    expect((await backend.read("/local/gone/a.txt")).error).toContain("'/local/gone' is not a granted folder");
+    expect((await backend.ls("/local/notes/absent")).error).toBe("'/local/notes/absent' not found.");
+    expect((await backend.ls("/local/notes/../x")).error).toBe("Local folder access is not allowed.");
+    removeDir(dir);
+  });
+});
+
+describe("agent memory", () => {
+  it("mounts one agent's directory at /agent-memory/ and gates it with the memory setting", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-memory-"));
+    seedAgentMemory(dir, "Planner");
+    let enabled = true;
+    const backend = buildBackend({ agentMemoryDir: dir, memoryEnabled: () => enabled }) as CompositeBackend;
+
+    expect(backend.routePrefixes).toEqual(["/agent-memory/"]);
+    expect((await backend.read("/agent-memory/AGENTS.md")).content).toContain("Planner notes");
+    expect((await backend.edit("/agent-memory/AGENTS.md", "Planner notes", "Planner notes v2")).error).toBeUndefined();
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toContain("v2");
+
+    enabled = false;
+    expect((await backend.read("/agent-memory/AGENTS.md")).error).toContain("disabled");
+    removeDir(dir);
+  });
+
+  it("keeps an agent's notes out of the shared /memories/ pool", async () => {
+    const shared = mkdtempSync(join(tmpdir(), "shared-memory-"));
+    const own = mkdtempSync(join(tmpdir(), "agent-memory-"));
+    writeFileSync(join(own, "AGENTS.md"), "private", "utf8");
+    const backend = buildBackend({ memoriesDir: shared, agentMemoryDir: own }) as CompositeBackend;
+    expect((await backend.read("/memories/AGENTS.md")).error).toBeTruthy();
+    removeDir(shared);
+    removeDir(own);
+  });
+
+  it("seeds the notes file once and never overwrites it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-memory-"));
+    seedAgentMemory(dir, "Planner");
+    writeFileSync(join(dir, "AGENTS.md"), "learned something", "utf8");
+    seedAgentMemory(dir, "Planner");
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toBe("learned something");
+    removeDir(dir);
+  });
+
+  it("refuses an agent id that could leave the memory root", () => {
+    expect(agentMemoryPath("/root", "planner")).toBe(join("/root", "planner"));
+    for (const id of ["..", "../x", "a/b", "", ".hidden", "a\\b", "a.b"]) expect(agentMemoryPath("/root", id)).toBeUndefined();
   });
 });

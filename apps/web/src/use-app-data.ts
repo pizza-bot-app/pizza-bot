@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ApiClient,
+  GraphListing,
   ModelsInfo,
   StatusInfo,
   SkillCatalogInfo,
   SkillBundle,
+  AgentCatalogInfo,
+  AgentDefinition,
   ToolCatalogInfo,
   MemoryInfo,
   McpServerRow,
@@ -12,7 +15,7 @@ import type {
   ProviderView,
   PluginInfo,
 } from "@/api-client";
-import type { TriggerDef } from "@pizza-bot/core";
+import type { GraphSpec, Todo, TodoAssignment, TodoCreateInput, TodoPatch, TriggerDef } from "@pizza-bot/core";
 
 function useAdminData<D>(
   load: () => Promise<D>,
@@ -101,12 +104,6 @@ export function useSkillsAdmin(client: ApiClient, enabled = true) {
     undefined,
     enabled,
   );
-  const { data: tools } = useAdminData(
-    useCallback(() => client.listTools(), [client]),
-    { builtins: [], servers: [] } as ToolCatalogInfo,
-    undefined,
-    enabled,
-  );
 
   const create = refreshAfter((bundle: SkillBundle) => client.createSkill(bundle), refresh);
   const importSkill = refreshAfter((file: File) => client.importSkill(file), refresh);
@@ -119,7 +116,42 @@ export function useSkillsAdmin(client: ApiClient, enabled = true) {
   const getBundle = useCallback((id: string) => client.getSkill(id), [client]);
   const generate = useCallback((prompt: string) => client.generateSkill(prompt), [client]);
 
-  return { skills, tools, refresh, create, importSkill, update, setEnabled, remove, getBundle, generate };
+  return { skills, refresh, create, importSkill, update, setEnabled, remove, getBundle, generate };
+}
+
+/**
+ * The agent list loads wherever display names are needed; the tool catalog the
+ * editor picks from loads only while `editing`.
+ */
+/** `intervalMs` keeps readiness current where it decides what can be chosen, e.g. the To: field. */
+export function useAgentsAdmin(client: ApiClient, enabled = true, editing = enabled, intervalMs?: number) {
+  const { data: agents, refresh } = useAdminData(
+    useCallback(() => client.listAgents(), [client]),
+    { agents: [] } as AgentCatalogInfo,
+    intervalMs,
+    enabled,
+  );
+  const { data: tools } = useAdminData(
+    useCallback(() => client.listTools(), [client]),
+    { builtins: [], servers: [] } as ToolCatalogInfo,
+    undefined,
+    editing,
+  );
+
+  const create = refreshAfter((definition: AgentDefinition) => client.createAgent(definition), refresh);
+  const update = refreshAfter(
+    (id: string, definition: AgentDefinition) => client.updateAgent(id, definition),
+    refresh,
+  );
+  const setEnabled = refreshAfter(
+    (id: string, enabled: boolean) => client.setAgentEnabled(id, enabled),
+    refresh,
+  );
+  const remove = refreshAfter((id: string) => client.deleteAgent(id), refresh);
+  const getDefinition = useCallback((id: string) => client.getAgent(id), [client]);
+  const generate = useCallback((prompt: string) => client.generateAgent(prompt), [client]);
+
+  return { agents, tools, refresh, create, update, setEnabled, remove, getDefinition, generate };
 }
 
 export function usePluginsAdmin(client: ApiClient, enabled = true) {
@@ -305,14 +337,48 @@ export function useTriggers(client: ApiClient, intervalMs = 5_000, enabled = tru
   const create = refreshAfter((def: Partial<TriggerDef>) => client.createTrigger(def), refresh);
   const update = refreshAfter((id: string, patch: Partial<TriggerDef>) => client.updateTrigger(id, patch), refresh);
   const remove = refreshAfter((id: string) => client.deleteTrigger(id), refresh);
-  const invoke = useCallback(
-    (id: string, secret: string, body?: unknown) => client.invokeTrigger(id, secret, body),
-    [client],
-  );
   const run = refreshAfter((id: string) => client.runTrigger(id), refresh);
 
-  return { triggers, loading, refresh, create, update, remove, invoke, run };
+  return { triggers, loading, refresh, create, update, remove, run };
 }
+
+/** Unpolled: callers refresh it from the thread-change stream, which also reports Todo edits. */
+export function useTodos(client: ApiClient) {
+  const { data: todos, loading, refresh } = useAdminData(
+    useCallback(() => client.listTodos(), [client]),
+    [] as Todo[],
+  );
+
+  const create = refreshAfter((input: TodoCreateInput) => client.createTodo(input), refresh);
+  const update = refreshAfter(
+    (id: string, patch: TodoPatch & TodoAssignment) => client.updateTodo(id, patch),
+    refresh,
+  );
+  const remove = refreshAfter((id: string) => client.deleteTodo(id), refresh);
+  const comment = refreshAfter((id: string, text: string) => client.commentOnTodo(id, text), refresh);
+
+  const load = useCallback((id: string) => client.getTodo(id), [client]);
+
+  return { todos, loading, refresh, load, create, update, remove, comment };
+}
+
+export function useGraphs(client: ApiClient, intervalMs = 5_000, enabled = true) {
+  const { data: listing, loading, refresh } = useAdminData(
+    useCallback(() => client.listGraphs(), [client]),
+    EMPTY_GRAPH_LISTING,
+    intervalMs,
+    enabled,
+  );
+  const save = refreshAfter((spec: GraphSpec) => client.saveGraph(spec), refresh);
+  const create = refreshAfter((spec: GraphSpec) => client.createGraph(spec), refresh);
+  const remove = refreshAfter((id: string) => client.deleteGraph(id), refresh);
+  const generate = useCallback((prompt: string) => client.generateGraph(prompt), [client]);
+  // Only a successful load replaces the placeholder, so an empty loaded list is distinguishable.
+  const loaded = listing !== EMPTY_GRAPH_LISTING;
+  return { listing, loaded, loading, refresh, save, create, remove, generate };
+}
+
+const EMPTY_GRAPH_LISTING: GraphListing = { graphs: [], invalid: [] };
 
 export interface ServerStatus {
   status: StatusInfo | undefined;

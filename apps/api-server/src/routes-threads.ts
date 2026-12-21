@@ -1,10 +1,13 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AgentHost } from "./agent-host.js";
+import { readJsonObject } from "./request-body.js";
+import { streamSignal } from "./stream-signal.js";
 
 let forkCounter = 0;
 const newThreadId = () => `thread_${Date.now().toString(36)}_${forkCounter++}`;
 
+const MAX_SNOOZE_MS = 90 * 24 * 60 * 60 * 1000;
 const SEARCH_LIMIT_DEFAULT = 50;
 const SEARCH_LIMIT_MAX = 200;
 
@@ -47,34 +50,31 @@ function toolCallId(m: ForkMessage): string | undefined {
   return m.tool_call_id ?? m.kwargs?.tool_call_id;
 }
 
-export function sliceForFork(history: ForkMessage[], messageId: string): ForkMessage[] {
-  const idx = history.findIndex((m) => msgId(m) === messageId);
-  if (idx < 0) return [];
-
-  let end = idx + 1;
-  const boundary = history[idx]!;
+/** Index past the AI turn at `idx` and the ToolMessages answering it; unresolved if any call is unanswered. */
+function toolTurnEnd(history: ForkMessage[], idx: number): { end: number; resolved: boolean } {
   const openCalls = new Set<string>();
+  const boundary = history[idx]!;
   if (classOf(boundary) === "ai") {
     for (const tc of toolCalls(boundary)) {
       if (tc.id) openCalls.add(tc.id);
     }
   }
+  let end = idx + 1;
   while (openCalls.size > 0 && end < history.length) {
     const next = history[end]!;
-    if (classOf(next) === "tool") {
-      const tcid = toolCallId(next);
-      if (tcid && openCalls.has(tcid)) {
-        openCalls.delete(tcid);
-        end += 1;
-        continue;
-      }
-    }
-    break;
+    const tcid = classOf(next) === "tool" ? toolCallId(next) : undefined;
+    if (!tcid || !openCalls.delete(tcid)) break;
+    end += 1;
   }
+  return { end, resolved: openCalls.size === 0 };
+}
 
+export function sliceForFork(history: ForkMessage[], messageId: string): ForkMessage[] {
+  const idx = history.findIndex((m) => msgId(m) === messageId);
+  if (idx < 0) return [];
+  const { end, resolved } = toolTurnEnd(history, idx);
   // Never retain an AI tool call without all of its matching ToolMessages.
-  if (openCalls.size > 0) return history.slice(0, idx);
-  return history.slice(0, end);
+  return history.slice(0, resolved ? end : idx);
 }
 
 export function forkBoundaryError(history: ForkMessage[], messageId: string): string | null {
@@ -84,24 +84,7 @@ export function forkBoundaryError(history: ForkMessage[], messageId: string): st
   if (classOf(boundary) !== "ai") {
     return "can only fork at a completed assistant turn";
   }
-  const openCalls = new Set<string>();
-  for (const tc of toolCalls(boundary)) {
-    if (tc.id) openCalls.add(tc.id);
-  }
-  let end = idx + 1;
-  while (openCalls.size > 0 && end < history.length) {
-    const next = history[end]!;
-    if (classOf(next) === "tool") {
-      const tcid = toolCallId(next);
-      if (tcid && openCalls.has(tcid)) {
-        openCalls.delete(tcid);
-        end += 1;
-        continue;
-      }
-    }
-    break;
-  }
-  if (openCalls.size > 0) return "cannot fork mid-tool-call (unresolved tool_calls)";
+  if (!toolTurnEnd(history, idx).resolved) return "cannot fork mid-tool-call (unresolved tool_calls)";
   return null;
 }
 
@@ -111,7 +94,6 @@ export function threadRoutes(host: AgentHost): Hono {
   app.get("/threads/list", (c) => c.json(host.threadStore.list()));
 
   app.get("/threads/activity/events", (c) => {
-    const signal = c.req.raw.signal;
     const rawSince = c.req.query("since");
     const parsedSince = rawSince === undefined ? undefined : Number(rawSince);
     const requestedSince =
@@ -120,7 +102,9 @@ export function threadRoutes(host: AgentHost): Hono {
       parsedSince >= 0
         ? parsedSince
         : undefined;
+    c.header("X-Accel-Buffering", "no");
     return streamSSE(c, async (stream) => {
+      const signal = streamSignal(c.req.raw, stream);
       let cursor = requestedSince ?? 0;
       let changeVersion = 0;
       let wake: (() => void) | undefined;
@@ -181,9 +165,9 @@ export function threadRoutes(host: AgentHost): Hono {
   });
 
   app.get("/threads/events", (c) => {
-    const signal = c.req.raw.signal;
     c.header("X-Accel-Buffering", "no");
     return streamSSE(c, async (stream) => {
+      const signal = streamSignal(c.req.raw, stream);
       let changed = false;
       let wake: (() => void) | undefined;
       const waitForChange = () =>
@@ -203,6 +187,7 @@ export function threadRoutes(host: AgentHost): Hono {
       };
       const unsubscribeThreads = host.threadStore.subscribe(onChange);
       const unsubscribeFolders = host.folderStore.subscribe(onChange);
+      const unsubscribeTodos = host.todoStore.subscribe(onChange);
       const onAbort = () => wake?.();
       signal.addEventListener("abort", onAbort, { once: true });
 
@@ -226,6 +211,7 @@ export function threadRoutes(host: AgentHost): Hono {
         signal.removeEventListener("abort", onAbort);
         unsubscribeThreads();
         unsubscribeFolders();
+        unsubscribeTodos();
       }
     });
   });
@@ -237,25 +223,39 @@ export function threadRoutes(host: AgentHost): Hono {
     const limit = Number.isFinite(requested)
       ? Math.min(Math.max(Math.trunc(requested), 1), SEARCH_LIMIT_MAX)
       : SEARCH_LIMIT_DEFAULT;
-    return c.json(host.search.search(q, limit));
+    // Todo check-in transcripts are an agent's work log, not conversations.
+    return c.json(host.search.search(q, limit, host.threadStore.backgroundIds()));
   });
 
   app.patch("/threads/:thread_id", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = (await readJsonObject(c)) as {
       pinned?: boolean;
       title?: string;
       unread?: boolean;
       folderId?: string | null;
+      snoozedUntil?: unknown;
     };
     const patch: {
       pinned?: boolean;
       title?: string;
       unread?: boolean;
       folderId?: string | null;
+      snoozedUntil?: string | null;
     } = {};
     if (typeof body.pinned === "boolean") patch.pinned = body.pinned;
     if (typeof body.title === "string") patch.title = body.title;
     if (typeof body.unread === "boolean") patch.unread = body.unread;
+    if ("snoozedUntil" in body) {
+      if (body.snoozedUntil === null) {
+        patch.snoozedUntil = null;
+      } else {
+        const until = typeof body.snoozedUntil === "string" ? Date.parse(body.snoozedUntil) : Number.NaN;
+        if (!Number.isFinite(until) || until <= Date.now() || until > Date.now() + MAX_SNOOZE_MS) {
+          return c.json({ error: "snoozedUntil must be a time within the next 90 days, or null" }, 400);
+        }
+        patch.snoozedUntil = new Date(until).toISOString();
+      }
+    }
     if ("folderId" in body) {
       if (body.folderId !== null && typeof body.folderId !== "string") {
         return c.json({ error: "folderId must be a string or null" }, 400);
@@ -277,7 +277,7 @@ export function threadRoutes(host: AgentHost): Hono {
 
   app.post("/threads/:thread_id/fork", async (c) => {
     const sourceThreadId = c.req.param("thread_id");
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = (await readJsonObject(c)) as {
       messageId?: string;
       messageIndex?: number;
       title?: string;
@@ -285,13 +285,18 @@ export function threadRoutes(host: AgentHost): Hono {
     if (!body.messageId && typeof body.messageIndex !== "number") {
       return c.json({ error: "body.messageId or body.messageIndex is required" }, 400);
     }
+    await host.whenReady();
     // Forking an active thread could capture a partially-written model cycle.
-    if (host.protocolRuns.isRunning(sourceThreadId)) {
+    if (host.isThreadRunning(sourceThreadId)) {
       return c.json({ error: "cannot fork a thread while a run is active" }, 409);
     }
 
     const source = host.threadStore.get(sourceThreadId);
-    const state = await host.agent.getState(sourceThreadId);
+    if (source?.graphId) {
+      return c.json({ error: "graph runs cannot be forked into a conversation" }, 409);
+    }
+    const graph = await host.threadGraph(sourceThreadId);
+    const state = await graph.getState(sourceThreadId);
     const history = ((state.values as { messages?: ForkMessage[] } | undefined)?.messages ?? []);
     if (history.length === 0) {
       return c.json({ error: "source thread has no history" }, 404);
@@ -319,7 +324,7 @@ export function threadRoutes(host: AgentHost): Hono {
 
     const forkId = newThreadId();
     // The messages reducer is additive and the new checkpoint starts empty.
-    await host.agent.updateState(forkId, { messages: slice });
+    await graph.updateStateAsFinished(forkId, { messages: slice });
 
     const record = host.threadStore.create({
       threadId: forkId,
@@ -329,6 +334,7 @@ export function threadRoutes(host: AgentHost): Hono {
       parentCheckpointId: state.checkpointId,
       ...(source?.modelId ? { modelId: source.modelId } : {}),
       ...(source?.folderId ? { folderId: source.folderId } : {}),
+      ...(source?.agentId ? { agentId: source.agentId } : {}),
     });
     // Make the fork searchable before its first run triggers normal maintenance.
     host.search.reindexThread(forkId, slice as import("@pizza-bot/storage").IndexableMessage[]);

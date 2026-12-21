@@ -11,8 +11,10 @@ export function useChatFocus(): ChatFocus {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
+  // A pending question's answer box takes the keyboard before the composer: it is what the thread waits on.
   const focusComposer = useCallback(() => {
-    composerRef.current?.focus();
+    const answer = document.querySelector<HTMLElement>("[data-answer-field]:not([disabled])");
+    (answer ?? composerRef.current)?.focus();
   }, []);
 
   const focusList = useCallback(() => {

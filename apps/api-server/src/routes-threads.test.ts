@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -111,12 +111,14 @@ afterEach(() => {
 function fakeHost(history: ForkMessage[], runningThreads: Set<string> = new Set()) {
   const app = openAppDatabase(tmpDb());
   openApps.push(app);
-  const { threadStore, search, threadActivity, folders: folderStore } = app;
+  const { threadStore, search, threadActivity, folders: folderStore, todos: todoStore } = app;
   let updated: { threadId: string; values: unknown } | undefined;
   const purgedCheckpoints: string[] = [];
   const host = {
+    whenReady: async () => {},
     threadStore,
     folderStore,
+    todoStore,
     search,
     threadActivity,
     persistence: {
@@ -126,27 +128,30 @@ function fakeHost(history: ForkMessage[], runningThreads: Set<string> = new Set(
         },
       },
     },
-    protocolRuns: {
+    isThreadRunning(threadId: string) {
+      return runningThreads.has(threadId);
+    },
+    runs: {
       isRunning(threadId: string) {
         return runningThreads.has(threadId);
-      },
-      async discardThread(threadId: string) {
-        runningThreads.delete(threadId);
       },
     },
     agent: {
       async getState(threadId: string) {
         return { threadId, checkpointId: "chk_src", values: { messages: history }, next: [], createdAt: "t0" };
       },
-      async updateState(threadId: string, values: unknown) {
+      async updateStateAsFinished(threadId: string, values: unknown) {
         updated = { threadId, values };
         return { checkpointId: "chk_new", threadId };
       },
     },
   } as unknown as import("./agent-host.js").AgentHost;
   Object.assign(host, {
+    async threadGraph() {
+      return host.agent;
+    },
     async deleteThread(threadId: string) {
-      await host.protocolRuns.discardThread(threadId);
+      runningThreads.delete(threadId);
       const deleted = threadStore.delete(threadId);
       search.deleteThread(threadId);
       await host.persistence.checkpointer.deleteThread(threadId);
@@ -164,6 +169,19 @@ function fakeHost(history: ForkMessage[], runningThreads: Set<string> = new Set(
 }
 
 describe("threadRoutes: fork", () => {
+  it("keeps the source thread's agent on the fork", async () => {
+    const { host } = fakeHost([human("a", "find sources"), ai("b")]);
+    host.threadStore.create({ threadId: "src", title: "Sources", agentId: "researcher" });
+    const res = await threadRoutes(host).request("/threads/src/fork", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messageId: "b" }),
+    });
+    expect(res.status).toBe(201);
+    const fork = (await res.json()) as { threadId: string };
+    expect(host.threadStore.get(fork.threadId)?.agentId).toBe("researcher");
+  });
+
   it("forks at a message, seeds the new thread, and records parent pointers", async () => {
     const history = [human("a", "want pizza"), ai("b"), human("c", "extra cheese")];
     const { host, getUpdated } = fakeHost(history);
@@ -202,6 +220,27 @@ describe("threadRoutes: fork", () => {
 
     const hits = host.search.search("pizza");
     expect(hits.some((h) => h.threadId === rec.threadId)).toBe(true);
+  });
+
+  it("waits for the host to be ready before reading state", async () => {
+    const { host } = fakeHost([]);
+    const agent = host.agent;
+    let ready = false;
+    Object.defineProperty(host, "agent", {
+      get: () => {
+        if (!ready) throw new Error("accessed before warmup");
+        return agent;
+      },
+    });
+    host.whenReady = async () => {
+      ready = true;
+    };
+    const res = await threadRoutes(host).request("/threads/src/fork", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messageId: "m1" }),
+    });
+    expect(res.status).toBe(404);
   });
 
   it("400s without messageId or messageIndex", async () => {
@@ -326,6 +365,21 @@ describe("threadRoutes: list + search", () => {
     expect(await res.json()).toEqual([]);
   });
 
+  it("fills the search limit with conversations when work threads match too", async () => {
+    const { host } = fakeHost([]);
+    for (const id of ["work-1", "work-2", "work-3", "conversation"]) {
+      const background = id !== "conversation";
+      host.threadStore.create({ threadId: id, ...(background ? { background, agentId: "researcher" } : {}) });
+      host.search.reindexThread(id, [
+        { getType: () => "human", content: background ? "passport passport passport" : "renew my passport soon", id: `m-${id}` },
+      ]);
+    }
+
+    const res = await threadRoutes(host).request("/threads/search?q=passport&limit=2");
+
+    expect(((await res.json()) as Array<{ threadId: string }>).map((hit) => hit.threadId)).toEqual(["conversation"]);
+  });
+
   it("clamps search limits to the inclusive range from 1 through 200", async () => {
     const { host } = fakeHost([]);
     host.threadStore.create({ threadId: "search-limit", title: "Search limit" });
@@ -367,9 +421,41 @@ describe("threadRoutes: events", () => {
     const changed = await reader.read();
     expect(decoder.decode(changed.value)).toContain("event: changed");
 
+    host.todoStore.create({ title: "Follow up", originThreadId: "t1" });
+    const todoChanged = await reader.read();
+    expect(decoder.decode(todoChanged.value)).toContain("event: changed");
+
     abort.abort();
     await reader.cancel();
   });
+
+  it.each(["/threads/events", "/threads/activity/events"])(
+    "releases %s subscriptions when only the response stream is cancelled",
+    async (path) => {
+      const { host } = fakeHost([]);
+      let active = 0;
+      for (const store of [host.threadStore, host.folderStore, host.threadActivity]) {
+        const subscribe = store.subscribe.bind(store) as (listener: () => void) => () => void;
+        vi.spyOn(store as { subscribe: typeof subscribe }, "subscribe").mockImplementation((listener) => {
+          const unsubscribe = subscribe(listener);
+          active += 1;
+          return () => {
+            active -= 1;
+            unsubscribe();
+          };
+        });
+      }
+      const res = await threadRoutes(host).request(path);
+      expect(res.headers.get("x-accel-buffering")).toBe("no");
+      const reader = res.body!.getReader();
+      await reader.read();
+      expect(active).toBeGreaterThan(0);
+
+      await reader.cancel();
+
+      await vi.waitFor(() => expect(active).toBe(0));
+    },
+  );
 
   it("baselines existing activity and streams only later terminal runs", async () => {
     const { host, threadActivity } = fakeHost([]);
@@ -482,6 +568,31 @@ describe("threadRoutes: patch (pin / rename)", () => {
     const rec = (await res.json()) as { threadId: string; unread: boolean };
     expect(rec).toMatchObject({ threadId: "t1", unread: false });
     expect(host.threadStore.get("t1")?.unread).toBe(false);
+  });
+
+  it("snoozes a waiting thread, rejects a bad time, and clears the snooze", async () => {
+    const { host } = fakeHost([]);
+    host.threadStore.create({ threadId: "t1", title: "First" });
+    host.threadStore.update("t1", { awaitingAction: true });
+    const patch = (body: unknown) =>
+      threadRoutes(host).request("/threads/t1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const ok = await patch({ snoozedUntil: until });
+    expect(ok.status).toBe(200);
+    expect(host.threadStore.get("t1")?.snoozedUntil).toBe(until);
+
+    expect((await patch({ snoozedUntil: "2000-01-01T00:00:00Z" })).status).toBe(400);
+    expect((await patch({ snoozedUntil: "soon" })).status).toBe(400);
+    expect((await patch({ snoozedUntil: new Date(Date.now() + 200 * 86_400_000).toISOString() })).status).toBe(400);
+    expect(host.threadStore.get("t1")?.snoozedUntil).toBe(until);
+
+    expect((await patch({ snoozedUntil: null })).status).toBe(200);
+    expect(host.threadStore.get("t1")?.snoozedUntil).toBeUndefined();
   });
 
   it("moves a thread into a folder and back to unfiled", async () => {

@@ -16,11 +16,15 @@ import { getProviderStatus, ProvidersSettings, type LoadFieldOptions } from "./P
 import { L } from "../../lexicon.js";
 import type { ThemePreference } from "../../theme-storage.js";
 import type { DesktopConnection } from "../../use-desktop-connection.js";
+import { useIsMobile } from "../../use-is-mobile.js";
+import { useTabReselect } from "../../use-tab-reselect.js";
 import type { ToolCallLimitKey } from "../../use-settings.js";
 import { ConnectionSettings } from "./ConnectionSettings.js";
 import { LocalFoldersSettings } from "./LocalFoldersSettings.js";
+import { PushNotificationSettings } from "./PushNotificationSettings.js";
 import { resolveToolCallLimitEdit, toolCallLimitDraft } from "./tool-call-limit.js";
 import type { ApiClient } from "@/api-client";
+import type { PushNotifications } from "@/push-notifications";
 
 export interface SettingsModuleProps {
   client: ApiClient;
@@ -45,8 +49,7 @@ export interface SettingsModuleProps {
   onRetryModels: () => Promise<unknown>;
   onSetDefaultModel: (model: string | null) => Promise<unknown>;
   enableMemories: boolean;
-  enableAutomations: boolean;
-  onFeatureToggle: (key: "enableMemories" | "enableAutomations", value: boolean) => void;
+  onFeatureToggle: (key: "enableMemories", value: boolean) => void;
   maxToolCalls: number;
   maxSubagentToolCalls: number;
   onToolCallLimitChange: (key: ToolCallLimitKey, value: number) => void;
@@ -57,6 +60,7 @@ export interface SettingsModuleProps {
     key: "notifyOnRunCompletion" | "notifyOnActionRequired",
     value: boolean,
   ) => void;
+  pushNotifications?: PushNotifications;
   category: SettingsCategory;
   onCategoryChange: (category: SettingsCategory) => void;
   connection?: DesktopConnection;
@@ -162,7 +166,6 @@ export function SettingsModule({
   onRetryModels,
   onSetDefaultModel,
   enableMemories,
-  enableAutomations,
   onFeatureToggle,
   maxToolCalls,
   maxSubagentToolCalls,
@@ -171,15 +174,23 @@ export function SettingsModule({
   notifyOnRunCompletion,
   notifyOnActionRequired,
   onNotificationToggle,
+  pushNotifications,
   category,
   onCategoryChange,
   connection,
   runningCount,
 }: SettingsModuleProps) {
+  const isMobile = useIsMobile();
   const [providerId, setProviderId] = useState<string | null>(null);
   const selectedProviderId = providers.some((provider) => provider.id === providerId)
     ? providerId
     : null;
+
+  useTabReselect(() => {
+    if (isMobile && category === "providers" && selectedProviderId !== null) {
+      setProviderId(null);
+    }
+  });
 
   const showProviders = (nextProviderId: string | null) => {
     onCategoryChange("providers");
@@ -193,12 +204,19 @@ export function SettingsModule({
     : SETTINGS_CATEGORIES;
 
   return (
-    <div className="module">
+    <div
+      className={`module settings-module${
+        isMobile && category === "providers" && selectedProviderId !== null
+          ? " mobile-provider-detail"
+          : ""
+      }`}
+    >
       <ModuleHeader icon={<SlidersHorizontal size={18} />} title={L.settingsSection} />
       <div className="module-body settings-module-body">
         <nav className="settings-nav" aria-label={L.settingsCategoriesLabel}>
           {categories.map(({ id, label, icon: Icon }) => (
             <button
+              type="button"
               key={id}
               className={`settings-nav-item${category === id ? " active" : ""}`}
               aria-current={
@@ -273,6 +291,7 @@ export function SettingsModule({
                   <div className="segmented settings-theme-toggle" role="group" aria-label={L.themeLabel}>
                     {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
                       <button
+                        type="button"
                         key={value}
                         className={`segmented-btn${theme === value ? " active" : ""}`}
                         aria-pressed={theme === value}
@@ -312,7 +331,6 @@ export function SettingsModule({
                 {(
                   [
                     { key: "enableMemories", label: L.enableMemoriesLabel, hint: L.enableMemoriesHint, value: enableMemories },
-                    { key: "enableAutomations", label: L.enableAutomationsLabel, hint: L.enableAutomationsHint, value: enableAutomations },
                   ] as const
                 ).map(({ key, label, hint, value }) => (
                   <div className="settings-row" key={key}>
@@ -347,6 +365,12 @@ export function SettingsModule({
                   onChange={(value) => onToolCallLimitChange("maxSubagentToolCalls", value)}
                 />
               </section>
+
+              {!notificationsAvailable &&
+                pushNotifications &&
+                pushNotifications.status !== "unsupported" && (
+                  <PushNotificationSettings push={pushNotifications} />
+                )}
 
               {notificationsAvailable && (
                 <section className="settings-group settings-stack">

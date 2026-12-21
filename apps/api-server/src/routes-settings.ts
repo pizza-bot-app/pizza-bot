@@ -6,6 +6,7 @@ import {
   type AppSettingsPatch,
 } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
+import { readJsonObject } from "./request-body.js";
 
 export function settingsRoutes(host: AgentHost): Hono {
   const app = new Hono();
@@ -13,12 +14,11 @@ export function settingsRoutes(host: AgentHost): Hono {
   app.get("/settings", (c) => c.json(host.settings.get()));
 
   app.put("/settings", async (c) => {
-    const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const raw = await readJsonObject(c);
     const patch: AppSettingsPatch = {};
     if (isThemePreference(raw.theme)) patch.theme = raw.theme;
     if (isPromptAddendum(raw.customPromptAddendum)) patch.customPromptAddendum = raw.customPromptAddendum;
     if (typeof raw.enableMemories === "boolean") patch.enableMemories = raw.enableMemories;
-    if (typeof raw.enableAutomations === "boolean") patch.enableAutomations = raw.enableAutomations;
     if (isMaxToolCalls(raw.maxToolCalls)) patch.maxToolCalls = raw.maxToolCalls;
     if (isMaxToolCalls(raw.maxSubagentToolCalls)) patch.maxSubagentToolCalls = raw.maxSubagentToolCalls;
 
@@ -33,9 +33,6 @@ export function settingsRoutes(host: AgentHost): Hono {
       settings.maxSubagentToolCalls !== before.maxSubagentToolCalls
     ) {
       await host.reloadSettings();
-    }
-    if (settings.enableAutomations !== before.enableAutomations) {
-      host.triggerService.reload();
     }
     return c.json(settings);
   });

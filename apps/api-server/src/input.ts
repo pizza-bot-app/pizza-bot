@@ -4,11 +4,6 @@ import { parseAttachmentUrl } from "@pizza-bot/core";
 
 export function toRunInput(body: unknown): RunInput {
   const obj = (body ?? {}) as Record<string, unknown>;
-
-  if (typeof obj.prompt === "string") {
-    return { messages: [userMessage(obj.prompt)] };
-  }
-
   const input = (obj.input ?? obj) as Record<string, unknown>;
 
   // ApiClient nests resume commands under input; other clients may not.
@@ -25,17 +20,21 @@ export function toRunInput(body: unknown): RunInput {
   return { messages: [] };
 }
 
-function userMessage(text: string): NormalizedMessage {
-  return { id: "u_0", role: "user", parts: [{ type: "text", text }] };
-}
+const LANGCHAIN_ROLES: Record<string, NormalizedMessage["role"]> = {
+  human: "user",
+  ai: "assistant",
+  system: "system",
+  tool: "tool",
+};
 
 function normalizeMessage(raw: unknown, i: number): NormalizedMessage {
   const m = (raw ?? {}) as Record<string, unknown>;
   const id = typeof m.id === "string" ? m.id : `m_${i}`;
-  const role = (m.role as NormalizedMessage["role"]) ?? "user";
-  // Sanitize rich parts at the request boundary instead of accepting synthetic tool events.
-  if (Array.isArray(m.parts)) {
-    return { id, role, parts: m.parts.map(normalizePart).filter((p): p is MessagePart => p !== null) };
+  const role = (m.role as NormalizedMessage["role"]) ?? LANGCHAIN_ROLES[String(m.type)] ?? "user";
+  // LangChain message dicts carry string or block content; only text and stored
+  // attachments pass, so a client cannot smuggle in synthetic tool events.
+  if (Array.isArray(m.content)) {
+    return { id, role, parts: m.content.map(normalizePart).filter((p): p is MessagePart => p !== null) };
   }
   const content = typeof m.content === "string" ? m.content : "";
   return { id, role, parts: [{ type: "text", text: content }] };

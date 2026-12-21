@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { queryLogFiles } from "./file-store.js";
-import { configureLogging, getLogger } from "./logger.js";
+import { configureLogging, getLogger, installConsoleCapture } from "./logger.js";
 
 const tempRoots: string[] = [];
 
@@ -18,6 +18,20 @@ afterAll(() => {
 });
 
 describe("structured logger", () => {
+  it("prints an error's context beside it on the console", () => {
+    const print = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.resetModules();
+    return import("./logger.js").then((logger) => {
+      logger.configureLogging({ dataRoot: tempRoot("pizza-logger-context-"), processName: "test", console: true });
+      logger.getLogger("worker").error("failed", new Error("boom"), { threadId: "t1" });
+      expect(print).toHaveBeenCalledWith(
+        expect.stringContaining("failed"),
+        expect.objectContaining({ message: "boom" }),
+        expect.objectContaining({ threadId: "t1" }),
+      );
+    }).finally(() => print.mockRestore());
+  });
+
   it("adds child context, serializes errors, and redacts before persistence", () => {
     const root = tempRoot("pizza-logger-");
     configureLogging({
@@ -41,5 +55,23 @@ describe("structured logger", () => {
       error: { message: "<redacted>" },
       context: { requestId: "r1", apiKey: "<redacted>" },
     });
+  });
+
+  it("keeps an Error passed to a captured non-error console call", () => {
+    const root = tempRoot("pizza-logger-console-");
+    configureLogging({ dataRoot: root, processName: "test", console: false });
+    const restore = installConsoleCapture();
+    try {
+      console.warn(
+        "reload failed:",
+        Object.assign(new Error("disk offline"), { request: { body: "private prompt" } }),
+      );
+    } finally {
+      restore();
+    }
+    const [record] = queryLogFiles(path.join(root, "logs")).records;
+    expect(record).toMatchObject({ level: "warn" });
+    expect(record?.message).toMatch(/^reload failed: Error: disk offline/);
+    expect(JSON.stringify(record)).not.toContain("private prompt");
   });
 });

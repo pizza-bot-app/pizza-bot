@@ -76,19 +76,20 @@ describe("settings routes: GET/PUT /settings", () => {
     expect(((await res.json()) as { customPromptAddendum: string }).customPromptAddendum).toBe("short");
   });
 
-  it("PUT persists the boolean feature flags and ignores non-booleans", async () => {
+  it("PUT persists the memories flag and ignores a non-boolean", async () => {
+    expect(((await (await put({ enableMemories: "yes" })).json()) as { enableMemories: boolean }).enableMemories)
+      .toBe(true);
     const firstAgent = host.agent;
-    const res = await put({ enableMemories: true, enableAutomations: "yes" });
-    const body = (await res.json()) as { enableMemories: boolean; enableAutomations: boolean };
-    expect(body.enableMemories).toBe(true);
-    expect(body.enableAutomations).toBe(false);
+    const res = await put({ enableMemories: false });
+    const body = (await res.json()) as { enableMemories: boolean };
+    expect(body.enableMemories).toBe(false);
     expect(host.agent).not.toBe(firstAgent);
-    expect(await host.memoriesDirectory()).toBe(join(dataRoot, "memories"));
-
-    const enabledAgent = host.agent;
-    await put({ enableMemories: false });
-    expect(host.agent).not.toBe(enabledAgent);
     expect(await host.memoriesDirectory()).toBe(false);
+
+    const disabledAgent = host.agent;
+    await put({ enableMemories: true });
+    expect(host.agent).not.toBe(disabledAgent);
+    expect(await host.memoriesDirectory()).toBe(join(dataRoot, "memories"));
   });
 
   it("persists tool-call limits and rebuilds the warm graph", async () => {
@@ -103,17 +104,10 @@ describe("settings routes: GET/PUT /settings", () => {
       .toMatchObject({ maxToolCalls: -1, maxSubagentToolCalls: -1 });
   });
 
-  it("refreshes scheduler state when the automations setting changes", async () => {
+  it("ignores an automations field and leaves the scheduler alone", async () => {
     const reload = vi.spyOn(host.triggerService, "reload");
-
-    await put({ enableAutomations: true });
-    expect(reload).toHaveBeenCalledTimes(1);
-
-    await put({ enableAutomations: true });
-    await put({ theme: "light" });
-    expect(reload).toHaveBeenCalledTimes(1);
-
-    await put({ enableAutomations: false });
-    expect(reload).toHaveBeenCalledTimes(2);
+    const res = await put({ enableAutomations: false });
+    expect(await res.json()).not.toHaveProperty("enableAutomations");
+    expect(reload).not.toHaveBeenCalled();
   });
 });

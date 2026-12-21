@@ -24,6 +24,13 @@ export function resolveSkillsDir(dataRoot: string): string {
   return resolveLayout(dataRoot).skillsDir;
 }
 
+/** User-authored agent definitions sit beside user skills. */
+export function resolveAgentsDir(dataRoot: string): string {
+  const override = process.env.PIZZA_AGENTS_DIR;
+  if (override && override.length > 0) return override;
+  return resolveLayout(dataRoot).agentsDir;
+}
+
 /** Built-in skills are shipped with the source tree or packaged application. */
 export function resolveBuiltinSkillsDir(): string {
   const override = process.env.PIZZA_BUILTIN_SKILLS_DIR;
@@ -37,6 +44,13 @@ export function resolveMemoriesDir(dataRoot: string): string | false {
   if (override && override.length > 0) return override;
   if (dataRoot === ":memory:" || dataRoot.startsWith("file::memory:")) return false;
   return resolveLayout(dataRoot).memoriesDir;
+}
+
+export function resolveAgentMemoryDir(dataRoot: string): string | false {
+  const override = process.env.PIZZA_AGENT_MEMORY_DIR;
+  if (override && override.length > 0) return override;
+  if (dataRoot === ":memory:" || dataRoot.startsWith("file::memory:")) return false;
+  return resolveLayout(dataRoot).agentMemoryDir;
 }
 
 export function resolveMcpConfig(dataRoot: string): string | false {

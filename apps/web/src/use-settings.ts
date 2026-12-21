@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ApiClient } from "@/api-client";
+import { errorMessage, type ApiClient } from "@/api-client";
 import type { AppSettings, ThemePreference } from "@pizza-bot/core";
 import { DEFAULT_SETTINGS } from "@pizza-bot/core";
 import { useAppToast } from "./components/AppToast.js";
@@ -33,8 +33,7 @@ export interface UseSettingsResult {
   };
   features: {
     enableMemories: boolean;
-    enableAutomations: boolean;
-    setFlag: (key: "enableMemories" | "enableAutomations", value: boolean) => void;
+    setFlag: (key: "enableMemories", value: boolean) => void;
   };
   agent: {
     maxToolCalls: number;
@@ -46,10 +45,6 @@ export interface UseSettingsResult {
 export type ToolCallLimitKey = "maxToolCalls" | "maxSubagentToolCalls";
 
 const isBrowser = typeof window !== "undefined";
-
-function errorMessage(err: unknown): string | undefined {
-  return err instanceof Error ? err.message : undefined;
-}
 
 // One settings resource behind the whole settings surface: a single GET on mount,
 // one AppSettings state, and coordinated writes (optimistic + rollback for theme and
@@ -65,9 +60,26 @@ export function useSettings(client: ApiClient): UseSettingsResult {
   const [resolved, setResolved] = useState<ResolvedTheme>(() => resolveTheme(settings.theme));
   const [personaDraft, setPersonaDraft] = useState("");
   const [personaStatus, setPersonaStatus] = useState<PersonaSaveStatus>("idle");
+  const confirmedRef = useRef(settings);
+  const requestVersionsRef = useRef<Partial<Record<keyof AppSettings, number>>>({});
+  const personaEditedRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
+    // The mount read can land after the user has already changed something, so
+    // apply only keys nobody has written yet and leave a typed draft alone.
+    const hydrate = (saved: AppSettings, skip?: keyof AppSettings) => {
+      const fresh = Object.fromEntries(
+        (Object.keys(saved) as (keyof AppSettings)[])
+          .filter((key) => key !== skip && !requestVersionsRef.current[key])
+          .map((key) => [key, saved[key]]),
+      ) as Partial<AppSettings>;
+      confirmedRef.current = { ...confirmedRef.current, ...fresh };
+      setSettings((s) => ({ ...s, ...fresh }));
+      if ("customPromptAddendum" in fresh && !personaEditedRef.current) {
+        setPersonaDraft(saved.customPromptAddendum);
+      }
+    };
     void (async () => {
       // Retry an interrupted theme selection before trusting server state.
       const pending = storage && readPendingTheme(storage);
@@ -75,10 +87,7 @@ export function useSettings(client: ApiClient): UseSettingsResult {
         try {
           const saved = await client.updateSettings({ theme: pending });
           if (storage) commitTheme(storage, pending, saved.theme);
-          if (alive) {
-            setSettings(saved);
-            setPersonaDraft(saved.customPromptAddendum);
-          }
+          if (alive) hydrate(saved);
           return;
         } catch (err) {
           console.error("retry theme failed", err);
@@ -86,10 +95,13 @@ export function useSettings(client: ApiClient): UseSettingsResult {
       }
       try {
         const saved = await client.getSettings();
-        if (!alive || !saved || (storage && readPendingTheme(storage))) return;
-        if (storage) storage.setItem(THEME_STORAGE_KEY, saved.theme);
-        setSettings(saved);
-        setPersonaDraft(saved.customPromptAddendum);
+        if (!alive || !saved) return;
+        // A theme picked while this read was in flight is staged as pending and wins.
+        const themeStaged = storage !== undefined && readPendingTheme(storage) !== undefined;
+        if (storage && !themeStaged && !requestVersionsRef.current.theme) {
+          storage.setItem(THEME_STORAGE_KEY, saved.theme);
+        }
+        hydrate(saved, themeStaged ? "theme" : undefined);
       } catch (err) {
         console.error("load settings failed", err);
       }
@@ -117,59 +129,79 @@ export function useSettings(client: ApiClient): UseSettingsResult {
     return () => mql.removeEventListener("change", sync);
   }, [settings.theme]);
 
-  const setPreference = useCallback(
-    (next: ThemePreference) => {
-      const previous = settings.theme;
-      if (storage) stageThemePreference(storage, next);
-      setSettings((s) => ({ ...s, theme: next }));
-      void client
-        .updateSettings({ theme: next })
-        .then((saved) => {
-          if (storage) commitTheme(storage, next, saved.theme);
-          setSettings(saved);
-        })
-        .catch((err) => {
-          if (storage) stageThemePreference(storage, previous);
-          setSettings((s) => ({ ...s, theme: previous }));
-          toast({ title: "Couldn't save theme", description: errorMessage(err), tone: "error" });
-        });
-    },
-    [client, settings.theme, storage, toast],
-  );
-
-  const setFlag = useCallback(
-    (key: "enableMemories" | "enableAutomations", value: boolean) => {
-      const previous = settings[key];
+  // Writes overlap, so each response applies only its own key, only while it is
+  // that key's newest request; failures roll back to the last confirmed value.
+  const writeSetting = useCallback(
+    <K extends keyof AppSettings>(
+      key: K,
+      value: AppSettings[K],
+      handlers: {
+        onSaved?: (saved: AppSettings[K]) => void;
+        onFailed: (err: unknown, confirmed: AppSettings[K]) => void;
+      },
+    ) => {
+      const version = (requestVersionsRef.current[key] ?? 0) + 1;
+      requestVersionsRef.current[key] = version;
+      const isLatest = () => requestVersionsRef.current[key] === version;
       setSettings((s) => ({ ...s, [key]: value }));
       void client
         .updateSettings({ [key]: value })
-        .then((saved) => setSettings(saved))
-        .catch((err) => {
-          setSettings((s) => ({ ...s, [key]: previous }));
-          toast({ title: "Couldn't save that setting", description: errorMessage(err), tone: "error" });
+        .then((saved) => {
+          if (!isLatest()) return;
+          confirmedRef.current = { ...confirmedRef.current, [key]: saved[key] };
+          setSettings((s) => ({ ...s, [key]: saved[key] }));
+          handlers.onSaved?.(saved[key]);
+        })
+        .catch((err: unknown) => {
+          if (!isLatest()) return;
+          const confirmed = confirmedRef.current[key];
+          setSettings((s) => ({ ...s, [key]: confirmed }));
+          handlers.onFailed(err, confirmed);
         });
     },
-    [client, settings, toast],
+    [client],
+  );
+
+  const setPreference = useCallback(
+    (next: ThemePreference) => {
+      if (storage) stageThemePreference(storage, next);
+      writeSetting("theme", next, {
+        onSaved: (saved) => {
+          if (storage) commitTheme(storage, next, saved);
+        },
+        onFailed: (err, confirmed) => {
+          if (storage) commitTheme(storage, next, confirmed);
+          toast({ title: "Couldn't save theme", description: errorMessage(err), tone: "error" });
+        },
+      });
+    },
+    [storage, toast, writeSetting],
+  );
+
+  const setFlag = useCallback(
+    (key: "enableMemories", value: boolean) => {
+      writeSetting(key, value, {
+        onFailed: (err) =>
+          toast({ title: "Couldn't save that setting", description: errorMessage(err), tone: "error" }),
+      });
+    },
+    [toast, writeSetting],
   );
 
   const setPersonaValue = useCallback((next: string) => {
+    personaEditedRef.current = true;
     setPersonaDraft(next);
     setPersonaStatus("idle");
   }, []);
 
   const setToolCallLimit = useCallback(
     (key: ToolCallLimitKey, value: number) => {
-      const previous = settings[key];
-      setSettings((s) => ({ ...s, [key]: value }));
-      void client
-        .updateSettings({ [key]: value })
-        .then((saved) => setSettings(saved))
-        .catch((err) => {
-          setSettings((s) => ({ ...s, [key]: previous }));
-          toast({ title: "Couldn't save tool call limit", description: errorMessage(err), tone: "error" });
-        });
+      writeSetting(key, value, {
+        onFailed: (err) =>
+          toast({ title: "Couldn't save tool call limit", description: errorMessage(err), tone: "error" }),
+      });
     },
-    [client, settings, toast],
+    [toast, writeSetting],
   );
 
   const savedPersonaRef = useRef(settings.customPromptAddendum);
@@ -178,18 +210,17 @@ export function useSettings(client: ApiClient): UseSettingsResult {
     const draft = personaDraft;
     if (draft === savedPersonaRef.current) return;
     setPersonaStatus("saving");
-    void client
-      .updateSettings({ customPromptAddendum: draft })
-      .then((saved) => {
-        setSettings(saved);
-        setPersonaDraft(saved.customPromptAddendum);
+    writeSetting("customPromptAddendum", draft, {
+      onSaved: (saved) => {
+        setPersonaDraft(saved);
         setPersonaStatus("saved");
-      })
-      .catch((err) => {
+      },
+      onFailed: (err) => {
         setPersonaStatus("error");
         toast({ title: "Couldn't save custom instructions", description: errorMessage(err), tone: "error" });
-      });
-  }, [client, personaDraft, toast]);
+      },
+    });
+  }, [personaDraft, toast, writeSetting]);
 
   return useMemo(
     () => ({
@@ -197,7 +228,6 @@ export function useSettings(client: ApiClient): UseSettingsResult {
       persona: { value: personaDraft, status: personaStatus, setValue: setPersonaValue, save: savePersona },
       features: {
         enableMemories: settings.enableMemories,
-        enableAutomations: settings.enableAutomations,
         setFlag,
       },
       agent: {
@@ -209,7 +239,6 @@ export function useSettings(client: ApiClient): UseSettingsResult {
     [
       settings.theme,
       settings.enableMemories,
-      settings.enableAutomations,
       settings.maxToolCalls,
       settings.maxSubagentToolCalls,
       resolved,

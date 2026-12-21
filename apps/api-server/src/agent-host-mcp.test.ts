@@ -27,6 +27,15 @@ const DELAYED_SERVER = resolve(
   "../../../packages/plugin-sdk/src/__fixtures__/mcp-delayed-server.mjs",
 );
 
+interface HostInternals {
+  mcpClient?: { close(): Promise<void> };
+  graphs: { replaceCapabilities(replacement: unknown): Promise<void> };
+  handleMcpCrash(server: string): void;
+  scheduleMcpRecovery(server: string): void;
+}
+const internals = (host: AgentHost) => host as unknown as HostInternals;
+const mcpClientOf = (host: AgentHost) => internals(host).mcpClient;
+
 describe("AgentHost.reloadMcpServers", () => {
   let configFile: string;
   let dataRoot: string;
@@ -66,6 +75,33 @@ describe("AgentHost.reloadMcpServers", () => {
     if (prevMcpConfig === undefined) delete process.env.PIZZA_MCP_CONFIG;
     else process.env.PIZZA_MCP_CONFIG = prevMcpConfig;
   });
+
+  it("uses Electron's Node mode on reload and retry even when the sidecar runs from a Helper", async () => {
+    vi.stubEnv("PIZZA_MCP_NODE_PATH", process.execPath);
+    vi.stubEnv("PIZZA_MCP_ELECTRON_RUN_AS_NODE", "1");
+    vi.stubGlobal("process", Object.create(process, {
+      execPath: { value: "/Applications/Pizza Bot Helper" },
+      versions: { value: { ...process.versions, electron: "44.0.0" } },
+    }));
+    try {
+      writeConfig({
+        fallback: {
+          command: "node",
+          args: [DELAYED_SERVER],
+          env: { MCP_REQUIRE_ELECTRON_RUN_AS_NODE: "1" },
+        },
+      });
+      await host.reloadMcpServers();
+      expect(await host.toolCatalog()).toMatchObject({ fallback: ["get_mcp_status"] });
+      expect(await host.reconnectMcpServer("fallback")).toMatchObject({
+        status: "connected",
+        toolCount: 1,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  }, 30_000);
 
   it("connects a newly-added user server after reload — tools in the catalog", async () => {
     expect(await host.toolCatalog()).not.toHaveProperty("echo");
@@ -218,7 +254,7 @@ describe("AgentHost.reloadMcpServers", () => {
     expect(await host.toolCatalog()).not.toHaveProperty("disabled");
   }, 30_000);
 
-  it("defaults a skill without a preference to its MCP server's enabled state", async () => {
+  it("defaults an agent without a preference to its MCP server's enabled state", async () => {
     const pluginMcpFile = join(pluginsDir, "example-mcp-status", ".mcp.json");
     writeFileSync(
       pluginMcpFile,
@@ -236,51 +272,55 @@ describe("AgentHost.reloadMcpServers", () => {
     await host.reloadPlugins();
 
     expect(
-      (await host.skillCatalog()).find((skill) => skill.id === "health-report"),
+      (await host.agentCatalog()).find((agent) => agent.id === "health-report"),
     ).toMatchObject({ enabled: false, status: "disabled" });
     expect(
       (await host.listMcpServers()).find((server) => server.id === "mcp-status"),
-    ).toMatchObject({ enabled: false, status: "disabled" });
+    ).toMatchObject({
+      enabled: false,
+      status: "disabled",
+      dependentAgents: [{ id: "health-report", enabled: false, source: "plugin" }],
+    });
 
     await host.setMcpServerEnabled("mcp-status", true);
 
     expect(
-      (await host.skillCatalog()).find((skill) => skill.id === "health-report"),
+      (await host.agentCatalog()).find((agent) => agent.id === "health-report"),
     ).toMatchObject({ enabled: true, status: "ready" });
     expect(
       host.capabilityPreferences.get({
-        kind: "skill",
+        kind: "agent",
         source: "plugin:mcp-status",
         id: "health-report",
       }),
     ).toBeUndefined();
   }, 30_000);
 
-  it("recovers a skill after a malformed MCP config is repaired", async () => {
+  it("recovers an agent after a malformed MCP config is repaired", async () => {
     writeConfig({ echo: { command: "node", args: [STATUS_SERVER] } });
     await host.reloadMcpServers();
     const app = buildApp(host);
-    const created = await app.request("/skills", {
+    const created = await app.request("/agents", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         id: "echo-review",
         name: "Echo review",
         description: "Reviews echo status.",
-        body: "Review the status.",
+        systemPrompt: "Review the status.",
         declaredTools: ["mcp:echo:*"],
       }),
     });
     expect(created.status).toBe(201);
     expect(
-      (await host.skillCatalog()).find((skill) => skill.id === "echo-review"),
+      (await host.agentCatalog()).find((agent) => agent.id === "echo-review"),
     ).toMatchObject({ enabled: true, status: "ready" });
 
     writeFileSync(configFile, "{");
     await host.reloadMcpServers();
 
     expect(
-      (await host.skillCatalog()).find((skill) => skill.id === "echo-review"),
+      (await host.agentCatalog()).find((agent) => agent.id === "echo-review"),
     ).toMatchObject({
       enabled: true,
       status: "unavailable",
@@ -289,7 +329,7 @@ describe("AgentHost.reloadMcpServers", () => {
     });
     expect(
       host.capabilityPreferences.get({
-        kind: "skill",
+        kind: "agent",
         source: "user",
         id: "echo-review",
       }),
@@ -299,11 +339,11 @@ describe("AgentHost.reloadMcpServers", () => {
     await host.reloadMcpServers();
 
     expect(
-      (await host.skillCatalog()).find((skill) => skill.id === "echo-review"),
+      (await host.agentCatalog()).find((agent) => agent.id === "echo-review"),
     ).toMatchObject({ enabled: true, status: "ready" });
   }, 30_000);
 
-  it("allows turns while an MCP skill loads, then marks it ready after discovery", async () => {
+  it("allows turns while an MCP agent loads, then marks it ready after discovery", async () => {
     await host.close();
     const pluginMcpFile = join(pluginsDir, "example-mcp-status", ".mcp.json");
     writeFileSync(
@@ -323,7 +363,7 @@ describe("AgentHost.reloadMcpServers", () => {
     await host.whenReady();
 
     expect(
-      (await host.skillCatalog()).find((skill) => skill.id === "health-report"),
+      (await host.agentCatalog()).find((agent) => agent.id === "health-report"),
     ).toMatchObject({ status: "loading" });
 
     const resolveTurn = (
@@ -343,7 +383,7 @@ describe("AgentHost.reloadMcpServers", () => {
     await vi.waitFor(
       async () => {
         expect(
-          (await host.skillCatalog()).find((skill) => skill.id === "health-report"),
+          (await host.agentCatalog()).find((agent) => agent.id === "health-report"),
         ).toMatchObject({ status: "ready" });
       },
       { timeout: 5_000, interval: 50 },
@@ -376,11 +416,11 @@ describe("AgentHost.reloadMcpServers", () => {
     await starting;
     expect(start).toHaveBeenCalledOnce();
     expect(
-      (await host.skillCatalog()).find((skill) => skill.id === "health-report"),
+      (await host.agentCatalog()).find((agent) => agent.id === "health-report"),
     ).toMatchObject({ status: "ready" });
   }, 10_000);
 
-  it("marks a skill unavailable when discovery exhausts its retries", async () => {
+  it("marks an agent unavailable when discovery exhausts its retries", async () => {
     await host.close();
     const pluginMcpFile = join(pluginsDir, "example-mcp-status", ".mcp.json");
     writeFileSync(
@@ -397,7 +437,7 @@ describe("AgentHost.reloadMcpServers", () => {
 
     host = await AgentHost.create({ dataRoot, pluginsDir });
     expect(
-      (await host.skillCatalog()).find((skill) => skill.id === "health-report"),
+      (await host.agentCatalog()).find((agent) => agent.id === "health-report"),
     ).toMatchObject({ status: "unavailable" });
   }, 10_000);
 
@@ -434,7 +474,7 @@ describe("AgentHost.reloadMcpServers", () => {
     await host.reloadMcpServers();
     expect(await host.toolCatalog()).toHaveProperty("echo");
 
-    const client = host.plugins!.client as {
+    const client = mcpClientOf(host) as unknown as {
       getClient(server: string): Promise<{ transport?: { pid?: number | null } } | undefined>;
     };
     const conn = await client.getClient("echo");
@@ -461,5 +501,79 @@ describe("AgentHost.reloadMcpServers", () => {
     const res = await app.request("/mcp-servers");
     const { servers } = (await res.json()) as { servers: Array<{ id: string; status: string }> };
     expect(servers.find((r) => r.id === "echo")?.status).toBe("crashed");
+  }, 30_000);
+
+  it("drops every server that crashes while another crash is being applied", async () => {
+    writeConfig({ echo: { command: "node", args: [STATUS_SERVER] } });
+    await host.reloadMcpServers();
+    vi.spyOn(internals(host), "scheduleMcpRecovery").mockImplementation(() => {});
+
+    internals(host).handleMcpCrash("echo");
+    internals(host).handleMcpCrash("mcp-status");
+    await host.reloadSkills();
+
+    expect(await host.toolCatalog()).toEqual({});
+  }, 30_000);
+
+  it("keeps a server crashed when it dies while a sibling reconnects", async () => {
+    writeConfig({ echo: { command: "node", args: [DELAYED_SERVER], env: { MCP_STARTUP_DELAY_MS: "300" } } });
+    await host.reloadMcpServers();
+    vi.spyOn(internals(host), "scheduleMcpRecovery").mockImplementation(() => {});
+
+    const reconnecting = host.reconnectMcpServer("echo");
+    await vi.waitFor(async () =>
+      expect((await host.listMcpServers()).find((row) => row.id === "echo")?.status).toBe("loading"),
+    );
+    internals(host).handleMcpCrash("mcp-status");
+    await expect(reconnecting).resolves.toMatchObject({ status: "connected" });
+
+    expect(Object.keys(await host.toolCatalog())).toEqual(["echo"]);
+  }, 30_000);
+
+  it("owns user MCP servers when plugins are disabled", async () => {
+    await host.close();
+    writeConfig({ echo: { command: "node", args: [STATUS_SERVER] } });
+    host = await AgentHost.create({ dataRoot, pluginsDir: false });
+    expect(await host.toolCatalog()).toHaveProperty("echo");
+    expect(host.mcpHealthSnapshot().echo?.status).toBe("connected");
+    await expect(host.reconnectMcpServer("echo")).resolves.toMatchObject({ status: "connected" });
+
+    const close = vi.spyOn(mcpClientOf(host)!, "close");
+    await host.close();
+    expect(close).toHaveBeenCalledOnce();
+
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+  }, 30_000);
+
+  it("does not start MCP servers when closed during warmup", async () => {
+    await host.close();
+    host = AgentHost.createPhased({ dataRoot, pluginsDir });
+    const reload = vi.spyOn(host, "reloadMcpServers");
+    await host.close();
+    expect(reload).not.toHaveBeenCalled();
+
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+  }, 30_000);
+
+  it("waits for a crash rebuild before closing persistence", async () => {
+    vi.spyOn(internals(host), "scheduleMcpRecovery").mockImplementation(() => {});
+    let release!: () => void;
+    vi.spyOn(internals(host).graphs, "replaceCapabilities").mockReturnValue(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const closePersistence = vi.spyOn(host.persistence, "close");
+
+    internals(host).handleMcpCrash("mcp-status");
+    const closing = host.close();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(closePersistence).not.toHaveBeenCalled();
+
+    release();
+    await closing;
+    expect(closePersistence).toHaveBeenCalledOnce();
+
+    host = await AgentHost.create({ dataRoot, pluginsDir });
   }, 30_000);
 });

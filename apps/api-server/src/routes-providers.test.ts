@@ -355,6 +355,30 @@ describe("provider routes", () => {
       .toEqual({ mode: "all", selected: [] });
   });
 
+  it("DELETE stops the live provider using its removed credentials", async () => {
+    vi.stubEnv("PROBE_KEY", "sk-synthetic");
+    await put("anthropic", { method: "api-key", values: { apiKey: "${PROBE_KEY}" } });
+    await expect(host.agentFor("anthropic:claude-test")).resolves.toBeDefined();
+
+    expect((await app.request("/providers/anthropic", { method: "DELETE" })).status).toBe(200);
+
+    await expect(host.agentFor("anthropic:claude-test")).rejects.toThrow();
+    expect(host.providerConfigs.getConfig("anthropic")).toBeUndefined();
+  });
+
+  it("DELETE of the default model's provider leaves the host usable", async () => {
+    vi.stubEnv("PROBE_KEY", "sk-synthetic");
+    await put("anthropic", { method: "api-key", values: { apiKey: "${PROBE_KEY}" } });
+    const { graphs } = host as unknown as { graphs: { validateModel(id: string): Promise<unknown> } };
+    vi.spyOn(graphs, "validateModel").mockResolvedValue({ available: true });
+    await host.setDefaultModel("anthropic:claude-test");
+
+    expect((await app.request("/providers/anthropic", { method: "DELETE" })).status).toBe(200);
+
+    expect(host.providerConfigs.getDefaultModel()).toBe("anthropic:claude-test");
+    await expect(host.reloadSettings()).resolves.toBeUndefined();
+  });
+
   it("persists model preferences and applies them to the live catalog", async () => {
     vi.spyOn(host, "listModelCatalog").mockImplementation(async (includeDisabled = false) => {
       const models = [
@@ -444,6 +468,26 @@ describe("provider routes", () => {
     expect(models.automatic).toBe("anthropic:claude-sonnet-5");
     const agent = await host.agentFor(undefined);
     expect(agent).toBe(await host.agentFor(undefined));
+  });
+
+  it("keeps rebuilding graphs while the default model's provider has no credentials", async () => {
+    expect((await setDefault("anthropic:claude-opus-5")).status).toBe(200);
+
+    await expect(host.reloadSettings()).resolves.toBeUndefined();
+    expect((await put("ollama", { method: "local", values: {} })).status).toBe(200);
+  });
+
+  it("does not adopt a default whose graph fails to build", async () => {
+    const priorModel = host.modelId;
+    vi.spyOn(host.settings, "get").mockImplementation(() => {
+      throw new Error("settings unreadable");
+    });
+    const res = await setDefault("anthropic:claude-opus-5");
+    vi.mocked(host.settings.get).mockRestore();
+
+    expect(res.status).toBe(400);
+    expect(host.modelId).toBe(priorModel);
+    expect(host.providerConfigs.getDefaultModel()).toBeUndefined();
   });
 
   it("rejects an unknown default and leaves the live default unchanged", async () => {

@@ -1,7 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { delimiter as pathDelimiter } from "node:path";
 import { ToolMessage } from "@langchain/core/messages";
-import { Client } from "@langchain/langgraph-sdk";
 import { PROTOCOL_VERSION } from "@pizza-bot/core";
 import type { StateHistoryOptions } from "@pizza-bot/core";
 import {
@@ -9,7 +8,7 @@ import {
   parseLocalFolderBrowseRoots,
   resolveServerNetworkConfig,
 } from "./index.js";
-import type { AgentHost } from "./agent-host.js";
+import { GraphSpecMissingError, type AgentHost } from "./agent-host.js";
 
 function fakeHost(
   readiness: "warming" | "ready" | "failed" = "ready",
@@ -28,6 +27,7 @@ function fakeHost(
     modelId: "fake:model",
     readiness,
     whenReady: async () => {},
+    threadGraph: async () => host.agent,
     skillsDirectory: async () => null,
     listMcpServers: async () => [],
     listProviders: async () => [
@@ -47,6 +47,7 @@ function fakeHost(
         { provider: "ollama", status: "ready", modelCount: 2, stale: false },
       ],
     }),
+    listDecisionModels: async () => [],
     mcpHealthSnapshot: () => ({}),
     providerConfigs: { getConfig: () => undefined },
     contextWindow: async () => undefined,
@@ -89,6 +90,12 @@ function fakeHost(
       },
     },
     threadStore: {
+      get: (threadId: string) =>
+        threadId === "work-thread"
+          ? { threadId, background: true }
+          : threadId === "graph-thread"
+            ? { threadId, graphId: "digest" }
+            : undefined,
       update: (threadId: string) => ({
         threadId,
         title: "t",
@@ -100,6 +107,7 @@ function fakeHost(
       delete: () => true,
     },
     search: { deleteThread: () => {} },
+    todoService: { holdsWork: () => false },
     triggers: {
       get: () => undefined,
     },
@@ -109,7 +117,7 @@ function fakeHost(
       },
     },
     deleteThread: async () => true,
-    protocolRuns: {
+    runs: {
       start: (
         threadId: string,
         _input: unknown,
@@ -119,12 +127,13 @@ function fakeHost(
           threadId,
           ...(opts?.configurable ? { configurable: opts.configurable } : {}),
         });
-        return { runId: "run-1", threadId };
+        return { run_id: "run-1", thread_id: threadId, kwargs: {} };
       },
-      cancel: () => false,
-      cancelAndWait: async () => ({ accepted: false, settled: false }),
-      async *observe() {},
+      isRunning: () => false,
+      get: () => undefined,
+      list: () => [],
     },
+    isThreadRunning: () => false,
   } as unknown as AgentHost;
   return host;
 }
@@ -172,6 +181,26 @@ describe("api-server: health probe", () => {
           { name: "anthropic", status: "unavailable", modelCount: 0 },
           { name: "ollama", status: "connected", modelCount: 2 },
         ],
+      },
+    });
+  });
+
+  it("GET /status counts a server serving only decision models as connected, but not as chat", async () => {
+    const host = fakeHost();
+    Object.assign(host, {
+      listProviders: async () => [{ id: "llamacpp", label: "llama.cpp", availableWithoutConfig: true }],
+      listModelCatalog: async () => ({
+        models: [],
+        providers: [{ provider: "llamacpp", status: "ready", modelCount: 0, stale: false }],
+      }),
+      listDecisionModels: async () => [{ id: "lev", provider: "llamacpp", displayName: "lev (llama.cpp)" }],
+    });
+    const res = await buildApp(host).request("/status");
+    expect(await res.json()).toMatchObject({
+      inference: {
+        available: false,
+        connected: 1,
+        providers: [{ name: "llamacpp", status: "connected", modelCount: 0, decisionModelCount: 1 }],
       },
     });
   });
@@ -311,13 +340,13 @@ describe("api-server: network safety", () => {
     const app = buildApp(fakeHost("ready", undefined, starts), {
       allowedOrigins: ["https://pizza.example"],
     });
-    const res = await app.request("/threads/victim/commands", {
+    const res = await app.request("/threads/victim/runs", {
       method: "POST",
       headers: {
         origin: "https://evil.example",
         "content-type": "text/plain",
       },
-      body: JSON.stringify({ id: 1, method: "run.start", params: { input: "attack" } }),
+      body: JSON.stringify({ assistant_id: "pizza-bot", input: { messages: [{ role: "user", content: "attack" }] } }),
     });
 
     expect(res.status).toBe(403);
@@ -353,6 +382,25 @@ describe("api-server: network safety", () => {
     );
   });
 
+  it("lets an allowed cross-origin client rejoin a stream with Last-Event-ID and read where its run lives", async () => {
+    const app = buildApp(fakeHost(), { allowedOrigins: ["https://pizza.example"] });
+    const preflight = await app.request("/threads/t1/runs/r1/stream", {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://pizza.example",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "last-event-id",
+      },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-headers")?.toLowerCase()).toContain("last-event-id");
+
+    const res = await app.request("/threads/t1/runs/r1", { headers: { origin: "https://pizza.example" } });
+    const exposed = res.headers.get("access-control-expose-headers")?.toLowerCase() ?? "";
+    expect(exposed).toContain("content-location");
+    expect(exposed).toContain("location");
+  });
+
   it("requires the configured bearer token except for health checks", async () => {
     const app = buildApp(fakeHost(), { apiToken: "correct horse" });
     expect((await app.request("/ping")).status).toBe(200);
@@ -380,9 +428,28 @@ describe("api-server: checkpoint-shaped state surface", () => {
     expect(body.status).toBe("idle");
   });
 
+  it("answers 404 graph_missing, not 500, for a graph thread whose spec is gone", async () => {
+    const host = fakeHost();
+    Object.assign(host, {
+      threadGraph: async () => {
+        throw new GraphSpecMissingError("digest");
+      },
+    });
+    const app = buildApp(host);
+    for (const [method, path] of [
+      ["GET", "/threads/graph-thread/state"],
+      ["GET", "/threads/graph-thread/history"],
+      ["POST", "/threads/graph-thread/history"],
+    ] as const) {
+      const res = await app.request(path, { method, ...(method === "POST" ? { body: "{}" } : {}) });
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ error: "graph_missing" });
+    }
+  });
+
   it("GET /threads/:id/state returns snake_case state", async () => {
     const res = await buildApp(fakeHost()).request("/threads/t1/state");
-    expect(await res.json()).toMatchObject({ thread_id: "t1", checkpoint_id: "chk1", next: [] });
+    expect(await res.json()).toMatchObject({ thread_id: "t1", checkpoint_id: "chk1", next: [], running: false });
   });
 
   it("preserves HITL interrupts in live and historical state", async () => {
@@ -398,21 +465,20 @@ describe("api-server: checkpoint-shaped state surface", () => {
     expect(history[0]?.tasks?.[0]?.interrupts[0]?.id).toBe("approval-2");
   });
 
+  const runBody = (body: Record<string, unknown>) => ({
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ assistant_id: "pizza-bot", ...body }),
+  });
+  const hello = { messages: [{ role: "user", content: "hello" }] };
+
   it("rejects a configurable thread ID that disagrees with the URL", async () => {
     const starts: Array<{ threadId: string; configurable?: Record<string, unknown> }> = [];
     const app = buildApp(fakeHost("ready", undefined, starts));
-    const res = await app.request("/threads/url-thread/commands", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        id: 1,
-        method: "run.start",
-        params: {
-          input: "hello",
-          config: { configurable: { thread_id: "other-thread", model: "test:model" } },
-        },
-      }),
-    });
+    const res = await app.request(
+      "/threads/url-thread/runs",
+      runBody({ input: hello, config: { configurable: { thread_id: "other-thread", model: "test:model" } } }),
+    );
 
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: "thread_id_mismatch" });
@@ -422,18 +488,10 @@ describe("api-server: checkpoint-shaped state surface", () => {
   it("uses the URL thread and strips a matching thread ID from run options", async () => {
     const starts: Array<{ threadId: string; configurable?: Record<string, unknown> }> = [];
     const app = buildApp(fakeHost("ready", undefined, starts));
-    const res = await app.request("/threads/url-thread/commands", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        id: 1,
-        method: "run.start",
-        params: {
-          input: "hello",
-          config: { configurable: { thread_id: "url-thread", model: "test:model" } },
-        },
-      }),
-    });
+    const res = await app.request(
+      "/threads/url-thread/runs",
+      runBody({ input: hello, config: { configurable: { thread_id: "url-thread", model: "test:model" } } }),
+    );
 
     expect(res.status).toBe(200);
     expect(starts).toEqual([
@@ -441,110 +499,32 @@ describe("api-server: checkpoint-shaped state surface", () => {
     ]);
   });
 
-  it("disables reverse-proxy buffering on protocol event streams", async () => {
-    const res = await buildApp(fakeHost()).request("/threads/t1/stream/events", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ channels: ["lifecycle"] }),
-    });
-
-    expect(res.status).toBe(200);
-    expect(res.headers.get("x-accel-buffering")).toBe("no");
-  });
-
-  it("clears awaiting action after accepting an HITL response", async () => {
-    const host = fakeHost();
-    const clearThreadAwaitingAction = vi.fn(async () => {});
-    host.clearThreadAwaitingAction = clearThreadAwaitingAction;
-    const app = buildApp(host);
-
-    const res = await app.request("/threads/t1/commands", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        id: 1,
-        method: "input.respond",
-        params: { response: { interruptId: "approval-1", decisions: [] } },
-      }),
-    });
-
-    expect(res.status).toBe(200);
-    expect(clearThreadAwaitingAction).toHaveBeenCalledWith("t1");
-  });
-
-  it("refuses an unrecognized command method with 422 and an unknown_command envelope", async () => {
+  it.each([
+    ["a decision that is not an object", { resume: { i1: { decisions: [null] } } }],
+    ["an unknown decision", { resume: { i1: { decisions: [{ decision: "deny" }] } } }],
+    ["no decisions in the list", { resume: { i1: { decisions: [] } } }],
+    ["a decision under the wrong key", { resume: { i1: { decisions: [{ type: "reject" }] } } }],
+    ["a bare interrupt id", { resume: { interruptId: "i1" } }],
+  ])("rejects a resume with %s, naming the expected shape", async (_label, command) => {
     const starts: Array<{ threadId: string }> = [];
-    const app = buildApp(fakeHost("ready", undefined, starts));
-    const res = await app.request("/threads/t1/commands", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: 7, method: "pizza.order", params: { toppings: ["pineapple"] } }),
-    });
-
-    expect(res.status).toBe(422);
-    expect(await res.json()).toEqual({
-      type: "error",
-      id: 7,
-      error: "unknown_command",
-      message: 'unknown command method "pizza.order"',
+    const res = await buildApp(fakeHost("ready", undefined, starts)).request("/threads/t1/runs", runBody({ command }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: "invalid_argument",
+      message: expect.stringContaining("{ interruptId, response }"),
     });
     expect(starts).toEqual([]);
   });
 
-  it("refuses an object body with no method as unknown_command", async () => {
-    const res = await buildApp(fakeHost()).request("/threads/t1/commands", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ input: "hello" }),
-    });
-
-    expect(res.status).toBe(422);
-    expect(await res.json()).toMatchObject({ type: "error", id: null, error: "unknown_command" });
-  });
-
-  it.each([
-    ["JSON null", "null"],
-    ["a JSON array", "[]"],
-    ["a JSON string", '"run.start"'],
-    ["unparseable text", "{not json"],
-  ])("rejects %s as invalid_argument instead of crashing", async (_label, body) => {
-    const res = await buildApp(fakeHost()).request("/threads/t1/commands", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body,
-    });
-
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ type: "error", id: null, error: "invalid_argument" });
-  });
-
-  it("keeps the empty 204 for a run.stop with nothing to stop", async () => {
-    const res = await buildApp(fakeHost()).request("/threads/t1/commands", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: 8, method: "run.stop", params: {} }),
-    });
-
-    expect(res.status).toBe(204);
-  });
-
-  it("fails an unknown command in one attempt through the SDK's default retrying transport", async () => {
-    const app = buildApp(fakeHost());
-    const fetchSpy = vi.fn(async (input: string | URL, init?: RequestInit) =>
-      app.request(String(input).replace(/^https?:\/\/[^/]+/, ""), init),
+  it("accepts an answer to a graph thread's pause", async () => {
+    const starts: Array<{ threadId: string }> = [];
+    const host = fakeHost("ready", undefined, starts);
+    const res = await buildApp(host).request(
+      "/threads/graph-thread/runs",
+      runBody({ command: { resume: { i1: "yes" } } }),
     );
-    vi.stubGlobal("fetch", fetchSpy);
-    try {
-      const client = new Client({ apiUrl: "http://pizza.test" });
-      const thread = client.threads.stream("t1", { assistantId: "pizza-bot" });
-
-      await expect(thread.state.fork({ checkpoint_id: "chk1" })).rejects.toThrow(/422/);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-
-    const commandCalls = fetchSpy.mock.calls.filter(([url]) => String(url).endsWith("/threads/t1/commands"));
-    expect(commandCalls).toHaveLength(1);
+    expect(res.status).toBe(200);
+    expect(starts).toHaveLength(1);
   });
 
   it("GET /threads/:id/history returns the checkpoint list (newest-first)", async () => {

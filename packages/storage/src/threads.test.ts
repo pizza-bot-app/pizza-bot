@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseGraphSpec, type GraphSpec } from "@pizza-bot/core";
 import Database from "better-sqlite3";
 import { ThreadStore } from "./threads.js";
 
@@ -128,6 +129,21 @@ describe("ThreadStore: CRUD", () => {
     s.close();
   });
 
+  it("snoozes a waiting thread and drops the snooze once it stops waiting", () => {
+    const s = openThreadStore(tmpDb());
+    s.create({ threadId: "th1" });
+    s.update("th1", { awaitingAction: true });
+    const until = "2030-01-01T09:00:00.000Z";
+    expect(s.update("th1", { snoozedUntil: until })?.snoozedUntil).toBe(until);
+    expect(s.get("th1")?.snoozedUntil).toBe(until);
+    expect(s.list()[0]?.snoozedUntil).toBe(until);
+    expect(s.update("th1", { snoozedUntil: null })?.snoozedUntil).toBeUndefined();
+    s.update("th1", { snoozedUntil: until });
+    expect(s.update("th1", { awaitingAction: false })?.snoozedUntil).toBeUndefined();
+    expect(s.update("th1", { snoozedUntil: until })?.snoozedUntil).toBeUndefined();
+    s.close();
+  });
+
   it("pins and updates a conversation model", () => {
     const s = openThreadStore(tmpDb());
     s.create({ threadId: "th1", modelId: "bedrock:sonnet" });
@@ -209,5 +225,89 @@ describe("ThreadStore: CRUD", () => {
     const store = openThreadStore(file);
     expect(store.get("legacy")?.title).toBe("Existing conversation");
     expect(store.update("legacy", { folderId: "projects" })?.folderId).toBe("projects");
+    expect(store.get("legacy")?.graphId).toBeUndefined();
+    expect(store.create({ threadId: "run", graphId: "triage" }).graphId).toBe("triage");
+    expect(store.update("run", { title: "Triage run" })?.graphId).toBe("triage");
+    expect(store.graphSpec("run")).toBeUndefined();
+    store.pinGraphSpec("run", graphSpec("Triage"));
+    expect(store.graphSpec("run")?.name).toBe("Triage");
+    expect(store.get("legacy")?.agentId).toBeUndefined();
+    expect(store.create({ threadId: "agent", agentId: "researcher" }).agentId).toBe("researcher");
   });
 });
+
+function graphSpec(name: string): GraphSpec {
+  const parsed = parseGraphSpec({
+    id: "triage",
+    name,
+    nodes: [{ id: "greet", type: "transform", set: { text: "hi" } }],
+    edges: [{ from: "start", to: "greet" }, { from: "greet", to: "end" }],
+  });
+  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+  return parsed.spec;
+}
+
+describe("ThreadStore: graph run specs", () => {
+  it("keeps the first spec pinned to a run, across updates and reopening", () => {
+    const file = tmpDb();
+    const first = openThreadStore(file);
+    first.create({ threadId: "run", graphId: "triage" });
+    first.pinGraphSpec("run", graphSpec("Original"));
+    first.pinGraphSpec("run", graphSpec("Edited"));
+    first.update("run", { title: "Renamed" });
+    expect(openThreadStore(file).graphSpec("run")).toEqual(graphSpec("Original"));
+  });
+
+  it("reads a spec pinned before graph specs were versioned as version 1", () => {
+    const file = tmpDb();
+    const s = openThreadStore(file);
+    s.create({ threadId: "run", graphId: "triage" });
+    const { version: _version, ...unversioned } = graphSpec("Original");
+    const raw = new Database(file);
+    openHandles.push(raw);
+    raw.prepare("UPDATE threads SET graph_spec = ? WHERE thread_id = ?").run(JSON.stringify(unversioned), "run");
+    expect(s.graphSpec("run")).toEqual(graphSpec("Original"));
+  });
+
+  it("keeps the spec out of the thread records clients poll", () => {
+    const s = openThreadStore(tmpDb());
+    s.create({ threadId: "run", graphId: "triage" });
+    s.pinGraphSpec("run", graphSpec("Original"));
+    expect(Object.keys(s.get("run")!)).not.toContain("graphSpec");
+    expect(JSON.stringify(s.list())).not.toContain("Original");
+  });
+});
+
+describe("ThreadStore: agent threads", () => {
+  it("keeps a thread's agent fixed across updates", () => {
+    const s = openThreadStore(tmpDb());
+    s.create({ threadId: "th1", agentId: "researcher" });
+    s.update("th1", { title: "Renamed", pinned: true });
+    expect(s.get("th1")).toMatchObject({ agentId: "researcher", title: "Renamed", pinned: true });
+  });
+});
+
+describe("ThreadStore: background threads", () => {
+  it("keeps a check-in thread out of the Inbox list until it awaits the user", () => {
+    const s = openThreadStore(tmpDb());
+    s.create({ threadId: "bg", agentId: "researcher", background: true, todoId: "todo-1" });
+    s.create({ threadId: "chat" });
+    expect(s.list().map((t) => t.threadId)).toEqual(["chat"]);
+    expect(s.get("bg")).toMatchObject({ background: true, todoId: "todo-1", agentId: "researcher" });
+
+    s.update("bg", { awaitingAction: true });
+    expect(s.list().map((t) => t.threadId).sort()).toEqual(["bg", "chat"]);
+
+    s.update("bg", { awaitingAction: false, unread: true });
+    expect(s.list().map((t) => t.threadId)).toEqual(["chat"]);
+  });
+
+  it("lists a Todo's work threads newest first", () => {
+    const s = openThreadStore(tmpDb());
+    s.create({ threadId: "first", graphId: "filer", background: true, todoId: "todo-1" });
+    s.create({ threadId: "other", graphId: "filer", background: true, todoId: "todo-2" });
+    s.create({ threadId: "second", agentId: "researcher", background: true, todoId: "todo-1" });
+    expect(s.listByTodo("todo-1").map((t) => t.threadId)).toEqual(["second", "first"]);
+  });
+});
+

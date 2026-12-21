@@ -32,10 +32,10 @@ export type UIPartLike =
       resultMessageId?: string;
       allowedDecisions?: HitlDecision[];
       /**
-       * DeepAgents resumes batched calls atomically, so one approval card carries
-       * every gated action and one decision applies to the whole batch.
+       * DeepAgents resumes batched calls atomically, so one card carries every
+       * gated action: one decision covers the approvals, and each question gets its own answer.
        */
-      batch?: Array<{ toolName: string; args: unknown }>;
+      batch?: Array<{ toolName: string; args: unknown; allowedDecisions?: HitlDecision[] }>;
     };
 
 /**

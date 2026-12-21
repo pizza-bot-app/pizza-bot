@@ -1,12 +1,15 @@
 import {
   BUILTIN_EVAL_TOOL_DESCRIPTION,
   BUILTIN_EVAL_TOOL_REF,
+  BUILTIN_TOOL_REFS,
   ModelRegistry,
   ModelUnavailableError,
-  projectSkillReadiness,
+  type ModelDescriptor,
+  projectAgentReadiness,
   automaticModelCatalog,
   selectModel,
-  skillMcpServerIds,
+  agentInfoOf,
+  agentMcpServerIds,
   skillInfoOf,
   type AutomaticModelCatalog,
   type McpDependencyState,
@@ -18,15 +21,27 @@ import {
   type RunStatus,
   type RuntimeDeps,
   type ThreadState,
+  type AgentAvailability,
+  type AgentCatalog,
+  type AgentCatalogEntry,
+  type AgentInfo,
   type SkillCatalog,
   type SkillCatalogEntry,
-  type SkillAvailability,
   type SkillInfo,
   type ThreadActivityOutcome,
+  attentionCount,
+  DEFAULT_TITLE,
+  type GraphSpec,
+  type ToolCatalog,
 } from "@pizza-bot/core";
-import { registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
-import type { LangGraphAgent } from "@pizza-bot/runtime-langgraph";
-import type { ProtocolEvent } from "@langchain/langgraph";
+import { createBuiltinProvider, registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
+import {
+  compileGraphSpec,
+  type AgentRootOptions,
+  type LangGraphAgent,
+  type LangGraphThreadGraph,
+} from "@pizza-bot/runtime-langgraph";
+import type { StructuredToolInterface } from "@langchain/core/tools";
 import {
   openPersistence,
   openAppDatabase,
@@ -34,16 +49,20 @@ import {
   TriggerStore,
   ThreadStore,
   FolderStore,
+  TodoStore,
   SearchStore,
   SettingsStore,
   ProviderConfigStore,
   ThreadActivityStore,
+  PushSubscriptionStore,
   CapabilityPreferencesStore,
   LocalFolderStore,
   RunMaintenance,
   TITLE_SYSTEM_PROMPT,
   buildTitleUserMessage,
   isDefaultTitle,
+  messageRole,
+  messageText,
   type AppDatabase,
   type AttachmentStore,
   type IndexableMessage,
@@ -55,16 +74,18 @@ import {
   createPluginHostContract,
   loadBuiltinSkills,
   loadUserSkills,
+  loadUserAgents,
   loadUserMcpServers,
   expandMcpEnvVars,
+  mergeAgentCatalogs,
   mergeSkillCatalogs,
+  migrateSkillToolGrants,
   connectMcpServers,
   mcpEntriesFromRegistry,
   type McpClientPool,
   type McpConnectResult,
   type McpConnectionEvent,
   type LoadedPlugins,
-  type ToolCatalog,
 } from "@pizza-bot/plugin-sdk";
 import { McpHealthMonitor, type McpClientLike } from "./mcp-health-monitor.js";
 import {
@@ -78,29 +99,47 @@ import {
   resolveExternalPluginsDirs,
   resolveBuiltinSkillsDir,
   resolveSkillsDir,
+  resolveAgentsDir,
   resolveMemoriesDir,
+  resolveAgentMemoryDir,
   resolveMcpConfig,
 } from "./plugins-dir.js";
+import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
-import { ProtocolRunManager } from "./protocol-run-manager.js";
+import { RunManager, type RunChunk, type RunEnd } from "./run-manager.js";
+import { GraphRegistry } from "./graph-registry.js";
+import { GraphCatalog } from "./graph-catalog.js";
 import type { ImportedPlugin } from "./plugin-import.js";
-import { protocolRunLauncher } from "./protocol-run-launcher.js";
+import { standardRunLauncher } from "./run-launcher.js";
 import { TriggerService } from "./trigger-service.js";
+import { TodoService, type AgentStatus, type CheckInPause } from "./todo-service.js";
 import { SystemMessage, HumanMessage, type AIMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { GraphManager } from "./graph-manager.js";
+import { isValidVapidSubject, PushNotifier, type PushSend } from "./push-notifications.js";
 import {
+  buildAgentGeneratorPrompt,
   buildSkillGeneratorPrompt,
+  normalizeAgentDraft,
   normalizeSkillDraft,
   parseSkillDraftJson,
+  type AgentDraft,
+  type GeneratorTool,
   type SkillDraft,
-  type SkillGeneratorTool,
 } from "./skill-generator.js";
+import {
+  generateGraphDraft,
+  type GraphDraft,
+  type GraphGeneratorTool,
+} from "./graph-generator.js";
+import { toJsonSchema } from "@langchain/core/utils/json_schema";
 import { getLogger, redactDiagnosticText } from "@pizza-bot/logging";
 
 const mcpLog = getLogger("mcp");
 const LAST_RESORT_MODEL = "bedrock:global.anthropic.claude-sonnet-5";
+const MAX_COMPILED_GRAPHS = 32;
+const FOLLOW_UP_SWEEP_MS = 30_000;
 const PLUGIN_HOST_CONTRACT = createPluginHostContract(apiPackage.version);
 
 function stateAwaitsAction(state: ThreadState): boolean {
@@ -110,15 +149,35 @@ function stateAwaitsAction(state: ThreadState): boolean {
   return (state.tasks ?? []).some((task) => task.interrupts.length > 0);
 }
 
+/** Root and subgraph interrupts, once each: a subagent's pause appears in both. */
+function pendingInterrupts(state: ThreadState): Array<{ id: string; value: unknown }> {
+  const byId = new Map<string, { id: string; value: unknown }>();
+  for (const interrupt of [
+    ...(state.interrupts ?? []),
+    ...(state.tasks ?? []).flatMap((task) => task.interrupts),
+  ]) {
+    if (!byId.has(interrupt.id)) byId.set(interrupt.id, interrupt);
+  }
+  return [...byId.values()];
+}
+
 function interruptIdsOf(state: ThreadState): string[] {
-  return [
-    ...new Set([
-      ...(state.interrupts ?? []).map((interrupt) => interrupt.id),
-      ...(state.tasks ?? []).flatMap((task) =>
-        task.interrupts.map((interrupt) => interrupt.id),
-      ),
-    ]),
-  ];
+  return pendingInterrupts(state).map((interrupt) => interrupt.id);
+}
+
+/** What a paused run waits on: an `ask_user` question, or the gated tools awaiting approval. */
+function pauseOf(interrupts: ReadonlyArray<{ value: unknown }> | undefined): CheckInPause {
+  const tools: string[] = [];
+  for (const pending of interrupts ?? []) {
+    const value = pending.value as { actionRequests?: Array<{ name?: string; args?: { question?: unknown } }> };
+    for (const request of value?.actionRequests ?? []) {
+      if (request.name === "ask_user") {
+        return typeof request.args?.question === "string" ? { question: request.args.question } : {};
+      }
+      if (request.name) tools.push(request.name);
+    }
+  }
+  return tools.length > 0 ? { approval: tools } : {};
 }
 
 function terminalActivityOutcome(
@@ -146,13 +205,22 @@ function threadActivityTitle(
 ): string {
   const title = thread?.title.trim();
   if (title && !isDefaultTitle(title)) return title;
-  return thread?.lastMessage?.trim() || title || "New conversation";
+  return thread?.lastMessage?.trim() || title || DEFAULT_TITLE;
 }
 
 export interface AgentHostOptions {
   dataRoot: string;
   modelId?: string;
   pluginsDir?: string | false;
+  pushSend?: PushSend;
+}
+
+function resolveVapidSubject(env: NodeJS.ProcessEnv = process.env): { subject?: string } {
+  const subject = env.PIZZA_VAPID_SUBJECT?.trim();
+  if (!subject) return {};
+  if (isValidVapidSubject(subject)) return { subject };
+  console.warn("[push] ignoring PIZZA_VAPID_SUBJECT: expected a mailto: or https: URL");
+  return {};
 }
 
 export interface McpServerListEntry {
@@ -165,7 +233,7 @@ export interface McpServerListEntry {
   toolCount: number;
   crashedAt?: string;
   detail?: string;
-  dependentSkills: CapabilitySkillDependency[];
+  dependentAgents: CapabilityAgentDependency[];
 }
 
 export interface McpServerToolInfo {
@@ -173,10 +241,10 @@ export interface McpServerToolInfo {
   description?: string;
 }
 
-export interface CapabilitySkillDependency {
+export interface CapabilityAgentDependency {
   id: string;
   name: string;
-  source: SkillCatalogEntry["source"];
+  source: AgentCatalogEntry["source"];
   pluginName?: string;
   enabled: boolean;
 }
@@ -193,7 +261,7 @@ export class CapabilityDependencyError extends Error {
     super(
       code === "dependency_disabled"
         ? "Required MCP servers must be configured and enabled first."
-        : "Enabled skills depend on this MCP server.",
+        : "Enabled agents depend on this MCP server.",
     );
     this.name = "CapabilityDependencyError";
   }
@@ -238,6 +306,21 @@ function skillPreferenceKey(skill: SkillCatalogEntry): CapabilityPreferenceKey {
     source: skill.pluginName ? `plugin:${skill.pluginName}` : skill.source,
     id: skill.id,
   };
+}
+
+function agentPreferenceKey(agent: AgentCatalogEntry): CapabilityPreferenceKey {
+  return {
+    kind: "agent",
+    source: agent.pluginName ? `plugin:${agent.pluginName}` : agent.source,
+    id: agent.id,
+  };
+}
+
+interface CapabilityProjection {
+  ready: AgentCatalog;
+  availability: AgentAvailability[];
+  skills: SkillCatalog;
+  rootSkills: string[];
 }
 
 function mcpPreferenceKey(
@@ -285,18 +368,55 @@ function sameStringRecord(
   );
 }
 
+interface McpCapabilities {
+  tools: Record<string, unknown>;
+  catalog: ToolCatalog;
+}
+
+type McpCapabilityUpdate = (current: McpCapabilities) => McpCapabilities;
+
+const keepMcpCapabilities: McpCapabilityUpdate = (current) => current;
+
+/** Replaces one server's tools with those `source` holds for it, or drops them. */
+function withMcpServer(
+  current: McpCapabilities,
+  server: string,
+  source?: McpCapabilities,
+): McpCapabilities {
+  const owned = (name: string) => name.startsWith(`mcp:${server}:`);
+  const tools = Object.fromEntries([
+    ...Object.entries(current.tools).filter(([name]) => !owned(name)),
+    ...Object.entries(source?.tools ?? {}).filter(([name]) => owned(name)),
+  ]);
+  const catalog: ToolCatalog = { ...current.catalog };
+  delete catalog[server];
+  const names = source?.catalog[server];
+  if (names) catalog[server] = names;
+  return { tools, catalog };
+}
+
+function mcpElectronRunAsNode(): boolean {
+  const nodePath = process.env.PIZZA_MCP_NODE_PATH;
+  if (!nodePath) return false;
+  // The shell knows which binary it chose; a path comparison can't, because a
+  // macOS sidecar runs from the Helper binary and a dev sidecar from system Node.
+  const flag = process.env.PIZZA_MCP_ELECTRON_RUN_AS_NODE;
+  if (flag !== undefined) return flag === "1";
+  return Boolean(process.versions.electron) && nodePath === process.execPath;
+}
+
 function positiveInt(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function skillProjectionFingerprint(
-  projection: { ready: SkillCatalog; availability: SkillAvailability[] },
+function capabilityProjectionFingerprint(
+  projection: CapabilityProjection,
   catalog: ToolCatalog,
 ): string {
-  const grantedTools = [...projection.ready.values()].map((skill) => ({
-    id: skill.id,
-    servers: skill.declaredTools
+  const grantedTools = [...projection.ready.values()].map((agent) => ({
+    id: agent.id,
+    servers: agent.declaredTools
       .filter((ref) => ref.startsWith("mcp:"))
       .map((ref) => ref.split(":")[1]!)
       .filter((server, index, servers) => servers.indexOf(server) === index)
@@ -305,6 +425,8 @@ function skillProjectionFingerprint(
   return JSON.stringify({
     availability: projection.availability,
     grantedTools,
+    skills: [...projection.skills.keys()],
+    rootSkills: projection.rootSkills,
   });
 }
 
@@ -329,18 +451,44 @@ function toolDescription(tool: unknown, fallback: string): string {
     : fallback;
 }
 
+function toolInputSchema(tool: unknown): unknown {
+  if (!tool || typeof tool !== "object" || !("schema" in tool)) return undefined;
+  try {
+    return toJsonSchema((tool as { schema: Parameters<typeof toJsonSchema>[0] }).schema);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A graph thread's spec was deleted or no longer parses. */
+export class GraphSpecMissingError extends Error {
+  constructor(graphId: string) {
+    super(`Graph ${graphId} does not exist or does not parse.`);
+    this.name = "GraphSpecMissingError";
+  }
+}
+
 export class AgentHost {
-  readonly protocolRuns: ProtocolRunManager;
+  readonly runs: RunManager;
 
   readonly triggers: TriggerStore;
   readonly triggerService: TriggerService;
+  readonly graphRegistry: GraphRegistry;
+  readonly graphCatalog: GraphCatalog;
+  /** Keyed by spec contents, least recently used first: paused runs keep older versions of a graph alive. */
+  private readonly compiledGraphs = new Map<string, LangGraphThreadGraph>();
 
   readonly threadStore: ThreadStore;
   readonly folderStore: FolderStore;
+  readonly todoStore: TodoStore;
+  readonly todoService: TodoService;
+  private followUpTimer: ReturnType<typeof setInterval> | undefined;
   readonly search: SearchStore;
   readonly settings: SettingsStore;
   readonly providerConfigs: ProviderConfigStore;
   readonly threadActivity: ThreadActivityStore;
+  readonly pushNotifications: PushNotifier;
+  readonly pushSubscriptions: PushSubscriptionStore;
   readonly capabilityPreferences: CapabilityPreferencesStore;
   readonly localFolders: LocalFolderStore;
   modelId: string;
@@ -355,11 +503,14 @@ export class AgentHost {
 
   private skillsDir?: string | false;
   private memoriesDir?: string | false;
+  private agentMemoryDir?: string | false;
   private builtinSkills?: SkillCatalog;
   private pluginSkills?: SkillCatalog;
   private skillInventory: SkillCatalog = new Map();
-  private skillAvailability: SkillAvailability[] = [];
-  private appliedSkillProjection = "";
+  private agentsDir?: string | false;
+  private pluginAgents?: AgentCatalog;
+  private agentInventory: AgentCatalog = new Map();
+  private appliedCapabilityProjection = "";
   private mcpConfigPath?: string | false;
   private pluginMcpServers?: Record<string, McpServerEntry>;
   private providerMcpEnv?: Record<string, string>;
@@ -372,11 +523,10 @@ export class AgentHost {
   private readonly mcpLifecycle = new Map<string, McpLifecycleState>();
   private mcpTools: Record<string, unknown> = {};
   private mcpCatalog: ToolCatalog = {};
-  private pendingMcpCapabilities: {
-    tools: Record<string, unknown>;
-    catalog: ToolCatalog;
-  } | undefined;
+  private mcpClient?: McpClientPool | undefined;
+  private pendingMcpCapabilities: McpCapabilityUpdate | undefined;
   private mcpCapabilityUpdates: Promise<void> = Promise.resolve();
+  private mcpCapabilityApplies: Promise<void> = Promise.resolve();
   private mcpCapabilityDrainScheduled = false;
   private mcpReloads: Promise<void> = Promise.resolve();
   private readonly mcpRetirements = new Set<Promise<void>>();
@@ -391,31 +541,102 @@ export class AgentHost {
     appDbPath: string,
     attachmentsDir: string | false,
     warm: (host: AgentHost) => Promise<GraphManager>,
+    pushSend: PushSend | undefined,
   ) {
-    this.protocolRuns = new ProtocolRunManager((input, opts) => this.streamProtocolReady(input, opts));
+    this.runs = new RunManager((input, opts) => this.streamRunReady(input, opts));
     // All app stores share one SQLite handle and one close owner.
     this.appDb = openAppDatabase(appDbPath, attachmentsDir || undefined);
     this.triggers = this.appDb.triggers;
     this.threadStore = this.appDb.threadStore;
     this.folderStore = this.appDb.folders;
+    this.todoStore = this.appDb.todos;
     this.search = this.appDb.search;
     this.settings = this.appDb.settings;
     this.providerConfigs = this.appDb.providerConfigs;
     this.threadActivity = this.appDb.threadActivity;
+    this.pushSubscriptions = this.appDb.pushSubscriptions;
+    this.pushNotifications = new PushNotifier({
+      subscriptions: this.pushSubscriptions,
+      activity: this.threadActivity,
+      ...(pushSend ? { send: pushSend } : {}),
+      ...resolveVapidSubject(),
+      badgeCount: () => attentionCount(this.threadStore.list(1000), this.todoService.list()),
+    });
+    this.pushNotifications.start();
     this.capabilityPreferences = this.appDb.capabilityPreferences;
     this.localFolders = this.appDb.localFolders;
     this.explicitModelId = explicitModelId ?? process.env.PIZZA_MODEL ?? null;
     this.modelId = this.selectDefaultModel();
     if (this.appDb.attachments) this.attachments = this.appDb.attachments;
-    this.triggerService = new TriggerService(protocolRunLauncher(this.protocolRuns), this.triggers, {
-      isEnabled: () => this.settings.get().enableAutomations,
+    this.graphRegistry = new GraphRegistry(resolveLayout(dataRoot).graphsDir);
+    this.graphCatalog = new GraphCatalog(this.graphRegistry, async () => {
+      await this.warmup.catch(() => {});
+      return this.pluginsImpl?.graphs;
+    });
+    this.triggerService = new TriggerService(standardRunLauncher(this.runs), this.triggers, {
+      awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
+      bindAgent: (threadId, agentId) => {
+        this.threadStore.ensure({ threadId, agentId, source: "trigger" });
+      },
+      todoCheckIn: (trigger, occurrence) => this.todoService.resolveCheckIn(trigger, occurrence),
+      todoCheckInCutOff: (todoId, threadId, note, earlierProcess) =>
+        this.todoService.recordCutOff(todoId, threadId, note, earlierProcess),
+    });
+    this.todoService = new TodoService({
+      todos: this.todoStore,
+      threads: this.threadStore,
+      triggers: this.triggers,
+      scheduler: () => this.triggerService,
+      // Until its end is recorded, a paused check-in has not yet marked its thread as waiting.
+      isRunning: (threadId) => this.isThreadRunning(threadId) || this.endingRuns.has(threadId),
+      cancelRun: (threadId) => {
+        this.runs.cancel(threadId);
+      },
+      agentStatus: (agentId) => this.agentStatus(agentId),
+      readyAgents: () =>
+        (this.graphs?.agentAvailability() ?? [])
+          .filter((state) => state.status === "ready")
+          .flatMap((state) => {
+            const status = this.agentStatus(state.id);
+            return status ? [{ id: state.id, ...status }] : [];
+          }),
+      announce: (threadId) => {
+        const messageId = `msg_${randomUUID()}`;
+        this.threadActivity.append({
+          eventId: `${threadId}:${messageId}`,
+          threadId,
+          runId: messageId,
+          outcome: "message",
+          interruptIds: [],
+          threadTitle: threadActivityTitle(this.threadStore.get(threadId)),
+        });
+      },
+      readMessages: async (threadId) => {
+        await this.warmup;
+        const state = await (await this.threadGraph(threadId)).getState(threadId);
+        const messages = (state.values as { messages?: IndexableMessage[] } | undefined)?.messages ?? [];
+        return messages.flatMap((message) => {
+          const role = messageRole(message);
+          const text = messageText(message).trim();
+          if (!text || (role !== "human" && role !== "ai")) return [];
+          return [{ role: role === "human" ? ("user" as const) : ("assistant" as const), text }];
+        });
+      },
+      deleteThreads: (threadIds) => {
+        for (const threadId of threadIds) {
+          this.deleteThread(threadId).catch((error: unknown) => {
+            console.warn(`[todos] removing work thread ${threadId} failed:`, error);
+          });
+        }
+      },
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     this.runMaintenance = new RunMaintenance({
       threadStore: this.threadStore,
       search: this.search,
       getMessages: async (threadId) => {
         await this.warmup;
-        const state = await this.agent.getState(threadId);
+        const state = await (await this.threadGraph(threadId)).getState(threadId);
         return (state.values as { messages?: IndexableMessage[] } | undefined)?.messages ?? [];
       },
       generateTitle: async (userMessage, assistantMessage) => {
@@ -430,52 +651,95 @@ export class AgentHost {
       },
       log: (m) => console.log(m),
     });
-    this.protocolEndUnsub = this.protocolRuns.onEnd(({ threadId, runId, status, inputType }) => {
+    const recordRunEnd = ({ threadId, runId, status, inputType, error, staleResume }: RunEnd) => {
+      // A refused stale answer changed nothing; the client reloads the pause that is still pending.
+      if (staleResume) return;
       const outcome = terminalActivityOutcome(status);
       if (!outcome) return;
+      this.endingRuns.set(threadId, (this.endingRuns.get(threadId) ?? 0) + 1);
+      if (status === "cancelled" && this.closing) {
+        const cut = this.threadStore.get(threadId);
+        if (cut?.background && cut.todoId) {
+          this.todoService.recordCutOff(cut.todoId, threadId, "The app closed before this check-in finished.");
+        }
+      }
       void this.queueThreadMaintenance(threadId, async () => {
         let interruptIds: string[] = [];
+        let released = false;
         try {
           // The checkpoint already contains the pending interrupt. Reindexing only
           // persists sidebar metadata, making the paused thread discoverable again.
           if (status === "interrupted") {
             interruptIds = await this.readThreadInterruptIds(threadId);
             this.threadStore.ensure({ threadId });
-            this.threadStore.update(threadId, { unread: true, awaitingAction: true });
+            const background = this.threadStore.get(threadId)?.background;
+            if (background && !this.todoService.holdsWork(threadId)) {
+              // Taken back, reassigned, or completed while it ran: nobody should answer this pause.
+              released = true;
+              this.todoService.releasePause(threadId);
+              this.threadStore.update(threadId, { awaitingAction: false });
+              await this.runMaintenance.reindexThread(threadId);
+              return;
+            }
+            // A paused check-in is listed as waiting; only its updates and failures are news.
+            this.threadStore.update(threadId, { awaitingAction: true, ...(background ? {} : { unread: true }) });
+            if (background) {
+              await this.isolated("record a check-in pause", async () => {
+                const state = await (await this.threadGraph(threadId)).getState(threadId);
+                this.todoService.recordPause(threadId, pauseOf(pendingInterrupts(state)));
+              });
+            }
             await this.runMaintenance.reindexThread(threadId);
             return;
           }
+          const ended = this.threadStore.get(threadId);
+          if (ended?.background) {
+            if (status === "error" || status === "timeout") {
+              await this.isolated("record a failed check-in", async () =>
+                this.todoService.recordFailure(threadId, error ?? (status === "timeout" ? "The check-in timed out." : "The check-in failed.")),
+              );
+            }
+          }
           await this.runMaintenance.onRunEnd(threadId);
-          const awaitingAction = await this.readThreadAwaitingAction(
-            threadId,
-            inputType === "resume",
-          );
+          // A work thread whose Todo moved on keeps no pause the user could answer.
+          const awaitingAction =
+            ended?.background && !this.todoService.holdsWork(threadId)
+              ? false
+              : await this.readThreadAwaitingAction(threadId, inputType === "resume");
           // Maintenance creates a missing thread row; unread marking must follow it.
-          // Cancelled runs produce no result worth marking unread.
-          if (status === "success" || status === "error") {
+          // Cancelled runs produce no result worth marking unread. A check-in's news is
+          // its Todo's unread mark (notify_user, or a recorded failure), not its thread's.
+          if (!ended?.background && (status === "error" || status === "success")) {
             this.threadStore.update(threadId, { unread: true, awaitingAction });
           } else {
             this.threadStore.update(threadId, { awaitingAction });
           }
         } finally {
-          const threadTitle = threadActivityTitle(
-            this.threadStore.get(threadId),
-          );
-          this.threadActivity.append({
-            eventId: `${threadId}:${runId}`,
-            threadId,
-            runId,
-            outcome,
-            interruptIds,
-            threadTitle,
-          });
+          const ending = (this.endingRuns.get(threadId) ?? 1) - 1;
+          if (ending > 0) this.endingRuns.set(threadId, ending);
+          else this.endingRuns.delete(threadId);
+          const thread = this.threadStore.get(threadId);
+          // A check-in that finished on its own is not news; one waiting on the user is.
+          if (thread?.background && outcome !== "interrupted" && !this.closing) this.todoService.runEnded(threadId);
+          if (!released && (!thread?.background || outcome === "interrupted")) {
+            this.threadActivity.append({
+              eventId: `${threadId}:${runId}`,
+              threadId,
+              runId,
+              outcome,
+              interruptIds,
+              threadTitle: threadActivityTitle(thread),
+            });
+          }
         }
       });
-    });
+    };
+    this.runEndUnsub = this.runs.onEnd(recordRunEnd);
     this.warmup = warm(this).then(
       (graphs) => {
         this.graphs = graphs;
         this.readinessState = "ready";
+        if (this.closing) return;
         this.initialMcpStartup = this.reloadMcpServers().catch((err) => {
           console.error("[mcp] initial background startup failed:", err);
         });
@@ -487,7 +751,9 @@ export class AgentHost {
     );
   }
 
-  private readonly protocolEndUnsub: () => void;
+  private readonly runEndUnsub: () => void;
+  /** Runs per thread whose end is still being recorded. */
+  private readonly endingRuns = new Map<string, number>();
   private readonly runMaintenance: RunMaintenance;
   private readonly maintenanceByThread = new Map<string, Promise<void>>();
   private readonly pendingDeletes = new Map<string, Promise<boolean>>();
@@ -511,7 +777,7 @@ export class AgentHost {
   private async deleteThreadResources(threadId: string): Promise<boolean> {
     let releaseRunDeletion = this.deletionFences.get(threadId);
     if (!releaseRunDeletion) {
-      releaseRunDeletion = await this.protocolRuns.beginThreadDeletion(threadId);
+      releaseRunDeletion = await this.runs.beginThreadDeletion(threadId);
       this.deletionFences.set(threadId, releaseRunDeletion);
     }
     let completed = false;
@@ -520,7 +786,10 @@ export class AgentHost {
       this.attachments?.deleteByThread(threadId);
       this.threadActivity.deleteByThread(threadId);
       const deleted = this.threadStore.delete(threadId);
+      // Startup recovery would otherwise relaunch a paused trigger run on the deleted thread.
+      this.triggers.killWaitingOccurrencesForThread(threadId, "thread deleted", new Date().toISOString());
       this.search.deleteThread(threadId);
+      this.todoStore.forgetThread(threadId);
       // SqliteSaver.deleteThread skips its lazy schema setup on an unopened database.
       await this.persistence.checkpointer.getTuple({
         configurable: { thread_id: threadId, checkpoint_ns: "" },
@@ -563,9 +832,10 @@ export class AgentHost {
     ]);
   }
 
-  async clearThreadAwaitingAction(threadId: string): Promise<void> {
+  async clearThreadAwaitingAction(threadId: string, answer?: unknown): Promise<void> {
     await this.queueThreadMaintenance(threadId, async () => {
       this.threadStore.update(threadId, { awaitingAction: false });
+      if (answer !== undefined) this.todoService.recordAnswer(threadId, answer);
     });
   }
 
@@ -585,16 +855,20 @@ export class AgentHost {
     threadId: string,
     resumeFallback: boolean,
   ): Promise<boolean> {
+    const thread = this.threadStore.get(threadId);
+    const recorded = resumeFallback || (thread?.awaitingAction ?? false);
+    // The assistant's graph, which reads an unready agent's thread, cannot see its pending approvals.
+    if (thread?.agentId && !this.graphs?.hasRootAgent(thread.agentId)) return recorded;
     try {
-      return stateAwaitsAction(await this.agent.getState(threadId));
+      return stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId));
     } catch {
-      return resumeFallback || (this.threadStore.get(threadId)?.awaitingAction ?? false);
+      return recorded;
     }
   }
 
   private async readThreadInterruptIds(threadId: string): Promise<string[]> {
     try {
-      return interruptIdsOf(await this.agent.getState(threadId));
+      return interruptIdsOf(await (await this.threadGraph(threadId)).getState(threadId));
     } catch {
       return [];
     }
@@ -622,23 +896,36 @@ export class AgentHost {
 
   async skillCatalog(): Promise<SkillInfo[]> {
     await this.warmup;
-    const states = new Map(this.skillAvailability.map((state) => [state.id, state]));
-    const servers = new Map((await this.listMcpServers()).map((server) => [server.id, server]));
+    const usedBy = this.skillClaims();
     return [...this.skillInventory.values()].map((skill) => {
-      const enabled = this.skillEnabled(skill);
-      const state = states.get(skill.id);
+      const agents = usedBy.get(skill.id);
       return {
         ...skillInfoOf(skill),
+        enabled: this.skillEnabled(skill),
+        ...(agents ? { usedBy: agents } : {}),
+      };
+    });
+  }
+
+  async agentCatalog(): Promise<AgentInfo[]> {
+    await this.warmup;
+    const states = new Map(
+      (this.graphs?.agentAvailability() ?? []).map((state) => [state.id, state]),
+    );
+    const servers = new Map((await this.listMcpServers()).map((server) => [server.id, server]));
+    return [...this.agentInventory.values()].map((agent) => {
+      const enabled = this.agentEnabled(agent);
+      const state = states.get(agent.id);
+      return {
+        ...agentInfoOf(agent),
         enabled,
         status: enabled ? state?.status ?? "unavailable" : "disabled",
         ...(!enabled
           ? { statusDetail: "Disabled" }
-          : state
-          ? {
-              ...(state.detail ? { statusDetail: state.detail } : {}),
-            }
-          : {}),
-        mcpDependencies: skillMcpServerIds(skill).map((id) => {
+          : state?.detail
+            ? { statusDetail: state.detail }
+            : {}),
+        mcpDependencies: agentMcpServerIds(agent).map((id) => {
           const server = servers.get(id);
           return server
             ? { id, enabled: server.enabled, status: server.status }
@@ -648,9 +935,35 @@ export class AgentHost {
     });
   }
 
+  async agentsDirectory(): Promise<string | false> {
+    await this.warmup;
+    return this.agentsDir ?? false;
+  }
+
+  async agentDefinition(id: string): Promise<AgentCatalogEntry | undefined> {
+    await this.warmup;
+    return this.agentInventory.get(id);
+  }
+
+  /** Skill id → ids of every installed agent that mounts it, enabled or not. */
+  private skillClaims(): Map<string, string[]> {
+    const claims = new Map<string, string[]>();
+    for (const agent of this.agentInventory.values()) {
+      for (const skill of agent.skills) claims.set(skill, [...(claims.get(skill) ?? []), agent.id]);
+    }
+    return claims;
+  }
+
   async skillsDirectory(): Promise<string | false> {
     await this.warmup;
     return this.skillsDir ?? false;
+  }
+
+  /** Where one agent's private notes live, whether or not Memory is on in Settings. */
+  async agentMemoryFile(agentId: string): Promise<string | undefined> {
+    await this.warmup;
+    if (!this.agentMemoryDir || !/^[a-z0-9][a-z0-9_-]*$/i.test(agentId)) return undefined;
+    return join(this.agentMemoryDir, agentId, "AGENTS.md");
   }
 
   async memoriesDirectory(): Promise<string | false> {
@@ -664,37 +977,51 @@ export class AgentHost {
     return this.skillInventory.get(id);
   }
 
-  // Without a stored preference a skill follows its MCP servers, so a server that
-  // ships disabled takes its skills with it until the user turns it on.
   private skillEnabled(skill: SkillCatalogEntry): boolean {
+    return this.capabilityPreferences.get(skillPreferenceKey(skill)) ?? true;
+  }
+
+  // Without a stored preference an agent follows its MCP servers, so a server that
+  // ships disabled takes its agents with it until the user turns it on.
+  private agentEnabled(agent: AgentCatalogEntry): boolean {
     return (
-      this.capabilityPreferences.get(skillPreferenceKey(skill)) ??
-      !skillMcpServerIds(skill).some(
+      this.capabilityPreferences.get(agentPreferenceKey(agent)) ??
+      !agentMcpServerIds(agent).some(
         (id) => this.mcpLifecycle.get(id)?.status === "disabled",
       )
     );
   }
 
-  private dependentSkills(serverId: string): CapabilitySkillDependency[] {
-    return [...this.skillInventory.values()]
-      .filter((skill) => skillMcpServerIds(skill).includes(serverId))
-      .map((skill) => ({
-        id: skill.id,
-        name: skill.name,
-        source: skill.source,
-        ...(skill.pluginName ? { pluginName: skill.pluginName } : {}),
-        enabled: this.skillEnabled(skill),
+  private dependentAgents(serverId: string): CapabilityAgentDependency[] {
+    return [...this.agentInventory.values()]
+      .filter((agent) => agentMcpServerIds(agent).includes(serverId))
+      .map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        source: agent.source,
+        ...(agent.pluginName ? { pluginName: agent.pluginName } : {}),
+        enabled: this.agentEnabled(agent),
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
   async generateSkillDraft(prompt: string): Promise<SkillDraft> {
     await this.warmup;
+    const model = await this.graphs!.buildDefaultModel();
+    const reply = (await model.invoke([
+      new SystemMessage(buildSkillGeneratorPrompt()),
+      new HumanMessage(prompt),
+    ])) as AIMessage;
+    return normalizeSkillDraft(parseSkillDraftJson(aiMessageText(reply)));
+  }
+
+  async generateAgentDraft(prompt: string): Promise<AgentDraft> {
+    await this.warmup;
     await this.initialMcpStartup;
     const model = await this.graphs!.buildDefaultModel();
 
     const catalog = await this.toolCatalog();
-    const tools: SkillGeneratorTool[] = [
+    const tools: GeneratorTool[] = [
       {
         ref: BUILTIN_EVAL_TOOL_REF,
         description: BUILTIN_EVAL_TOOL_DESCRIPTION,
@@ -715,11 +1042,51 @@ export class AgentHost {
     ];
 
     const reply = (await model.invoke([
-      new SystemMessage(buildSkillGeneratorPrompt(tools)),
+      new SystemMessage(buildAgentGeneratorPrompt(tools)),
       new HumanMessage(prompt),
     ])) as AIMessage;
 
-    return normalizeSkillDraft(parseSkillDraftJson(aiMessageText(reply)), tools);
+    return normalizeAgentDraft(parseSkillDraftJson(aiMessageText(reply)), tools);
+  }
+
+  async generateGraphDraft(prompt: string): Promise<GraphDraft> {
+    await this.warmup;
+    await this.initialMcpStartup;
+    const model = await this.graphs!.buildDefaultModel();
+
+    const catalog = await this.toolCatalog();
+    const tools: GraphGeneratorTool[] = Object.entries(catalog).flatMap(([server, names]) =>
+      names.map((name) => {
+        const ref = `mcp:${server}:${name}`;
+        const inputSchema = toolInputSchema(this.mcpTools[ref]);
+        return {
+          ref,
+          description: toolDescription(this.mcpTools[ref], name),
+          ...(inputSchema === undefined ? {} : { inputSchema }),
+        };
+      }),
+    );
+    const ready = new Set(
+      (this.graphs?.agentAvailability() ?? []).filter((s) => s.status === "ready").map((s) => s.id),
+    );
+    const agents = [...this.agentInventory.values()]
+      .filter((agent) => this.agentEnabled(agent) && ready.has(agent.id))
+      .map(({ id, name, description }) => ({ id, name, description }));
+    const decisionModels = (await this.graphs!.decisionModels()).map((model) => ({
+      id: `${model.provider}:${model.id}`,
+      displayName: model.displayName,
+    }));
+    const listing = await this.graphRegistry.list();
+    const takenIds = new Set([
+      ...listing.graphs.map((graph) => graph.id),
+      ...listing.invalid.map(({ file }) => file.replace(/\.json$/, "")),
+    ]);
+
+    return generateGraphDraft(
+      async (messages) => aiMessageText((await model.invoke(messages)) as AIMessage),
+      prompt,
+      { tools, agents, decisionModels, takenIds },
+    );
   }
 
   get plugins(): LoadedPlugins | undefined {
@@ -732,7 +1099,22 @@ export class AgentHost {
 
   async startAutomations(): Promise<void> {
     await this.whenInitialMcpSettled();
-    if (!this.closing) this.triggerService.start();
+    if (this.closing) return;
+    this.triggerService.start();
+    this.followUpTimer ??= setInterval(() => {
+      if (!this.closing) void this.isolated("wake Todos with pending work", () => this.todoService.sweepPendingWakes());
+    }, FOLLOW_UP_SWEEP_MS);
+    this.followUpTimer.unref();
+    void this.isolated("wake Todos with pending work", () => this.todoService.sweepPendingWakes());
+  }
+
+  /** Runs a Todo side step of run-end handling so its failure cannot skip the rest. */
+  private async isolated(what: string, step: () => Promise<void> | void): Promise<void> {
+    try {
+      await step();
+    } catch (error) {
+      console.warn(`[todos] failed to ${what}:`, error);
+    }
   }
 
   private async whenInitialMcpSettled(): Promise<void> {
@@ -740,9 +1122,138 @@ export class AgentHost {
     await this.initialMcpStartup;
   }
 
-  private async *streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent> {
+  /** Whether the thread has a run pending or in progress. */
+  isThreadRunning(threadId: string): boolean {
+    return this.runs.isRunning(threadId);
+  }
+
+  private async *streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk> {
+    const target = await this.runTarget(input, opts);
+    yield* target.graph.streamRun(input, target.opts);
+  }
+
+  /** The graph a run executes on, with the configurable keys that only select it removed. */
+  private async runTarget(
+    input: RunInput,
+    opts: RunOptions,
+  ): Promise<{ graph: LangGraphThreadGraph; opts: RunOptions }> {
+    const requestedGraph = opts.configurable?.graph_id;
+    const graphId =
+      typeof requestedGraph === "string" && requestedGraph.length > 0
+        ? requestedGraph
+        : this.threadStore.get(opts.threadId)?.graphId;
+    if (graphId) return this.graphRunTarget(graphId, input, opts);
     const { agent, cleaned } = await this.resolveTurn(opts);
-    yield* agent.streamProtocol(input, cleaned);
+    return { graph: agent, opts: cleaned };
+  }
+
+  /**
+   * An agent thread's graph, on the thread's model. Only an agent that is missing or
+   * not ready reads through the assistant; any other failure surfaces, since the
+   * assistant's graph cannot see the agent's pending approvals.
+   */
+  private async agentThreadGraph(
+    agentId: string,
+    background: boolean,
+    modelId: string | undefined,
+  ): Promise<LangGraphThreadGraph> {
+    if (!this.graphs!.hasRootAgent(agentId)) return this.agent;
+    return (await this.graphs!.rootAgentFor(agentId, modelId, this.todoTools(background))).agent;
+  }
+
+  private todoTools(background: boolean): AgentRootOptions {
+    return background ? { ambient: this.todoService } : { ownedTodos: this.todoService };
+  }
+
+  /** Enabled agents only, with whether they can run now. */
+  private agentStatus(agentId: string): AgentStatus | undefined {
+    const state = this.graphs?.agentAvailability().find((candidate) => candidate.id === agentId);
+    const definition = this.agentInventory.get(agentId);
+    if (!state || !definition) return undefined;
+    return {
+      name: state.name,
+      description: definition.description,
+      ready: state.status === "ready",
+      ...(state.detail ? { detail: state.detail } : {}),
+    };
+  }
+
+  private async graphRunTarget(
+    graphId: string,
+    input: RunInput,
+    opts: RunOptions,
+  ): Promise<{ graph: LangGraphThreadGraph; opts: RunOptions }> {
+    const thread = this.threadStore.get(opts.threadId);
+    // A thread's checkpoints belong to one graph; another graph would misread them.
+    if (thread && thread.graphId !== graphId) {
+      throw new Error(`Thread ${opts.threadId} does not run graph ${graphId}.`);
+    }
+    // Created before anything can fail: run-end maintenance would otherwise create a
+    // row without the graph, and recovery could never use the thread.
+    if (!thread) {
+      this.threadStore.create({
+        threadId: opts.threadId,
+        graphId,
+        title: graphId,
+        source: opts.configurable?.source === "trigger" ? "trigger" : "user",
+      });
+    }
+    await this.warmup;
+    if ("messages" in input) {
+      throw new Error("A graph run accepts graph input or a resume, not chat messages.");
+    }
+    const spec = await this.runSpec(opts.threadId, graphId);
+    const graph = this.compiledGraph(spec);
+    if (!thread) this.threadStore.update(opts.threadId, { title: spec.name });
+    if ("graphInput" in input) this.threadStore.pinGraphSpec(opts.threadId, spec);
+    const cleaned = { ...opts };
+    if (opts.configurable) {
+      const { graph_id: _graphId, model: _model, ...rest } = opts.configurable;
+      cleaned.configurable = rest;
+    }
+    return { graph, opts: cleaned };
+  }
+
+  /** The graph whose checkpoints a thread holds: its graph run, its agent, or the assistant. */
+  async threadGraph(threadId: string): Promise<LangGraphThreadGraph> {
+    await this.warmup;
+    const thread = this.threadStore.get(threadId);
+    if (thread?.graphId) return this.compiledGraph(await this.runSpec(threadId, thread.graphId));
+    if (thread?.agentId) return this.agentThreadGraph(thread.agentId, thread.background === true, thread.modelId);
+    return this.agent;
+  }
+
+  /** The spec a graph thread runs; undefined for other threads and for a spec that is gone. */
+  async threadGraphSpec(threadId: string): Promise<GraphSpec | undefined> {
+    const graphId = this.threadStore.get(threadId)?.graphId;
+    if (!graphId) return undefined;
+    return this.threadStore.graphSpec(threadId) ?? (await this.graphCatalog.get(graphId));
+  }
+
+  private async runSpec(threadId: string, graphId: string): Promise<GraphSpec> {
+    const spec = await this.threadGraphSpec(threadId);
+    if (!spec) throw new GraphSpecMissingError(graphId);
+    return spec;
+  }
+
+  private compiledGraph(spec: GraphSpec): LangGraphThreadGraph {
+    const fingerprint = JSON.stringify(spec);
+    const graph =
+      this.compiledGraphs.get(fingerprint) ??
+      compileGraphSpec(spec, {
+        ...(this.persistence.checkpointer ? { checkpointer: this.persistence.checkpointer } : {}),
+        agentFor: async (modelId, agentId) =>
+          agentId ? (await this.graphs!.rootAgentFor(agentId, modelId ?? this.modelId)).agent : this.agentFor(modelId),
+        modelFor: (modelId) => this.graphs!.buildModel(modelId ?? this.modelId),
+        decisionModelFor: (modelId) => this.graphs!.decisionModel(modelId),
+        tool: (ref) => this.mcpTools[ref] as StructuredToolInterface | undefined,
+      });
+    this.compiledGraphs.delete(fingerprint);
+    this.compiledGraphs.set(fingerprint, graph);
+    if (this.compiledGraphs.size > MAX_COMPILED_GRAPHS) {
+      this.compiledGraphs.delete(this.compiledGraphs.keys().next().value!);
+    }
+    return graph;
   }
 
   private async resolveTurn(
@@ -754,9 +1265,15 @@ export class AgentHost {
       typeof requestedModel === "string" && requestedModel.length > 0
         ? requestedModel
         : undefined;
-    const pinnedModel = this.threadStore.get(opts.threadId)?.modelId;
-    const modelId = explicitModel ?? pinnedModel ?? this.modelId;
-    const agent = await this.agentFor(modelId);
+    const existing = this.threadStore.get(opts.threadId);
+    const requestedModelId = explicitModel ?? existing?.modelId ?? this.modelId;
+    const { agent, modelId } = existing?.agentId
+      ? await this.graphs!.rootAgentFor(
+          existing.agentId,
+          requestedModelId,
+          this.todoTools(existing.background === true),
+        )
+      : { agent: await this.agentFor(requestedModelId), modelId: requestedModelId };
     const thread = this.threadStore.ensure({ threadId: opts.threadId, modelId });
     if (thread.modelId !== modelId) {
       this.threadStore.update(opts.threadId, { modelId });
@@ -770,14 +1287,14 @@ export class AgentHost {
     return { agent, cleaned };
   }
 
-  async listModels(includeDisabled = false): Promise<Array<{ id: string; displayName: string; provider: string }>> {
-    await this.warmup;
-    return this.graphs!.listModels(includeDisabled);
-  }
-
   async listModelCatalog(includeDisabled = false, refresh = false) {
     await this.warmup;
     return this.graphs!.listModelCatalog(includeDisabled, refresh);
+  }
+
+  async listDecisionModels(): Promise<ModelDescriptor[]> {
+    await this.warmup;
+    return this.graphs!.decisionModels();
   }
 
   async listProviders(): Promise<ProviderInfo[]> {
@@ -852,19 +1369,21 @@ export class AgentHost {
     modelId: string,
     build: (qualified: string) => Promise<BaseChatModel>,
   ): Promise<BaseChatModel> {
-    return build(modelId).catch((err: unknown) => {
-      console.warn(
-        `[model] "${modelId}" unavailable — configure its provider in Settings. (${err instanceof Error ? err.message : String(err)})`,
-      );
-      return new UnavailableChatModel(
-        `Model "${modelId}" is not available. Configure an inference provider in Settings.`,
-      );
-    });
+    return build(modelId).catch((err: unknown) => this.unavailableModel(modelId, err));
+  }
+
+  private unavailableModel(modelId: string, err: unknown): BaseChatModel {
+    console.warn(
+      `[model] "${modelId}" unavailable — configure its provider in Settings. (${err instanceof Error ? err.message : String(err)})`,
+    );
+    return new UnavailableChatModel(
+      `Model "${modelId}" is not available. Configure an inference provider in Settings.`,
+    );
   }
 
   /**
    * Single authority for the global default: validates a non-null selection,
-   * persists it, then re-points the live default so `agentFor(undefined)`,
+   * re-points the live default, then persists it so `agentFor(undefined)`,
    * `/status`, and `/models` all agree without a restart.
    */
   async setDefaultModel(qualified: string | null): Promise<string> {
@@ -888,15 +1407,34 @@ export class AgentHost {
           (remembered) => this.graphs!.automaticModels(remembered),
           (modelId) => this.graphs!.buildModel(modelId),
         );
+    await this.graphs!.setDefaultModel(selected.modelId, selected.model);
     this.providerConfigs.setDefaultModel(qualified);
     this.modelId = selected.modelId;
-    await this.graphs!.setDefaultModel(selected.modelId, selected.model);
     return this.modelId;
   }
 
   async configureProvider(providerId: string, config: ResolvedProviderConfig): Promise<void> {
     await this.warmup;
     await this.graphs!.configureProvider(providerId, expandMcpEnvVars(config));
+    await this.syncProviderMcpEnv();
+  }
+
+  /** Forgets saved settings; environment credentials apply again, as after a restart. */
+  async removeProviderConfig(providerId: string): Promise<void> {
+    await this.warmup;
+    this.providerConfigs.removeConfig(providerId);
+    this.providerConfigs.removeModelPreferences(providerId);
+    this.graphs!.setEnabledModels(providerId, undefined);
+    const provider = createBuiltinProvider(providerId);
+    if (!provider) return;
+    await this.graphs!.replaceProvider(provider);
+    if (!this.explicitModelId && !this.providerConfigs.getDefaultModel()) {
+      await this.setDefaultModel(null);
+    }
+    await this.syncProviderMcpEnv();
+  }
+
+  private async syncProviderMcpEnv(): Promise<void> {
     const nextMcpEnv = this.graphs!.providerProcessEnv();
     if (!sameStringRecord(this.providerMcpEnv, nextMcpEnv)) {
       this.providerMcpEnv = nextMcpEnv;
@@ -919,12 +1457,6 @@ export class AgentHost {
     }
   }
 
-  async clearProviderModelPreferences(providerId: string): Promise<void> {
-    await this.warmup;
-    this.graphs!.setEnabledModels(providerId, undefined);
-    this.providerConfigs.removeModelPreferences(providerId);
-  }
-
   async contextWindow(): Promise<number | undefined> {
     await this.warmup;
     return this.graphs!.contextWindow();
@@ -940,10 +1472,10 @@ export class AgentHost {
     await this.graphs!.reloadSettings();
   }
 
-  private skillProjection(
+  private capabilityProjection(
     tools: Readonly<Record<string, unknown>>,
     catalog: ToolCatalog,
-  ): { ready: SkillCatalog; availability: SkillAvailability[] } {
+  ): CapabilityProjection {
     const mcpServers = new Map<string, McpDependencyState>();
     for (const [server, state] of this.mcpLifecycle) {
       if (state.status === "connected") {
@@ -963,47 +1495,72 @@ export class AgentHost {
         });
       }
     }
-    const enabledSkills = new Map(
+    const skills: SkillCatalog = new Map(
       [...this.skillInventory].filter(([, skill]) => this.skillEnabled(skill)),
     );
-    return projectSkillReadiness(enabledSkills, {
-      catalog,
-      tools: new Set(Object.keys(tools)),
-      mcpServers,
-      builtins: new Set([BUILTIN_EVAL_TOOL_REF]),
-    });
+    const enabledAgents: AgentCatalog = new Map(
+      [...this.agentInventory].filter(([, agent]) => this.agentEnabled(agent)),
+    );
+    const claims = this.skillClaims();
+    return {
+      ...projectAgentReadiness(enabledAgents, {
+        catalog,
+        tools: new Set(Object.keys(tools)),
+        mcpServers,
+        builtins: new Set(BUILTIN_TOOL_REFS),
+        skills: new Set(skills.keys()),
+      }),
+      skills,
+      // A skill an agent mounts is that agent's; the orchestrator gets the rest.
+      rootSkills: [...skills.keys()].filter((id) => !claims.has(id)),
+    };
   }
 
+  /**
+   * Changes the live MCP tool set. Updates run one at a time and derive from the
+   * set current when they start, so a stale snapshot cannot revive a crashed server.
+   */
+  private updateMcpCapabilities(
+    update: McpCapabilityUpdate,
+    forceRebuild = false,
+  ): Promise<void> {
+    const applied = this.mcpCapabilityApplies.then(() => {
+      const next = update({ tools: this.mcpTools, catalog: this.mcpCatalog });
+      return this.applyMcpCapabilities(next.tools, next.catalog, forceRebuild);
+    });
+    this.mcpCapabilityApplies = applied.catch(() => {});
+    return applied;
+  }
+
+  /** Call through `updateMcpCapabilities`, which serializes it. */
   private async applyMcpCapabilities(
     tools: Record<string, unknown>,
     catalog: ToolCatalog,
     forceRebuild = false,
   ): Promise<void> {
-    const projection = this.skillProjection(tools, catalog);
-    const fingerprint = skillProjectionFingerprint(projection, catalog);
-    if (forceRebuild || fingerprint !== this.appliedSkillProjection) {
+    const projection = this.capabilityProjection(tools, catalog);
+    const fingerprint = capabilityProjectionFingerprint(projection, catalog);
+    if (forceRebuild || fingerprint !== this.appliedCapabilityProjection) {
       await this.graphs!.replaceCapabilities({
-        skills: projection.ready,
+        skills: projection.skills,
+        rootSkills: projection.rootSkills,
+        agents: projection.ready,
+        agentAvailability: projection.availability,
         tools,
         catalog,
-        skillAvailability: projection.availability,
       });
-      this.appliedSkillProjection = fingerprint;
+      this.appliedCapabilityProjection = fingerprint;
     }
     this.mcpTools = tools;
     this.mcpCatalog = catalog;
-    this.skillAvailability = projection.availability;
     if (this.pluginsImpl) {
       (this.pluginsImpl as { tools: Record<string, unknown> }).tools = tools;
       (this.pluginsImpl as { catalog: ToolCatalog }).catalog = catalog;
     }
   }
 
-  private queueMcpCapabilities(
-    tools: Record<string, unknown>,
-    catalog: ToolCatalog,
-  ): void {
-    this.pendingMcpCapabilities = { tools, catalog };
+  private queueMcpCapabilities(pending: McpCapabilityUpdate): void {
+    this.pendingMcpCapabilities = pending;
     if (this.mcpCapabilityDrainScheduled) return;
     this.mcpCapabilityDrainScheduled = true;
     const update = this.mcpCapabilityUpdates
@@ -1012,16 +1569,13 @@ export class AgentHost {
         while (this.pendingMcpCapabilities) {
           const next = this.pendingMcpCapabilities;
           this.pendingMcpCapabilities = undefined;
-          await this.applyMcpCapabilities(next.tools, next.catalog);
+          await this.updateMcpCapabilities(next);
         }
       })
       .finally(() => {
         this.mcpCapabilityDrainScheduled = false;
         if (this.pendingMcpCapabilities) {
-          this.queueMcpCapabilities(
-            this.pendingMcpCapabilities.tools,
-            this.pendingMcpCapabilities.catalog,
-          );
+          this.queueMcpCapabilities(this.pendingMcpCapabilities);
         }
       });
     this.mcpCapabilityUpdates = update;
@@ -1037,12 +1591,10 @@ export class AgentHost {
     await this.warmup;
     if (!this.skillsDir) return;
     const userSkills = await loadUserSkills(this.skillsDir, (m) => console.log(`[skills] ${m}`));
-    const shippedSkills = mergeShippedSkills(
-      this.builtinSkills ?? new Map(),
-      this.pluginSkills ?? new Map(),
-    );
-    const merged = mergeSkillCatalogs(shippedSkills, userSkills, (m) =>
-      console.log(`[skills] ${m}`),
+    const merged = mergeSkillCatalogs(
+      mergeShippedSkills(this.builtinSkills ?? new Map(), this.pluginSkills ?? new Map()),
+      userSkills,
+      (m) => console.log(`[skills] ${m}`),
     );
     console.log(
       `[skills] reloaded ${userSkills.size} user skill(s); catalog now ${merged.size} total`,
@@ -1050,11 +1602,39 @@ export class AgentHost {
     const previousInventory = this.skillInventory;
     this.skillInventory = merged;
     try {
-      // Skill instructions are captured when graphs are built, so force replacement
-      // even when readiness and tool grants did not change.
-      await this.applyMcpCapabilities(this.mcpTools, this.mcpCatalog, true);
+      // Skill files are captured when graphs are built, so force replacement even
+      // when readiness and tool grants did not change.
+      await this.updateMcpCapabilities(keepMcpCapabilities, true);
     } catch (error) {
       this.skillInventory = previousInventory;
+      throw error;
+    }
+  }
+
+  /** Moves tool grants out of user skills into agents, then reloads agents if any moved. */
+  async adoptSkillToolGrants(): Promise<void> {
+    await this.warmup;
+    if (!this.skillsDir || !this.agentsDir) return;
+    const moved = await migrateSkillToolGrants(this.skillsDir, this.agentsDir, (m) =>
+      console.log(`[skills] ${m}`),
+    );
+    if (moved.length > 0) await this.reloadAgents();
+  }
+
+  async reloadAgents(): Promise<void> {
+    await this.warmup;
+    if (!this.agentsDir) return;
+    const userAgents = await loadUserAgents(this.agentsDir, (m) => console.log(`[agents] ${m}`));
+    const merged = mergeAgentCatalogs(this.pluginAgents ?? new Map(), userAgents, (m) =>
+      console.log(`[agents] ${m}`),
+    );
+    const previousInventory = this.agentInventory;
+    this.agentInventory = merged;
+    try {
+      // Prompts and models are captured when graphs are built.
+      await this.updateMcpCapabilities(keepMcpCapabilities, true);
+    } catch (error) {
+      this.agentInventory = previousInventory;
       throw error;
     }
   }
@@ -1063,13 +1643,21 @@ export class AgentHost {
     await this.warmup;
     const skill = this.skillInventory.get(id);
     if (!skill) return undefined;
+    await this.setPreference(skillPreferenceKey(skill), enabled);
+    return (await this.skillCatalog()).find((candidate) => candidate.id === id);
+  }
+
+  async setAgentEnabled(id: string, enabled: boolean): Promise<AgentInfo | undefined> {
+    await this.warmup;
+    const agent = this.agentInventory.get(id);
+    if (!agent) return undefined;
     if (enabled) {
       const servers = new Map((await this.listMcpServers()).map((server) => [server.id, server]));
       const blockers: Array<{
         id: string;
         reason: "disabled" | "missing";
       }> = [];
-      for (const serverId of skillMcpServerIds(skill)) {
+      for (const serverId of agentMcpServerIds(agent)) {
         const server = servers.get(serverId);
         if (!server) blockers.push({ id: serverId, reason: "missing" });
         else if (!server.enabled) blockers.push({ id: serverId, reason: "disabled" });
@@ -1078,22 +1666,28 @@ export class AgentHost {
         throw new CapabilityDependencyError("dependency_disabled", blockers);
       }
     }
+    await this.setPreference(agentPreferenceKey(agent), enabled);
+    return (await this.agentCatalog()).find((candidate) => candidate.id === id);
+  }
 
-    const key = skillPreferenceKey(skill);
+  private async setPreference(key: CapabilityPreferenceKey, enabled: boolean): Promise<void> {
     const previous = this.capabilityPreferences.get(key);
     this.capabilityPreferences.set(key, enabled);
     try {
-      await this.applyMcpCapabilities(this.mcpTools, this.mcpCatalog, true);
+      await this.updateMcpCapabilities(keepMcpCapabilities, true);
     } catch (error) {
       if (previous === undefined) this.capabilityPreferences.delete(key);
       else this.capabilityPreferences.set(key, previous);
       throw error;
     }
-    return (await this.skillCatalog()).find((candidate) => candidate.id === id);
   }
 
   clearUserSkillPreference(id: string): void {
     this.capabilityPreferences.delete({ kind: "skill", source: "user", id });
+  }
+
+  clearUserAgentPreference(id: string): void {
+    this.capabilityPreferences.delete({ kind: "agent", source: "user", id });
   }
 
   async mcpConfigFile(): Promise<string | false> {
@@ -1127,7 +1721,7 @@ export class AgentHost {
         entry: redactMcpEntry(entry),
         enabled,
         ...statusOf(catalog, id, this.mcpLifecycle, health),
-        dependentSkills: this.dependentSkills(id),
+        dependentAgents: this.dependentAgents(id),
       });
     }
     for (const [id, entry] of Object.entries(userEntries)) {
@@ -1140,7 +1734,7 @@ export class AgentHost {
         entry: redactMcpEntry(entry),
         enabled,
         ...statusOf(catalog, id, this.mcpLifecycle, health),
-        dependentSkills: this.dependentSkills(id),
+        dependentAgents: this.dependentAgents(id),
       });
     }
     out.sort((a, b) => a.id.localeCompare(b.id));
@@ -1208,9 +1802,9 @@ export class AgentHost {
     id: string,
   ): Promise<Array<{ id: string; name: string }>> {
     await this.warmup;
-    return this.dependentSkills(id)
-      .filter((skill) => skill.enabled)
-      .map((skill) => ({ id: skill.id, name: skill.name }));
+    return this.dependentAgents(id)
+      .filter((agent) => agent.enabled)
+      .map((agent) => ({ id: agent.id, name: agent.name }));
   }
 
   clearUserMcpServerPreference(id: string): void {
@@ -1240,11 +1834,7 @@ export class AgentHost {
     else if (event.status === "retrying") mcpLog.warn("Retrying MCP server connection", context);
     else mcpLog.info(`MCP server ${event.status}`, context);
     if (event.status === "error" && this.graphs) {
-      const latest = this.pendingMcpCapabilities ?? {
-        tools: this.mcpTools,
-        catalog: this.mcpCatalog,
-      };
-      this.queueMcpCapabilities(latest.tools, latest.catalog);
+      this.queueMcpCapabilities(this.pendingMcpCapabilities ?? keepMcpCapabilities);
     }
   }
 
@@ -1268,7 +1858,7 @@ export class AgentHost {
   }
 
   private async armMcpHealth(): Promise<void> {
-    const client = this.pluginsImpl?.client as McpClientLike | undefined;
+    const client = this.mcpClient as McpClientLike | undefined;
     if (!client) return;
     await this.mcpHealth.arm(client, this.mcpCatalog, (server) =>
       this.handleMcpCrash(server),
@@ -1276,9 +1866,6 @@ export class AgentHost {
   }
 
   private handleMcpCrash(server: string): void {
-    const plugins = this.pluginsImpl;
-    if (!plugins) return;
-    const deadToolNames = new Set(this.mcpCatalog[server] ?? []);
     const crashed = this.mcpHealth.snapshot()[server];
     this.mcpLifecycle.set(server, {
       status: "crashed",
@@ -1287,18 +1874,10 @@ export class AgentHost {
       detail: crashed?.detail ?? "connection closed unexpectedly",
     });
     console.error(
-      `[mcp] server "${server}" crashed — invalidating ${deadToolNames.size} tool(s); ` +
+      `[mcp] server "${server}" crashed — invalidating ${this.mcpCatalog[server]?.length ?? 0} tool(s); ` +
         "scheduling reconnect",
     );
-    const nextCatalog: ToolCatalog = { ...this.mcpCatalog };
-    delete nextCatalog[server];
-    const nextTools: Record<string, unknown> = {};
-    for (const [name, tool] of Object.entries(this.mcpTools)) {
-      if (!name.startsWith(`mcp:${server}:`)) {
-        nextTools[name] = tool;
-      }
-    }
-    void this.applyMcpCapabilities(nextTools, nextCatalog).catch((err) => {
+    void this.updateMcpCapabilities((current) => withMcpServer(current, server)).catch((err) => {
       console.error(`[mcp] failed to rebuild tools after "${server}" crash:`, err);
     });
     this.scheduleMcpRecovery(server);
@@ -1318,10 +1897,8 @@ export class AgentHost {
   }
 
   private retireMcpClient(client: McpClientPool | undefined): void {
-    if (!client || client === this.pluginsImpl?.client) return;
-    const retirement = this.protocolRuns
-      .whenIdle()
-      .then(() => client.close());
+    if (!client || client === this.mcpClient) return;
+    const retirement = this.runs.whenIdle().then(() => client.close());
     this.mcpRetirements.add(retirement);
     void retirement
       .catch((err) => console.error("[mcp] failed to retire replaced client:", err))
@@ -1355,8 +1932,6 @@ export class AgentHost {
     }
 
     const previousLifecycle = this.mcpLifecycle.get(id);
-    const previousTools = this.mcpTools;
-    const previousCatalog = this.mcpCatalog;
     this.mcpLifecycle.set(id, { status: "loading", toolCount: 0 });
 
     const result = await connectMcpServers(
@@ -1366,9 +1941,7 @@ export class AgentHost {
       "pipe",
       this.providerMcpEnv,
       {
-        electronRunAsNode:
-          Boolean(process.versions.electron) &&
-          process.env.PIZZA_MCP_NODE_PATH === process.execPath,
+        electronRunAsNode: mcpElectronRunAsNode(),
         connectionTimeoutMs: positiveInt(
           process.env.PIZZA_MCP_CONNECTION_TIMEOUT_MS,
           20_000,
@@ -1381,26 +1954,7 @@ export class AgentHost {
       return (await this.listMcpServers()).find((server) => server.id === id);
     }
 
-    const nextTools = Object.fromEntries(
-      Object.entries(previousTools).filter(
-        ([name]) => !name.startsWith(`mcp:${id}:`),
-      ),
-    );
-    Object.assign(nextTools, result.tools);
-    const nextCatalog: ToolCatalog = {
-      ...previousCatalog,
-      [id]: connectedTools,
-    };
-    const plugins = this.pluginsImpl;
-    if (!plugins) {
-      await result.client.close().catch(() => {});
-      if (previousLifecycle) this.mcpLifecycle.set(id, previousLifecycle);
-      else this.mcpLifecycle.delete(id);
-      throw new Error("MCP client pool is unavailable");
-    }
-
-    const mutable = plugins as { client?: McpClientPool };
-    const existingPool = mutable.client;
+    const existingPool = this.mcpClient;
     let activePool: McpClientPool;
     let displaced: McpClientPool | undefined;
     if (existingPool) {
@@ -1408,11 +1962,15 @@ export class AgentHost {
       activePool = existingPool;
     } else {
       activePool = result.client;
-      mutable.client = activePool;
+      this.mcpClient = activePool;
     }
 
+    let previous: McpCapabilities | undefined;
     try {
-      await this.applyMcpCapabilities(nextTools, nextCatalog);
+      await this.updateMcpCapabilities((current) => {
+        previous = current;
+        return withMcpServer(current, id, result);
+      });
       await this.mcpHealth.armServer(
         activePool as McpClientLike,
         id,
@@ -1425,13 +1983,15 @@ export class AgentHost {
       if (existingPool) {
         failedReplacement = existingPool.replaceServer(id, displaced);
       } else {
-        delete mutable.client;
+        this.mcpClient = undefined;
         failedReplacement = activePool;
       }
       await failedReplacement?.close().catch(() => {});
       if (previousLifecycle) this.mcpLifecycle.set(id, previousLifecycle);
       else this.mcpLifecycle.delete(id);
-      await this.applyMcpCapabilities(previousTools, previousCatalog).catch(() => {});
+      await this.updateMcpCapabilities((current) => withMcpServer(current, id, previous)).catch(
+        () => {},
+      );
       throw error;
     }
 
@@ -1471,14 +2031,16 @@ export class AgentHost {
     apply: (result: McpConnectResult) => Promise<void>,
   ): Promise<void> {
     const previousLifecycle = this.beginMcpReload(merged);
-    const previousTools = this.mcpTools;
-    const previousCatalog = this.mcpCatalog;
+    let previous: McpCapabilities = { tools: this.mcpTools, catalog: this.mcpCatalog };
     this.mcpHealth.disarm();
-    const previousClient = this.pluginsImpl?.client;
+    const previousClient = this.mcpClient;
     let replacementClient: McpClientPool | undefined;
     try {
       // Normal turns continue against a graph containing dependency-free skills.
-      await this.applyMcpCapabilities({}, {});
+      await this.updateMcpCapabilities((current) => {
+        previous = current;
+        return { tools: {}, catalog: {} };
+      });
       const result = await connectMcpServers(
         merged,
         process.env.PIZZA_MCP_NODE_PATH ?? undefined,
@@ -1486,9 +2048,7 @@ export class AgentHost {
         "pipe",
         this.providerMcpEnv,
         {
-          electronRunAsNode:
-            Boolean(process.versions.electron) &&
-            process.env.PIZZA_MCP_NODE_PATH === process.execPath,
+          electronRunAsNode: mcpElectronRunAsNode(),
           concurrency: positiveInt(process.env.PIZZA_MCP_STARTUP_CONCURRENCY, 3),
           connectionTimeoutMs: positiveInt(
             process.env.PIZZA_MCP_CONNECTION_TIMEOUT_MS,
@@ -1496,19 +2056,21 @@ export class AgentHost {
           ),
           onStatus: (event) => this.recordMcpStatus(event),
           onProgress: ({ tools, catalog }) => {
-            this.queueMcpCapabilities(tools, catalog);
+            this.queueMcpCapabilities(() => ({ tools, catalog }));
           },
         },
       );
       replacementClient = result.client;
       await this.flushMcpCapabilities();
       await apply(result);
+      this.mcpClient = result.client;
       await this.armMcpHealth();
       this.retireMcpClient(previousClient);
     } catch (err) {
       await replacementClient?.close().catch(() => {});
+      this.mcpClient = previousClient;
       this.restoreMcpLifecycle(previousLifecycle);
-      await this.applyMcpCapabilities(previousTools, previousCatalog).catch(() => {});
+      await this.updateMcpCapabilities(() => previous).catch(() => {});
       await this.armMcpHealth();
       throw err;
     }
@@ -1544,8 +2106,7 @@ export class AgentHost {
     const nextPluginEntries = mcpEntriesFromRegistry(next.registry);
     const mergedEntries = this.effectiveMcpEntries(nextPluginEntries, userEntries, next);
 
-    await this.connectAndSwap(mergedEntries, async ({ client, tools, catalog }) => {
-      if (client) (next as { client?: McpClientPool }).client = client;
+    await this.connectAndSwap(mergedEntries, async ({ tools, catalog }) => {
       (next as { tools: Record<string, unknown> }).tools = tools;
       (next as { catalog: ToolCatalog }).catalog = catalog;
 
@@ -1556,15 +2117,25 @@ export class AgentHost {
       const skills = mergeSkillCatalogs(shippedSkills, userSkills, (m) =>
         console.log(`[skills] ${m}`),
       );
-      const previousInventory = this.skillInventory;
+      const userAgents = this.agentsDir
+        ? await loadUserAgents(this.agentsDir, (m) => console.log(`[agents] ${m}`))
+        : new Map();
+      const agents = mergeAgentCatalogs(next.agents, userAgents, (m) =>
+        console.log(`[agents] ${m}`),
+      );
+      const previousSkills = this.skillInventory;
+      const previousAgents = this.agentInventory;
       this.skillInventory = skills;
+      this.agentInventory = agents;
       try {
-        await this.applyMcpCapabilities(tools, catalog, true);
+        await this.updateMcpCapabilities(() => ({ tools, catalog }), true);
         this.pluginsImpl = next;
         this.pluginMcpServers = nextPluginEntries;
         this.pluginSkills = next.skills;
+        this.pluginAgents = next.agents;
       } catch (error) {
-        this.skillInventory = previousInventory;
+        this.skillInventory = previousSkills;
+        this.agentInventory = previousAgents;
         throw error;
       }
       console.log(
@@ -1679,14 +2250,8 @@ export class AgentHost {
       userEntries,
     );
 
-    await this.connectAndSwap(merged, async ({ client, tools: mcpTools, catalog }) => {
-      await this.applyMcpCapabilities(mcpTools, catalog);
-
-      if (this.pluginsImpl) {
-        const mutable = this.pluginsImpl as { client?: McpClientPool };
-        if (client) mutable.client = client;
-        else delete mutable.client;
-      }
+    await this.connectAndSwap(merged, async ({ tools, catalog }) => {
+      await this.updateMcpCapabilities(() => ({ tools, catalog }));
       console.log(
         `[mcp] reloaded ${Object.keys(userEntries).length} user server(s); catalog now ${Object.keys(catalog).length} connected`,
       );
@@ -1721,8 +2286,11 @@ export class AgentHost {
 
     const skillsDir =
       opts.pluginsDir === false || dataRootIsMemory ? false : resolveSkillsDir(opts.dataRoot);
+    const agentsDir =
+      opts.pluginsDir === false || dataRootIsMemory ? false : resolveAgentsDir(opts.dataRoot);
 
     const memoriesDir = resolveMemoriesDir(opts.dataRoot);
+    const agentMemoryDir = resolveAgentMemoryDir(opts.dataRoot);
 
     const mcpConfigPath = resolveMcpConfig(opts.dataRoot);
     const pluginMaterializationsDir =
@@ -1787,6 +2355,9 @@ export class AgentHost {
         ? await loadBuiltinSkills(builtinSkillsDir, (m) => console.log(`[skills] ${m}`))
         : new Map();
       const pluginSkills = plugins?.skills ?? new Map();
+      if (skillsDir && agentsDir) {
+        await migrateSkillToolGrants(skillsDir, agentsDir, (m) => console.log(`[skills] ${m}`));
+      }
       const userSkills = skillsDir ? await loadUserSkills(skillsDir, (m) => console.log(`[skills] ${m}`)) : new Map();
       const shippedSkills = mergeShippedSkills(builtinSkills, pluginSkills);
       // User-authored skills intentionally override shipped skills with the same id.
@@ -1798,6 +2369,12 @@ export class AgentHost {
         );
       }
 
+      const pluginAgents = plugins?.agents ?? new Map();
+      const userAgents = agentsDir
+        ? await loadUserAgents(agentsDir, (m) => console.log(`[agents] ${m}`))
+        : new Map();
+      const agents = mergeAgentCatalogs(pluginAgents, userAgents, (m) => console.log(`[agents] ${m}`));
+
       // MCP-backed capabilities arrive incrementally after the core graph is ready.
       const tools: Record<string, unknown> = {};
       const catalog: ToolCatalog = {};
@@ -1807,10 +2384,14 @@ export class AgentHost {
 
       host.skillsDir = skillsDir;
       host.memoriesDir = memoriesDir;
+      host.agentMemoryDir = agentMemoryDir;
       host.mcpConfigPath = mcpConfigPath;
       host.builtinSkills = builtinSkills;
       host.pluginSkills = pluginSkills;
       host.skillInventory = skills;
+      host.agentsDir = agentsDir;
+      host.pluginAgents = pluginAgents;
+      host.agentInventory = agents;
       host.pluginMcpServers = pluginMcpServers;
       host.pluginDirs = pluginsDir;
       host.pluginsInstallDir =
@@ -1823,9 +2404,8 @@ export class AgentHost {
         plugins,
       );
       host.beginMcpReload(effectiveMcpServers);
-      const skillProjection = host.skillProjection(tools, catalog);
-      host.skillAvailability = skillProjection.availability;
-      host.appliedSkillProjection = skillProjectionFingerprint(skillProjection, catalog);
+      const projection = host.capabilityProjection(tools, catalog);
+      host.appliedCapabilityProjection = capabilityProjectionFingerprint(projection, catalog);
       host.mcpTools = tools;
       host.mcpCatalog = catalog;
       const dependencies: RuntimeDeps = {
@@ -1839,23 +2419,26 @@ export class AgentHost {
           error: (m, ...a) => console.error(`[runtime] ${m}`, ...a),
           debug: () => {},
         },
-        ...(memoriesDir
-          ? {
-              memoriesDir,
-              memoryEnabled: () => host.settings.get().enableMemories,
-            }
+        ...(agentMemoryDir ? { agentMemoryDir } : {}),
+        ...(memoriesDir ? { memoriesDir } : {}),
+        ...(memoriesDir || agentMemoryDir
+          ? { memoryEnabled: () => host.settings.get().enableMemories }
           : {}),
         localFolders: () => host.localFolders.list(),
+        todos: host.todoService,
         ...(host.attachments ? { attachmentResolver: host.attachments.resolver } : {}),
         ...(Object.keys(tools).length > 0 ? { tools } : {}),
         ...(Object.keys(catalog).length > 0 ? { catalog } : {}),
-        ...(skillProjection.ready.size > 0 ? { skills: skillProjection.ready } : {}),
-        skillAvailability: skillProjection.availability,
+        ...(projection.skills.size > 0 ? { skills: projection.skills } : {}),
+        ...(projection.rootSkills.length > 0 ? { rootSkills: projection.rootSkills } : {}),
+        ...(projection.ready.size > 0 ? { agents: projection.ready } : {}),
+        agentAvailability: projection.availability,
       };
       const graphs = new GraphManager({
         modelId: host.modelId,
         models: registry,
         dependencies,
+        buildFallbackModel: (modelId, error) => host.unavailableModel(modelId, error),
         getPersonaAddendum: () => host.settings.get().customPromptAddendum,
         getMaxToolCalls: () => host.settings.get().maxToolCalls,
         getMaxSubagentToolCalls: () => host.settings.get().maxSubagentToolCalls,
@@ -1887,6 +2470,7 @@ export class AgentHost {
       appDbPath,
       attachmentsDir,
       warm,
+      opts.pushSend,
     );
   }
 
@@ -1895,20 +2479,24 @@ export class AgentHost {
     for (const timer of this.mcpRecoveryTimers.values()) clearTimeout(timer);
     this.mcpRecoveryTimers.clear();
     this.triggerService.stop();
+    clearInterval(this.followUpTimer);
     // Warmup may still be opening persistence or spawning MCP children.
     await this.warmup.catch(() => {});
     // Refuse new runs, abort in-flight ones, and drain them; run-end side effects
     // fire through the still-subscribed onEnd listener before we detach it.
-    await this.protocolRuns.shutdown();
-    this.protocolEndUnsub();
+    await this.runs.shutdown();
+    this.runEndUnsub();
     // Run-end and pending-delete maintenance write through the app stores, so let
     // them settle before any store closes.
     await this.drainMaintenance();
+    await this.pushNotifications.stop();
     await this.mcpReloads.catch(() => {});
     await Promise.allSettled(this.mcpRetirements);
     // Disarm before closing transports because their onclose hooks also fire here.
     this.mcpHealth.disarm();
-    await this.pluginsImpl?.client?.close().catch(() => {});
+    await this.mcpCapabilityUpdates.catch(() => {});
+    await this.mcpCapabilityApplies;
+    await this.mcpClient?.close().catch(() => {});
     this.persistence.close();
     // The app SQLite handle closes last so no drained write lands on a closed DB.
     this.appDb.close();

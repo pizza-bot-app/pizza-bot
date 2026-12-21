@@ -1,7 +1,7 @@
 /** Loads plugin contributions and connects their MCP servers. */
 import type { StructuredToolInterface } from "@langchain/core/tools";
-import type { SkillCatalog } from "@pizza-bot/core";
-import { MultiServerMCPClient, type Connection } from "@langchain/mcp-adapters";
+import type { AgentCatalog, SkillCatalog } from "@pizza-bot/core";
+import { MCPAdapter, type Connection } from "@langchain/mcp-adapters";
 import type { PluginLoadStatus } from "@pizza-bot/plugin-api";
 import { basename, join } from "node:path";
 import {
@@ -9,19 +9,20 @@ import {
   UnsupportedPluginApiVersionError,
 } from "./loader.js";
 import { loadSkillCatalog } from "./skill-catalog.js";
+import { loadAgentCatalog } from "./agent-catalog.js";
+import { loadGraphCatalog, type PluginGraphCatalog } from "./graph-catalog.js";
 import { ContributionRegistry } from "./registry.js";
 import type {
   PluginManifest,
   McpServerEntry,
   PluginMaterializerReason,
 } from "@pizza-bot/plugin-api";
-import type { ToolCatalog } from "./wildcard.js";
+import type { ToolCatalog } from "@pizza-bot/core";
 import {
   isNodeFamilyCommand,
   prependPath,
   resolveMcpCommand,
 } from "./runtime-resolver.js";
-import { parseFrontmatter } from "./frontmatter.js";
 import { getLogger, withLogContext } from "@pizza-bot/logging";
 import {
   materializePlugin,
@@ -34,14 +35,14 @@ import {
   type PluginHostContract,
 } from "./compatibility.js";
 
-export { parseFrontmatter };
-
 export interface LoadedPlugins {
   readonly registry: ContributionRegistry;
   readonly pluginReports: readonly PluginLoadReport[];
   readonly tools: Record<string, StructuredToolInterface>;
   readonly catalog: ToolCatalog;
   readonly skills: SkillCatalog;
+  readonly agents: AgentCatalog;
+  readonly graphs: PluginGraphCatalog;
   readonly materializations: Readonly<Record<string, PluginMaterializationStatus>>;
   /** The host must close the client to reap MCP subprocesses. */
   readonly client?: McpClientPool;
@@ -83,7 +84,7 @@ export interface McpConnectProgress {
   catalog: ToolCatalog;
 }
 
-type ServerClient = Awaited<ReturnType<MultiServerMCPClient["getClient"]>>;
+type ServerClient = Awaited<ReturnType<MCPAdapter["getClient"]>>;
 
 interface ListedMcpTool {
   name?: string;
@@ -104,9 +105,9 @@ interface ToolListingClient {
  * successful connections independent from failed or restarting siblings.
  */
 export class McpClientPool {
-  readonly #clients: Map<string, MultiServerMCPClient>;
+  readonly #clients: Map<string, MCPAdapter>;
 
-  constructor(clients: ReadonlyMap<string, MultiServerMCPClient>) {
+  constructor(clients: ReadonlyMap<string, MCPAdapter>) {
     this.#clients = new Map(clients);
   }
 
@@ -297,6 +298,8 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<LoadedPlugi
   }
 
   const skills = await loadSkillCatalog(registry, log);
+  const agents = await loadAgentCatalog(registry, log);
+  const graphs = await loadGraphCatalog(registry, log);
 
   const pluginEntries = mcpEntriesFromRegistry(registry);
   const mergedEntries = { ...pluginEntries, ...(opts.extraMcpServers ?? {}) };
@@ -311,6 +314,8 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<LoadedPlugi
       tools: {},
       catalog: {},
       skills,
+      agents,
+      graphs,
       materializations,
     };
   }
@@ -335,6 +340,8 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<LoadedPlugi
     tools,
     catalog,
     skills,
+    agents,
+    graphs,
     materializations,
     ...(client ? { client } : {}),
   };
@@ -421,7 +428,7 @@ export async function connectMcpServers(
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? 250);
   const concurrency = Math.max(1, options.concurrency ?? 3);
   const connectionTimeoutMs = Math.max(1, options.connectionTimeoutMs ?? 20_000);
-  const connectedClients = new Map<string, MultiServerMCPClient>();
+  const connectedClients = new Map<string, MCPAdapter>();
   await runWithConcurrency(
     Object.entries(mcpConnections),
     concurrency,
@@ -435,22 +442,20 @@ export async function connectMcpServers(
           ...(attempt > 1 ? { detail: lastError } : {}),
         });
         let connectionError: unknown;
-        const client = new MultiServerMCPClient({
-          mcpServers: { [server]: connection },
-          // MCP names are globally flat inside LangChain/Deep Agents. Keep the
-          // server prefix on executable tools while the catalog retains the
-          // original names used by mcp:<server>:<tool> configuration refs.
-          prefixToolNameWithServerName: true,
-          additionalToolNamePrefix: "",
+        const client = new MCPAdapter({
+          servers: { [server]: connection },
+          // Keep `${server}__${tool}` executable names so runtime-langgraph's
+          // interruptOn expansion matches while the catalog keeps unprefixed names.
+          prefixToolNameWithServerName: false,
+          additionalToolNamePrefix: server,
           throwOnLoadError: false,
           onConnectionError: ({ error }) => {
             connectionError = error;
           },
-          useStandardContentBlocks: true,
         });
         try {
           const byServer = (await withTimeout(
-            client.initializeConnections(),
+            client.listToolsets(),
             connectionTimeoutMs,
           )) as Record<string, StructuredToolInterface[]>;
           const serverTools = byServer[server];
@@ -537,7 +542,7 @@ export async function connectMcpServers(
 }
 
 async function listMcpToolSchemas(
-  client: MultiServerMCPClient,
+  client: MCPAdapter,
   server: string,
 ): Promise<Map<string, unknown>> {
   const connected = await client.getClient(server) as ToolListingClient | undefined;
@@ -683,11 +688,21 @@ function toConnection(
       ...(env ? { env } : {}),
       ...(entry.cwd ? { cwd: entry.cwd } : {}),
       stderr,
+      // Disable MCP elicitation until the HITL layer supports elicitation interrupts.
+      elicitation: false,
     };
   }
+  if (entry.type === "sse") {
+    return {
+      transport: "sse",
+      url: entry.url,
+      ...(entry.headers ? { headers: entry.headers } : {}),
+    } as Connection;
+  }
   return {
-    transport: entry.type === "sse" ? "sse" : "http",
+    transport: "http",
     url: entry.url,
     ...(entry.headers ? { headers: entry.headers } : {}),
+    elicitation: false,
   } as Connection;
 }

@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ThreadActivityEvent } from "@pizza-bot/core";
-import {
-  ThreadActivityWatcher,
-  notificationForThreadActivity,
-} from "./thread-activity-watcher.js";
+import { ThreadActivityWatcher } from "./thread-activity-watcher.js";
 
 function activity(
   seq: number,
@@ -43,24 +40,6 @@ function eventSse(event: ThreadActivityEvent): string {
 }
 
 describe("thread activity watcher", () => {
-  it("maps terminal outcomes to notifications except cancellation", () => {
-    expect(notificationForThreadActivity(activity(1, "success"))).toMatchObject({
-      kind: "run-complete",
-    });
-    expect(notificationForThreadActivity(activity(2, "error"))).toMatchObject({
-      kind: "run-failed",
-      reason: "error",
-    });
-    expect(notificationForThreadActivity(activity(3, "timeout"))).toMatchObject({
-      kind: "run-failed",
-      reason: "timeout",
-    });
-    expect(
-      notificationForThreadActivity(activity(4, "interrupted")),
-    ).toMatchObject({ kind: "action-required" });
-    expect(notificationForThreadActivity(activity(5, "cancelled"))).toBeUndefined();
-  });
-
   it("silently baselines, then emits every later actionable or finished run", async () => {
     const notify = vi.fn();
     const old = activity(4, "success");

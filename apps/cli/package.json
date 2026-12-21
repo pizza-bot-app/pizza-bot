@@ -22,8 +22,7 @@
     "clean": "rimraf dist .turbo"
   },
   "dependencies": {
-    "@langchain/langgraph-sdk": "~1.17.0",
-    "@langchain/protocol": "^0.0.21",
+    "@langchain/langgraph-sdk": "~1.18.3",
     "@pizza-bot/core": "*",
     "@pizza-bot/logging": "*"
   },

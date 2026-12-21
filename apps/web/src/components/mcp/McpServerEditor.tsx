@@ -2,10 +2,11 @@ import { useState, type ReactNode } from "react";
 import { errorMessage } from "@/api-client";
 import type { McpServerDoc, McpServerEntryWire } from "@/api-client";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { AlertCircle, ChevronLeft, Eye, EyeOff, FileJson, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, FileJson, Plus, Trash2 } from "lucide-react";
 import { L } from "../../lexicon.js";
 import { slugify } from "../../lib/utils.js";
 import { useAppToast } from "../AppToast.js";
+import { DetailHeader } from "../DetailHeader.js";
 import { parseMcpJson, type ParsedMcpJson } from "./mcp-json.js";
 
 export interface McpServerEditorProps {
@@ -148,9 +149,11 @@ export function McpServerEditor({
 
   return (
     <div className="resource-editor">
-      <button className="module-detail-back" onClick={cancel}>
-        <ChevronLeft size={18} /> {L.mcpSection}
-      </button>
+      <DetailHeader
+        inline
+        backLabel={L.mcpSection}
+        onBack={cancel}
+      />
       <header className="resource-editor-head">
         <h2 className="resource-editor-title">
           {isNew ? `New ${L.mcpServer}` : `Edit ${server?.id}`}

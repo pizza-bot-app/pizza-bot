@@ -8,6 +8,7 @@ import type {
   TriggerDef,
   TriggerOccurrence,
   TriggerOccurrenceReason,
+  TodoWakeReason,
 } from "@pizza-bot/core";
 import type { TriggerStore } from "@pizza-bot/storage";
 import type { Unsubscribe } from "./emitter.js";
@@ -27,13 +28,30 @@ export interface RunScopedEvent {
 export interface RunLauncher {
   start(threadId: string, input: RunInput, opts?: Partial<RunOptions>): RunHandle;
   subscribe(listener: (evt: RunScopedEvent) => void): Unsubscribe;
+  isRunning?(threadId: string): boolean;
 }
 
 export interface TriggerServiceOptions {
   timezone?: string;
   now?: () => number;
-  isEnabled?: () => boolean;
+  /** Whether a thread is still paused for a person after a run on it ends. */
+  awaitsInput?: (threadId: string) => Promise<boolean>;
   newThreadId?: () => string;
+  /** Binds a trigger's fresh conversation thread to the agent it talks to, before its first run. */
+  bindAgent?: (threadId: string, agentId: string) => void;
+  /**
+   * Resolves a Todo check-in to its owner's background thread and prompt, or to a
+   * run of the graph that owns it, or a reason to skip it.
+   */
+  todoCheckIn?: (
+    trigger: TriggerDef,
+    occurrence: TriggerOccurrence,
+  ) =>
+    | { threadId: string; prompt: string }
+    | { skip: string };
+  /** A Todo check-in that will not run to its own end: it never launched, or a restart found it in flight. */
+  /** `earlierProcess` marks a check-in a previous process started, so a newer one on its thread is left alone. */
+  todoCheckInCutOff?: (todoId: string, threadId: string | undefined, note: string, earlierProcess?: boolean) => void;
   maxAttempts?: number;
   log?: (msg: string) => void;
 }
@@ -50,12 +68,19 @@ export class TriggerService {
   private unsubscribeEvents: (() => void) | undefined;
   private readonly tz: string;
   private readonly now: () => number;
-  private readonly isEnabled: () => boolean;
+  private readonly awaitsInput: ((threadId: string) => Promise<boolean>) | undefined;
   private readonly mintThreadId: () => string;
+  private readonly bindAgent: TriggerServiceOptions["bindAgent"];
+  private readonly todoCheckIn: TriggerServiceOptions["todoCheckIn"];
+  private readonly todoCheckInCutOff: TriggerServiceOptions["todoCheckInCutOff"];
   private readonly maxAttempts: number;
   private readonly log: (msg: string) => void;
   private active = false;
+  private started = false;
+  private sleeping = false;
   private recoveredOccurrences = false;
+  // Occurrences this process began before startup recovery; they are live, not orphans.
+  private readonly launchedBeforeRecovery = new Set<string>();
   private scheduleFingerprint = "";
   private lastInvocationMs = 0;
 
@@ -66,32 +91,42 @@ export class TriggerService {
   ) {
     this.tz = opts.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.now = opts.now ?? (() => Date.now());
-    this.isEnabled = opts.isEnabled ?? (() => true);
+    this.awaitsInput = opts.awaitsInput;
     this.mintThreadId =
       opts.newThreadId ?? (() => `thread_trigger_${Date.now().toString(36)}_${threadCounter++}`);
+    this.bindAgent = opts.bindAgent;
+    this.todoCheckIn = opts.todoCheckIn;
+    this.todoCheckInCutOff = opts.todoCheckInCutOff;
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.log = opts.log ?? ((message) => console.log(`[trigger-service] ${message}`));
+    // Runs can launch before start() (a Todo wake while MCP connects); their ends must still land.
+    this.subscribeEvents();
   }
 
   start(): void {
     if (!this.unsubscribeEvents) this.subscribeEvents();
-    this.evaluate();
+    this.started = true;
+    if (!this.sleeping) this.evaluate();
   }
 
-  /** Rebuild schedules after a trigger CRUD change or an automations toggle. */
+  /** Rebuild schedules after a trigger CRUD change; until start() and while asleep, there is nothing to rebuild. */
   reload(): boolean {
-    this.evaluate();
+    if (this.started && !this.sleeping) this.evaluate();
     return this.active;
   }
 
   pauseForSystemSleep(): void {
+    this.sleeping = true;
     this.disarm();
   }
 
   recoverAfterSystemSleep(): boolean {
-    if (!this.isEnabled()) {
-      this.disarm();
-      return false;
+    this.sleeping = false;
+    if (!this.started) return false;
+    // Asleep through start(), so nothing armed and startup recovery has yet to run.
+    if (!this.recoveredOccurrences) {
+      this.evaluate();
+      return this.active;
     }
     if (!this.reconcileSchedules(true)) return false;
     this.active = true;
@@ -103,6 +138,7 @@ export class TriggerService {
   }
 
   stop(): void {
+    this.started = false;
     this.disarm();
     this.unsubscribeEvents?.();
     this.unsubscribeEvents = undefined;
@@ -121,39 +157,41 @@ export class TriggerService {
   }
 
   invokeWebhook(triggerId: string, body: unknown): { handle: RunHandle } | undefined {
-    if (!this.isEnabled()) return undefined;
     const trigger = this.store.get(triggerId);
     if (!trigger || !trigger.enabled || trigger.kind !== "webhook") return undefined;
-    const prompt = webhookPrompt(body) ?? trigger.prompt;
-    const occurrence = this.createOccurrence(
-      trigger.id,
-      "webhook",
-      prompt !== undefined ? { promptOverride: prompt } : {},
-    );
+    let override: { promptOverride?: string; inputOverride?: unknown } = {};
+    if (trigger.graphId) {
+      if (body !== undefined) override = { inputOverride: body };
+    } else {
+      const prompt = webhookPrompt(body) ?? trigger.prompt;
+      if (prompt !== undefined) override = { promptOverride: prompt };
+    }
+    const occurrence = this.createOccurrence(trigger.id, "webhook", override);
     const handle = this.launchOccurrence(occurrence.id);
     return handle ? { handle } : undefined;
   }
 
-  runNow(triggerId: string): { handle: RunHandle } | undefined {
-    if (!this.isEnabled()) return undefined;
+  runNow(triggerId: string, reason: "manual" | TodoWakeReason = "manual"): { handle: RunHandle } | undefined {
     const trigger = this.store.get(triggerId);
     if (!trigger || !trigger.enabled) return undefined;
-    const occurrence = this.createOccurrence(trigger.id, "manual");
+    const occurrence = this.createOccurrence(trigger.id, reason);
     const handle = this.launchOccurrence(occurrence.id);
     return handle ? { handle } : undefined;
+  }
+
+  /** When an enabled scheduled trigger fires next, if it is armed. */
+  nextRunAt(triggerId: string): string | undefined {
+    const next = this.jobs.get(triggerId)?.nextDate();
+    return next ? (next.toUTC().toISO() ?? undefined) : undefined;
   }
 
   private evaluate(): void {
-    if (!this.isEnabled()) {
-      this.disarm();
-      return;
-    }
     const wasActive = this.active;
     if (!this.reconcileSchedules(true)) return;
     this.active = true;
     if (!wasActive) {
-      // Only a previous process's runs can be orphaned; re-arming after an automations
-      // toggle would otherwise relaunch this process's live runs as duplicates.
+      // Only a previous process's runs can be orphaned; re-arming after a stop or a
+      // rejected schedule would otherwise relaunch this process's live runs as duplicates.
       if (!this.recoveredOccurrences) {
         this.recoveredOccurrences = true;
         this.recoverOccurrences();
@@ -171,7 +209,8 @@ export class TriggerService {
   }
 
   private reconcileSchedules(force: boolean): boolean {
-    const triggers = this.store.listEnabled("cron");
+    // A Todo checked in on only when asked or handed off keeps a trigger with no schedule.
+    const triggers = this.store.listEnabled("cron").filter((trigger) => trigger.cron || !trigger.todoId);
     const fingerprint = JSON.stringify(
       triggers.map((trigger) => [trigger.id, trigger.cron, trigger.timezone ?? this.tz]),
     );
@@ -200,7 +239,6 @@ export class TriggerService {
       const job = new CronJob(
         trigger.cron,
         () => {
-          if (!this.isEnabled()) return;
           const scheduledAt = cronTickIso(this.now());
           const occurrence = this.createOccurrence(trigger.id, "cron", { scheduledAt });
           this.launchOccurrence(occurrence.id);
@@ -236,26 +274,71 @@ export class TriggerService {
     }
     if (!scheduledAt) return;
     const occurrence = this.createOccurrence(trigger.id, "cron-recovery", { scheduledAt });
-    this.launchOccurrence(occurrence.id);
+    this.recoverOccurrence(occurrence.id);
   }
 
   private recoverOccurrences(): void {
     for (const occurrence of this.store.listRecoverableOccurrences()) {
+      if (!this.launchedBeforeRecovery.has(occurrence.id)) this.recoverOccurrence(occurrence.id);
+    }
+    this.launchedBeforeRecovery.clear();
+    if (this.awaitsInput) {
+      for (const occurrence of this.store.listWaitingOccurrences()) void this.recoverInterruptedResume(occurrence);
+    }
+  }
+
+  // A crash during a resumed run leaves its occurrence `waiting` on a thread that
+  // no longer awaits input; no later answer or run end would ever close it.
+  private async recoverInterruptedResume(occurrence: TriggerOccurrence): Promise<void> {
+    if (!occurrence.threadId) return;
+    const paused = await this.awaitsInput!(occurrence.threadId).catch(() => true);
+    // Recovery can run long after boot (a schedule rejected until a later reload), by which
+    // time the thread may be running a resume this process started; that run closes it.
+    if (paused || this.launcher.isRunning?.(occurrence.threadId)) return;
+    const now = this.nowIso();
+    if (!this.store.reopenWaitingOccurrence(occurrence.id, now)) return;
+    const trigger = this.store.get(occurrence.triggerId);
+    if (!trigger?.graphId) {
+      // A conversation has no checkpoint to continue from; relaunching would re-run its prompt.
+      this.store.failOccurrence(occurrence.id, "the server stopped during the resumed run", now);
+      if (trigger?.todoId) {
+        this.todoCheckInCutOff?.(trigger.todoId, occurrence.threadId, "A restart cut this check-in off before it finished.", true);
+      }
+      return;
+    }
+    try {
       this.launchOccurrence(occurrence.id);
+    } catch (error) {
+      this.log(`recovering occurrence ${occurrence.id} failed: ${errorMessage(error)}`);
     }
   }
 
   private subscribeEvents(): void {
-    this.unsubscribeEvents = this.launcher.subscribe(({ runId, event }) => {
+    this.unsubscribeEvents = this.launcher.subscribe(({ runId, threadId, event }) => {
       if (event.type !== "run-end") return;
-      this.store.completeOccurrenceByRunId(runId, event.status, this.nowIso());
+      const resumeFailed =
+        event.status !== "success" &&
+        event.status !== "interrupted" &&
+        this.awaitsInput !== undefined &&
+        this.store.findOccurrenceByRunId(runId) === undefined;
+      if (!resumeFailed) {
+        this.store.completeOccurrenceRun(runId, threadId, event.status, this.nowIso());
+        return;
+      }
+      // A refused or cancelled resume leaves the pause in place, so the
+      // occurrence keeps waiting for the next answer.
+      void this.awaitsInput!(threadId)
+        .catch(() => false)
+        .then((paused) =>
+          this.store.completeOccurrenceRun(runId, threadId, paused ? "interrupted" : event.status, this.nowIso()),
+        );
     });
   }
 
   private createOccurrence(
     triggerId: string,
     reason: TriggerOccurrenceReason,
-    options: { scheduledAt?: string; promptOverride?: string } = {},
+    options: { scheduledAt?: string; promptOverride?: string; inputOverride?: unknown } = {},
   ): TriggerOccurrence {
     const scheduledAt = options.scheduledAt ?? this.nextInvocationIso();
     const id = `tocc_${randomUUID()}`;
@@ -266,45 +349,62 @@ export class TriggerService {
       reason,
       now: this.nowIso(),
       ...(options.promptOverride !== undefined ? { promptOverride: options.promptOverride } : {}),
+      ...(options.inputOverride !== undefined ? { inputOverride: options.inputOverride } : {}),
     }).occurrence;
+  }
+
+  /** One failed launch must not strand the work queued behind it. */
+  private recoverOccurrence(id: string): void {
+    try {
+      this.launchOccurrence(id);
+    } catch (error) {
+      this.log(`recovery of occurrence ${id} failed: ${errorMessage(error)}`);
+    }
   }
 
   private launchOccurrence(occurrenceId: string): RunHandle | undefined {
     const now = this.nowIso();
-    if (!this.isEnabled()) {
-      this.store.killOccurrence(occurrenceId, "automations disabled", now);
-      return undefined;
-    }
     const begun = this.store.beginOccurrence(occurrenceId, now, this.maxAttempts);
     if (!begun) return undefined;
+    if (!this.recoveredOccurrences) this.launchedBeforeRecovery.add(begun.id);
 
     const trigger = this.store.get(begun.triggerId);
     if (!trigger || !trigger.enabled) {
       this.store.killOccurrence(begun.id, "trigger missing or disabled", now);
       return undefined;
     }
-    if (!this.isEnabled()) {
-      this.store.killOccurrence(begun.id, "automations disabled", this.nowIso());
-      return undefined;
+
+    let checkIn:
+      | { threadId: string; prompt: string }
+      | undefined;
+    if (trigger.todoId) {
+      if (begun.attempt > 1) {
+        // Replaying a check-in could repeat its side effects; the next check-in picks up instead.
+        this.store.killOccurrence(begun.id, "interrupted by a restart", this.nowIso());
+        this.todoCheckInCutOff?.(trigger.todoId, begun.threadId, "A restart cut this check-in off before it finished.", true);
+        return undefined;
+      }
+      const resolved = this.todoCheckIn?.(trigger, begun) ?? { skip: "Todo check-ins are not available" };
+      if ("skip" in resolved) {
+        // A Todo waiting on its owner skips every tick; keeping each would grow the table without bound.
+        this.store.deleteOccurrence(begun.id);
+        this.log(`skipped ${trigger.id} (${begun.reason}): ${resolved.skip}`);
+        return undefined;
+      }
+      checkIn = resolved;
     }
 
-    const threadId = this.mintThreadId();
-    const kindWord = begun.reason === "webhook" ? "webhook" : "scheduled";
-    const prompt =
-      begun.promptOverride ??
-      trigger.prompt ??
-      `This ${kindWord} trigger (${trigger.id}) fired with no seed prompt configured and ` +
-        `no prompt supplied in the request, so there is no task to perform. ` +
-        `Reply with a single line noting that no task was provided.`;
-    const input: RunInput = {
-      messages: [
-        {
-          id: `msg_${Date.now().toString(36)}`,
-          role: "user",
-          parts: [{ type: "text", text: prompt }],
-        },
-      ],
-    };
+    // A recovered graph occurrence continues its own checkpoint rather than
+    // re-running nodes (and their side effects) that already finished.
+    const graphId = checkIn ? undefined : trigger.graphId;
+    const continuing = graphId !== undefined && begun.attempt > 1 && begun.threadId !== undefined;
+    const threadId = continuing ? begun.threadId! : (checkIn?.threadId ?? this.mintThreadId());
+    const input: RunInput = graphId
+      ? {
+          graphInput: graphRunInput(trigger, begun),
+          ...(continuing ? { continueFromCheckpoint: true } : {}),
+        }
+      : conversationInput(trigger, checkIn ? { ...begun, promptOverride: checkIn.prompt } : begun);
 
     try {
       // Reserve the run id and record it on the occurrence BEFORE launching, so a
@@ -314,6 +414,10 @@ export class TriggerService {
       if (!running) {
         throw new Error(`lost occurrence before reserving run ${runId}`);
       }
+      if (!graphId && !checkIn && trigger.agentId) {
+        if (!this.bindAgent) throw new Error(`cannot run agent ${trigger.agentId} from a trigger`);
+        this.bindAgent(threadId, trigger.agentId);
+      }
       const handle = this.launcher.start(threadId, input, {
         runId,
         configurable: {
@@ -321,6 +425,8 @@ export class TriggerService {
           source: "trigger",
           trigger_id: trigger.id,
           trigger_occurrence_id: begun.id,
+          ...(graphId ? { graph_id: graphId } : {}),
+          ...(trigger.todoId ? { todo_id: trigger.todoId } : {}),
         },
       });
       if (handle.runId !== runId) {
@@ -330,6 +436,9 @@ export class TriggerService {
       return handle;
     } catch (error) {
       this.store.failOccurrence(begun.id, errorMessage(error), this.nowIso());
+      if (trigger.todoId && checkIn) {
+        this.todoCheckInCutOff?.(trigger.todoId, checkIn.threadId, `The check-in could not start: ${errorMessage(error)}`);
+      }
       throw error;
     }
   }
@@ -343,6 +452,40 @@ export class TriggerService {
     this.lastInvocationMs = timestamp;
     return new Date(timestamp).toISOString();
   }
+}
+
+function conversationInput(trigger: TriggerDef, occurrence: TriggerOccurrence): RunInput {
+  const kindWord = occurrence.reason === "webhook" ? "webhook" : "scheduled";
+  const prompt =
+    occurrence.promptOverride ??
+    trigger.prompt ??
+    `This ${kindWord} trigger (${trigger.id}) fired with no seed prompt configured and ` +
+      `no prompt supplied in the request, so there is no task to perform. ` +
+      `Reply with a single line noting that no task was provided.`;
+  return {
+    messages: [
+      {
+        id: `msg_${Date.now().toString(36)}`,
+        role: "user",
+        parts: [{ type: "text", text: prompt }],
+      },
+    ],
+  };
+}
+
+/** The `input` state a graph run starts from; specs read it as `{{input.…}}`. */
+function graphRunInput(trigger: TriggerDef, occurrence: TriggerOccurrence): Record<string, unknown> {
+  return {
+    trigger: {
+      id: trigger.id,
+      ...(trigger.name ? { name: trigger.name } : {}),
+      reason: occurrence.reason,
+      scheduledAt: occurrence.scheduledAt,
+      occurrenceId: occurrence.id,
+    },
+    ...(trigger.prompt ? { prompt: trigger.prompt } : {}),
+    ...(occurrence.inputOverride !== undefined ? { body: occurrence.inputOverride } : {}),
+  };
 }
 
 function cronTickIso(now: number): string {

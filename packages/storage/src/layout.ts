@@ -6,7 +6,10 @@ export interface DataRootLayout {
   pluginsDir: string;
   pluginMaterializationsDir: string;
   skillsDir: string;
+  agentsDir: string;
   memoriesDir: string;
+  agentMemoryDir: string;
+  graphsDir: string;
   mcpConfig: string;
   checkpointsDb: string;
   storeDb: string;
@@ -21,7 +24,10 @@ export function resolveLayout(root: string): DataRootLayout {
     pluginsDir: path.join(root, "plugins"),
     pluginMaterializationsDir: path.join(root, "plugin-materializations"),
     skillsDir: path.join(root, "skills"),
+    agentsDir: path.join(root, "agents"),
     memoriesDir: path.join(root, "memories"),
+    agentMemoryDir: path.join(root, "agent-memory"),
+    graphsDir: path.join(root, "graphs"),
     mcpConfig: path.join(root, ".mcp.json"),
     checkpointsDb: path.join(root, "checkpoints.sqlite"),
     storeDb: path.join(root, "store.sqlite"),

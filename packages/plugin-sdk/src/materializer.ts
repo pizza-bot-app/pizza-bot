@@ -13,11 +13,8 @@ import {
 import { homedir } from "node:os";
 import {
   basename,
-  isAbsolute,
   join,
-  relative,
   resolve,
-  sep,
 } from "node:path";
 import type {
   PluginManifest,
@@ -25,8 +22,11 @@ import type {
   PluginMaterializerReason,
 } from "@pizza-bot/plugin-api";
 import { FsPluginLoader } from "./loader.js";
+import { isWithinRoot } from "./path-containment.js";
 import { ContributionRegistry } from "./registry.js";
 import { loadSkillCatalog } from "./skill-catalog.js";
+import { loadAgentCatalog } from "./agent-catalog.js";
+import { loadGraphCatalog } from "./graph-catalog.js";
 
 const STATE_FILE = "state.json";
 const SNAPSHOTS_DIR = "snapshots";
@@ -164,12 +164,23 @@ async function validateOutput(
   }
   const registry = new ContributionRegistry();
   await loader.load(manifest, root, registry);
-  const skillErrors: string[] = [];
-  const skills = await loadSkillCatalog(registry, (message) => {
-    if (message.startsWith("skipping skill ")) skillErrors.push(message);
-  });
+  // The runtime loaders skip a bad entry and keep its siblings; activating a
+  // snapshot that silently lost one would hide the breakage behind "synced".
+  const errors: string[] = [];
+  const collect = (message: string) => {
+    if (message.startsWith("skipping ")) errors.push(message);
+  };
+  const skills = await loadSkillCatalog(registry, collect);
   if (skills.size !== registry.skills.size) {
-    throw new Error(skillErrors[0] ?? "Materialized output contains an invalid skill");
+    throw new Error(errors[0] ?? "Materialized output contains an invalid skill");
+  }
+  const agents = await loadAgentCatalog(registry, collect);
+  if (agents.size !== registry.agents.size) {
+    throw new Error(errors[0] ?? "Materialized output contains an invalid agent");
+  }
+  const graphs = await loadGraphCatalog(registry, collect);
+  if (graphs.size !== registry.graphs.size) {
+    throw new Error(errors[0] ?? "Materialized output contains an invalid graph");
   }
 }
 
@@ -278,8 +289,7 @@ async function resolveEntrypoint(
     ),
   );
   const canonical = await realpath(candidate);
-  const rel = relative(canonicalRoot, canonical);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  if (!isWithinRoot(canonicalRoot, canonical)) {
     throw new Error("Materializer entrypoint escapes the plugin root");
   }
   if (!(await stat(canonical)).isFile()) {

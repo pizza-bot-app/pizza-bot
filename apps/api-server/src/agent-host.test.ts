@@ -4,20 +4,24 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { ProtocolEvent } from "@langchain/langgraph";
 import {
   PIZZA_BOT_AGENT,
+  parseGraphSpec,
+  type GraphSpec,
   type RunInput,
   type RunOptions,
   type ThreadState,
 } from "@pizza-bot/core";
 import { pluginManifestSchema } from "@pizza-bot/plugin-api";
 import { AgentHost } from "./agent-host.js";
+import { toolsRoutes } from "./routes-tools.js";
 import type { ImportedPlugin } from "./plugin-import.js";
+import type { RunChunk } from "./run-manager.js";
 
 function deferred() {
   let resolve!: () => void;
@@ -126,6 +130,38 @@ describe("AgentHost lifecycle and identity", () => {
     expect(await host.skillsDirectory()).toBe(join(dataRoot, "skills"));
   });
 
+  it("gates agent memory by the Memory setting even without a memories directory", async () => {
+    const agentMemoryDir = mkdtempSync(join(tmpdir(), "agent-memory-only-"));
+    const prevMemories = process.env.PIZZA_MEMORIES_DIR;
+    const prevAgentMemory = process.env.PIZZA_AGENT_MEMORY_DIR;
+    delete process.env.PIZZA_MEMORIES_DIR;
+    process.env.PIZZA_AGENT_MEMORY_DIR = agentMemoryDir;
+    let memHost: AgentHost | undefined;
+    try {
+      memHost = await AgentHost.create({ dataRoot: ":memory:", pluginsDir: false });
+      await memHost.whenReady();
+      const deps = (
+        memHost as unknown as {
+          graphs?: { dependencies?: { memoriesDir?: string; agentMemoryDir?: string; memoryEnabled?: () => boolean } };
+        }
+      ).graphs?.dependencies;
+      expect(deps?.memoriesDir).toBeUndefined();
+      expect(deps?.agentMemoryDir).toBe(agentMemoryDir);
+      expect(deps?.memoryEnabled?.()).toBe(memHost.settings.get().enableMemories);
+      memHost.settings.patch({ enableMemories: false });
+      expect(deps?.memoryEnabled?.()).toBe(false);
+      memHost.settings.patch({ enableMemories: true });
+      expect(deps?.memoryEnabled?.()).toBe(true);
+    } finally {
+      await memHost?.close();
+      if (prevMemories === undefined) delete process.env.PIZZA_MEMORIES_DIR;
+      else process.env.PIZZA_MEMORIES_DIR = prevMemories;
+      if (prevAgentMemory === undefined) delete process.env.PIZZA_AGENT_MEMORY_DIR;
+      else process.env.PIZZA_AGENT_MEMORY_DIR = prevAgentMemory;
+      rmSync(agentMemoryDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
   it("rejects unsafe plugin management names", async () => {
     const outsideName = `${basename(dataRoot)}-outside`;
     const outside = join(dataRoot, "..", outsideName);
@@ -163,6 +199,29 @@ describe("AgentHost lifecycle and identity", () => {
     rmSync(skillDir, { recursive: true });
     await host.reloadSkills();
     expect(await host.skillFor("researcher")).toBeUndefined();
+  });
+
+  it("lists the tool grants a linked skill still declares", async () => {
+    const source = mkdtempSync(join(tmpdir(), "linked-skill-source-"));
+    try {
+      writeFileSync(
+        join(source, "SKILL.md"),
+        "---\nname: shared\ndescription: Lives elsewhere.\ntools: [mcp:gmail:*]\n---\n",
+      );
+      mkdirSync(join(dataRoot, "skills"), { recursive: true });
+      // A junction needs no privilege on Windows; other platforms ignore the type.
+      symlinkSync(source, join(dataRoot, "skills", "shared"), "junction");
+      await host.reloadSkills();
+
+      const response = await toolsRoutes(host).request("/skills");
+      const { skills } = (await response.json()) as { skills: Array<{ id: string }> };
+      expect(skills.find((skill) => skill.id === "shared")).toMatchObject({
+        linked: true,
+        ignoredToolGrants: { keys: ["tools"], tools: ["mcp:gmail:*"], interruptOn: [] },
+      });
+    } finally {
+      rmSync(source, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 
   it("rolls back a plugin whose first materialization fails", async () => {
@@ -360,22 +419,13 @@ writeFileSync(
     const complete = vi.spyOn(maintenance, "onRunEnd");
     (
       host as unknown as {
-        streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent>;
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk>;
       }
-    ).streamProtocolReady = async function* () {
-      yield {
-        type: "event",
-        seq: 0,
-        method: "lifecycle",
-        params: {
-          namespace: [],
-          timestamp: 0,
-          data: { event: "interrupted", graph_name: "root" },
-        },
-      } as ProtocolEvent;
+    ).streamRunReady = async function* () {
+      yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: "approval-1", value: {} }] } };
     };
 
-    host.protocolRuns.start("paused-thread", { messages: [] });
+    host.runs.start("paused-thread", { messages: [] });
 
     await vi.waitFor(() => {
       expect(host.threadStore.get("paused-thread")).toMatchObject({
@@ -415,9 +465,9 @@ writeFileSync(
     const started = deferred();
     (
       host as unknown as {
-        streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent>;
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk>;
       }
-    ).streamProtocolReady = (_input, opts) => ({
+    ).streamRunReady = (_input, opts) => ({
       [Symbol.asyncIterator]: () => ({
         next: async () => {
           started.resolve();
@@ -429,9 +479,9 @@ writeFileSync(
       }),
     });
 
-    const { runId } = host.protocolRuns.start("cancelled-while-paused", { messages: [] });
+    const { run_id: runId } = host.runs.start("cancelled-while-paused", { messages: [] });
     await started.promise;
-    await host.protocolRuns.cancelAndWait("cancelled-while-paused", runId);
+    await host.runs.cancelAndWait("cancelled-while-paused", runId);
 
     await vi.waitFor(() => {
       expect(host.threadStore.get("cancelled-while-paused")).toMatchObject({
@@ -457,22 +507,13 @@ writeFileSync(
     });
     (
       host as unknown as {
-        streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent>;
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk>;
       }
-    ).streamProtocolReady = async function* () {
-      yield {
-        type: "event",
-        seq: 0,
-        method: "lifecycle",
-        params: {
-          namespace: [],
-          timestamp: 0,
-          data: { event: "interrupted", graph_name: "root" },
-        },
-      } as ProtocolEvent;
+    ).streamRunReady = async function* () {
+      yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: "approval-1", value: {} }] } };
     };
 
-    host.protocolRuns.start("paused-thread", { messages: [] });
+    host.runs.start("paused-thread", { messages: [] });
     await reindexStarted.promise;
     const clearing = host.clearThreadAwaitingAction("paused-thread");
 
@@ -500,15 +541,15 @@ writeFileSync(
     } satisfies ThreadState);
     (
       host as unknown as {
-        streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent>;
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk>;
       }
-    ).streamProtocolReady = () => ({
+    ).streamRunReady = () => ({
       [Symbol.asyncIterator]: () => ({
         next: () => Promise.reject(new Error("resume failed")),
       }),
     });
 
-    host.protocolRuns.start("failed-response", { command: {} as never });
+    host.runs.start("failed-response", { command: {} as never });
 
     await vi.waitFor(() => {
       expect(host.threadStore.get("failed-response")).toMatchObject({
@@ -531,15 +572,15 @@ writeFileSync(
     vi.spyOn(host.agent, "getState").mockRejectedValue(new Error("checkpoint unavailable"));
     (
       host as unknown as {
-        streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent>;
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk>;
       }
-    ).streamProtocolReady = () => ({
+    ).streamRunReady = () => ({
       [Symbol.asyncIterator]: () => ({
         next: () => Promise.reject(new Error("resume failed")),
       }),
     });
 
-    host.protocolRuns.start("unreadable-response", { command: {} as never });
+    host.runs.start("unreadable-response", { command: {} as never });
 
     await vi.waitFor(() => {
       expect(host.threadStore.get("unreadable-response")).toMatchObject({
@@ -547,6 +588,365 @@ writeFileSync(
         awaitingAction: true,
       });
     });
+  });
+});
+
+describe("AgentHost agent threads", () => {
+  let dataRoot: string;
+  let pluginsDir: string;
+  let host: AgentHost;
+
+  beforeEach(async () => {
+    dataRoot = mkdtempSync(join(tmpdir(), "agent-threads-data-"));
+    pluginsDir = mkdtempSync(join(tmpdir(), "agent-threads-plugins-"));
+    mkdirSync(join(dataRoot, "agents"), { recursive: true });
+    writeFileSync(
+      join(dataRoot, "agents", "researcher.md"),
+      "---\nname: researcher\ndescription: Finds sources.\n---\n\nYou research topics.\n",
+    );
+    writeFileSync(
+      join(dataRoot, "agents", "orphaned.md"),
+      "---\nname: orphaned\ndescription: Pins a model nobody provides.\nmodel: ghost:nope\n---\n\nYou work.\n",
+    );
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+  });
+
+  afterEach(async () => {
+    await host.close();
+    for (const d of [dataRoot, pluginsDir]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it("reads an agent thread through its agent, and an unavailable agent's thread through the assistant", async () => {
+    host.threadStore.create({ threadId: "with-agent", agentId: "researcher" });
+    host.threadStore.create({ threadId: "with-ghost", agentId: "ghost" });
+    host.threadStore.create({ threadId: "plain" });
+
+    const agentGraph = await host.threadGraph("with-agent");
+    expect(agentGraph).not.toBe(host.agent);
+    expect(await host.threadGraph("with-ghost")).toBe(host.agent);
+    expect(await host.threadGraph("plain")).toBe(host.agent);
+  });
+
+  it("still opens a thread whose agent pins a model that cannot load", async () => {
+    host.threadStore.create({ threadId: "with-orphan", agentId: "orphaned" });
+
+    const graph = await host.threadGraph("with-orphan");
+    expect(graph).toBe(host.agent);
+    await expect(graph.getState("with-orphan")).resolves.toBeDefined();
+  });
+
+  it("keeps a pending decision on a thread whose agent cannot load", async () => {
+    await host.agentFor();
+    host.threadStore.create({ threadId: "waiting", agentId: "orphaned" });
+    host.threadStore.update("waiting", { awaitingAction: true });
+
+    host.runs.start("waiting", {
+      messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }],
+    });
+    await vi.waitFor(() => expect(host.threadStore.get("waiting")?.unread).toBe(true), { timeout: 10_000 });
+
+    expect(host.threadStore.get("waiting")?.awaitingAction).toBe(true);
+  });
+
+  it("reads a Todo check-in thread through the agent's background graph", async () => {
+    host.threadStore.create({ threadId: "chat", agentId: "researcher" });
+    host.threadStore.create({ threadId: "bg", agentId: "researcher", background: true, todoId: "t1" });
+    const chat = await host.threadGraph("chat");
+    const background = await host.threadGraph("bg");
+    expect(background).not.toBe(chat);
+    expect(background).not.toBe(host.agent);
+  });
+});
+
+describe("AgentHost turn routing", () => {
+  const DEFAULT_MODEL = "bedrock:global.anthropic.claude-sonnet-5";
+  const PINNED_MODEL = "bedrock:global.anthropic.claude-opus-5";
+  let dataRoot: string;
+  let pluginsDir: string;
+  let host: AgentHost;
+
+  beforeEach(async () => {
+    dataRoot = mkdtempSync(join(tmpdir(), "turn-routing-data-"));
+    pluginsDir = mkdtempSync(join(tmpdir(), "turn-routing-plugins-"));
+    mkdirSync(join(dataRoot, "agents"), { recursive: true });
+    writeFileSync(
+      join(dataRoot, "agents", "pinned.md"),
+      `---\nname: pinned\ndescription: Runs on its own model.\nmodel: ${PINNED_MODEL}\n---\n\nYou work.\n`,
+    );
+    writeFileSync(
+      join(dataRoot, "agents", "plain.md"),
+      "---\nname: plain\ndescription: Runs on the conversation's model.\n---\n\nYou work.\n",
+    );
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+    await host.agentFor();
+  });
+
+  afterEach(async () => {
+    await host.close();
+    for (const d of [dataRoot, pluginsDir]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  // The model is chosen and recorded before the first model call, so the run can be
+  // cancelled as soon as the thread shows it; no provider is contacted for the assertion.
+  async function startAndReadModel(threadId: string, model: string): Promise<string | undefined> {
+    host.runs.start(
+      threadId,
+      { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }] },
+      { configurable: { model } },
+    );
+    await vi.waitFor(() => expect(host.threadStore.get(threadId)?.modelId).toBeDefined(), { timeout: 10_000 });
+    await host.runs.cancelAndWait(threadId);
+    return host.threadStore.get(threadId)?.modelId;
+  }
+
+  it("runs an agent that pins a model on that model, whatever the composer asked for", async () => {
+    host.threadStore.create({ threadId: "t-pinned", agentId: "pinned" });
+    expect(await startAndReadModel("t-pinned", DEFAULT_MODEL)).toBe(PINNED_MODEL);
+  });
+
+  it("runs an agent without a pin, and the assistant, on the requested model", async () => {
+    host.threadStore.create({ threadId: "t-plain", agentId: "plain" });
+    expect(await startAndReadModel("t-plain", PINNED_MODEL)).toBe(PINNED_MODEL);
+    host.threadStore.create({ threadId: "t-assistant" });
+    expect(await startAndReadModel("t-assistant", PINNED_MODEL)).toBe(PINNED_MODEL);
+  });
+
+  it("refuses to compile a turn for an agent that is not ready", async () => {
+    host.threadStore.create({ threadId: "t-ghost", agentId: "ghost" });
+    const ended = new Promise<{ status: string; error?: string }>((resolve) => {
+      const off = host.runs.onEnd((end) => {
+        if (end.threadId !== "t-ghost") return;
+        off();
+        resolve(end);
+      });
+    });
+    host.runs.start(
+      "t-ghost",
+      { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }] },
+      {},
+    );
+    expect(await ended).toMatchObject({ status: "error", error: expect.stringContaining('Agent "ghost"') });
+  });
+});
+
+describe("AgentHost graph run specs", () => {
+  let dataRoot: string;
+  let pluginsDir: string;
+  let host: AgentHost;
+
+  beforeEach(async () => {
+    dataRoot = mkdtempSync(join(tmpdir(), "graph-run-data-"));
+    pluginsDir = mkdtempSync(join(tmpdir(), "graph-run-plugins-"));
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+    await host.agentFor();
+  });
+
+  afterEach(async () => {
+    await host.close();
+    for (const d of [dataRoot, pluginsDir]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  function specOf(raw: Record<string, unknown>): GraphSpec {
+    const parsed = parseGraphSpec(raw);
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    return parsed.spec;
+  }
+
+  /** Asks, then records which version of the graph handled the answer. */
+  function approval(version: string, askId = "ask"): GraphSpec {
+    return specOf({
+      id: "approval",
+      name: `Approval ${version}`,
+      todoOutcome: version === "v1" ? "answer" : "handledBy",
+      nodes: [
+        { id: askId, type: "human", prompt: "Approve?", output: "answer" },
+        { id: `finish_${version}`, type: "transform", set: { handledBy: version } },
+      ],
+      edges: [
+        { from: "start", to: askId },
+        { from: askId, to: `finish_${version}` },
+        { from: `finish_${version}`, to: "end" },
+      ],
+    });
+  }
+
+  function run(threadId: string, input: RunInput, graphId?: string) {
+    const ended = new Promise<{ status: string; error?: string }>((resolve) => {
+      const off = host.runs.onEnd((end) => {
+        if (end.threadId !== threadId) return;
+        off();
+        resolve(end);
+      });
+    });
+    host.runs.start(threadId, input, graphId ? { configurable: { graph_id: graphId } } : {});
+    return ended;
+  }
+
+  async function answer(threadId: string, response: string) {
+    const [pause] = (await (await host.threadGraph(threadId)).getState(threadId)).interrupts ?? [];
+    return run(threadId, { command: { interruptId: pause!.id, response } });
+  }
+
+  async function valuesOf(threadId: string) {
+    return (await (await host.threadGraph(threadId)).getState(threadId)).values;
+  }
+
+  it("resumes a paused run on the spec it started with, and starts new runs on the edited one", async () => {
+    await host.graphRegistry.put(approval("v1"));
+    expect(await run("old", { graphInput: {} }, "approval")).toMatchObject({ status: "interrupted" });
+
+    await host.graphRegistry.put(approval("v2", "confirm"));
+    expect(await run("new", { graphInput: {} }, "approval")).toMatchObject({ status: "interrupted" });
+    expect(await answer("old", "yes")).toMatchObject({ status: "success" });
+    expect(await answer("new", "yes")).toMatchObject({ status: "success" });
+
+    expect(await valuesOf("old")).toMatchObject({ answer: "yes", handledBy: "v1" });
+    expect(await valuesOf("new")).toMatchObject({ answer: "yes", handledBy: "v2" });
+    expect(await host.threadGraphSpec("old")).toEqual(approval("v1"));
+    expect(await host.threadGraphSpec("new")).toEqual(approval("v2", "confirm"));
+    expect(host.threadStore.get("old")?.title).toBe("Approval v1");
+  });
+
+  it("continues a crashed run on the spec it started with", async () => {
+    const failing = (tool: string) =>
+      specOf({
+        id: "sync",
+        name: "Sync",
+        nodes: [
+          { id: "prepare", type: "transform", set: { ready: true } },
+          { id: "call", type: "tool", tool, output: "out" },
+        ],
+        edges: [{ from: "start", to: "prepare" }, { from: "prepare", to: "call" }, { from: "call", to: "end" }],
+      });
+    await host.graphRegistry.put(failing("mcp:gone:first"));
+    expect(await run("crashed", { graphInput: {} }, "sync")).toMatchObject({ status: "error" });
+    await host.graphRegistry.put(failing("mcp:gone:second"));
+    expect(await run("crashed", { graphInput: {}, continueFromCheckpoint: true }, "sync")).toMatchObject({
+      status: "error",
+      error: "Tool mcp:gone:first is not connected.",
+    });
+  });
+
+  it("reads a run without a pinned spec through the current one", async () => {
+    await host.graphRegistry.put(approval("v1"));
+    host.threadStore.create({ threadId: "unpinned", graphId: "approval" });
+    expect(await host.threadGraphSpec("unpinned")).toEqual(approval("v1"));
+    await host.graphRegistry.put(approval("v2"));
+    expect(await host.threadGraphSpec("unpinned")).toEqual(approval("v2"));
+    await expect((await host.threadGraph("unpinned")).getState("unpinned")).resolves.toBeDefined();
+    host.threadStore.create({ threadId: "chat" });
+    expect(await host.threadGraphSpec("chat")).toBeUndefined();
+  });
+
+  it("keeps several versions of one graph compiled, up to a limit", async () => {
+    const pin = (threadId: string, version: string) => {
+      host.threadStore.create({ threadId, graphId: "approval" });
+      host.threadStore.pinGraphSpec(threadId, approval(version));
+    };
+    pin("a", "v1");
+    pin("b", "v2");
+    const first = await host.threadGraph("a");
+    expect(await host.threadGraph("b")).not.toBe(first);
+    expect(await host.threadGraph("a")).toBe(first);
+
+    for (let i = 0; i < 40; i++) {
+      pin(`t${i}`, `x${i}`);
+      await host.threadGraph(`t${i}`);
+    }
+    expect((host as unknown as { compiledGraphs: Map<string, unknown> }).compiledGraphs.size).toBeLessThanOrEqual(32);
+    await expect((await host.threadGraph("a")).getState("a")).resolves.toBeDefined();
+  });
+
+  it("keeps a run that failed before its spec loaded on its graph, so it can be recovered", async () => {
+    expect(await run("early", { graphInput: {} }, "greeter")).toMatchObject({ status: "error" });
+    await vi.waitFor(() => expect(host.threadStore.get("early")?.unread).toBe(true));
+    expect(host.threadStore.get("early")?.graphId).toBe("greeter");
+
+    await host.graphRegistry.put(
+      specOf({
+        id: "greeter",
+        name: "Greeter",
+        nodes: [{ id: "greet", type: "transform", set: { text: "hi" } }],
+        edges: [{ from: "start", to: "greet" }, { from: "greet", to: "end" }],
+      }),
+    );
+    expect(await run("early", { graphInput: {}, continueFromCheckpoint: true }, "greeter")).toMatchObject({
+      status: "success",
+    });
+    expect(await valuesOf("early")).toMatchObject({ text: "hi" });
+  });
+});
+
+describe("AgentHost plugin graphs", () => {
+  let dataRoot: string;
+  let pluginsDir: string;
+  let host: AgentHost;
+
+  beforeEach(async () => {
+    dataRoot = mkdtempSync(join(tmpdir(), "plugin-graph-data-"));
+    pluginsDir = mkdtempSync(join(tmpdir(), "plugin-graph-plugins-"));
+    const root = join(pluginsDir, "greetings");
+    mkdirSync(join(root, ".claude-plugin"), { recursive: true });
+    mkdirSync(join(root, "graphs"));
+    writeFileSync(
+      join(root, ".claude-plugin", "plugin.json"),
+      JSON.stringify({ name: "greetings", capabilities: { required: ["graphs/v1"] }, graphs: "./graphs" }),
+    );
+    writeFileSync(
+      join(root, "graphs", "hello.json"),
+      JSON.stringify({
+        name: "Hello",
+        nodes: [{ id: "greet", type: "transform", set: { text: "hi {{input.who}}" } }],
+        edges: [{ from: "start", to: "greet" }, { from: "greet", to: "end" }],
+      }),
+    );
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+    await host.agentFor();
+  });
+
+  afterEach(async () => {
+    await host.close();
+    for (const d of [dataRoot, pluginsDir]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  function run(threadId: string, graphId: string) {
+    const ended = new Promise<{ status: string; error?: string }>((resolve) => {
+      const off = host.runs.onEnd((end) => {
+        if (end.threadId !== threadId) return;
+        off();
+        resolve(end);
+      });
+    });
+    host.runs.start(threadId, { graphInput: { who: "ada" } }, { configurable: { graph_id: graphId } });
+    return ended;
+  }
+
+  it("runs a plugin graph by its qualified id and keeps the run readable after the plugin goes", async () => {
+    expect((await host.graphCatalog.get("greetings/hello"))?.name).toBe("Hello");
+    expect(await run("plugin-run", "greetings/hello")).toMatchObject({ status: "success" });
+    expect(host.threadStore.get("plugin-run")).toMatchObject({ graphId: "greetings/hello", title: "Hello" });
+    expect((await (await host.threadGraph("plugin-run")).getState("plugin-run")).values).toMatchObject({ text: "hi ada" });
+
+    rmSync(join(pluginsDir, "greetings"), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await host.reloadPlugins("manual");
+    expect(await host.graphCatalog.get("greetings/hello")).toBeUndefined();
+    expect((await host.threadGraphSpec("plugin-run"))?.id).toBe("greetings/hello");
+    expect((await (await host.threadGraph("plugin-run")).getState("plugin-run")).values).toMatchObject({ text: "hi ada" });
+  });
+
+  it("fails a trigger's run when its plugin graph is gone, and keeps the trigger", async () => {
+    host.triggers.create({ id: "orphan", kind: "cron", cron: "0 9 * * *", graphId: "gone/hello", enabled: true });
+    const ended = new Promise<{ status: string; error?: string; threadId: string }>((resolve) => {
+      const off = host.runs.onEnd((end) => {
+        off();
+        resolve(end);
+      });
+    });
+    const started = host.triggerService.runNow("orphan");
+    expect(started).toBeDefined();
+    expect(await ended).toMatchObject({ status: "error", error: expect.stringContaining("gone/hello does not exist") });
+    expect(host.threadStore.get(started!.handle.threadId)?.graphId).toBe("gone/hello");
+    expect(host.triggers.get("orphan")).toMatchObject({ graphId: "gone/hello", enabled: true });
   });
 });
 
@@ -587,6 +987,58 @@ describe("AgentHost.deleteThread", () => {
     expect(host.threadActivity.listAfter(0)).toHaveLength(0);
   });
 
+  it("closes a paused trigger occurrence on the deleted thread so recovery cannot relaunch it", async () => {
+    const at = new Date().toISOString();
+    host.triggers.create({ id: "t", kind: "webhook", enabled: true, webhookSecret: "k", graphId: "g" });
+    host.triggers.createOccurrence({ id: "occ", triggerId: "t", scheduledAt: at, reason: "webhook", now: at });
+    host.triggers.beginOccurrence("occ", at, 3);
+    host.triggers.attachRun("occ", "t1", "run-1", "running", at);
+    host.triggers.completeOccurrenceRun("run-1", "t1", "interrupted", at);
+    host.threadStore.create({ threadId: "t1", graphId: "g" });
+
+    await host.deleteThread("t1");
+    expect(host.triggers.getOccurrence("occ")).toMatchObject({ status: "dead", lastError: "thread deleted" });
+    expect(host.triggers.listWaitingOccurrences()).toEqual([]);
+  });
+
+  it("clears the deleted thread as its Todos' origin but keeps the Todos", async () => {
+    host.threadStore.create({ threadId: "t1", title: "Order" });
+    host.threadStore.create({ threadId: "t2", title: "Receipt" });
+    const todo = host.todoStore.create({ title: "Expense the order", notes: "Brief", originThreadId: "t1" });
+    const other = host.todoStore.create({ title: "File the receipt", originThreadId: "t2" });
+
+    await host.deleteThread("t1");
+    expect(host.todoStore.get(todo.id)).toMatchObject({ title: "Expense the order", notes: "Brief" });
+    expect(host.todoStore.get(todo.id)?.originThreadId).toBeUndefined();
+    expect(host.todoStore.get(other.id)?.originThreadId).toBe("t2");
+  });
+
+  it("lets a Todo's owner read only its origin conversation's text, as a record", async () => {
+    await host.whenReady();
+    host.threadStore.create({ threadId: "origin", title: "Trip" });
+    await (await host.threadGraph("origin")).updateState("origin", {
+      messages: [
+        { role: "user", content: "Find me a fare to Lisbon under $400.", id: "m1" },
+        {
+          role: "assistant",
+          content: "",
+          id: "m2",
+          tool_calls: [{ id: "c1", name: "search", args: { q: "fares" }, type: "tool_call" }],
+        },
+        { role: "tool", content: "raw tool output", tool_call_id: "c1", id: "m3" },
+        { role: "assistant", content: "TAP has one at $380.", id: "m4" },
+      ],
+    });
+    const todo = host.todoStore.create({ title: "Book Lisbon", originThreadId: "origin" });
+    host.todoStore.setOwner(todo.id, "researcher", { actor: "user" });
+    host.todoStore.setBackgroundThread(todo.id, "bg");
+
+    const text = await host.todoService.readOrigin("bg");
+    expect(text).toContain("User: Find me a fare to Lisbon under $400.\nAssistant: TAP has one at $380.");
+    expect(text).not.toContain("raw tool output");
+    expect(text).toContain("<origin-conversation>");
+  });
+
   it("reports deleted:false before the checkpoint schema has been initialized", async () => {
     await expect(host.deleteThread("missing")).resolves.toBe(false);
   });
@@ -603,8 +1055,8 @@ describe("AgentHost.deleteThread", () => {
     host.threadStore.create({ threadId: "t1", title: "Order" });
     let beginCount = 0;
     let releaseCount = 0;
-    const realBegin = host.protocolRuns.beginThreadDeletion.bind(host.protocolRuns);
-    host.protocolRuns.beginThreadDeletion = async (threadId: string) => {
+    const realBegin = host.runs.beginThreadDeletion.bind(host.runs);
+    host.runs.beginThreadDeletion = async (threadId: string) => {
       beginCount += 1;
       const release = await realBegin(threadId);
       return () => {

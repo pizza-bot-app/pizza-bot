@@ -1,12 +1,12 @@
 /** Atlara: `/models` lists the key's model ids; limits and capabilities come from the public `/model-catalogue`. */
 import {
   OpenAiCompatibleProvider,
-  positiveInteger,
   type CompatibleModelFacts,
   type OpenAiCompatibleProviderOptions,
   type OpenAiCompatibleSpec,
   type RawModelEntry,
 } from "./openai-compatible.js";
+import { positiveInteger } from "../provider-helpers.js";
 
 /** Facts for one model id from its `/model-catalogue` row, or undefined if it cannot chat (images, embeddings, audio). */
 function readCatalogueRow(id: string, row: RawModelEntry | undefined): CompatibleModelFacts | undefined {

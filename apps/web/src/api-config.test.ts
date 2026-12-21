@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolveApiBase, resolveApiHeaders } from "./api-config.js";
+import { ownedClient, resolveApiBase, resolveApiHeaders } from "./api-config.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -36,5 +36,30 @@ describe("browser API runtime configuration", () => {
     });
 
     expect(resolveApiHeaders()).toEqual({});
+  });
+});
+
+describe("ownedClient", () => {
+  it("does not join a released client's in-flight read", async () => {
+    const fetches: AbortSignal[] = [];
+    vi.stubGlobal("fetch", (_input: unknown, init?: RequestInit) => {
+      const signal = init!.signal!;
+      fetches.push(signal);
+      return new Promise<Response>((resolve, reject) => {
+        if (signal.aborted) reject(signal.reason as Error);
+        signal.addEventListener("abort", () => reject(signal.reason as Error));
+        setTimeout(() => resolve(Response.json({ values: {} })), 0);
+      });
+    });
+    const released = new AbortController();
+    const first = ownedClient(released.signal, "http://x", {})
+      .threads.getState("t")
+      .catch((error: unknown) => error);
+    const second = ownedClient(new AbortController().signal, "http://x", {}).threads.getState("t");
+    released.abort();
+
+    await expect(second).resolves.toEqual({ values: {} });
+    expect(await first).toBeInstanceOf(Error);
+    expect(fetches).toHaveLength(2);
   });
 });

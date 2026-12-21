@@ -1,17 +1,23 @@
-// Derived from Vercel AI Elements and modified for Pizza Bot OSS.
+// Derived from Vercel AI Elements, built on the shadcn Trace and Code Block, and modified for Pizza Bot OSS.
 "use client";
 
 import { Badge } from "@/components/ui/badge";
+import { CodeBlock, CodeBlockContent, CodeBlockLine } from "@/components/ui/code-block";
+import { useHighlightedCode } from "@/hooks/use-highlighted-code";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@/components/ui/trace";
 import { cn } from "@/lib/utils";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import {
   CheckCircleIcon,
-  ChevronDownIcon,
   CircleIcon,
   ClockIcon,
   WrenchIcon,
@@ -20,13 +26,12 @@ import {
 import type { ComponentProps, ReactNode } from "react";
 import { isValidElement } from "react";
 
-export type ToolProps = ComponentProps<typeof Collapsible>;
+export type ToolProps = ComponentProps<typeof TraceCollapsible>;
 
 export const Tool = ({ className, ...props }: ToolProps) => (
-  <Collapsible
-    className={cn("group not-prose mb-4 w-full rounded-md border", className)}
-    {...props}
-  />
+  <Trace className="not-prose mb-4">
+    <TraceCollapsible className={className} {...props} />
+  </Trace>
 );
 
 export type ToolPart = ToolUIPart | DynamicToolUIPart;
@@ -54,6 +59,16 @@ const statusLabels: Record<ToolPart["state"], string> = {
   "output-available": "Completed",
   "output-denied": "Denied",
   "output-error": "Error",
+};
+
+const traceStatus: Record<ToolPart["state"], "running" | "error" | "pending" | undefined> = {
+  "input-streaming": "running",
+  "input-available": "running",
+  "approval-requested": "pending",
+  "approval-responded": undefined,
+  "output-available": undefined,
+  "output-denied": undefined,
+  "output-error": "error",
 };
 
 const statusIcons: Record<ToolPart["state"], ReactNode> = {
@@ -86,40 +101,53 @@ export const ToolHeader = ({
     type === "dynamic-tool" ? toolName : type.split("-").slice(1).join("-");
 
   return (
-    <CollapsibleTrigger
-      className={cn(
-        "flex w-full items-center justify-between gap-4 p-3",
-        className
-      )}
-      {...props}
-    >
-      <div className="flex items-center gap-2">
-        {avatar ?? <WrenchIcon className="size-4 text-muted-foreground" />}
-        <span className="font-medium text-sm">{title ?? derivedName}</span>
-        {getStatusBadge(state)}
-      </div>
-      <ChevronDownIcon className="size-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-    </CollapsibleTrigger>
+    <TraceCollapsibleTrigger className={className} {...props}>
+      <TraceLine status={traceStatus[state]}>
+        <TraceIcon>{avatar ?? <WrenchIcon />}</TraceIcon>
+        <TraceTitle>{title ?? derivedName}</TraceTitle>
+        <TraceDescription>{statusLabels[state]}</TraceDescription>
+      </TraceLine>
+    </TraceCollapsibleTrigger>
   );
 };
 
-export type ToolContentProps = ComponentProps<typeof CollapsibleContent>;
+export type ToolContentProps = ComponentProps<typeof TraceCollapsibleContent>;
 
 export const ToolContent = ({ className, ...props }: ToolContentProps) => (
-  <CollapsibleContent
-    className={cn(
-      "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 space-y-4 p-4 text-popover-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
-      className
-    )}
-    {...props}
-  />
+  <TraceCollapsibleContent className={cn("space-y-3", className)} {...props} />
 );
 
-const ToolCodeBlock = ({ value }: { value: string }) => (
-  <pre className="m-0 overflow-x-auto p-4 font-mono text-xs">
-    <code>{value}</code>
-  </pre>
-);
+function prettyJson(value: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === "object" && parsed !== null ? JSON.stringify(parsed, null, 2) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const HighlightedJson = ({ value }: { value: string }) => {
+  const lines = useHighlightedCode(value, "json");
+  return (
+    <CodeBlock size="sm">
+      <CodeBlockContent wrap>
+        {lines.map((line, i) => (
+          <CodeBlockLine key={i}>{line}</CodeBlockLine>
+        ))}
+      </CodeBlockContent>
+    </CodeBlock>
+  );
+};
+
+const ToolCodeBlock = ({ value, error }: { value: string; error?: boolean }) => {
+  const json = error ? undefined : prettyJson(value);
+  if (json !== undefined) return <HighlightedJson value={json} />;
+  return (
+    <CodeBlock size="sm" variant={error ? "destructive" : "default"}>
+      <CodeBlockContent wrap>{value}</CodeBlockContent>
+    </CodeBlock>
+  );
+};
 
 export type ToolInputProps = ComponentProps<"div"> & {
   input: ToolPart["input"];
@@ -130,9 +158,7 @@ export const ToolInput = ({ className, input, ...props }: ToolInputProps) => (
     <h4 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
       Parameters
     </h4>
-    <div className="rounded-md bg-muted/50">
-      <ToolCodeBlock value={JSON.stringify(input, null, 2)} />
-    </div>
+    <ToolCodeBlock value={JSON.stringify(input, null, 2)} />
   </div>
 );
 
@@ -152,12 +178,10 @@ export const ToolOutput = ({
     return null;
   }
 
-  let Output = <div>{hasOutput ? String(output) : ""}</div>;
+  let Output: ReactNode = <div>{hasOutput ? String(output) : ""}</div>;
 
   if (typeof output === "object" && !isValidElement(output)) {
-    Output = (
-      <ToolCodeBlock value={JSON.stringify(output, null, 2)} />
-    );
+    Output = <ToolCodeBlock value={JSON.stringify(output, null, 2)} />;
   } else if (typeof output === "string") {
     Output = <ToolCodeBlock value={output} />;
   } else if (isValidElement(output)) {
@@ -169,17 +193,8 @@ export const ToolOutput = ({
       <h4 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
         {errorText ? "Error" : "Result"}
       </h4>
-      <div
-        className={cn(
-          "overflow-x-auto rounded-md text-xs [&_table]:w-full",
-          errorText
-            ? "bg-destructive/10 text-destructive"
-            : "bg-muted/50 text-foreground"
-        )}
-      >
-        {errorText && <div>{errorText}</div>}
-        {Output}
-      </div>
+      {errorText && <ToolCodeBlock value={errorText} error />}
+      {hasOutput && Output}
     </div>
   );
 };

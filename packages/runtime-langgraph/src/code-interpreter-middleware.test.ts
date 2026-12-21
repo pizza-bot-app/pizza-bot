@@ -134,6 +134,40 @@ describe("worker-hosted code interpreter", () => {
     expect(second).toContain("second");
   }, WORKER_TEST_TIMEOUT_MS);
 
+  it("reports a tool result that cannot cross the thread boundary", async () => {
+    const uncloneable = tool(() => ({ callback: () => 1 }), {
+      name: "uncloneable",
+      description: "Returns a value structured clone rejects.",
+      schema: z.object({}),
+    });
+    const { tools, wrapModelCall } = await sandbox(["uncloneable"]);
+    await wrapModelCall(
+      { tools: [uncloneable], systemMessage: new SystemMessage("") },
+      () => undefined,
+    );
+
+    const result = await tools[0]!.invoke(
+      { code: "await tools.uncloneable({}).catch((error) => String(error))" },
+      config,
+    );
+
+    expect(result).toContain("could not be cloned");
+  }, WORKER_TEST_TIMEOUT_MS);
+
+  it("keeps bridged tools when another invocation makes a tool-less final call", async () => {
+    const greet = tool(() => "hello", {
+      name: "greet",
+      description: "Greets.",
+      schema: z.object({}),
+    });
+    const { tools, wrapModelCall } = await sandbox(["greet"]);
+    const systemMessage = new SystemMessage("");
+    await wrapModelCall({ tools: [greet], systemMessage }, () => undefined);
+    await wrapModelCall({ tools: [], systemMessage }, () => undefined);
+
+    expect(await tools[0]!.invoke({ code: "await tools.greet({})" }, config)).toContain("hello");
+  }, WORKER_TEST_TIMEOUT_MS);
+
   it("does not charge awaited host work to the worker watchdog", async () => {
     // Upstream's deadline counts only guest execution, so a slow bridged call
     // (a subagent dispatch, a paged read) must outlast deadline + grace unharmed.

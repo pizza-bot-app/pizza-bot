@@ -4,15 +4,16 @@ import type { BaseMessage } from "@langchain/core/messages";
 import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import { ContextOverflowError } from "@langchain/core/errors";
 import type { ChatGenerationChunk, ChatResult } from "@langchain/core/outputs";
-import type { ChatModelStreamEvent } from "@langchain/core/language_models/event";
 import type { ChatOpenAIFields } from "@langchain/openai";
 import {
   classifyError,
+  type DecisionCapability,
   type ModelProvider,
   type ModelDescriptor,
   type ResolvedProviderConfig,
   type ProviderAuthMethod,
 } from "@pizza-bot/core";
+import { positiveInteger, ProviderBuildError, statusOf } from "../provider-helpers.js";
 import {
   enrichModelDescriptors,
   resolveModelsDevCatalog,
@@ -25,13 +26,17 @@ import {
   missingCatalogCredentials,
 } from "../catalog-error.js";
 import { normalizeMultimodalToolResultsForOpenAiResponses } from "./openai-multimodal-fix.js";
+import { OpenAiDecisionModel } from "./openai-decisions.js";
 import {
   parseRequestOverrides,
   REQUEST_OVERRIDES_FIELD,
   type RequestOverrides,
 } from "../request-overrides.js";
+import { withFinishReasonOnMessage } from "../stream-finish-reason.js";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
+// The Decisions API has no listing endpoint and serves one model.
+const DECISION_MODELS = ["gpt-6-luna"] as const;
 // The `openai` SDK refuses to construct a client without a credential, so an
 // OpenAI-compatible endpoint that authenticates nobody still needs a bearer token.
 const KEYLESS_API_KEY = "none";
@@ -65,14 +70,6 @@ export function translateOpenAIError(err: unknown): "AUTH_EXPIRED" | "RATE_LIMIT
   return undefined;
 }
 
-function statusOf(err: unknown): number | undefined {
-  if (err && typeof err === "object") {
-    const s = (err as { status?: unknown }).status;
-    if (typeof s === "number") return s;
-  }
-  return undefined;
-}
-
 export interface OpenAiProviderOptions {
   apiKey?: string;
   baseUrl?: string;
@@ -83,17 +80,6 @@ export interface OpenAiProviderOptions {
   catalogProvider?: string;
   maxTokens?: number;
   apiMode?: OpenAiApiMode;
-}
-
-class OpenAiBuildError extends Error {
-  constructor(
-    message: string,
-    readonly code: "AUTH_EXPIRED" | "RATE_LIMIT",
-    options?: { cause?: unknown },
-  ) {
-    super(message, options);
-    this.name = "OpenAiBuildError";
-  }
 }
 
 const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
@@ -137,6 +123,28 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
   readonly id = "openai";
   readonly label = "OpenAI";
   readonly authSchema = AUTH_SCHEMA;
+  readonly decisions: DecisionCapability = {
+    listModels: async () => {
+      if (!this.resolvedApiKey()) throw missingCatalogCredentials("OpenAI");
+      // Another host is an OpenAI-compatible gateway, which is not assumed to serve /decisions.
+      const baseUrl = this.resolvedBaseUrl() ?? DEFAULT_BASE_URL;
+      if (inferCatalogProvider(baseUrl) !== "openai") return [];
+      return DECISION_MODELS.map((id) => ({ id, provider: "openai", displayName: `${id} (OpenAI)` }));
+    },
+    buildModel: async (modelId) => {
+      const apiKey = this.resolvedApiKey();
+      if (!apiKey) {
+        throw new ProviderBuildError("OpenAiBuildError", "No OpenAI API key configured (set OPENAI_API_KEY).", "AUTH_EXPIRED");
+      }
+      const { OpenAIDecisions } = await import("@langchain/openai");
+      const baseURL = this.resolvedBaseUrl();
+      return new OpenAiDecisionModel(new OpenAIDecisions({
+        model: modelId,
+        apiKey,
+        configuration: { fetch: this.fetchFn, ...(baseURL ? { baseURL } : {}) },
+      }));
+    },
+  };
   private readonly models: ModelDescriptor[] | undefined;
   private readonly fetchFn: typeof fetch;
   private readonly modelsDev: ModelsDevCatalogLoader;
@@ -165,16 +173,17 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
 
   configure(cfg: ResolvedProviderConfig): void {
     const requestOverrides = parseRequestOverrides(cfg.values.requestOverrides);
-    const key = cfg.values.apiKey?.trim();
-    if (key) this.apiKey = key;
-    this.baseUrl = cfg.values.baseUrl?.trim() || undefined;
+    const apiKey = cfg.values.apiKey?.trim() || this.apiKey;
+    const baseUrl = cfg.values.baseUrl?.trim() || undefined;
     // Only a custom endpoint may go keyless; api.openai.com without a key is a
     // config that could never run, so reject it while the user can still fix it.
-    if (!this.resolvedApiKey() && !this.resolvedBaseUrl()) {
+    if (!resolveApiKey(apiKey) && !resolveBaseUrl(baseUrl)) {
       throw new Error(
         "An API key is required unless you set a Base URL for an OpenAI-compatible endpoint.",
       );
     }
+    this.apiKey = apiKey;
+    this.baseUrl = baseUrl;
     this.requestOverrides = requestOverrides;
     this.maxTokens = positiveInteger(cfg.values.maxTokens) ?? DEFAULT_MAX_TOKENS;
     this.catalogProvider = cfg.values.catalogProvider?.trim() || undefined;
@@ -222,11 +231,11 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
   }
 
   private resolvedApiKey(): string | undefined {
-    return this.apiKey || process.env.OPENAI_API_KEY || undefined;
+    return resolveApiKey(this.apiKey);
   }
 
   private resolvedBaseUrl(): string | undefined {
-    return this.baseUrl || process.env.OPENAI_BASE_URL || undefined;
+    return resolveBaseUrl(this.baseUrl);
   }
 
   async buildModel(modelId: string): Promise<BaseChatModel> {
@@ -235,7 +244,7 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
     } catch (err) {
       const code = translateOpenAIError(err);
       if (code)
-        throw new OpenAiBuildError(err instanceof Error ? err.message : String(err), code, { cause: err });
+        throw new ProviderBuildError("OpenAiBuildError", err instanceof Error ? err.message : String(err), code, { cause: err });
       throw err;
     }
   }
@@ -244,7 +253,7 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
     const configuredBaseUrl = this.resolvedBaseUrl();
     const apiKey = this.resolvedApiKey() ?? (configuredBaseUrl ? KEYLESS_API_KEY : undefined);
     if (!apiKey) {
-      throw new OpenAiBuildError("No OpenAI API key configured (set OPENAI_API_KEY).", "AUTH_EXPIRED");
+      throw new ProviderBuildError("OpenAiBuildError", "No OpenAI API key configured (set OPENAI_API_KEY).", "AUTH_EXPIRED");
     }
     if (!this.descriptors.has(modelId)) {
       await this.listModels().catch(() => []);
@@ -271,6 +280,14 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
       ...(this.requestOverrides ? { requestOverrides: this.requestOverrides } : {}),
     });
   }
+}
+
+function resolveApiKey(configured: string | undefined): string | undefined {
+  return configured || process.env.OPENAI_API_KEY || undefined;
+}
+
+function resolveBaseUrl(configured: string | undefined): string | undefined {
+  return configured || process.env.OPENAI_BASE_URL || undefined;
 }
 
 export interface OpenAiChatModelOptions {
@@ -377,8 +394,11 @@ export async function createOpenAiChatModel(
       return withContextWindow(super.profile, descriptor?.contextWindow);
     }
 
-    private outbound(messages: BaseMessage[]): BaseMessage[] {
-      return apiMode === "responses"
+    private outbound(
+      messages: BaseMessage[],
+      callOptions: this["ParsedCallOptions"],
+    ): BaseMessage[] {
+      return this._useResponsesApi(callOptions)
         ? projectImagesForResponses(messages)
         : messages;
     }
@@ -397,7 +417,7 @@ export async function createOpenAiChatModel(
       runManager?: CallbackManagerForLLMRun,
     ): Promise<ChatResult> {
       try {
-        return await super._generate(this.outbound(messages), callOptions, runManager);
+        return await super._generate(this.outbound(messages, callOptions), callOptions, runManager);
       } catch (error) {
         throw normalizeOpenAIModelError(error);
       }
@@ -409,27 +429,13 @@ export async function createOpenAiChatModel(
       runManager?: CallbackManagerForLLMRun,
     ): AsyncGenerator<ChatGenerationChunk> {
       try {
-        yield* super._streamResponseChunks(
-          this.outbound(messages),
+        for await (const chunk of super._streamResponseChunks(
+          this.outbound(messages, callOptions),
           callOptions,
           runManager,
-        );
-      } catch (error) {
-        throw normalizeOpenAIModelError(error);
-      }
-    }
-
-    override async *_streamChatModelEvents(
-      messages: BaseMessage[],
-      callOptions: this["ParsedCallOptions"],
-      runManager?: CallbackManagerForLLMRun,
-    ) {
-      try {
-        yield* super._streamChatModelEvents(
-          this.outbound(messages),
-          callOptions,
-          runManager,
-        );
+        )) {
+          yield withFinishReasonOnMessage(chunk);
+        }
       } catch (error) {
         throw normalizeOpenAIModelError(error);
       }
@@ -495,31 +501,6 @@ export async function createOpenAiChatModel(
         yield* retry._streamResponseChunks(outboundMessages, callOptions, runManager);
       }
     }
-
-    override async *_streamChatModelEvents(
-      messages: BaseMessage[],
-      callOptions: this["ParsedCallOptions"],
-      runManager?: CallbackManagerForLLMRun,
-    ): AsyncGenerator<ChatModelStreamEvent> {
-      const outboundMessages = this._useResponsesApi(callOptions)
-        ? normalizeMultimodalToolResultsForOpenAiResponses(messages)
-        : messages;
-      let emitted = false;
-      try {
-        for await (const event of super._streamChatModelEvents(
-          outboundMessages,
-          callOptions,
-          runManager,
-        )) {
-          emitted = true;
-          yield event;
-        }
-      } catch (error) {
-        const retry = emitted ? undefined : retryModel(error);
-        if (!retry) throw error;
-        yield* retry._streamChatModelEvents(outboundMessages, callOptions, runManager);
-      }
-    }
   }
 
   const retryModel = (error: unknown) => {
@@ -555,10 +536,6 @@ function inferCatalogProvider(baseUrl: string): string | undefined {
   return undefined;
 }
 
-function positiveInteger(value: number | string | undefined): number | undefined {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
 
 function parseApiMode(value: string | undefined): OpenAiApiMode {
   return value === "responses" || value === "chat-completions" ? value : "auto";

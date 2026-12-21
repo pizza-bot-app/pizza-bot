@@ -1,8 +1,10 @@
 import { errorMessage } from "@/api-client";
 import { useMemo, useState } from "react";
-import type { TriggerDef, TriggerKind } from "@pizza-bot/core";
-import { Copy, RefreshCw, ChevronLeft, Trash2 } from "lucide-react";
+import { PIZZA_BOT_AGENT, type GraphSpec, type TriggerDef, type TriggerKind } from "@pizza-bot/core";
+import type { AgentCatalogEntryInfo } from "@/api-client";
+import { Copy, RefreshCw, Trash2 } from "lucide-react";
 import { L } from "../../lexicon.js";
+import { DetailHeader } from "../DetailHeader.js";
 import {
   CRON_PRESETS,
   describeCron,
@@ -12,15 +14,23 @@ import {
 } from "../../lib/cron.js";
 import { useAppToast } from "../AppToast.js";
 import { initialWebhookSecret } from "./webhook-secret.js";
+import { graphOptionLabel, missingGraphReason } from "./trigger-label.js";
+import { recipientOptions, savedRecipient } from "../../lib/thread-agent.js";
 
 export interface ScheduleEditorProps {
   kind: Extract<TriggerKind, "cron" | "webhook">;
   defaultTimezone?: string;
+  graphs: GraphSpec[];
+  /** False until the graph list first loads, so an empty list is not read as every graph gone. */
+  graphsLoaded?: boolean;
+  agents: readonly AgentCatalogEntryInfo[];
   trigger: TriggerDef | null;
   onSave: (patch: Partial<TriggerDef>) => Promise<void>;
   onDelete?: () => void;
   onCancel: () => void;
 }
+
+type Target = "prompt" | "graph";
 
 function freshSecret(): string {
   const bytes = new Uint8Array(24);
@@ -31,16 +41,32 @@ function freshSecret(): string {
 export function ScheduleEditor({
   kind,
   defaultTimezone,
+  graphs,
+  graphsLoaded = true,
+  agents,
   trigger,
   onSave,
   onDelete,
   onCancel,
 }: ScheduleEditorProps) {
   const notify = useAppToast();
+  const copySecret = (secret: string) => {
+    // navigator.clipboard is absent outside secure contexts.
+    (navigator.clipboard?.writeText(secret) ?? Promise.reject(new Error("Clipboard access is unavailable.")))
+      .catch((error: unknown) =>
+      notify({
+        title: "Couldn’t copy to the clipboard",
+        description: error instanceof Error ? error.message : undefined,
+        tone: "error",
+      }));
+  };
   const isNew = trigger === null;
   const [enabled, setEnabled] = useState(trigger?.enabled ?? true);
   const [name, setName] = useState(trigger?.name ?? "");
   const [prompt, setPrompt] = useState(trigger?.prompt ?? "");
+  const [target, setTarget] = useState<Target>(trigger?.graphId ? "graph" : "prompt");
+  const [graphId, setGraphId] = useState(trigger?.graphId ?? "");
+  const [agentId, setAgentId] = useState(trigger?.agentId ?? "");
   const [cron, setCron] = useState(trigger?.cron ?? "0 9 * * *");
   const [webhookSecret, setWebhookSecret] = useState(() =>
     initialWebhookSecret(kind, trigger, freshSecret),
@@ -53,6 +79,19 @@ export function ScheduleEditor({
 
   const cronValid = useMemo(() => (kind === "cron" ? parseCron(cron) !== null : true), [kind, cron]);
   const effectiveTimezone = trigger?.timezone ?? defaultTimezone;
+  const runsGraph = target === "graph";
+  const missingGraph =
+    runsGraph && graphId !== "" && graphsLoaded && !graphs.some((g) => g.id === graphId);
+  const agentOptions = useMemo(() => {
+    const options = recipientOptions(agents, PIZZA_BOT_AGENT.name);
+    // A saved agent that is gone or off stays selectable so editing other fields keeps it.
+    if (agentId && !options.some((option) => option.id === agentId)) {
+      // The agent list may still be loading; only a loaded list can show the agent is gone.
+      options.push(agents.length > 0 ? savedRecipient(agents, agentId) : { id: agentId, name: agentId });
+    }
+    return options;
+  }, [agents, agentId]);
+  const chosenAgent = agentOptions.find((option) => (option.id ?? "") === agentId);
   const nextRun = useMemo(
     () => (kind === "cron" && cronValid ? nextCronRun(cron, new Date(), effectiveTimezone) : null),
     [kind, cron, cronValid, effectiveTimezone],
@@ -60,12 +99,13 @@ export function ScheduleEditor({
 
   const noun = kind === "cron" ? L.schedule : L.webhook;
 
-  const promptValid = kind !== "cron" || prompt.trim().length > 0;
+  const promptValid = kind !== "cron" || runsGraph || prompt.trim().length > 0;
+  const graphValid = !runsGraph || graphId !== "";
   const webhookSecretValid =
     kind !== "webhook" ||
     (!isNew && !webhookSecretDirty) ||
     webhookSecret.length >= 16;
-  const canSave = cronValid && promptValid && webhookSecretValid;
+  const canSave = cronValid && promptValid && graphValid && webhookSecretValid;
   const hasStoredWebhookSecret =
     kind === "webhook" && Boolean(trigger?.hasWebhookSecret || trigger?.webhookSecret);
 
@@ -77,7 +117,11 @@ export function ScheduleEditor({
       kind,
       ...(isNew ? { enabled } : {}),
       ...(isNew && !name.trim() ? {} : { name: name.trim() }),
-      prompt: prompt.trim() ? prompt.trim() : undefined,
+      prompt: prompt.trim(),
+      // An empty graphId is the server's way to return a trigger to its prompt.
+      ...(runsGraph ? { graphId } : trigger?.graphId ? { graphId: "" } : {}),
+      // An empty agentId is the server's way to return a conversation to Pizza Bot.
+      ...(!runsGraph && agentId ? { agentId } : trigger?.agentId ? { agentId: "" } : {}),
       ...(kind === "cron" ? { cron } : {}),
       ...(kind === "webhook" && (isNew || webhookSecretDirty) ? { webhookSecret } : {}),
     };
@@ -100,11 +144,15 @@ export function ScheduleEditor({
     }
   };
 
+  const sectionLabel = kind === "cron" ? L.schedulesSection : L.webhooksSection;
+
   return (
     <div className="schedule-editor">
-      <button className="module-detail-back" onClick={onCancel}>
-        <ChevronLeft size={18} /> {kind === "cron" ? L.schedulesSection : L.webhooksSection}
-      </button>
+      <DetailHeader
+        inline
+        backLabel={sectionLabel}
+        onBack={onCancel}
+      />
       <header className="schedule-editor-head">
         <h2 className="schedule-editor-title">
           {isNew
@@ -126,6 +174,89 @@ export function ScheduleEditor({
             placeholder={kind === "cron" ? "e.g. Morning inbox digest" : "e.g. Support ticket triage"}
           />
         </label>
+
+        <div className="field">
+          <span className="field-label" id="schedule-runs-label">Runs</span>
+          <div className="segmented schedule-runs" role="group" aria-labelledby="schedule-runs-label">
+            {([
+              ["prompt", "A conversation"],
+              ["graph", "A graph"],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={`segmented-btn${target === value ? " active" : ""}`}
+                aria-pressed={target === value}
+                onClick={() => {
+                  setTarget(value);
+                  if (value === "graph" && !graphId && graphs[0]) setGraphId(graphs[0].id);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {!runsGraph && (
+          <label className="field">
+            <span className="field-label">Agent</span>
+            <select
+              className="field-input"
+              value={agentId}
+              onChange={(e) => setAgentId(e.target.value)}
+            >
+              {agentOptions.map((option) => (
+                <option
+                  key={option.id ?? ""}
+                  value={option.id ?? ""}
+                  disabled={option.disabledReason !== undefined && option.id !== agentId}
+                  title={option.disabledReason}
+                >
+                  {option.disabledReason ? `${option.name} (${option.disabledReason})` : option.name}
+                </option>
+              ))}
+            </select>
+            <span className={`field-hint${chosenAgent?.disabledReason ? " warn" : ""}`}>
+              {chosenAgent?.disabledReason
+                ? `${chosenAgent.name} can’t run right now, so runs will fail until it can.`
+                : `Each ${kind === "cron" ? "firing" : "POST"} starts a conversation with ${chosenAgent?.name ?? PIZZA_BOT_AGENT.name}.`}
+            </span>
+          </label>
+        )}
+
+        {runsGraph && (
+          <label className="field">
+            <span className="field-label">Graph</span>
+            <select
+              className={`field-input${graphValid && !missingGraph ? "" : " invalid"}`}
+              value={graphId}
+              onChange={(e) => setGraphId(e.target.value)}
+              aria-invalid={!graphValid || missingGraph}
+            >
+              {graphId === "" && <option value="">Choose a graph</option>}
+              {graphId !== "" && !graphs.some((g) => g.id === graphId) && (
+                <option value={graphId}>{missingGraph ? `${graphId} (not available)` : graphId}</option>
+              )}
+              {graphs.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {graphOptionLabel(g)}
+                </option>
+              ))}
+            </select>
+            <span className={`field-hint${graphValid && !missingGraph ? "" : " error"}`}>
+              {missingGraph
+                ? `This graph is unavailable because ${missingGraphReason(graphId)}. Choose another one.`
+                : graphs.length === 0
+                  ? <>No graphs yet. Add one with <code>PUT /graphs/&lt;id&gt;</code>.</>
+                  : !graphValid
+                    ? "Choose the graph this runs."
+                    : kind === "cron"
+                      ? "Each firing starts a run of this graph."
+                      : <>Each POST starts a run of this graph, with the request body as <code>input.body</code>.</>}
+            </span>
+          </label>
+        )}
 
         {kind === "cron" && (
           <label className="field">
@@ -178,6 +309,7 @@ export function ScheduleEditor({
                 type="button"
                 className="icon-btn"
                 title="Regenerate secret"
+                aria-label="Regenerate secret"
                 onClick={() => {
                   setWebhookSecret(freshSecret());
                   setWebhookSecretDirty(true);
@@ -189,7 +321,8 @@ export function ScheduleEditor({
                 type="button"
                 className="icon-btn"
                 title="Copy secret"
-                onClick={() => void navigator.clipboard?.writeText(webhookSecret)}
+                aria-label="Copy secret"
+                onClick={() => copySecret(webhookSecret)}
                 disabled={!webhookSecret}
               >
                 <Copy size={15} />
@@ -214,21 +347,26 @@ export function ScheduleEditor({
         <label className="field">
           <span className="field-label">
             Seed prompt
-            {kind === "webhook" && <span className="field-optional"> (optional)</span>}
+            {(kind === "webhook" || runsGraph) && <span className="field-optional"> (optional)</span>}
           </span>
           <textarea
             className={`field-input${promptValid ? "" : " invalid"}`}
             rows={3}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="What should the agent do when this fires?"
-            required={kind === "cron"}
+            placeholder={runsGraph ? "Passed to the graph as input.prompt" : "What should the agent do when this fires?"}
+            required={kind === "cron" && !runsGraph}
             aria-invalid={!promptValid}
           />
           {kind === "cron" && !promptValid && (
             <span className="field-hint error">A seed prompt is required for scheduled runs.</span>
           )}
-          {kind === "webhook" && (
+          {runsGraph && (
+            <span className="field-hint">
+              The graph reads it as <code>{"{{input.prompt}}"}</code>; leave it empty if the graph doesn’t use one.
+            </span>
+          )}
+          {kind === "webhook" && !runsGraph && (
             <span className={`field-hint${prompt.trim() ? "" : " warn"}`}>
               {prompt.trim()
                 ? "Used when the POST body doesn’t include a prompt."

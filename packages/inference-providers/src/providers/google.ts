@@ -1,19 +1,21 @@
 /** Google Gemini provider backed by the unified `ChatGoogle` integration. */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import type { ChatModelStreamEvent } from "@langchain/core/language_models/event";
 import type { BaseMessage } from "@langchain/core/messages";
 import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import type { ChatGenerationChunk, ChatResult } from "@langchain/core/outputs";
+import type { GoogleClassifier } from "@langchain/google/node";
 import type {
+  DecisionCapability,
+  DecisionModel,
+  DecisionRequest,
+  DecisionResult,
   ModelDescriptor,
   ModelProvider,
   ProviderAuthMethod,
   ResolvedProviderConfig,
 } from "@pizza-bot/core";
-import {
-  convertGoogleChunksToEvents,
-  prepareGoogleMessages,
-} from "./google-tool-call-fix.js";
+import { positiveInteger, ProviderBuildError, statusOf } from "../provider-helpers.js";
+import { prepareGoogleMessages } from "./google-tool-call-fix.js";
 import { sanitizeGeminiTools } from "./google-schema-fix.js";
 import {
   enrichModelDescriptor,
@@ -24,6 +26,7 @@ import {
 import { withContextWindow } from "../model-profile.js";
 import {
   catalogConnectionError,
+  catalogHttpError,
   missingCatalogCredentials,
 } from "../catalog-error.js";
 
@@ -32,6 +35,8 @@ const DEFAULT_MAX_OUTPUT_TOKENS = 8_192;
 const FETCH_TIMEOUT_MS = 5_000;
 const MAX_CATALOG_PAGES = 10;
 const VERTEX_FALLBACK_MODEL = "gemini-2.5-flash";
+// AI Studio's model listing does not name decision models.
+const DECISION_MODELS = ["gemini-decision-2"] as const;
 const DEFAULT_VERTEX_LOCATION = "global";
 
 const AI_STUDIO_LABEL = "Google AI Studio";
@@ -73,17 +78,6 @@ export interface GoogleProviderOptions {
   project?: string;
   location?: string;
   models?: ModelDescriptor[];
-}
-
-class GoogleBuildError extends Error {
-  constructor(
-    message: string,
-    readonly code: "AUTH_EXPIRED" | "RATE_LIMIT",
-    options?: { cause?: unknown },
-  ) {
-    super(message, options);
-    this.name = "GoogleBuildError";
-  }
 }
 
 const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
@@ -134,6 +128,52 @@ const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
 export class GoogleLangChainModelProvider implements ModelProvider {
   readonly id = "google";
   readonly label = "Google";
+  // Vertex AI's Decisions API takes only OAuth2 credentials, and this provider authenticates with an API key.
+  readonly decisions: DecisionCapability = {
+    listModels: async () => {
+      const apiKey = this.resolveApiKey();
+      if (!apiKey) throw missingCatalogCredentials("Google");
+      let platform: GooglePlatform;
+      try {
+        platform = await this.platformForBuild(apiKey);
+      } catch (cause) {
+        throw catalogConnectionError("Google", cause);
+      }
+      if (platform === "gcp") return [];
+      return DECISION_MODELS.map((id) => ({ id, provider: "google", displayName: `${id} (Google)` }));
+    },
+    buildModel: async (modelId) => {
+      const apiKey = this.resolveApiKey();
+      if (!apiKey) {
+        throw new ProviderBuildError(
+          "GoogleBuildError",
+          "No Google API key configured (set GOOGLE_API_KEY or GEMINI_API_KEY).",
+          "AUTH_EXPIRED",
+        );
+      }
+      if ((await this.platformForBuild(apiKey)) === "gcp") {
+        throw new Error(
+          "Vertex AI's Decisions API does not accept API keys. Use a Google AI Studio API key, or openrouter:google/gemini-decision-2.",
+        );
+      }
+      const { GoogleClassifier } = await import("@langchain/google/node");
+      const fetchFn = this.fetchFn;
+      return new GoogleDecisionModel(new GoogleClassifier({
+        model: modelId,
+        apiKey,
+        platformType: "gai",
+        endpoint: this.aiApiBase,
+        apiClient: {
+          hasApiKey: () => true,
+          getProjectId: () => Promise.reject(new Error("Google AI Studio requests carry no project.")),
+          fetch: (request: Request) => {
+            request.headers.set("x-goog-api-key", apiKey);
+            return fetchFn(request);
+          },
+        },
+      }));
+    },
+  };
   private readonly aiApiBase: string;
   private readonly fetchFn: typeof fetch;
   private readonly modelsDev: ModelsDevCatalogLoader;
@@ -147,6 +187,7 @@ export class GoogleLangChainModelProvider implements ModelProvider {
   private learnedProject: string | undefined;
   private detectedPlatform: GooglePlatform | undefined;
   private aiStudioGeneration: Promise<boolean> | undefined;
+  private discovery: Promise<DiscoveryResult> | undefined;
 
   /**
    * Names the Vertex AI endpoint actually in use, and under Auto-detect the
@@ -209,6 +250,7 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     this.learnedProject = undefined;
     this.detectedPlatform = undefined;
     this.aiStudioGeneration = undefined;
+    this.discovery = undefined;
     if (!this.models) this.descriptors.clear();
   }
 
@@ -218,8 +260,7 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     if (!apiKey) throw missingCatalogCredentials("Google");
 
     try {
-      const result = await this.discover(apiKey);
-      if (!result) return [];
+      const result = await this.sharedDiscovery(apiKey);
       this.detectedPlatform = result.platform;
       this.descriptors.clear();
       for (const descriptor of result.models) {
@@ -237,7 +278,8 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     } catch (error) {
       const code = translateGoogleError(error);
       if (code) {
-        throw new GoogleBuildError(
+        throw new ProviderBuildError(
+          "GoogleBuildError",
           error instanceof Error ? error.message : String(error),
           code,
           { cause: error },
@@ -251,7 +293,8 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     const { ChatGoogle } = await import("@langchain/google/node");
     const apiKey = this.resolveApiKey();
     if (!apiKey) {
-      throw new GoogleBuildError(
+      throw new ProviderBuildError(
+        "GoogleBuildError",
         "No Google API key configured (set GOOGLE_API_KEY or GEMINI_API_KEY).",
         "AUTH_EXPIRED",
       );
@@ -340,20 +383,6 @@ export class GoogleLangChainModelProvider implements ModelProvider {
           normalizeError,
         );
       }
-
-      override async *_streamChatModelEvents(
-        messages: BaseMessage[],
-        options: this["ParsedCallOptions"],
-        runManager?: CallbackManagerForLLMRun,
-      ): AsyncGenerator<ChatModelStreamEvent> {
-        yield* convertGoogleChunksToEvents(
-          withProjectRetry(
-            () => super._streamResponseChunks(prepareGoogleMessages(messages), options, runManager),
-            routeToProject,
-            normalizeError,
-          ),
-        );
-      }
     }
 
     return new ThoughtSignatureSafeChatGoogle({
@@ -392,13 +421,7 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     if (requested !== "auto") return requested;
     if (this.detectedPlatform) return this.detectedPlatform;
     if (this.models) return "gai";
-    const result = await this.discover(apiKey);
-    if (!result) {
-      throw new GoogleBuildError(
-        "The Google API key was not accepted by Google AI Studio or Vertex AI Express.",
-        "AUTH_EXPIRED",
-      );
-    }
+    const result = await this.sharedDiscovery(apiKey);
     this.detectedPlatform = result.platform;
     for (const descriptor of result.models) {
       this.descriptors.set(descriptor.id, descriptor);
@@ -406,7 +429,17 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     return result.platform;
   }
 
-  private async discover(apiKey: string): Promise<DiscoveryResult | undefined> {
+  /** The chat and decision catalogs load together, so concurrent callers share one discovery; later ones run afresh. */
+  private sharedDiscovery(apiKey: string): Promise<DiscoveryResult> {
+    if (this.discovery) return this.discovery;
+    const discovery = this.discover(apiKey).finally(() => {
+      if (this.discovery === discovery) this.discovery = undefined;
+    });
+    this.discovery = discovery;
+    return discovery;
+  }
+
+  private async discover(apiKey: string): Promise<DiscoveryResult> {
     const requested = this.requestedPlatform();
     if (requested !== "gcp") {
       const models = await this.discoverAiModels(apiKey);
@@ -415,7 +448,6 @@ export class GoogleLangChainModelProvider implements ModelProvider {
       if (models && (await this.aiStudioCanGenerate(apiKey, models))) {
         return { platform: "gai", models };
       }
-      if (requested === "gai") return undefined;
     }
 
     const models = await this.discoverModelsDev("google-vertex");
@@ -449,7 +481,13 @@ export class GoogleLangChainModelProvider implements ModelProvider {
         headers: { "x-goog-api-key": apiKey },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
-      if (!response.ok) return undefined;
+      if (!response.ok) {
+        // Auto-detect reads a rejection as "try Vertex AI"; an explicit choice has no fallback.
+        if (this.requestedPlatform() === "gai") {
+          throw catalogHttpError("Google", response.status);
+        }
+        return undefined;
+      }
       const body = (await response.json()) as GoogleModelsResponse;
       for (const model of body.models ?? []) {
         const descriptor = googleModelDescriptor(model);
@@ -520,6 +558,25 @@ export class GoogleLangChainModelProvider implements ModelProvider {
       process.env.GOOGLE_API_KEY ??
       process.env.GEMINI_API_KEY
     );
+  }
+}
+
+class GoogleDecisionModel implements DecisionModel {
+  constructor(private readonly classifier: Pick<GoogleClassifier, "invoke" | "model">) {}
+
+  get model(): string {
+    return this.classifier.model;
+  }
+
+  async decide(request: DecisionRequest, options: { signal?: AbortSignal } = {}): Promise<DecisionResult> {
+    try {
+      const response = await this.classifier.invoke(request, options.signal ? { signal: options.signal } : {});
+      return { model: response.model, answers: { ...response.answers } };
+    } catch (error) {
+      const code = translateGoogleError(error);
+      if (!code) throw error;
+      throw new ProviderBuildError("GoogleBuildError", error instanceof Error ? error.message : String(error), code, { cause: error });
+    }
   }
 }
 
@@ -696,15 +753,3 @@ function uniqueModels(models: ModelDescriptor[]): ModelDescriptor[] {
   return [...new Map(models.map((model) => [model.id, model])).values()];
 }
 
-function positiveInteger(
-  value: number | string | undefined,
-): number | undefined {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
-
-function statusOf(error: unknown): number | undefined {
-  if (!error || typeof error !== "object") return undefined;
-  const status = (error as { status?: unknown }).status;
-  return typeof status === "number" ? status : undefined;
-}

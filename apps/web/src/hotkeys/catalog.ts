@@ -39,6 +39,20 @@ export const HOTKEY_CATALOG: HotkeyActionDef[] = [
     inMenu: true,
   },
   {
+    id: "app.nextWaiting",
+    label: "Open next waiting item",
+    category: "navigation",
+    defaultChord: "CmdOrCtrl+J",
+    scope: "global",
+  },
+  {
+    id: "app.snoozeThread",
+    label: "Snooze this waiting item until later today",
+    category: "navigation",
+    defaultChord: "CmdOrCtrl+Shift+H",
+    scope: "global",
+  },
+  {
     id: "app.focusSearch",
     label: "Focus list search",
     category: "navigation",

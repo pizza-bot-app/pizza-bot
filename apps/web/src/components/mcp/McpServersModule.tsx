@@ -24,6 +24,8 @@ export interface McpServersModuleProps {
   onGetDoc: (id: string) => Promise<McpServerDoc | undefined>;
   onGetTools: (id: string) => Promise<McpToolInfo[]>;
   onOpenPlugin?: (pluginName: string) => void;
+  /** Opens a new agent with every tool of the server granted. */
+  onCreateAgent?: (serverId: string) => void;
 }
 
 function transportSummary(entry: McpServerRow["entry"]): string {
@@ -44,6 +46,7 @@ export function McpServersModule({
   onGetDoc,
   onGetTools,
   onOpenPlugin,
+  onCreateAgent,
 }: McpServersModuleProps) {
   return (
     <ResourceModule
@@ -92,6 +95,7 @@ export function McpServersModule({
           onGetDoc={onGetDoc}
           onGetTools={onGetTools}
           onOpenPlugin={onOpenPlugin}
+          onCreateAgent={onCreateAgent}
         />
       )}
     />
@@ -102,7 +106,6 @@ function McpServerDetail({
   selection,
   selected,
   setSelection,
-  backToList,
   confirmAction,
   onCreate,
   onUpdate,
@@ -112,10 +115,11 @@ function McpServerDetail({
   onGetDoc,
   onGetTools,
   onOpenPlugin,
+  onCreateAgent,
 }: ResourceDetailArgs<McpServerRow> &
   Pick<
     McpServersModuleProps,
-    "onCreate" | "onUpdate" | "onSetEnabled" | "onReconnect" | "onDelete" | "onGetDoc" | "onGetTools" | "onOpenPlugin"
+    "onCreate" | "onUpdate" | "onSetEnabled" | "onReconnect" | "onDelete" | "onGetDoc" | "onGetTools" | "onOpenPlugin" | "onCreateAgent"
   >) {
   const isUser = selected?.source === "user";
   const editing = selection?.mode === "edit" && isUser;
@@ -152,13 +156,13 @@ function McpServerDetail({
   };
 
   const enabledDependents =
-    selected?.dependentSkills.filter((skill) => skill.enabled) ?? [];
-  const dependentNames = enabledDependents.map((skill) => skill.name).join(", ");
+    selected?.dependentAgents.filter((agent) => agent.enabled) ?? [];
+  const dependentNames = enabledDependents.map((agent) => agent.name).join(", ");
   const blockedReason =
     selected?.enabled && enabledDependents.length > 0 ? `Required by ${dependentNames}.` : undefined;
   const deleteBlockedReason =
     enabledDependents.length > 0
-      ? `Required by ${dependentNames}. Disable ${enabledDependents.length === 1 ? "that skill" : "those skills"} first.`
+      ? `Required by ${dependentNames}. Disable ${enabledDependents.length === 1 ? "that agent" : "those agents"} first.`
       : undefined;
 
   const requestDelete = (server: McpServerRow) =>
@@ -188,7 +192,7 @@ function McpServerDetail({
   const reconnectControl = selected ? (
     <McpReconnectControl server={selected} onReconnect={onReconnect} />
   ) : undefined;
-  const dependents = selected ? <McpDependents skills={selected.dependentSkills} /> : undefined;
+  const dependents = selected ? <McpDependents agents={selected.dependentAgents} /> : undefined;
 
   if (selection?.mode === "new") {
     return <McpServerEditor key="new" server={null} onSave={handleSave} onCancel={leaveEditor} />;
@@ -226,8 +230,12 @@ function McpServerDetail({
         onGetTools={onGetTools}
         enablement={enablement}
         reconnectControl={reconnectControl}
-        dependents={dependents}
-        onBack={backToList}
+        dependents={
+          <McpDependents
+            agents={selected.dependentAgents}
+            {...(onCreateAgent ? { onCreateAgent: () => onCreateAgent(selected.id) } : {})}
+          />
+        }
         headerAction={
           selected.source === "plugin" && selected.pluginName ? (
             <PluginLink

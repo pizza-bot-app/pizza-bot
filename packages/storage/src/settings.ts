@@ -51,10 +51,6 @@ export class SettingsStore {
         typeof stored.enableMemories === "boolean"
           ? stored.enableMemories
           : DEFAULT_SETTINGS.enableMemories,
-      enableAutomations:
-        typeof stored.enableAutomations === "boolean"
-          ? stored.enableAutomations
-          : DEFAULT_SETTINGS.enableAutomations,
       maxToolCalls: isMaxToolCalls(stored.maxToolCalls)
         ? stored.maxToolCalls
         : DEFAULT_SETTINGS.maxToolCalls,
@@ -83,9 +79,6 @@ export class SettingsStore {
     }
     if (patch.enableMemories !== undefined) {
       entries.push({ key: "enableMemories", value: JSON.stringify(patch.enableMemories) });
-    }
-    if (patch.enableAutomations !== undefined) {
-      entries.push({ key: "enableAutomations", value: JSON.stringify(patch.enableAutomations) });
     }
     if (patch.maxToolCalls !== undefined) {
       entries.push({ key: "maxToolCalls", value: JSON.stringify(patch.maxToolCalls) });

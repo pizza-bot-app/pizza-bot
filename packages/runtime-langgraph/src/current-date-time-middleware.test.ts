@@ -118,7 +118,7 @@ describe("prompt cache prefix across turns", () => {
     });
     const threadId = `clock_${Math.random().toString(36).slice(2)}`;
     const send = async (id: string, text: string) => {
-      for await (const _ of agent.streamProtocol(
+      for await (const _ of agent.streamRun(
         { messages: [{ id, role: "user", parts: [{ type: "text", text }] }] },
         { threadId },
       )) {
@@ -178,24 +178,22 @@ class DelegatingModel extends BaseChatModel<Record<string, never>> {
 }
 
 describe("subagent clock", () => {
-  it("stamps the delegated task so a skill worker knows the time", async () => {
+  it("stamps the delegated task so a subagent knows the time", async () => {
     const model = new DelegatingModel({});
     const agent = await createPizzaBotAgent("Help the user.", {
       model,
-      skills: new Map([["worker", {
+      agents: new Map([["worker", {
         id: "worker",
         name: "Worker",
         description: "Handles delegated work.",
+        systemPrompt: "Work.",
         source: "user",
         declaredTools: [],
+        skills: [],
         interruptOn: {},
-        files: [{
-          path: "/skills/worker/SKILL.md",
-          content: "---\nname: worker\ndescription: Handles delegated work.\n---\n\nWork.",
-        }],
       }]]),
     });
-    for await (const _ of agent.streamProtocol(
+    for await (const _ of agent.streamRun(
       { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "go" }] }] },
       { threadId: `sub_clock_${Math.random().toString(36).slice(2)}` },
     )) {

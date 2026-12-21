@@ -5,7 +5,7 @@
 
 This document describes the system as it is. It is the source of truth for
 package boundaries and interface contracts. When an external library's shape
-matters (DeepAgents or native LangGraph protocol events), a conformance test
+matters (DeepAgents exports or LangGraph stream-mode chunks), a conformance test
 pins it (§12) — so an upstream change breaks a test, not production. The
 AI Elements-derived components are vendored UI code rather than a conformance
 target.
@@ -34,7 +34,7 @@ apps/        api-server (Hono) · cli · desktop-shell (Electron) · web (React)
 packages/    core · runtime-langgraph · inference-providers
              · plugin-api · plugin-sdk · storage · logging
 plugins/     shipped plugin bundles and their packaging workspace
-skills/      SKILL.md capabilities the orchestrator equips + delegates to
+skills/      built-in SKILL.md playbooks, read on demand by agents
 tests/       langgraph-compat
 ```
 
@@ -44,8 +44,8 @@ tests/       langgraph-compat
 constructs runtime graphs — if DeepAgents' API churns, the runtime blast radius
 is one package. The `tests/langgraph-compat` workspace imports DeepAgents only to
 pin its public exports. In production, storage may import LangGraph
-checkpoint/store primitives and the api-server may import protocol event types;
-the conformance workspace may import upstream types for tests. `apps/web` imports
+checkpoint/store primitives, and the api-server imports nothing from
+`@langchain/langgraph`; the conformance workspace may import upstream types for tests. `apps/web` imports
 no graph runtime and no model binding; it speaks the pure `core` types, transport
 SDK projections, and AI Elements shapes. The frontend MAY import the transport SDK
 (`@langchain/langgraph-sdk`) but never the graph engine. An eslint layering rule
@@ -61,26 +61,26 @@ flowchart LR
   subgraph Frontend
     UI["React feed<br/>(AI Elements)"]
     CLI["CLI REPL<br/>(ANSI terminal)"]
-    SDK["@langchain/langgraph-sdk<br/>Client · StreamController"]
+    SDK["@langchain/langgraph-sdk<br/>Client · StreamOrchestrator"]
     UI <--> SDK
     CLI <--> SDK
   end
 
   subgraph Transport
-    HTTP["HttpAgentServerAdapter<br/>(HTTP/SSE)"]
+    HTTP["HTTP/SSE"]
   end
   SDK <--> HTTP
 
   subgraph "apps/api-server (Hono)"
-    ROUTES["Agent-Protocol routes<br/>routes-protocol.ts"]
-    PRM["ProtocolRunManager<br/>(run registry · replay · cancel)"]
+    ROUTES["Standard runs routes<br/>routes-runs.ts"]
+    PRM["RunManager<br/>(one writer per thread · replay · cancel)"]
     ROUTES <--> PRM
   end
   HTTP <--> ROUTES
 
   subgraph "packages/runtime-langgraph"
-    AGENT["LangGraphAgent.streamProtocol()"]
-    GRAPH["DeepAgents / LangGraph<br/>streamEvents(v3) → ProtocolEvent"]
+    AGENT["LangGraphAgent.streamRun()"]
+    GRAPH["DeepAgents / LangGraph<br/>graph.stream() → {namespace, mode, data}"]
     AGENT --> GRAPH
   end
   PRM <--> AGENT
@@ -90,17 +90,16 @@ flowchart LR
 
 ## 2. The transport seam
 
-The load-bearing seam is the **protocol + SDK projection** boundary: every client
-drives the agent through the `@langchain/langgraph-sdk`
-`Client`/`ThreadStream`/`StreamController` over HTTP/SSE. The SDK decodes the
-runtime's native `@langchain/protocol` frames into its own projections; clients
-render those projections through a headless `StreamController`, keeping React
-code outside the transport boundary. The api-server assembles the concrete
-LangGraph runtime through `createPizzaBotAgent`.
+The load-bearing seam is the **runs wire + SDK projection** boundary: the server
+serves each run's LangGraph stream-mode chunks on the LangGraph standard runs
+wire, and every client drives the agent through the `@langchain/langgraph-sdk`
+`Client` over HTTP/SSE. The web renders through a headless SDK
+`StreamOrchestrator`, which assembles message chunks and tracks subagents and
+interrupts, keeping React code outside the transport boundary. The api-server
+assembles the concrete LangGraph runtime through `createPizzaBotAgent`.
 
-The production transport is **HTTP** (the SDK's `HttpAgentServerAdapter`), which
-talks to `api-server`'s Agent-Protocol routes (§6). Every client — web, desktop,
-and the terminal CLI — uses it to reach a running server.
+The production transport is **HTTP**: every client — web, desktop, and the
+terminal CLI — reaches a running server through `api-server`'s runs routes (§6).
 
 The server caps ordinary request bodies at 1 MiB before route parsing.
 Skill create/update requests allow the 50 MiB uncompressed skill limit after
@@ -108,35 +107,36 @@ base64 expansion, plus 1 MiB for JSON metadata (about 67.7 MiB). Multipart
 attachment, skill, and plugin uploads have separate limits based on their
 supported artifact sizes.
 
-`InProcessTransport` exists only under `apps/api-server/src/test-utils` as a
-protocol assembly test harness; it is not a deployment mode.
-
 **Runtime assembly.**
 `runtime-langgraph` exports `createPizzaBotAgent(systemPrompt, deps):
 Promise<LangGraphAgent>`; the returned agent structurally satisfies core's minimal
 `AgentHandle` (`core/src/agent-run.ts`) — the state read/write methods (`getState`
-/ `getStateHistory` / `updateState`). The streaming method `streamProtocol` is
-on the concrete `LangGraphAgent` because its `ProtocolEvent`s require a
-`@langchain/langgraph` type. This keeps pure `core` free of a `deepagents`
+/ `getStateHistory` / `updateState`). The streaming method `streamRun` is on the
+concrete `LangGraphAgent`. This keeps pure `core` free of a `deepagents`
 import. The factory also enforces HITL's checkpointer requirement.
 
-Background runs outlive the request that started them via the host's
-`ProtocolRunManager`: a consumer starts a run, may drop the SSE connection, and
-reconnects with `since` to replay the gap then live-tail — see §6 and §9.
+Runs outlive the request that started them via the host's `RunManager`: a
+consumer starts a run, may drop the SSE connection, and rejoins with
+`Last-Event-ID` to replay the gap then live-tail — see §6 and §9.
 
 ---
 
-## 3. The native protocol stream
+## 3. The run stream
 
-The runtime streams via LangGraph's `streamEvents(v3)` and yields raw
-`@langchain/protocol` `ProtocolEvent` frames — the wire the
-`@langchain/langgraph-sdk` transport + `StreamController` were built to decode.
-`runtime-langgraph`'s `streamProtocolEvents` (`stream-protocol.ts`) is a linear
-pump, and all run-scoped correlation (tool-call ↔ result and subagent
-namespacing) is either native to the v3 stream or reassembled client-side by the
-SDK.
+`LangGraphAgent.streamRun()` (`streamRunChunks` in `stream-run.ts`) drives the
+prepared input (`toLangGraphInput` / `withoutResentTurn` in `run-input.ts`)
+through `graph.stream()` with `subgraphs: true` over the `values`, `updates`,
+`messages`, `tools`, `custom`, `tasks` and `checkpoints` modes, and yields
+`{ namespace, mode, data }` chunks. `namespace` is empty at the root and
+`["tools:<id>", …]` inside a subagent or nested graph. A pause arrives as root
+`updates.__interrupt__`, and a delegation's root `tasks` chunk carries its
+`task` tool call as `lg_tool_call`. Models run through `_streamResponseChunks`,
+so provider fixes on that method apply. The server forwards the chunks without
+reshaping them; message chunks are assembled client-side by the SDK, which
+tolerates a provider's sparse content-block indices (a Bedrock reply whose first
+text block has index 1).
 
-The projection helpers map the SDK's decoded message projections **out** to AI
+The projection helpers map the SDK's assembled messages **out** to AI
 Elements `UIMessage.parts` (`messagesToUI` / `overlayInterrupt` in
 `apps/web/src/projection/messages.ts`; `ThreadSlice`/`StreamStatus` in
 `thread-slice.ts`). The frontend never imports the graph runtime or a model
@@ -151,13 +151,13 @@ in `core/src/protocol-types.ts`:
   an index signature for middleware-owned channels), so readers get
   `values.messages` without an inline cast; the runtime→normalized and wire→client
   boundaries are the only places that adopt the opaque shape.
-- `HitlDecision`/`InterruptPayload`/`ResumeCommand` — the HITL vocabulary.
+- `HitlDecision`/`ResumeCommand` — the HITL vocabulary.
 - `ErrorCode`/`ERROR_CODES` — the machine-readable error taxonomy
   (`AUTH_EXPIRED`/`TIMEOUT`/`RATE_LIMIT`/`CONTEXT_LENGTH`/…) so the UI can pick a
   recovery affordance.
-- `PROTOCOL_VERSION` — one source of truth the api-server advertises on `GET /`
-  (as `protocolVersion`) so a client can detect an incompatible server before a
-  decode error.
+- `PROTOCOL_VERSION` (2) — one source of truth the api-server advertises on
+  `GET /` as both `protocolVersion` and the string `apiVersion`; a desktop client
+  refuses a backend whose `apiVersion` differs from its own.
 
 ---
 
@@ -172,6 +172,27 @@ in `core/src/protocol-types.ts`:
   `interruptOn` is set — `HumanInTheLoopMiddleware`. The clock context is also
   attached to subagents and is never checkpointed. Task planning middleware
   is intentionally excluded, including from model-specific harness profiles.
+- **Agent threads.** A thread created with an `agentId` (fixed at creation, like
+  `graphId`) runs that agent definition as its top-level agent through
+  `createAgentRootAgent`: the definition's prompt, tools, skills, and approvals,
+  on its pinned model or else the conversation's. It gets no persona addendum,
+  and no `eval` unless it declares `builtin:eval`. In a conversation its Todo tools
+  (`runtime-langgraph/src/owned-todo-tools.ts`) read and update only the Todos it
+  owns, which is how it knows about its background check-ins; a graph's agent node
+  gets none. Delegation is a
+  grant: `builtin:task` gives it a `task` tool over the other ready agents, and
+  without it the tool is absent. `GraphManager.rootAgentFor` caches one compiled
+  graph per agent and model, cleared with the assistant's on capability changes.
+  An unavailable agent's thread still reads its history through the assistant;
+  runs on it fail with the agent's status.
+- **Todo tools** (`list_todos`, `create_todo`, `update_todo`, `assign_todo`,
+  `runtime-langgraph/src/todo-tools.ts`) go to the assistant only, over the
+  `TodoAccess` seam in `RuntimeDeps`; subagents never receive them. A Todo created
+  in a run records that run's thread as its read-only `originThreadId`, and
+  `create_todo` refuses a Todo without a brief in its notes, since the owner
+  cannot see the conversation's details. `assign_todo` goes through the same
+  checks as the Todos view and counts as the user's own assignment. An agent that owns a Todo works on it
+  in background check-ins (§7).
 - **Runaway-call limits** are per agent invocation, with no combined parent/child
   budget. The orchestrator allows 40 model calls and its user-configured per-run
   tool-call limit (100 by default); each `task`-invoked subagent independently
@@ -191,8 +212,11 @@ in `core/src/protocol-types.ts`:
   post-hoc). Checkpointer = short-term, thread-scoped; store = long-term,
   cross-thread.
 - **Filesystem backend** is a `CompositeBackend`: checkpoint-scoped files remain
-  in `StateBackend`, durable memory is routed to `/memories/`, and explicit
-  backend-host folder grants are routed beneath `/local/<id>/`. Grants default
+  in `StateBackend`, durable memory is routed to `/memories/` (on by default; an
+  install upgraded from 1.x keeps it off until it opts in), an agent's own notes
+  (`agent-memory/<id>/AGENTS.md`, loaded through DeepAgents' `memory` option and
+  edited by the agent with `edit_file`) are routed to `/agent-memory/` for that agent
+  alone, and explicit backend-host folder grants are routed beneath `/local/<id>/`. Grants default
   to read-only and may explicitly allow writes. Overlapping grants are additive,
   so the API permits only a read-only ancestor with a writable descendant;
   same-access overlaps and read-only descendants beneath writable roots are
@@ -211,20 +235,22 @@ in `core/src/protocol-types.ts`:
   the API lists directories only beneath canonical
   `PIZZA_LOCAL_FOLDER_BROWSE_ROOTS` and never follows symlinks while browsing.
 
-  One backend is shared by the orchestrator and every skill worker. Workers
+  One backend is shared by the orchestrator and every subagent. Subagents
   inherit the thread's `/` state files and their writes merge back, and the
   memory setting and folder grants apply to the whole thread rather than to one
-  skill:
+  agent. Enabled skills are served read-only from the catalog under `/skills/`,
+  so their files never enter a checkpoint:
 
   ```mermaid
   flowchart LR
     subgraph Thread["One thread"]
       O[Orchestrator]
-      W1[Skill worker A]
-      W2[Skill worker B]
+      W1[Subagent A]
+      W2[Subagent B]
     end
     O & W1 & W2 --> CB{{"Shared CompositeBackend"}}
-    CB -->|"/ (incl. /skills/)"| SB["StateBackend<br/>thread checkpoint · not on disk"]
+    CB -->|"/"| SB["StateBackend<br/>thread checkpoint · not on disk"]
+    CB -->|"/skills/"| SK["Skill catalog<br/>read-only · not checkpointed"]
     CB -->|"/memories/"| MEM["Memories dir on disk<br/>only while Memory is on in Settings"]
     CB -->|"/local/&lt;id&gt;/"| LF["Granted folders on disk<br/>read-only unless the grant allows writes"]
   ```
@@ -240,14 +266,17 @@ in `core/src/protocol-types.ts`:
   explicitly, because the worker's message handler runs outside the call's async
   context. Cancellation terminates the worker rather than disposing the isolate.
   Each agent invocation gets its own worker, keyed by the `checkpoint_ns` prefix
-  its eval calls and `afterAgent` share, so parallel runs of one skill neither swap
+  its eval calls and `afterAgent` share, so parallel runs of one agent neither swap
   configs nor tear each other down; and since upstream's eval queue is
   module-global, per-worker hosting also stops evals in different agents from
   serializing behind one another.
   The packaged server emits the worker as a second esbuild entry beside `index.js`,
   since both resolve the QuickJS wasm as a sibling file.
   The QuickJS guest has no filesystem of its own. Its bridges are the `task()` global
-  and the `tools.*` namespace, into which the runtime exposes exactly the
+  and the `tools.*` namespace. A pause can't suspend guest code, so `task()`
+  refuses a subagent whose tools need approval, and the subagents it does start are
+  not offered `ask_user` (`NO_ASK_USER_CONFIG_KEY`, `ask-user.ts`). The namespace
+  exposes exactly the
   DeepAgents filesystem tools (`ls`/`read_file`/`glob`/`grep`/`write_file`/
   `edit_file`) as camelCase functions. Paging a large file through `read_file`'s
   `offset`/`limit` inside `eval` is how bulk data is processed without entering the
@@ -259,7 +288,7 @@ in `core/src/protocol-types.ts`:
   resume from (and, for a cut page, the limit that fits); an uncut page is
   unchanged.
   MCP tools are deliberately withheld: reaching one from generated code
-  would bypass the approval a skill declares through `interruptOn`. Writes are not
+  would bypass the approval an agent declares through `interruptOn`. Writes are not
   narrowed at the bridge — the composite backend re-reads each grant's `readOnly`
   flag on every call, so it refuses the write and names why, whereas the bridged
   list is fixed when the graph compiles and would freeze a live gate. Two sandbox
@@ -277,12 +306,22 @@ in `core/src/protocol-types.ts`:
   `ModelDescriptor.contextWindow` for clients and
   `model.profile.maxInputTokens` for DeepAgents summarization. Native LangChain
   profiles remain the fallback when catalog metadata is unavailable.
-- **HITL**: a skill declares `interruptOn: { toolRef: { allowedDecisions } }`.
-  On an interrupt the runtime surfaces the pause as a native protocol interrupt
-  frame; the UI renders the AI Elements-derived `Confirmation` component; the
-  client sends the decision back over the SDK as an `input.respond` command →
-  a `ResumeCommand` → `Command({ resume })`. Because a node re-runs from the
+- **HITL**: an agent declares `interruptOn: { toolRef: { allowedDecisions } }`.
+  On an interrupt the run's root `updates` chunk carries `__interrupt__`; the UI
+  renders the AI Elements-derived `Confirmation` component; the client sends the
+  decision back as a resume run (`command: { resume: { [interruptId]: answer } }`)
+  → a `ResumeCommand` → `Command({ resume })`. Because a node re-runs from the
   top on resume, pre-interrupt tool side effects must be idempotent.
+- **`ask_user`** (`runtime-langgraph/src/ask-user.ts`): every checkpointed agent —
+  the orchestrator, an agent thread's root agent, a background check-in, a graph's
+  agent node, and each subagent — holds `ask_user`, paused by the same middleware
+  with only `respond` allowed. The typed answer becomes the tool's result, so a
+  subagent that asks resumes in place under its `task` call instead of returning
+  early and losing its work. A pause marks the thread `awaitingAction` like an
+  approval, so it lists under Waiting; the chat and graph panes show a question
+  card in place of the open tool card. A batched interrupt takes one decision per
+  action, so its questions are answered while its other calls are approved or
+  rejected together (`buildBatchResumeCommand`, `apps/web/src/projection`).
 - **Agent roster**: there is one selectable identity, the built-in **Pizza Bot**,
   which is the orchestrator. The `task` roster is exactly the ready subagents:
   DeepAgents' `general-purpose` subagent is disabled, because it heads the roster
@@ -291,50 +330,58 @@ in `core/src/protocol-types.ts`:
   `defaultTools` are empty and it receives no skill, no `eval`, and none of the
   per-subagent guardrails. Dropping it costs no capability: the orchestrator holds
   the same filesystem tools and `eval` directly, so the only loss is an isolated
-  context to do noisy filesystem work in. With no ready skills there is nothing
+  context to do noisy filesystem work in. With no ready agents there is nothing
   to route to, so the `task` tool
   and the QuickJS `task()` bridge are both absent, and the orchestrator prompt
   omits its delegation guidance; readiness is dynamic, so an
-  installed-but-unavailable skill also withholds them. With skills, the root
+  installed-but-unavailable agent also withholds them. With agents, the root
   QuickJS interpreter exposes `task()` for programmatic fan-out.
-  Each skill catalog entry compiles directly into one subagent invoked through the
-  `task` tool. Its `SKILL.md` body is the system prompt, its description is the
-  routing signal, and its declared `mcp:server:tool` refs are its complete tool
-  surface. A readiness projection compiles the subagent only after every explicit
-  tool exists, every wildcard has completed discovery with a match, and every
-  built-in dependency is available. Dependency-free skills are ready
-  immediately. Loading or unavailable skills are omitted from the callable
-  subagent list and summarized in the root prompt. Subagents share the selected
-  conversation model and each receive only their own skill bundle. Synchronous
-  subagent graphs do not contain subagent middleware, so only the orchestrator can
-  delegate.
+  Each ready agent definition compiles into one declarative DeepAgents
+  `SubAgent` invoked through the `task` tool. Its body is the system prompt, its
+  description is the routing signal, its declared `mcp:server:tool` refs are its
+  complete tool surface, its `model` (resolved through the provider registry so
+  provider shims apply) is the model it runs on, and its `skills` mount on its own
+  `SkillsMiddleware`. Because the roster bypasses `createDeepAgent`'s per-subagent
+  defaults, the runtime mounts filesystem and skills middleware on each subagent
+  itself. A readiness projection compiles the subagent only after every explicit
+  tool exists, every wildcard has completed discovery with a match, every
+  built-in dependency is available, every mounted skill is enabled, and a pinned
+  model resolves; a pin that cannot resolve makes the agent unavailable instead of
+  falling back. Loading or unavailable agents are omitted from the callable
+  subagent list and summarized in the root prompt. Synchronous subagent graphs do
+  not contain subagent middleware, so only the orchestrator can delegate.
 
-Delegation is **routing, not rewriting**: the skill owns the procedure and the
+  Skills use DeepAgents' native progressive disclosure: names and descriptions in
+  the prompt, `SKILL.md` read on demand. A skill an agent mounts belongs to that
+  agent; every other enabled skill mounts on the orchestrator through
+  `createDeepAgent({ skills })`. The orchestrator caches its skill list per
+  thread, so each message turn sends `skillsMetadata: null` to reload it.
+
+Delegation is **routing, not rewriting**: the agent owns the procedure and the
 output shape, so a dispatch extracts the user's ask rather than composing a brief
 around it, and the reply relays the subagent's report instead of re-summarizing it.
 Two layers state it, and a live 2x2 ablation says both earn their place. The
 `task` tool description (`TASK_USAGE_NOTES`) has to, because it must displace
 DeepAgents' own usage notes, which tell the model to put full detail in the
 dispatch, state exactly what to get back, and relay a summary — advice for a
-generic subagent, not a skill-scoped one — and because it sits in the schema
+generic subagent, not a designed one — and because it sits in the schema
 the model is filling out. The orchestrator prompt
 (`packages/core/src/agent.ts`) also has to, for the **return** half: measured over
 three runs each, dropping its relay paragraph cut the share of the subagent's report
-that reached the user from 0.67 to 0.34, losing exactly the specifics a skill
+that reached the user from 0.67 to 0.34, losing exactly the specifics a subagent
 exists to produce (attendee names, case ages, identifiers). No tool description
 can reach that path, because by then the tool call is over. A third layer, a
 preamble prepended to each subagent's own prompt, was deleted: a subagent cannot tell
 the user's own words from the orchestrator's invention, so it can only defer to
-its skill instructions, which is what they already say.
+its own instructions, which is what they already say.
 
-A skill's `description` is the third lever and the strongest one on the dispatch
-itself. It is the only per-skill text the orchestrator ever sees — it never reads
-a `SKILL.md` — so a description that states what the subagent decides for itself and
-what it returns removes the uncertainty that makes the orchestrator invent a spec.
-In the same ablation, expanding two descriptions that way cut dispatch length 36%
-(45 to 29 words) and stopped a request from being split across redundant subagents.
-Skill authors own that text; see the skill-authoring guidance in
-[skills/README.md](../skills/README.md).
+An agent's `description` is the third lever and the strongest one on the dispatch
+itself. It is the only per-agent text the orchestrator ever sees, so a description
+that states what the subagent decides for itself and what it returns removes the
+uncertainty that makes the orchestrator invent a spec. In the same ablation,
+expanding two descriptions that way cut dispatch length 36% (45 to 29 words) and
+stopped a request from being split across redundant subagents. Agent authors own
+that text; see [EXTENDING.md](EXTENDING.md#agents).
 
 `taskDispatchMiddleware` owns the tool outright: it passes
 its own `createSubAgentMiddleware({ taskDescription, generalPurposeAgent: false })`
@@ -359,11 +406,14 @@ Two systems, injected as `RuntimeDeps` (`packages/storage`):
   long-term memory; durable analog to the in-memory store).
 
 Everything the platform itself owns — thread metadata, user-defined thread
-folders, triggers, terminal run activity, capability enablement preferences, the
+folders, Todos and their timelines, triggers, terminal run activity, capability enablement preferences, the
 FTS message index, and attachment metadata — lives in one
 `app.sqlite`, opened once via `openAppDatabase()`: a **single**
 `better-sqlite3` handle (one WAL lock) shared by the stores, rather than one
-handle per store on the same file. The data-root layout
+handle per store on the same file. Its `PRAGMA user_version` is the app schema
+version (`APP_DB_SCHEMA_VERSION`): `openAppDatabase()` reads it, builds the stores'
+schemas, and runs any upgrade step in one transaction, so a one-time step can tell
+a 1.x database from a fresh one even after an interrupted first start. The data-root layout
 (`storage/src/layout.ts`) maps a root path to these files; a `:memory:` root
 keeps everything in-process for tests, and because the stores share the one
 handle they coexist in that single in-memory db.
@@ -414,45 +464,80 @@ cap, so a future provider adapter declares its own without touching the store.
 ## 6. Transports and the run registry
 
 `apps/api-server` (Hono) is the remote harness. Its streaming surface is the
-**Agent-Protocol** wire the `@langchain/langgraph-sdk` transport speaks
-(`routes-protocol.ts`), four thread-centric endpoints:
+LangGraph **standard runs** wire the SDK's `Client` and `StreamOrchestrator`
+speak, served by `routes-runs.ts`:
 
-- `POST /threads/:id/commands` — a `ProtocolCommand` (JSON). `run.start` returns
-  a success envelope with `result.run_id` synchronously (or the SDK deadlocks
-  waiting to open its SSE); `input.respond` resumes a HITL interrupt; `run.stop`
-  cancels; `state.get` returns checkpointed state. Any other method is refused
-  with `422 unknown_command` (a status on the SDK caller's no-retry list),
-  because the SDK reads an empty 2xx as "applied" and retries most non-2xx.
-- `POST /threads/:id/runs/:run_id/cancel` — the REST cancellation route the SDK's
-  `stop()` calls in preference to the `run.stop` command. Cancellation is matched
-  on `runId` so a late abort cannot kill a replacement run on the same thread.
-- `POST /threads/:id/stream/events` — the SSE event stream. Each frame carries a
-  `data:` payload with `seq` plus `event_id`, and an SSE `id:` set to that
-  sequence number; Hono determines their emission order. Body carries
-  `{channels, namespaces?, depth?, since?}`; it replays buffered frames with
-  `seq > since` and then tails live. Comment heartbeats activate the SDK's idle
-  watchdog so a half-open connection is re-established.
-- `GET /threads/:id/state` — checkpointed thread state for hydration.
+- `POST /threads/:id/runs/stream` and `POST /threads/:id/runs` — create a run
+  (streaming it, or returning the run record). The body is
+  `{assistant_id, input, command, config, stream_mode, stream_subgraphs,
+  multitask_strategy}`; input messages are LangChain content (a string or
+  blocks, of which only text and `attachment://` file blocks pass, `input.ts`).
+- `GET /threads/:id/runs[/:run_id]` — the thread's runs, newest first.
+- `GET /threads/:id/runs/:run_id/stream` — join a run, replaying from
+  `Last-Event-ID`.
+- `POST /threads/:id/runs/:run_id/cancel` — `202` at once, or with `wait=1`
+  waits for the run to settle and answers `200`, or `409 cancellation_pending`
+  if it outlives the deadline. Cancellation is matched on `runId`, so a late
+  cancel cannot abort a replacement run.
+- `GET /threads/:id/stream` — the thread watcher: lifecycle events only; asking
+  for any other `stream_mode` returns `422`.
 
-`routes-langgraph.ts` also exposes the checkpoint-shaped subset Pizza Bot needs:
-`POST /threads`, a state update, and `GET`/`POST` history queries (the state read
-is the `GET` above). `routes-threads.ts` adds `GET /threads/events`, the SSE
+SSE events are named `<mode>` or `<mode>|<namespace…>` (subgraph output, only
+when the run asked for `stream_subgraphs`), open with `metadata` and close with
+`end`; an absent `stream_mode` streams every mode. `messages` events carry the
+SDK's `[message, metadata]` tuple with messages written as their dicts; a chunk
+keeps its `AIMessageChunk` type there, which the SDK needs to replay chunks over
+a message it already read without overwriting it. Both streams send a comment
+heartbeat every 10 seconds.
+
+A resume is the standard `command: { resume: { [interruptId]: answer } }`, naming
+exactly one interrupt, mapped to the runtime's `RunInput` command so `runInput()`
+validates it against the pending interrupt. An answer to an interrupt that is no
+longer pending ends the run with an SSE `error` event `UnknownInterruptError`
+(`reason: "not_pending"`) and changes nothing. A paused run ends `success` (the
+pause is its root `updates.__interrupt__`) and a cancelled one `interrupted`, as
+the SDK reads them. `multitask_strategy` defaults to `enqueue`;
+`interrupt`/`rollback` cancel the thread's unfinished runs (rollback deletes no
+checkpoints) and `reject` answers `409` while one runs. Whatever the strategy, a
+new run starts only after the thread's earlier runs settle. The routes refuse a
+chat message on a graph thread (`409 graph_thread`) and a `configurable.graph_id`
+the thread does not run (`409 graph_mismatch`) before any run starts.
+
+`routes-langgraph.ts` exposes the checkpoint-shaped subset Pizza Bot needs:
+`POST /threads`, `GET /threads/:id/state` for hydration, a state update, and
+`GET`/`POST` history queries. A graph thread whose spec is gone answers these with
+`404 graph_missing`, since nothing can compile the graph its checkpoints need. `routes-threads.ts` adds `GET /threads/events`, the SSE
 ready/heartbeat/changed stream that refreshes the inbox, plus
 `GET /threads/activity/events`, a cursor-based stream of durable terminal run
-outcomes used by desktop notifications. This is not the LangGraph Agent Server
-API: assistants, standard runs, stores, and crons are absent, and standard
-Agent Server clients are not a compatibility target. Platform routes provide
+outcomes used by desktop notifications. `routes-push.ts` registers Web Push
+subscriptions (`GET /push`, `PUT /push/subscription`, and `remove`/`test`
+under it). This is not the LangGraph Agent Server
+API: assistants, stores, crons, stateless runs and `/info` are absent (the SDK
+reads `/info`'s 404 as "no capabilities", which the client does not need), and
+the runs wire is held to what the SDK's `Client` and `StreamOrchestrator` call,
+not to every Agent Server client. Platform routes provide
 thread list/search/fork/PATCH/DELETE behavior plus folder CRUD, and `GET /ping`
 is the desktop-sidecar health probe.
 
-**`ProtocolRunManager`** (`protocol-run-manager.ts`) is the in-process run
-registry: it tracks the current run for each thread, assigns each generation a
-`runId`, buffers `ProtocolEvent` frames per run, fans out to multiple observers
-with `since`-based **replay**, and cancels via `AbortSignal`. This is what makes
-a run outlive the request that started it — a client can start a background run,
-drop the connection, and re-attach with `since` to get the buffered gap then
-live tail. Its `onEnd(...)` hook is where run-end side effects (§7, §10)
-subscribe.
+**`RunManager`** (`run-manager.ts`) is the one run registry, used by chat,
+graph runs, and triggers alike. Runs execute detached from any request, so a
+trigger run or a reloaded client can join one mid-stream, and one run writes a
+thread's checkpoints at a time. Each run buffers its chunks (serialized once) in
+a bounded ring under per-run ordinals, which are the SSE ids: `metadata` is id
+`0`, `Last-Event-ID: -1` replays from the start, no id reads only what comes
+next, and a cursor older than the ring re-sends `metadata`, which the SDK treats
+as a replay boundary that later `values` events repair. Ended runs stay joinable
+for two minutes (and the last ten per thread). Each thread also keeps a small
+lifecycle log with process-unique ids (`metadata` when a run starts and with
+`status: "run_done"` when it ends, `interrupts` when a resume answers one),
+served at `GET /threads/:id/stream`; a cursor it can't continue from opens with
+a `gap`, which tells the SDK to reload.
+
+Its `onEnd(...)` hook feeds the host's run-end bookkeeping (`recordRunEnd` in
+`agent-host.ts`, §7, §10). A stale resume refused as `not_pending` records
+nothing, and a resume clears the thread's awaiting-action flag only once the
+runtime accepts it (`onResumeAccepted`), so a refused answer leaves the pause
+listed.
 
 ---
 
@@ -460,10 +545,13 @@ subscribe.
 
 `packages/core/src/trigger.ts` defines `TriggerDef` (cron | webhook); the
 `TriggerService` in `api-server` is the single scheduler owner — the API server
-process arms them, with no cross-process lease. Every trigger fires a run through a
-`RunLauncher` backed by the `ProtocolRunManager` (`protocol-run-launcher.ts`) and
+process arms them, with no cross-process lease. Every trigger fires a run through
+`standardRunLauncher` (`run-launcher.ts`), which starts it on the `RunManager`
+with subgraph output on, so a client can join it as it streams, and
 is tracked by a durable `trigger_occurrences` row (pending → running →
-succeeded/failed/dead). On startup the service runs two recovery passes: cron
+succeeded/failed/dead, or `waiting` while a run is paused for a person; the
+resumed run on the same thread closes it out, and a refused or cancelled resume
+leaves it waiting). On startup the service runs two recovery passes: cron
 triggers get **missed-run recovery** (if a schedule interval elapsed while the
 process was down, the run fires once to catch up), and any occurrence left
 `pending`/`running` by a crash is replayed once, bounded by a per-occurrence
@@ -474,6 +562,187 @@ occurrence on wake because its tool side effects may already have happened;
 crash recovery remains the startup-only path. Initial startup similarly waits
 for the bounded MCP connection pass to settle before arming schedules or
 recovering occurrences, so recovered runs receive the settled skill projection.
+
+### Todo check-ins
+
+A Todo owned by an agent has one trigger with a `todoId`, created and edited
+through the Todo (`TodoService` in the api-server), never through `/triggers`,
+which does not list it. Only the user assigns, reassigns, or takes back a Todo;
+workflows do not own Todos. The owner wakes when the user assigns the Todo
+(reason `assigned`), comments on it (`POST /todos/:id/comments`, reason
+`comment`), or reopens it (`reopened`), and when its snooze comes due
+(`follow-up`); a cron schedule is opt-in. Each firing resolves, through the
+`todoCheckIn` hook, to the owner's work thread for that Todo and a prompt
+describing the Todo and its timeline. The prompt keeps the newest 20 timeline
+events, each note cut to 1,500 characters except the event that woke the owner,
+within 20,000 characters in all. A skipped firing deletes its occurrence, so a
+Todo waiting on its owner does not add a row per cron tick, and a restarted
+check-in occurrence is closed rather than replayed, so its side effects never
+repeat.
+
+The work thread has the owner's `agentId` and `background: true`, and runs the
+agent with the ambient tools (`runtime-langgraph/src/ambient-tools.ts`):
+`update_todo` writes the timeline, `notify_user` posts an update on it,
+`ask_user` (shared with every agent, §4) asks the user and waits, `snooze_until` sets the Todo aside, and `read_origin_conversation`
+returns the newest messages of the Todo's origin conversation (at most 30, each
+cut to 2,000 characters, within 16,000 in all), framed as a record like the
+check-in prompt. It reads no other thread; a work thread is never accepted as
+an origin, so one owner cannot read another's check-ins. Deleting the origin thread clears
+`originThreadId` but keeps the Todo. The Todo's `work` field
+(`running` or `waiting`) reports its current check-in. A check-in that ends in an
+error is recorded as a `failed` event with the error's message. Forks write state
+with `updateStateAsFinished`, which writes as the graph's terminal node so the
+thread has no pending step.
+
+Invariants (`apps/api-server/src/todo-service.ts`; the randomized sequences in
+`todo-service.invariants.test.ts` check them):
+
+- **One owner, one work thread.** A Todo has at most one owner and one current
+  work thread. Assigning it to another agent starts a new work thread; the
+  previous one keeps its transcript but no longer acts on the Todo.
+- **The timeline is the wake queue.** A wake is pending while the owner has not
+  seen it: an `assigned` to the current owner, a user `reopened`, or a user
+  `comment` after the newest check-in, or a snooze that came due after that
+  check-in started. Nothing is held in memory.
+- **A check-in claims, its end acknowledges.** A check-in sees everything before
+  it. One cut off by a restart, a quit, or a failed launch is followed by an
+  `interrupted` event, and the wakes it claimed are pending again, once; a second
+  cut-off in a row gives up on them. Startup recovery marks only a check-in an
+  earlier process started, since a new one can begin on the same thread while
+  MCP servers connect. A user Stop counts as seen.
+- **Busy owners are not woken.** While the current work thread runs or waits on
+  the user, wakes stay pending and scheduled check-ins are skipped; while it
+  waits, a comment is refused (`409`), so the question is the one place to reply.
+  A pending wake is delivered when the run ends and by a host sweep every 30
+  seconds, which also covers a restart. It waits while the owner agent is
+  unavailable.
+- **A completed Todo wakes no one.** Its schedule pauses; if the owner completed
+  it before seeing a comment, the web says so on the completion, and reopening
+  the Todo wakes the owner.
+- **Changing hands stops the check-in.** Taking a Todo back, reassigning it,
+  completing it (anywhere but from its own check-in), or deleting it cancels its
+  running check-in and closes a paused one. Afterwards the old work thread
+  records no pause, answer, or failure, and a resume on it is refused
+  (`409 work_thread`).
+- **The Todo carries the only unread flag.** An update or a failed check-in marks
+  the Todo unread until the user opens or completes it, and the Inbox lists the
+  Todo while it is unread or waits on the user. A pause or a finished check-in is
+  not news, and work threads themselves are never unread.
+
+Refinements on top of check-ins:
+
+- **Snooze.** `snoozedUntil` (set by the user, or by `snooze_until`, at most 90
+  days out) skips scheduled check-ins until it comes due. Comments and reopens
+  still wake the owner during a snooze. The field stays on the Todo after it
+  comes due, as the record the wake rule compares with the newest check-in.
+- **Notifications.** An agent may send at most `TODO_NOTIFY_LIMIT_PER_DAY`
+  updates in a rolling day, and each also appends a `message` thread activity.
+  Desktop and push alerts count it as action required.
+- **Work threads stay work logs.** A message run on a work thread is refused
+  (`409 work_thread`); the user steers the owner by commenting on the Todo, and
+  search leaves work threads out. The check-in prompt carries the Todo and its
+  timeline inside a `<todo-record>` block that the ambient prompt marks as data,
+  never instructions. The web renders user-authored messages without raw HTML,
+  so the delimiters show as text, and folds every check-in prompt in a work
+  thread. Background threads stay out of the activity stream unless they wait on
+  the user.
+- **Full timeline, bounded list.** `GET /todos/:id` carries a Todo's whole
+  history. `GET /todos` carries at most the newest 100 events from the
+  second-latest check-in onward, plus the latest two check-ins and the latest
+  update or failure, which is all a wake or the Inbox reads, and `workThreads`,
+  so the list stays bounded as history grows. The web
+  renders each check-in as a session card read from the checkpoint rather than a stream. Each
+  check-in prompt ends with `[check-in <event id>]`, which the card matches its
+  session by, so a check-in that never reached the checkpoint shifts no others.
+- **Work-thread retention.** Deleting a Todo removes its work threads through the
+  host's thread delete path (checkpoints, search, activity).
+
+### Graph runs
+
+A trigger either starts a conversation with its `prompt` or, when it names a
+`graphId`, runs a declarative graph. Specs (`packages/core/src/graph-spec.ts`)
+live one JSON file per graph under `<dataRoot>/graphs` (`graphsDir`), each with a
+`version` (`GRAPH_SPEC_VERSION`; an unversioned file reads as 1), or ship read-only in a
+plugin (§8), and are compiled by
+`compileGraphSpec` (`runtime-langgraph/src/graph-compiler.ts`) into a
+checkpointed `StateGraph`. Node types are `transform`, `branch`, `tool`, `llm`,
+`agent`, `decide`, and `human`. Their fields use `{{path}}` templates over graph
+state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes is
+deterministic.
+
+- **One graph per thread.** A graph run is a thread whose `graphId` is fixed at
+  creation. `AgentHost.threadGraph` routes every state read and stream for that
+  thread to the compiled graph, never to the assistant. The runs routes refuse a
+  chat message on a graph thread (`409 graph_thread`) and a `graph_id` the thread
+  does not run (`409 graph_mismatch`) before any run starts; forks are refused
+  too. A spec that a trigger targets can't be deleted (`409 in_use`); one with
+  runs can, since each run keeps its pinned copy. A file that does not parse can be.
+- **A run keeps the spec it started with.** Starting a run pins the spec to its
+  thread (`threads.graph_spec`, written once), and every state read, resume,
+  crash recovery, and Todo settlement compiles from that copy, so editing a graph
+  affects only new runs. A thread without a pinned spec falls back to the
+  registry's current one. Compiled graphs are cached by spec contents in a small
+  LRU, since paused runs keep several versions of a graph in use.
+- **Input.** The run starts from `input` state: `{ trigger, prompt?, body? }`
+  for a trigger (a webhook body is delivered as JSON, not mined for a prompt), or
+  the caller's object for `POST /graphs/:id/runs` (or
+  `POST /plugins/:plugin/graphs/:id/runs`), which starts the run on a new thread
+  through the `RunManager` with `configurable.graph_id` and subgraph output on.
+- **The agent node** runs the assistant (or, with `agentId`, that agent definition as its
+  root agent) inside the node with the node's config,
+  so its checkpoints, stream chunks, and approval pauses nest under the
+  `<node>:<task>` namespace and resume through the parent.
+- **The human node** calls `interrupt()` with a `GraphHumanRequest`. It resumes
+  with a resume run whose `command.resume` maps the interrupt id to the
+  response. With `choices` (a path to a list in state) the request carries the items'
+  labels and the response is `{ picked, note? }`: indexes into that list, at most
+  one unless `multiple`. The resume is refused before any run starts when the
+  indexes don't fit, and the node stores the picked items themselves.
+- **Structured output.** An `llm` node with a `schema` (a JSON Schema object)
+  stores the parsed object instead of text, which is how a node produces the
+  list a later `human` step picks from. The `empty` condition op matches an
+  absent value, `""`, `[]`, or `{}`, so a branch can skip work when nothing was
+  picked.
+- **The decide node** asks a decision model (named by `model`; there is no
+  default) typed `noul`/`choice`/`score` questions about its rendered `state`
+  template, or the whole run state, and stores the answers keyed by question id.
+  A plain `branch` gates on them (`triage.urgent.noul gte 0.8`,
+  `triage.team.confidence`), so thresholds stay in the spec. Box questions are
+  refused because graph state carries no images. The models come from the
+  registry's decision catalog through `GraphRuntimeDeps.decisionModelFor`.
+- **Authoring.** The Graphs view edits a spec as JSON, checked by
+  `parseGraphSpec` as you type, beside a live preview. `POST /graphs/generate`
+  drafts one with the default model from the connected MCP tools (with their
+  input schemas) and the ready agents. It sends validation errors, and refs to
+  tools or agents that don't exist, back to the model for up to two repairs, then
+  returns `{ spec, errors }` without saving. A draft never takes an id already on disk.
+- **Recovery** replays a crashed graph occurrence on its own thread with
+  `continueFromCheckpoint`. If the thread has a checkpoint, the run resumes it
+  instead of re-running finished nodes. If it has none, the run starts from the
+  same seed. A `waiting` occurrence whose thread no longer awaits input lost
+  its resumed run to the crash, so it is continued the same way; a
+  conversation occurrence in that state is marked failed instead, because
+  re-running its prompt would repeat its side effects.
+- **Tool nodes do not apply a skill's `interruptOn` approval.** Gate a tool node
+  that has side effects with a `human` node in front of it.
+- **The live view** reads the run's root `tasks` chunks, which mark node start
+  and result. `tests/langgraph-compat/graph-run-conformance.test.ts` pins the
+  namespaces and pauses it depends on.
+- **The web renders a graph thread as a graph, never as a chat.** A thread with
+  a `graphId` opens `GraphRunPane` instead of the chat pane, so it has no
+  composer and no tool-approval card for a `human` pause. `graph-run-store.ts`
+  keeps one headless SDK `StreamOrchestrator` per open run. Its projection
+  (`apps/web/src/projection/graph-run.ts`) folds two sources by task id:
+  checkpoint history, and the live root `tasks` chunks. History is needed
+  because the server evicts a run's events shortly after the run ends. The
+  topology is drawn with React Flow from the run's own spec
+  (`GET /threads/:id/graph`), not from `getGraph()`.
+  Branch edges come from `cases`/`default`, and the edge a run took is the
+  predecessor that finished last before the next node started. A `human` node
+  is answered with `orchestrator.respond(response, { interruptId })`. An `agent`
+  node's tool approvals resume with the usual decisions. Its transcript is the
+  orchestrator's scope at `<node>:<task>` (`orchestrator.scopes.acquire`),
+  streamed while its run streams and otherwise read from its checkpoint.
 
 ---
 
@@ -490,57 +759,70 @@ using a supported subset of the Claude Code plugin format:
   is the adapter's; the platform's layer is manifest parsing and wildcard tool
   resolution (`mcp:server:*`). Connections start with bounded concurrency and
   publish successful discovery snapshots incrementally. Snapshots rebuild
-  the static graph only when the skill readiness projection changes; in-flight turns keep
+  the static graph only when the agent readiness projection changes; in-flight turns keep
   their graph while subsequent turns see the replacement. A server entry can set
   `enabled: false` to remain configured without launching. String fields expand two kinds of
   placeholder at load time: `${CLAUDE_PLUGIN_ROOT}`/`${PLUGIN_ROOT}` (the plugin's
   on-disk dir) and `${ENV_VAR}` from the environment (Claude Code's `.mcp.json`
   convention) — so a secret like a bearer token stays out of the committed
   manifest (e.g. a plugin `.mcp.json` header reading `${SOME_API_KEY}`).
-- **Skills** — `SKILL.md` bundles are the only extension point for delegation.
-  `loadPlugins` reads each plugin-shipped skill dir into a `SkillCatalog`
-  (`@pizza-bot/core`), and the runtime turns the complete catalog into isolated
-  subagents. Each subagent receives its `SKILL.md` body directly as its system prompt
-  and its description becomes root routing metadata in the `task` tool. The root
-  does not receive DeepAgents' skills middleware, so it delegates from that
-  metadata without reading the skill body first. The runtime still seeds every
-  equipped skill's files into the run's state `files` as FileDataV2 (UTF-8 strings
-  or binary `Uint8Array` plus MIME type), preserving sibling assets in the shared
-  backend. `FilesystemBackend` is deliberately not used for this (it walks the
-  real disk unsandboxed). The editor equips skills via a picker beside Tools;
-  `GET /skills` is the catalog. **Three sources** feed one catalog: built-in
-  skills under the repo/package `skills/` directory (`loadBuiltinSkills`),
-  plugin-shipped skills (`loadSkillCatalog`), and **user-authored** skills under
-  `<data-root>/skills` (`loadUserSkills`), merged with the user winning on an id
-  collision. User skills are editable via `POST/PATCH/DELETE /skills` →
-  `host.reloadSkills()` (live on response, no restart); editing a built-in or
-  plugin-provided skill creates a user override, and deleting that override
-  reveals the original source again.
+- **Agents** — `agents/<id>.md` files in the Claude Code subagent layout are the
+  extension point for delegation (`agent-catalog.ts`). **Two sources** feed one
+  catalog: plugin-shipped agents (`loadAgentCatalog`) and user agents under
+  `<data-root>/agents` (`loadUserAgents`), merged with the user winning on an id
+  collision. User agents are editable via `POST/PATCH/DELETE /agents` →
+  `host.reloadAgents()`, except a top-level symlinked `<id>.md`, which is
+  reported `linked` and read-only; deleting it removes only the link.
+- **Graphs** — `<local-id>.json` graph specs (`graph-catalog.ts`), the one
+  contribution kind keyed by its qualified `<plugin>/<local-id>` id rather than a
+  flat one, so a plugin graph can never collide with a user graph, whose ids have
+  no `/`. `GraphCatalog` (api-server) resolves either form for triggers, threads,
+  and runs; `GET /graphs` lists both with their `source`. Plugin graphs are
+  served read-only under `/plugins/:plugin/graphs/:id[/runs]`, so a qualified id
+  never travels as `%2F`; the flat `/graphs/:id/runs` routes take only flat ids.
+  The web Duplicate action saves an editable user copy with create-only
+  `POST /graphs` (`409 exists` when the id is taken, then it tries the next free
+  id), so a stale listing can never replace a user graph. A trigger whose plugin graph disappears stays editable; its runs fail
+  until it points at a graph that exists, and earlier runs keep their pinned spec.
+- **Skills** — `SKILL.md` bundles are playbooks agents read on demand.
+  **Three sources** feed one catalog: built-in skills under the repo/package
+  `skills/` directory (`loadBuiltinSkills`), plugin-shipped skills
+  (`loadSkillCatalog`), and user skills under `<data-root>/skills`
+  (`loadUserSkills`), merged with the user winning on an id collision. User skills
+  are editable via `POST/PATCH/DELETE /skills` → `host.reloadSkills()` (live on
+  response, no restart); editing a built-in or plugin-provided skill creates a user
+  override, and deleting that override reveals the original source again. Skill
+  frontmatter keeps to the Agent Skills spec; the loader ignores `tools` and
+  `interruptOn` there, and a user skill that still declares them is converted once
+  into an agent that mounts it (`migrateSkillToolGrants`).
 
 Capability enablement is an installation-owned overlay in `app.sqlite`, keyed
 by resource kind, source identity, and id. It applies uniformly to user,
 built-in, and plugin contributions without mutating shipped files. Disabled
-skills are filtered before readiness projection, unavailable-skill prompting,
-subagent compilation, and state seeding. Explicit enable requests require every
-declared MCP server to exist and be enabled, and a server cannot be disabled or
-deleted while an enabled skill depends on it. External configuration absence,
-loading, and connection health affect readiness without changing saved
-enablement intent, so an enabled skill can be temporarily unavailable and
-recovers when its dependencies return.
+agents and skills are filtered before readiness projection, unavailable-agent
+prompting, and subagent compilation. Without a saved preference an agent follows
+its MCP servers, so a server that ships disabled takes its agents with it.
+Explicit enable requests require every declared MCP server to exist and be
+enabled, and a server cannot be disabled or deleted while an enabled agent depends
+on it. External configuration absence, loading, and connection health affect
+readiness without changing saved enablement intent, so an enabled agent can be
+temporarily unavailable and recovers when its dependencies return.
 
-Plugins contribute skills and MCP servers only — there is no web-UI contribution
+Plugins contribute agents, skills, MCP servers, and graphs only — there is no web-UI contribution
 kind. A plugin may declare the namespaced
 `extensions["dev.pizzabot.materializer"]` lifecycle hook to generate those same
 declarative resources from local source roots. The host runs its root-confined
 entrypoint with `process.execPath` on install, startup, or manual refresh, as
 selected by the manifest. It validates the generated plugin tree before
 atomically activating a versioned snapshot under
-`<data-root>/plugin-materializations`; a failed later run retains the last good
+`<data-root>/plugin-materializations`. Validation fails when the loaders would
+skip any emitted skill, agent, or graph; a failed later run retains the last good
 snapshot and reports stale status. There is no source watcher.
 
 `GET /plugins` (`routes-plugins.ts`) reports every discovered plugin, including
 its loaded, disabled, incompatible, or failed status and diagnostic detail.
-Loaded entries also report manifest metadata, skill + MCP-server counts, and
+Loaded entries also report manifest metadata, agent, skill, MCP-server, and
+graph counts, and
 materialization status. Unsupported manifest fields (`commands`, the
 `pizzaBot.ui` slot/tool-view block) are parsed and dropped rather than rejected,
 so a Claude Code plugin that carries them still loads.
@@ -557,10 +839,14 @@ the host environment; MCP processes receive an explicit environment allowlist.
 
 `apps/web` is Vite + React. Rendering runs off the SDK's own projections: the
 module-level **`ProtocolStreamStore`** (`protocol-stream-store.ts`, keyed by
-`threadId`) holds one headless `@langchain/langgraph-sdk` `StreamController` per
-thread and maps its decoded message projections into per-thread `ThreadSlice`s via
-the pure projection helpers (`messagesToUI`, `thread-slice.ts` in
-`apps/web/src/projection`). The store carries no runtime-graph dependency — only
+`threadId`) holds one headless `StreamOrchestrator`
+(`@langchain/langgraph-sdk/ui`) per thread, created with `optimistic: false`
+(the server replaces client message ids), `scopedSubagents: true` and
+`throttle: true`, and tracking `messages-tuple`. It maps the orchestrator's
+assembled messages into per-thread `ThreadSlice`s via the pure projection helpers
+(`messagesToUI`, `thread-slice.ts` in `apps/web/src/projection`). A pause is the
+orchestrator's `interrupts` (from `updates.__interrupt__`), and an approval is
+answered with `orchestrator.respond({ decisions }, { interruptId })`. The store carries no runtime-graph dependency — only
 the transport SDK and the pure `core` types (enforced by the eslint frontend
 layering guard). React binds to it from
 the OUTSIDE via a thin `useSyncExternalStore` hook (`use-thread-slice.ts`);
@@ -568,38 +854,89 @@ the OUTSIDE via a thin `useSyncExternalStore` hook (`use-thread-slice.ts`);
 map to AI Elements' `Confirmation` and `Reasoning`; source parts render as
 linked source annotations. The
 Activity panel renders observed subagent delegations and transcript drill-downs,
-not model-maintained progress state.
+not model-maintained progress state. `projection/delegations.ts` folds root
+`tasks` chunks whose input carries a `task` call as `lg_tool_call` into timed
+delegations, with parent and depth from their namespaces, joined with the SDK's
+subagent tracking (messages metadata `lc_subagent_tool_call_id`). A subagent's
+transcript is the SDK's live subagent messages, or else one checkpoint-history
+read at the subagent's namespace.
 
-The SDK keeps the failure message but drops the code from the root error.
-The store matches root failure frames to submitted runs by `runId:seq` and
-binds the code to the SDK error object as soon as the run ID is known.
-For approval resumes, the SDK returns on dispatch without a run ID. The store
-tracks the resumed root lifecycle separately and ignores replayed interrupts
-until it sees `running`. The banner falls back to `classifyError` for uncoded,
-hydration, and transport errors.
+The inbox opens on **Waiting**, the queue of every thread that needs the user (a chat
+approval, a graph human step, an agent's question on a Todo); `All` is the archive,
+with unread threads in bold. Each row carries an icon for its kind (chat, workflow
+run, a Todo). A thread that starts waiting while the
+user is elsewhere raises a toast and the tab title carries the waiting count; Enter on
+the list focuses a pending answer box, Enter sends it, and Cmd/Ctrl+J or the "Next
+waiting" button opens the next waiting thread. A waiting row can be snoozed (`snoozedUntil` on
+the thread record, cleared when it stops waiting) and returns to the queue, with a toast, when
+the time passes; a question card's Dismiss replies that the user declined to answer.
+A new conversation has a **To:** picker (Pizza Bot or an enabled agent) until
+its first message; choosing an agent creates the thread with `metadata.agent_id`.
+Agent threads show the agent's name in the Inbox and welcome state; the Agents
+view's Message action starts a new conversation with the agent, and an agent's
+page lists the Todos it owns.
 
-The inbox sidebar treats `All`, `Unread`, and `Action` as global smart views.
+A Todo's detail assigns it and shows its timeline, newest first, with a comment box
+above it. Each check-in is a collapsed work-session card (built on the vendored
+shadcn Trace) that lists the session's tool steps and closing summary. Cards read
+the thread's checkpoint over REST, the live one every two seconds while it runs,
+and never attach a stream: an observed orchestrator holds a thread-watcher socket
+and each streaming run another, and a browser allows six per host, so a timeline
+of streaming cards stalls every other request. When the live session waits on
+the user, its card shows the chat's question or approval card and answers it by
+creating a resume run (`POST /threads/:id/runs`), still without a stream; a workflow's human step is answered from its run view. Either way the
+answer is recorded on the Todo as an `answered` event.
+
+The Inbox lists a Todo by its own row, never its work threads, while the server's
+`attention` on it is set: `waiting` (its current check-in waits on the user),
+`update` (an unread `notify_user`), or `failed`, each with the event that brought
+it. The row shows the Todo's title and that event, selecting it shows the Todo in
+the reading pane, and a session's transcript opens from its card with a way back to
+the Todo. A paused workflow with no answer card offers to open its run instead.
+
+**Todos** sit beside the Inbox with their own smart views (Today, Planned,
+Important, All, Completed). "Make a todo" in a conversation's header creates a Todo linked to it, and the
+Inbox row of a thread linked to an incomplete Todo carries a chip naming it. Todo edits ride the
+`/threads/events` change stream, so a Todo the assistant creates mid-run appears
+without polling.
+
 User folders are an orthogonal, single-folder organization layer over thread
 metadata; deleting a folder moves its threads to `Inbox`. The filter control
 shows or hides the folder panel and resets the active view to `All` when hidden,
 so a folder scope is never applied without a visible explanation.
 
-**Concurrent streams, only while active.** Several threads can stream at once, but
-an idle thread holds no live connection. Each thread's `StreamController` lives in
+**Concurrent streams, only while active.** Several threads can stream at once
+(`MAX_PARALLEL_BROWSER_RUNS` is 2, under Chromium's six connections per host,
+which the change feed and requests share). Each thread's orchestrator lives in
 the store (outside React), not in a mounted React component kept alive with
 `display:none` — so switching away doesn't drop it and only the active pane
-renders. A run survives a reconnect via the manager's `since`-based replay (§6).
-The "running dot" in the sidebar is local-only (the threads this tab is
-streaming): there is no server-side run-listing route to poll.
+renders. Each entry's `Client` is built by `ownedClient` (`api-config.ts`),
+tied to an `AbortController` that is aborted when the entry is released, so
+releasing frees its sockets at once. Unobserved idle and paused threads are
+released: a paused thread's waiting state comes from the server's thread rows,
+and reopening rehydrates it. A run survives a reconnect by rejoining with
+`Last-Event-ID` (§6). Stop cancels by run id with `wait=1` (listing the
+thread's running runs when the id isn't known yet), then drops the stream. The
+"running dot" in the sidebar is local-only: the threads this tab is streaming.
 
 The Electron main process follows the durable thread-activity stream at app
 scope, independently of BrowserWindow lifetime. Its initial cursor is a silent
 baseline; later successes, errors, timeouts, and interrupted runs map directly
 to native notifications, while explicit cancellation stays silent. Preload
 exposes device-local preferences and buffers click navigation until React is
-ready; browser builds omit the controls. App-level SSE readers enforce an idle
-deadline longer than the server heartbeat cadence so sidebar and notification
-subscriptions recover after sleep or a half-open remote connection.
+ready; browser builds show Web Push controls instead. App-level SSE readers
+enforce an idle deadline longer than the server heartbeat cadence so sidebar and
+notification subscriptions recover after sleep or a half-open remote connection.
+
+Browsers and installed PWAs get the same outcomes over Web Push. The
+api-server's `PushNotifier` subscribes to `ThreadActivityStore` in process and
+sends each event to every registered subscription whose device-local preference
+matches it. `@pizza-bot/core`'s `threadNotificationForActivity` and
+`threadNotificationNeedsAction` drive both this sender and the Electron shell.
+A push service's 404 or 410 deletes the subscription. `apps/web/public/sw.js`
+has no fetch handler. It shows every push it receives, because Safari revokes
+subscriptions whose pushes show nothing. Each conversation keeps a single
+replaceable notification, and opening that conversation closes it.
 
 ---
 
@@ -612,7 +949,8 @@ subscriptions recover after sleep or a half-open remote connection.
   refresh, LLM title generation, per-message agent attribution) live in
   `@pizza-bot/storage`'s `RunMaintenance` next to the stores they mutate, behind an
   injected-deps seam (so storage imports no model provider / runtime SDK); the
-  host just wires `RunMaintenance.onRunEnd` to the `ProtocolRunManager.onEnd` hook.
+  host's `recordRunEnd` calls `RunMaintenance.onRunEnd` from the `RunManager.onEnd`
+  hook.
   It also owns the trigger scheduler (§7).
 - **desktop-shell** — Electron; supervises the api-server as a forked sidecar
   (port negotiation, bounded health checks, backoff, graceful shutdown) and
@@ -625,17 +963,23 @@ subscriptions recover after sleep or a half-open remote connection.
   restart the host or unrelated MCP servers. The shell also owns the native
   directory picker and exposes it only while the embedded backend is active;
   remote folder paths belong to the backend host. The shared web UI falls back
-  to the backend's restricted directory browser when one is configured.
-- **cli** — a thin REPL driving the SDK `Client`/`ThreadStream` over HTTP against
-  a running server (`PIZZA_REMOTE_URL`, default `http://localhost:8080`;
-  `PIZZA_API_TOKEN` for bearer auth). It boots no runtime of its own — the same
-  `renderProtocolTurn` renders the server's protocol stream.
+  to the backend's restricted directory browser when one is configured. The
+  shell also picks the Node runtime for stdio MCP servers (system Node, else
+  Electron-as-Node) and tells the sidecar which one it chose
+  (`PIZZA_MCP_ELECTRON_RUN_AS_NODE`), since the sidecar cannot infer it from
+  its own executable: on macOS it runs from the Helper binary.
+- **cli** — a thin REPL (`apps/cli/src/protocol-repl.ts`) driving the SDK
+  `Client` over HTTP against a running server (`PIZZA_REMOTE_URL`, default
+  `http://localhost:8080`; `PIZZA_API_TOKEN` for bearer auth). It boots no runtime
+  of its own: `renderProtocolTurn` streams `client.runs.stream` with
+  `messages-tuple` and `updates`, prints root text and tool calls, and reports an
+  `updates.__interrupt__` pause without answering it.
 
 ---
 
 ## 11. Design decisions
 
-### Runtime and protocol boundary
+### Runtime and wire boundary
 
 Every agent is **stateful**: checkpointer-backed, resumable, time-travelable. The
 runtime is DeepAgents/LangGraph, assembled by the api-server through the
@@ -645,33 +989,35 @@ runtime is DeepAgents/LangGraph, assembled by the api-server through the
   `AgentHandle` (state read/write). Pure `core` imports no `deepagents` /
   `@langchain/langgraph`; it *may* reference `@langchain/core` model/agent TYPES
   (`BaseChatModel`), so the model seam remains typed.
-- `LangGraphAgent.streamProtocol()` emits native `@langchain/protocol` frames,
-  and the SDK owns tool-call correlation, subagent namespacing, message-part
-  merging, and reconnect replay.
+- `LangGraphAgent.streamRun()` yields `graph.stream()` stream-mode chunks
+  unchanged, and the SDK owns message-chunk assembly, subagent tracking, and
+  interrupt projection; the server owns run lifecycle and replay.
 - The factory validates that skills requiring HITL receive a checkpointer.
 
-The externally shared seam is the **transport + SDK projection** boundary:
+The externally shared seam is the **runs wire + SDK projection** boundary:
 frontends import neither the runtime graph engine nor model bindings and render
 decoded SDK projections rather than raw LangGraph internals.
 
-### Why the protocol is not the LangGraph Agent Server API
+### Why the server is not the LangGraph Agent Server
 
-The `api-server` intentionally owns a smaller, thread-centric protocol. The
-standard Agent Server surface includes broader assistant, run, store, and cron
-contracts plus deployment infrastructure that this local-first application does
-not need. Pizza Bot instead requires a lightweight Node process that can run
-inside an Electron sidecar while preserving background runs and reconnect
-replay. A separately deployed service with supporting persistence and pub-sub
-infrastructure cannot provide that embedded desktop process model.
+The `api-server` serves the Agent Server's thread runs wire, and only as much of
+it as the SDK's `Client` and `StreamOrchestrator` call. The full Agent Server
+surface includes broader assistant, store, and cron contracts plus deployment
+infrastructure that this local-first application does not need. Pizza Bot
+instead requires a lightweight Node process that can run inside an Electron
+sidecar while preserving background runs and reconnect replay. A separately
+deployed service with supporting persistence and pub-sub infrastructure cannot
+provide that embedded desktop process model.
 
-The api-server, `ProtocolRunManager`, and trigger service provide that narrower
-host. Pizza Bot reuses native LangGraph `ProtocolEvent` frames and
-checkpoint-shaped state values, but does not claim Agent Server route or
-standard-client compatibility.
+The api-server, `RunManager`, and trigger service provide that narrower host.
+Pizza Bot reuses LangGraph stream-mode chunks, the standard runs routes, and
+checkpoint-shaped state values, but does not claim Agent Server compatibility
+beyond what the SDK client uses.
 
 ### External plugin contributions are declarative
 
-A plugin contributes two declarative resource kinds — MCP servers and skills —
+A plugin contributes four declarative resource kinds — MCP servers, agents,
+skills, and graphs —
 using a supported subset of the Claude Code plugin format. An optional trusted
 materializer can produce those resources before they are loaded, but there is no
 executable-web-UI contribution kind; the manifest ignores unsupported fields
@@ -693,7 +1039,24 @@ and self-hosted proxies are not adapters of their own: each is an `OpenAiCompati
 (base URL, env prefix, optional featured listing, a reader for its `/models`
 entries or its own discovery hook, and whether the key is optional) run by the
 shared `OpenAiCompatibleProvider`,
-so adding a gateway means writing a spec. The OpenAI-compatible family and
+so adding a gateway means writing a spec. A provider may also serve **decision
+models** (typed, probabilistic answers to named questions instead of text) through
+an optional `decisions` capability (`core/decision-model.ts`) that shares its
+credentials and settings entry. The registry lists them in a separate catalog
+(`listDecisionCatalog` / `resolveDecisionModel`), so they never reach chat
+selection or the automatic default. llama.cpp, llama.app, and Ollama answer the
+System One wire shape (`state` + `questions` keyed by id) at `/v1/systemone`,
+served by one `SystemOneDecisionModel` built on LangChain's `BaseDecisionModel`.
+An OpenAI-compatible spec opts in with `decisionsPath`, and `/models` entries
+whose `architecture.output_modalities` include `decisions` move from the chat
+listing to the decision listing; Ollama marks them with the `decision`
+capability. OpenRouter answers the same shape at `/systemone`. OpenAI's
+Decisions API has its own vocabulary, so `OpenAiDecisionModel` maps `noul` to a
+`predicate` (folding its criteria into the instructions), rejects `box`, and
+checks OpenAI's bounds (2–255 choices, 2–10 levels, 400 questions) before
+sending. Google serves `gemini-decision-2` through `@langchain/google`'s
+`GoogleClassifier` on AI Studio only: Vertex AI's Decisions API requires OAuth2,
+and the provider authenticates with an API key. The OpenAI-compatible family and
 OpenRouter also accept an "Advanced request JSON" setting that is merged into
 every request body. It is validated when settings are saved and rejects fields
 the agent depends on (`model`, `messages`, `tools`, `stream`, …) and the output
@@ -747,7 +1110,7 @@ adopts a partial result as the last-good baseline. Automatic default selection
 goes through `automaticModelCatalog`, and an incomplete or empty catalog keeps
 the remembered pick (`automatic_model` in `app_defaults`) at the head of the
 candidate list rather than re-resolving, so a degraded warm-up cannot re-point
-scheduled automations at a different model. Most installations leave providers
+scheduled routines at a different model. Most installations leave providers
 unconfigured, so one listing nothing is normal — but the remembered pick's own
 provider is stricter: only a ready listing, or an unconfigured one that voids the
 pick outright, may resolve a different default, since a failed listing may simply
@@ -760,7 +1123,9 @@ from a completed result. The subagent does not retry the model call, and this
 behavior is not installed on Pizza Bot itself.
 
 Pizza Bot handles one output-limit case silently: a reply cut off while writing
-a tool call leaves an invalid call that never ran. The cut-off turn is removed
+a tool call leaves an invalid call that never ran (at the output limit, a
+streamed call whose raw argument chunks don't parse is marked invalid,
+`withCutOffToolCallsInvalid`). The cut-off turn is removed
 from state, and the model is asked again in the same run with a transient
 system-prompt instruction to use smaller calls. While that retry runs, the
 `cutOffToolCalls` state channel is non-empty and the web shows "Retrying with
@@ -768,24 +1133,19 @@ smaller edits…" in place of the vanished turn; after two retries the turn ends
 with the "Response was cut off" banner. A reply the provider's content filter
 leaves empty gets a matching notice through the same `blankTurn` channel.
 
-The Bedrock Converse shim subclasses `ChatBedrockConverse` and strips prior
-reasoning blocks only at its three model-call entry points. This is intentionally below
-DeepAgents: Pizza Bot and all subagents use ordinary initialized LangChain
-model instances, with no replacement subgraphs. The shim is
-necessary because `@langchain/aws` currently discards Bedrock reasoning signatures
-on the native `streamEvents(v3)` path; `outputVersion: "v0"` fixes `.invoke()` but
-not that path. Its limitations are explicit:
+The Bedrock Converse shim subclasses `ChatBedrockConverse` and rewrites outbound
+history at its two model-call entry points, `_generate` and
+`_streamResponseChunks` (runs stream through the latter). This is intentionally
+below DeepAgents: Pizza Bot and all subagents use ordinary initialized LangChain
+model instances, with no replacement subgraphs. Its limitations are explicit:
 
-- reasoning remains in checkpoints for display but is not sent back to Bedrock,
-  so the model cannot continue hidden reasoning from a prior turn;
-- the adapter overrides protected LangChain methods (`_generate`,
-  `_streamResponseChunks`, `_streamChatModelEvents`), so provider upgrades must
-  typecheck and exercise all three paths;
-- remove the reasoning stripping in `stripUnreplayableBlocksForBedrock` once
-  native-v3 conversion preserves and replays signatures correctly (track
-  langchainjs#11164/#11246). The same function also drops invalid tool calls,
-  which Converse cannot replay, and assistant turns left with no content; that
-  part does not depend on those issues.
+- prior reasoning blocks remain in checkpoints for display but are not sent back
+  to Bedrock (`stripUnreplayableBlocksForBedrock`), so the model cannot continue
+  hidden reasoning from a prior turn; that stripping is tracked against
+  langchainjs#11164/#11246. The same function also drops invalid tool calls,
+  which Converse cannot replay, and assistant turns left with no content;
+- the adapter overrides protected LangChain methods, so provider upgrades must
+  typecheck and exercise both paths.
 
 A provider-configuration UI ships in Settings (`ProvidersSettings.tsx`): a
 declarative auth-field schema per provider renders a generic config form, and
@@ -799,23 +1159,24 @@ sidecar's environment over its private child-process IPC channel.
 
 ## 12. Staying current — the conformance suite
 
-`tests/langgraph-compat` pins the **DeepAgents** exports and native LangGraph
-protocol-event shapes the product actually consumes. It does not compare routes
-with Agent Server because that API is not implemented or claimed.
+`tests/langgraph-compat` pins the **DeepAgents** exports and the LangGraph
+stream-mode chunk shapes the product actually consumes. It does not compare
+routes with Agent Server because that API is not implemented or claimed.
 
-Its strongest layer is **live protocol-stream-shape conformance**
-(`protocol-stream-conformance.test.ts`): it drives the real production path —
-`createPizzaBotAgent().streamProtocol()`, i.e. real `createDeepAgent` →
-`streamEvents(v3)` — against a scripted, deterministic chat model, entirely
-offline. It pins the invariants the SDK `StreamController` hard-depends on: (1)
-each yield is a `ProtocolEvent` envelope (`{type,seq,method,params}`), not a
-`[ns,mode,chunk]` tuple; (2) a plain text turn's `messages` `text-delta`s
-reconstruct the assistant text and a ROOT-namespace terminal `lifecycle:completed`
-frame fires so the run promise settles; (3) the orchestrator's model tokens ride a
-NON-EMPTY `["model_request:<uuid>"]` namespace (the subagent-projection
-discriminator); and (4) a Command-returning `write_file` call surfaces natively
-on BOTH the `tools` channel (started→finished lifecycle) AND `values` (`files`). A
-DeepAgents bump that reshapes the v3 stream fails here, not in prod. It also pins
-two error-path intents: a thrown model error → root `lifecycle:failed` carrying
-the `classifyError` code, and a throwing tool RECOVERING to success (not a fatal
-abort).
+Its strongest layer is **live stream-run conformance**
+(`stream-run-conformance.test.ts`, `graph-run-conformance.test.ts`): it drives
+the real production path — `createPizzaBotAgent().streamRun()` and compiled
+GraphSpecs, i.e. real `createDeepAgent` → `graph.stream()` — against a scripted,
+deterministic chat model, entirely offline. It pins that models are driven
+through `_streamResponseChunks`, that an abort stops a run and leaves the thread
+runnable, that a subagent's approval pauses without a `task` tool error and
+resumes by interrupt id, that a stale interrupt id is refused and leaves the
+approval pending, that parallel delegations get their own `tasks` chunks and
+namespaces, and that a graph run's agent node nests under its task namespace
+and resumes only the pause it names. A DeepAgents or LangGraph bump that
+reshapes the stream fails here, not in prod.
+
+`apps/api-server/src/sdk-assembly.test.ts` covers the other side of the wire: it
+drives the real SDK `StreamOrchestrator` over the runs routes and pins message
+assembly from sparse Bedrock content-block indices and the blank-turn and
+cut-off-retry state channels.

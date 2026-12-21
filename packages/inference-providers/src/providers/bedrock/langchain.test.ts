@@ -12,6 +12,7 @@ const sdk = vi.hoisted(() => ({
   outboundMessages: undefined as unknown[] | undefined,
   outboundOptions: undefined as Record<string, unknown> | undefined,
   bedrockSend: vi.fn(),
+  bedrockDestroy: vi.fn(),
   iniCredentials: Symbol("ini-credentials"),
   nodeCredentials: Symbol("node-credentials"),
   fromIni: vi.fn(),
@@ -49,12 +50,6 @@ vi.mock("@langchain/aws", () => ({
       return (async function* () {})();
     }
 
-    _streamChatModelEvents(messages: unknown[], options: Record<string, unknown>) {
-      sdk.outboundMessages = messages;
-      sdk.outboundOptions = options;
-      return (async function* () {})();
-    }
-
     get profile() {
       return { toolCalling: true };
     }
@@ -70,6 +65,10 @@ vi.mock("@aws-sdk/client-bedrock", () => ({
     send(command: unknown) {
       return sdk.bedrockSend(command);
     }
+
+    destroy() {
+      sdk.bedrockDestroy();
+    }
   },
   ListFoundationModelsCommand: class ListFoundationModelsCommand {},
   ListInferenceProfilesCommand: class ListInferenceProfilesCommand {},
@@ -84,6 +83,7 @@ describe("BedrockLangChainModelProvider authentication", () => {
     sdk.outboundMessages = undefined;
     sdk.outboundOptions = undefined;
     sdk.bedrockSend.mockReset().mockResolvedValue({});
+    sdk.bedrockDestroy.mockReset();
     sdk.fromIni.mockReset().mockReturnValue(sdk.iniCredentials);
     sdk.fromNodeProviderChain.mockReset().mockReturnValue(sdk.nodeCredentials);
     sdk.mantleFetch.mockReset().mockResolvedValue(new Response(
@@ -126,6 +126,32 @@ describe("BedrockLangChainModelProvider authentication", () => {
     expect(sdk.fromIni).toHaveBeenCalledWith({ profile: "production" });
     expect(sdk.fromNodeProviderChain).not.toHaveBeenCalled();
     expect(sdk.chatConfig?.credentials).toBe(sdk.iniCredentials);
+  });
+
+  it("caps the Converse output budget at the model's advertised limit", async () => {
+    const provider = new BedrockLangChainModelProvider({
+      maxTokens: 8_192,
+      models: [{
+        id: "example.small-model",
+        provider: "bedrock",
+        displayName: "Small Model",
+        maxOutputTokens: 4_096,
+      }],
+    });
+
+    await provider.buildModel("example.small-model");
+
+    expect(sdk.chatConfig?.maxTokens).toBe(4_096);
+  });
+
+  it("releases the client it creates for each catalog listing", async () => {
+    const provider = new BedrockLangChainModelProvider({ region: "us-east-1" });
+    provider.configure({ method: "aws-profile", values: { profile: "default" } });
+
+    await provider.listModels().catch(() => []);
+
+    expect(sdk.bedrockSend).toHaveBeenCalled();
+    expect(sdk.bedrockDestroy).toHaveBeenCalledOnce();
   });
 
   it("keeps a saved profile selectable after it leaves the config file", async () => {
@@ -222,7 +248,7 @@ describe("BedrockLangChainModelProvider authentication", () => {
     expect(sdk.chatConfig?.additionalModelRequestFields).toBeUndefined();
   });
 
-  it.each(["_generate", "_streamResponseChunks", "_streamChatModelEvents"] as const)(
+  it.each(["_generate", "_streamResponseChunks"] as const)(
     "drops an incomplete tool-only turn before %s reaches Bedrock",
     async (entryPoint) => {
       const provider = new BedrockLangChainModelProvider();
@@ -243,14 +269,9 @@ describe("BedrockLangChainModelProvider authentication", () => {
         response_metadata: { output_version: "v1", finish_reason: "length" },
       });
 
-      const result = (model as unknown as Record<typeof entryPoint, (m: unknown[], o: object) => unknown>)[
+      await (model as unknown as Record<typeof entryPoint, (m: unknown[], o: object) => unknown>)[
         entryPoint
       ]([question, truncated, retry], {});
-      if (entryPoint === "_streamChatModelEvents") {
-        await (result as AsyncIterator<unknown>).next();
-      } else {
-        await result;
-      }
 
       expect(sdk.outboundMessages).toEqual([question, retry]);
     },

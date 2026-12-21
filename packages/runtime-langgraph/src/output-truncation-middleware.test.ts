@@ -17,7 +17,9 @@ import {
   MAX_CUT_OFF_RETRIES,
   outputTruncationMiddleware,
   toolCallCutOffInstruction,
+  withCutOffToolCallsInvalid,
 } from "./output-truncation-middleware.js";
+import { AIMessageChunk } from "@langchain/core/messages";
 
 interface TestRequest {
   messages: BaseMessage[];
@@ -178,6 +180,22 @@ describe("outputTruncationMiddleware", () => {
         async () => response,
       ),
     ).resolves.toBe(response);
+  });
+
+  it("marks a streamed turn whose only tool call was cut off, instead of running its partial arguments", async () => {
+    const response = new AIMessageChunk({ content: [], response_metadata: { finish_reason: "length" } }).concat(
+      new AIMessageChunk({
+        content: [],
+        tool_call_chunks: [{ type: "tool_call_chunk", id: "call-1", name: "write_file", args: '{"content":"half', index: 0 }],
+      }),
+    );
+    expect(response.tool_calls).toHaveLength(1);
+
+    const marked = await wrap()({ messages: [new HumanMessage("start")] }, async () => response);
+
+    expect(marked.tool_calls).toEqual([]);
+    expect(marked.invalid_tool_calls).toMatchObject([{ id: "call-1", name: "write_file", args: '{"content":"half' }]);
+    expect(JSON.stringify(marked.content)).toContain("OUTPUT_TRUNCATED");
   });
 
   it("marks reasoning-only output through the real DeepAgents worker stack", async () => {
@@ -393,6 +411,27 @@ describe("blankTurnMiddleware", () => {
     expect(update).not.toHaveProperty("messages");
   });
 
+  it("keeps a turn whose cut-off call was dropped beside a completed one, and tells the next model call", () => {
+    const turn = new AIMessage({
+      id: "a",
+      content: "",
+      response_metadata: { finish_reason: "length" },
+      tool_calls: [{ id: "call-2", name: "ls", args: {} }],
+      invalid_tool_calls: [{ id: "call-1", name: "write_file", args: '{"content":"', error: "cut off" }],
+    });
+
+    const update = afterModel({ messages: [turn], cutOffRetries: MAX_CUT_OFF_RETRIES });
+
+    expect(update).not.toHaveProperty("jumpTo");
+    expect(update).toMatchObject({ cutOffToolCalls: ["write_file"], [BLANK_TURN_CHANNEL]: null });
+  });
+
+  it("clears the instruction once a turn completes without a cut-off call", () => {
+    const turn = new AIMessage({ id: "a", content: "Done.", response_metadata: { finish_reason: "stop" } });
+
+    expect(afterModel({ messages: [turn] })).toMatchObject({ cutOffToolCalls: [] });
+  });
+
   it("adds the hidden instruction to the system prompt only while a retry is pending", async () => {
     const seen: ModelRequestLike[] = [];
     const handler = async (request: ModelRequestLike) => {
@@ -436,5 +475,82 @@ describe("blankTurnMiddleware", () => {
       [BLANK_TURN_CHANNEL]: null,
       cutOffToolCalls: [],
     });
+  });
+});
+
+describe("withCutOffToolCallsInvalid", () => {
+  const streamed = (finishReason: string, args: string) =>
+    new AIMessageChunk({ content: "", response_metadata: { finish_reason: finishReason } }).concat(
+      new AIMessageChunk({
+        content: "",
+        tool_call_chunks: [{ type: "tool_call_chunk", id: "call-1", name: "edit_file", args, index: 0 }],
+      }),
+    );
+
+  it("turns a call whose streamed arguments stop mid-JSON at the limit into an invalid call", () => {
+    const repaired = withCutOffToolCallsInvalid(streamed("max_tokens", '{"old_string":"unfin'));
+    expect(repaired.tool_calls).toEqual([]);
+    expect(repaired.invalid_tool_calls).toMatchObject([{ type: "invalid_tool_call", id: "call-1", name: "edit_file" }]);
+    expect(blankTurnReason(repaired)).toBe("length");
+  });
+
+  it("keeps a call whose arguments completed before the limit", () => {
+    const message = streamed("length", '{"old_string":"done"}');
+    expect(withCutOffToolCallsInvalid(message)).toBe(message);
+  });
+
+  it("keeps a call that ended for any other reason", () => {
+    const message = streamed("stop", '{"old_string":"unfin');
+    expect(withCutOffToolCallsInvalid(message)).toBe(message);
+  });
+
+  it("drops a cut-off call's provider-native copies and keeps the completed call's", () => {
+    // Replay builds calls from content blocks and additional_kwargs too, so a copy left
+    // there would reach the provider as a call with no result.
+    const message = new AIMessageChunk({
+      content: [
+        { type: "text", text: "Writing it now.", index: 0 },
+        { type: "tool_use", id: "a", name: "ls", input: '{"path":"/"}', index: 1 },
+        { type: "tool_use", id: "b", name: "write_file", input: '{"content":"unfin', index: 2 },
+        { type: "input_json_delta", input: "", index: 2 },
+      ],
+      additional_kwargs: {
+        tool_calls: [
+          { id: "a", type: "function", function: { name: "ls", arguments: '{"path":"/"}' } },
+          { id: "b", type: "function", function: { name: "write_file", arguments: '{"content":"unfin' } },
+        ],
+      },
+      response_metadata: { stop_reason: "max_tokens" },
+      tool_call_chunks: [
+        { type: "tool_call_chunk", id: "a", name: "ls", args: '{"path":"/"}', index: 1 },
+        { type: "tool_call_chunk", id: "b", name: "write_file", args: '{"content":"unfin', index: 2 },
+      ],
+    });
+
+    const repaired = withCutOffToolCallsInvalid(message);
+
+    expect(repaired.tool_calls?.map((call) => call.id)).toEqual(["a"]);
+    expect(repaired.invalid_tool_calls?.map((call) => call.id)).toEqual(["b"]);
+    expect(repaired.content).toEqual([
+      { type: "text", text: "Writing it now.", index: 0 },
+      { type: "tool_use", id: "a", name: "ls", input: '{"path":"/"}', index: 1 },
+    ]);
+    expect(repaired.additional_kwargs.tool_calls?.map((call) => call.id)).toEqual(["a"]);
+  });
+
+  it("drops the native tool_calls entry entirely when every call was cut off", () => {
+    const message = new AIMessageChunk({
+      content: "",
+      additional_kwargs: {
+        tool_calls: [{ id: "b", type: "function", function: { name: "write_file", arguments: '{"content":"unfin' } }],
+      },
+      response_metadata: { finish_reason: "length" },
+      tool_call_chunks: [{ type: "tool_call_chunk", id: "b", name: "write_file", args: '{"content":"unfin', index: 0 }],
+    });
+
+    const repaired = withCutOffToolCallsInvalid(message);
+
+    expect(repaired.tool_calls).toEqual([]);
+    expect(repaired.additional_kwargs).not.toHaveProperty("tool_calls");
   });
 });

@@ -13,7 +13,7 @@
     "clean": "rimraf dist .turbo"
   },
   "dependencies": {
-    "@langchain/langgraph-sdk": "~1.17.0",
+    "@langchain/langgraph-sdk": "~1.18.3",
     "@pizza-bot/core": "*",
     "@pizza-bot/plugin-api": "*",
     "@radix-ui/react-use-controllable-state": "^1.3.0",
@@ -21,13 +21,14 @@
     "@streamdown/code": "^1.1.1",
     "@streamdown/math": "^1.1.0",
     "@streamdown/mermaid": "^1.0.4",
-    "ai": "^7.0.184",
+    "@xyflow/react": "^13.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cn": "^0.5.2",
     "eventsource-parser": "^3.1.0",
     "lucide-react": "^1.83.0",
-    "motion": "^13.5.1",
     "radix-ui": "^1.8.1",
+    "shiki": "^3.23.0",
     "streamdown": "^2.8.1",
     "tailwind-merge": "^3.7.1",
     "tw-animate-css": "^1.4.0",
@@ -38,8 +39,10 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.3.0",
+    "ai": "^7.0.184",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "shadcn": "^4.24.1",
     "tailwindcss": "^4.3.3",
     "vite": "^8.4.0"
   }

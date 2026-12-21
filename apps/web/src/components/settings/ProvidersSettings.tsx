@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, RefreshCw, Search, X } from "lucide-react";
+import { ChevronRight, RefreshCw, Search, X } from "lucide-react";
 import { errorMessage, SECRET_UNCHANGED } from "@/api-client";
 import type {
   ProviderView,
@@ -17,8 +17,11 @@ import type {
 } from "@pizza-bot/core";
 import { isEnvReference } from "@pizza-bot/core";
 import { L } from "../../lexicon.js";
+import { DetailHeader } from "../DetailHeader.js";
 import { ModelCombobox } from "../ModelCombobox.js";
 import { useAppToast } from "../AppToast.js";
+import { useIsMobile } from "../../use-is-mobile.js";
+import { useSwipeBack } from "../../use-swipe-back.js";
 
 export type LoadFieldOptions = (
   providerId: string,
@@ -87,8 +90,15 @@ export function ProvidersSettings({
   onSelectProvider,
   providerStatuses,
 }: ProvidersSettingsProps) {
+  const isMobile = useIsMobile();
+  const [activePanel, setActivePanel] = useState<HTMLDivElement | null>(null);
+  useSwipeBack(activePanel, {
+    enabled: isMobile && selectedProviderId !== null,
+    onBack: () => onSelectProvider(null),
+  });
+
   return (
-    <section className="settings-group">
+    <section className="settings-group settings-provider-group">
       <h2 className="settings-group-title">{L.providersTitle}</h2>
 
       <div className="settings-provider-overview-panel" hidden={selectedProviderId !== null}>
@@ -108,15 +118,18 @@ export function ProvidersSettings({
       </div>
 
       {providers.map((p) => (
-        <div key={p.id} className="settings-provider-panel" hidden={selectedProviderId !== p.id}>
-          <button
-            type="button"
-            className="module-detail-back settings-provider-back"
-            onClick={() => onSelectProvider(null)}
-          >
-            <ArrowLeft size={15} />
-            {L.providersTitle}
-          </button>
+        <div
+          key={p.id}
+          ref={selectedProviderId === p.id ? setActivePanel : undefined}
+          className="settings-provider-panel"
+          hidden={selectedProviderId !== p.id}
+        >
+          <DetailHeader
+            inline
+            backLabel={L.settingsProvidersCategory}
+            onBack={() => onSelectProvider(null)}
+            className="settings-provider-header"
+          />
           <ProviderRow
             provider={p}
             models={allModels.models.filter((model) => model.provider === p.id)}
@@ -385,6 +398,7 @@ function ProviderRow({
     setError(null);
     try {
       await onRemove(provider.id);
+      await deleteStoredSecrets(provider);
       setValues(seedValues(method, undefined));
       setModelPreferences({ mode: "all", selected: [] });
       notify({ title: `${provider.label} removed`, tone: "success" });
@@ -716,6 +730,18 @@ async function materializeSecret(providerId: string, fieldKey: string, typed: st
   const name = envRefName(providerId, fieldKey);
   await bridge.set(name, typed);
   return `\${${name}}`;
+}
+
+/** Includes fields of every sign-in method, since a key saved under another one stays stored. */
+export async function deleteStoredSecrets(provider: Pick<ProviderView, "id" | "authSchema">): Promise<void> {
+  const bridge = typeof window !== "undefined" ? window.__PIZZA_SECRETS__ : undefined;
+  if (!bridge) return;
+  const names = (provider.authSchema ?? [])
+    .flatMap((method) => method.fields)
+    .filter((field) => field.type === "password")
+    .map((field) => envRefName(provider.id, field.key));
+  const stored = new Set(await bridge.list());
+  for (const name of new Set(names)) if (stored.has(name)) await bridge.delete(name);
 }
 
 function envRefName(providerId: string, fieldKey: string): string {

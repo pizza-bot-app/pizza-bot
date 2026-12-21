@@ -9,14 +9,10 @@ import {
   normalizeSkillFile,
   skillMimeType,
   splitSkillMd,
-  interruptConfigSchema,
-  interruptToolRefSchema,
-  toolRefSchema,
   type SkillCatalogEntry,
-  type SkillInterruptOn,
 } from "@pizza-bot/core";
 import { redactDiagnosticText } from "@pizza-bot/logging";
-import { CapabilityDependencyError, type AgentHost } from "./agent-host.js";
+import type { AgentHost } from "./agent-host.js";
 import { fileResourceRoutes, type ParseResult } from "./resource-crud.js";
 import {
   MAX_SKILL_UPLOAD_BYTES,
@@ -26,6 +22,7 @@ import {
   type ImportedSkill,
 } from "./skill-import.js";
 import { limitMultipartBody } from "./request-limits.js";
+import { readJsonObject } from "./request-body.js";
 
 // Bundle files may nest; each "/"-segment is validated and traversal is rejected.
 const PATH_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -38,8 +35,6 @@ interface SkillFields {
   description: string;
   body: string;
   files: ParsedSiblingFile[];
-  declaredTools: string[];
-  interruptOn: SkillInterruptOn;
 }
 
 interface SiblingFile {
@@ -63,8 +58,6 @@ export interface SkillBundleWire {
   source: SkillCatalogEntry["source"];
   overrides?: NonNullable<SkillCatalogEntry["overrides"]>;
   pluginName?: string;
-  declaredTools: string[];
-  interruptOn: SkillInterruptOn;
 }
 
 function toWire(entry: SkillCatalogEntry): SkillBundleWire {
@@ -98,8 +91,6 @@ function toWire(entry: SkillCatalogEntry): SkillBundleWire {
     source: entry.source,
     ...(entry.overrides ? { overrides: entry.overrides } : {}),
     ...(entry.pluginName ? { pluginName: entry.pluginName } : {}),
-    declaredTools: entry.declaredTools,
-    interruptOn: entry.interruptOn,
   };
 }
 
@@ -120,8 +111,6 @@ function parsedToWire(id: string, fields: SkillFields): SkillBundleWire {
         : { path: file.path, content: file.content },
     ),
     source: "user",
-    declaredTools: fields.declaredTools,
-    interruptOn: fields.interruptOn,
   };
 }
 
@@ -132,38 +121,6 @@ function parseBody(raw: unknown): ParseResult<SkillFields> {
   const body = typeof b.body === "string" ? b.body : "";
   if (!name) return { ok: false, detail: "name is required" };
   if (!description) return { ok: false, detail: "description is required" };
-
-  const declaredTools: string[] = [];
-  const seenTools = new Set<string>();
-  const rawTools = Array.isArray(b.declaredTools) ? b.declaredTools : [];
-  for (const t of rawTools) {
-    if (typeof t !== "string") continue;
-    const ref = t.trim();
-    if (!ref || seenTools.has(ref)) continue;
-    if (!toolRefSchema.safeParse(ref).success) return { ok: false, detail: `invalid tool ref "${ref}"` };
-    seenTools.add(ref);
-    declaredTools.push(ref);
-  }
-
-  const interruptOn: SkillInterruptOn = {};
-  const rawInterruptOn =
-    b.interruptOn && typeof b.interruptOn === "object" && !Array.isArray(b.interruptOn)
-      ? b.interruptOn as Record<string, unknown>
-      : {};
-  for (const [rawRef, config] of Object.entries(rawInterruptOn)) {
-    const ref = rawRef.trim();
-    if (!interruptToolRefSchema.safeParse(ref).success) {
-      return { ok: false, detail: `invalid interruptOn tool ref "${ref}"` };
-    }
-    if (!seenTools.has(ref)) {
-      return { ok: false, detail: `interruptOn tool "${ref}" is not declared by this skill` };
-    }
-    const parsed = interruptConfigSchema.safeParse(config);
-    if (!parsed.success) {
-      return { ok: false, detail: `invalid interruptOn config for "${ref}"` };
-    }
-    interruptOn[ref] = parsed.data;
-  }
 
   const files: ParsedSiblingFile[] = [];
   const seen = new Set<string>();
@@ -191,7 +148,7 @@ function parseBody(raw: unknown): ParseResult<SkillFields> {
       files.push({ path, content });
     }
   }
-  return { ok: true, name, description, body, files, declaredTools, interruptOn };
+  return { ok: true, name, description, body, files };
 }
 
 // Nested bundle paths must stay within the bundle: no absolute paths, backslashes,
@@ -219,14 +176,7 @@ async function writeSkill(
   await mkdir(dir, { recursive: true });
   await writeFile(
     join(dir, SKILL_MD),
-    composeSkillMd(
-      id,
-      fields.description,
-      fields.body,
-      fields.declaredTools,
-      fields.interruptOn,
-      fields.name,
-    ),
+    composeSkillMd(id, fields.description, fields.body, fields.name),
     "utf8",
   );
   for (const f of fields.files) {
@@ -288,8 +238,6 @@ function importedToWire(skill: ImportedSkill): SkillBundleWire {
     body: skill.body,
     files,
     source: "user",
-    declaredTools: skill.declaredTools,
-    interruptOn: skill.interruptOn,
   };
 }
 
@@ -353,7 +301,7 @@ export function skillRoutes(host: AgentHost): Hono {
 
   app.post("/skills/generate", async (c) => {
     if (!(await host.skillsDirectory())) return c.json({ error: "skills_disabled" }, 409);
-    const body = (await c.req.json().catch(() => ({}))) as { prompt?: unknown };
+    const body = (await readJsonObject(c)) as { prompt?: unknown };
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (prompt.length === 0) return c.json({ error: "invalid", detail: "prompt is required" }, 400);
     try {
@@ -366,22 +314,12 @@ export function skillRoutes(host: AgentHost): Hono {
   });
 
   app.put("/skills/:id/enabled", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { enabled?: unknown };
+    const body = (await readJsonObject(c)) as { enabled?: unknown };
     if (typeof body.enabled !== "boolean") {
       return c.json({ error: "invalid", detail: "enabled must be a boolean" }, 400);
     }
-    try {
-      const skill = await host.setSkillEnabled(c.req.param("id"), body.enabled);
-      return skill ? c.json(skill) : c.json({ error: "not_found" }, 404);
-    } catch (error) {
-      if (error instanceof CapabilityDependencyError) {
-        return c.json(
-          { error: error.code, detail: error.message, blockers: error.blockers },
-          409,
-        );
-      }
-      throw error;
-    }
+    const skill = await host.setSkillEnabled(c.req.param("id"), body.enabled);
+    return skill ? c.json(skill) : c.json({ error: "not_found" }, 404);
   });
 
   app.use("/skills/import", limitMultipartBody(MAX_SKILL_UPLOAD_BYTES));
@@ -423,8 +361,23 @@ export function skillRoutes(host: AgentHost): Hono {
     const linkTarget = await skillLinkTarget(skillsDir, skill.id);
     if (linkTarget) return c.json(linkedConflict(linkTarget), 409);
 
-    await writeImportedSkill(skillsDir, skill);
-    await host.reloadSkills();
+    try {
+      await writeImportedSkill(skillsDir, skill);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      return c.json(
+        { error: "already_exists", detail: `A custom skill named "${skill.id}" already exists.` },
+        409,
+      );
+    }
+    try {
+      // An exported Pizza Bot skill can still carry tool grants; they become an agent.
+      await host.adoptSkillToolGrants();
+      await host.reloadSkills();
+    } catch (error) {
+      await rm(join(skillsDir, skill.id), { recursive: true, force: true });
+      throw error;
+    }
     const entry = await host.skillFor(skill.id);
     return c.json(entry ? toWire(entry) : importedToWire(skill), 201);
   });

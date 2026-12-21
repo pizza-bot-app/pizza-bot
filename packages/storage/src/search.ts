@@ -77,7 +77,7 @@ export class SearchStore {
       CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
         thread_id UNINDEXED,
         message_id UNINDEXED,
-        role,
+        role UNINDEXED,
         text,
         tokenize = 'porter'
       );
@@ -108,14 +108,14 @@ export class SearchStore {
     this.db.prepare("DELETE FROM messages_fts WHERE thread_id = ?").run(threadId);
   }
 
-  search(query: string, limit = 50): SearchHit[] {
+  search(query: string, limit = 50, excludeThreadIds: readonly string[] = []): SearchHit[] {
     const q = query.trim();
     if (q.length === 0) return [];
     const marker = randomUUID();
     const highlightStart = `\u0001${marker}:start\u0001`;
     const highlightEnd = `\u0002${marker}:end\u0002`;
     const rows = this.db
-      .prepare<[string, string, string, number], SearchRow>(
+      .prepare<[string, string, string, string, number], SearchRow>(
         `SELECT thread_id  AS threadId,
                 message_id AS messageId,
                 role       AS role,
@@ -123,10 +123,11 @@ export class SearchStore {
                 rank       AS rank
          FROM messages_fts
          WHERE messages_fts MATCH ?
+           AND thread_id NOT IN (SELECT value FROM json_each(?))
          ORDER BY rank
          LIMIT ?`,
       )
-      .all(highlightStart, highlightEnd, sanitizeQuery(q), limit);
+      .all(highlightStart, highlightEnd, sanitizeQuery(q), JSON.stringify(excludeThreadIds), limit);
     return rows.map(({ markedSnippet, ...row }) => {
       const highlights = parseHighlights(markedSnippet, highlightStart, highlightEnd);
       return {
@@ -160,9 +161,12 @@ function parseHighlights(
   return parts;
 }
 
-/** Quote user input so FTS5 punctuation cannot create malformed MATCH syntax. */
+/**
+ * Quote user input so FTS5 punctuation cannot create malformed MATCH syntax. The
+ * `text` filter keeps words like "ai" from matching the indexed role column.
+ */
 function sanitizeQuery(q: string): string {
   const terms = q.match(/[\p{L}\p{N}]+/gu);
-  if (!terms || terms.length === 0) return `"${q.replace(/"/g, '""')}"`;
-  return terms.map((t) => `"${t}"*`).join(" OR ");
+  if (!terms || terms.length === 0) return `text : "${q.replace(/"/g, '""')}"`;
+  return `text : (${terms.map((t) => `"${t}"*`).join(" OR ")})`;
 }

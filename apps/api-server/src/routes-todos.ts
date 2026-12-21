@@ -1,0 +1,71 @@
+import { Hono } from "hono";
+import type { z } from "zod";
+import { todoAssignmentSchema, todoCommentSchema, todoCreateSchema, todoPatchSchema } from "@pizza-bot/core";
+import type { AgentHost } from "./agent-host.js";
+import { TodoRefusal } from "./todo-service.js";
+
+const patchSchema = todoPatchSchema.extend(todoAssignmentSchema.shape);
+
+export function todoRoutes(host: Pick<AgentHost, "todoService">): Hono {
+  const app = new Hono();
+  const todos = host.todoService;
+
+  app.get("/todos", (c) => c.json(todos.list()));
+
+  app.post("/todos", async (c) => {
+    const parsed = todoCreateSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: "invalid", detail: describe(parsed.error) }, 400);
+    try {
+      return c.json(todos.create(parsed.data), 201);
+    } catch (error) {
+      if (error instanceof TodoRefusal) return c.json({ error: "invalid", detail: error.message }, 400);
+      throw error;
+    }
+  });
+
+  app.get("/todos/:todo_id", (c) => {
+    const todo = todos.get(c.req.param("todo_id"));
+    return todo ? c.json(todo) : c.json({ error: "not_found" }, 404);
+  });
+
+  app.patch("/todos/:todo_id", async (c) => {
+    const id = c.req.param("todo_id");
+    const parsed = patchSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: "invalid", detail: describe(parsed.error) }, 400);
+    const { owner, checkIn, snoozedUntil, ...patch } = parsed.data;
+    if (!todos.get(id)) return c.json({ error: "not_found" }, 404);
+    const assignment = Object.fromEntries(
+      Object.entries({ owner, checkIn, snoozedUntil }).filter(([, value]) => value !== undefined),
+    );
+    try {
+      const todo = await todos.edit(id, patch, assignment);
+      return todo ? c.json(todo) : c.json({ error: "not_found" }, 404);
+    } catch (error) {
+      if (error instanceof TodoRefusal) return c.json({ error: "invalid", detail: error.message }, 400);
+      throw error;
+    }
+  });
+
+  app.post("/todos/:todo_id/comments", async (c) => {
+    const id = c.req.param("todo_id");
+    const parsed = todoCommentSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: "invalid", detail: describe(parsed.error) }, 400);
+    if (!todos.get(id)) return c.json({ error: "not_found" }, 404);
+    try {
+      return c.json(todos.comment(id, parsed.data.text), 201);
+    } catch (error) {
+      if (error instanceof TodoRefusal) return c.json({ error: "conflict", detail: error.message }, 409);
+      throw error;
+    }
+  });
+
+  app.delete("/todos/:todo_id", (c) => c.json({ deleted: todos.delete(c.req.param("todo_id")) }));
+
+  return app;
+}
+
+function describe(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : "Request body"}: ${issue.message}`)
+    .join("; ");
+}

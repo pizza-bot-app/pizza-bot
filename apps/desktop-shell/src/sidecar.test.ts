@@ -1,9 +1,17 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { PROTOCOL_VERSION } from "@pizza-bot/core";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
 import { build } from "esbuild";
@@ -15,6 +23,7 @@ import {
   type Sidecar,
   type SidecarChildExitReport,
 } from "./sidecar.js";
+import { DESKTOP_RENDERER_ORIGIN } from "./renderer-protocol.js";
 
 const shellRoot = path.resolve(__dirname, "..");
 const distServer = path.join(shellRoot, "dist-server");
@@ -51,6 +60,11 @@ function serverEntry(): string {
   return path.join(path.dirname(pkgJson), "src", "index.ts");
 }
 
+const DELAYED_MCP_SERVER = path.resolve(
+  shellRoot,
+  "../../packages/plugin-sdk/src/__fixtures__/mcp-delayed-server.mjs",
+);
+
 function emptyContributionDirs(dataRoot: string): {
   pluginsDir: string;
   builtinSkillsDir: string;
@@ -79,13 +93,13 @@ describe("startSidecar (real api-server)", () => {
       apiToken: "sidecar-secret",
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
     });
 
     expect(sidecar.handshake.type).toBe("ready");
-    expect(sidecar.handshake.apiVersion).toBe("1");
+    expect(sidecar.handshake.apiVersion).toBe(String(PROTOCOL_VERSION));
     expect(sidecar.handshake.port).toBeGreaterThan(0);
     expect(sidecar.handshake.pid).toBeGreaterThan(0);
     expect(sidecar.baseUrl).toBe(`http://127.0.0.1:${sidecar.handshake.port}`);
@@ -94,13 +108,26 @@ describe("startSidecar (real api-server)", () => {
     expect(res.status).toBe(200);
     expect(["Healthy", "HealthyBusy"]).toContain((await res.json() as { status: string }).status);
     expect((await fetch(`${sidecar.baseUrl}/`)).status).toBe(401);
+    const desktopOriginRes = await fetch(`${sidecar.baseUrl}/`, {
+      headers: {
+        authorization: "Bearer sidecar-secret",
+        origin: DESKTOP_RENDERER_ORIGIN,
+      },
+    });
+    expect(desktopOriginRes.status).toBe(200);
+    expect(desktopOriginRes.headers.get("access-control-allow-origin")).toBe(
+      DESKTOP_RENDERER_ORIGIN,
+    );
     expect(
       (
         await fetch(`${sidecar.baseUrl}/`, {
-          headers: { authorization: "Bearer sidecar-secret" },
+          headers: {
+            authorization: "Bearer sidecar-secret",
+            origin: "null",
+          },
         })
       ).status,
-    ).toBe(200);
+    ).toBe(403);
     const originalEndpoint = sidecar.baseUrl;
     const originalPid = sidecar.handshake.pid;
     await sidecar.updateSecrets({
@@ -139,6 +166,56 @@ describe("startSidecar (real api-server)", () => {
 
     await new Promise((r) => setTimeout(r, 250));
     await expect(fetch(`http://127.0.0.1:${deadPort}/ping`)).rejects.toThrow();
+  }, 90_000);
+
+  it("launches node MCP servers in Electron's Node mode when the shell chose the Electron fallback", async () => {
+    const dataRoot = tempRoot("electron-shell-mcp-node-");
+    const { pluginsDir, builtinSkillsDir } = emptyContributionDirs(dataRoot);
+    const mcpConfig = path.join(dataRoot, ".mcp.json");
+    writeFileSync(
+      mcpConfig,
+      JSON.stringify({
+        mcpServers: {
+          fallback: {
+            command: "node",
+            args: [DELAYED_MCP_SERVER],
+            env: { MCP_REQUIRE_ELECTRON_RUN_AS_NODE: "1" },
+          },
+        },
+      }),
+    );
+    vi.stubEnv("PIZZA_MCP_CONFIG", mcpConfig);
+    try {
+      sidecar = await startSidecar({
+        serverModulePath: serverEntry(),
+        dataRoot,
+        apiToken: "sidecar-secret",
+        pluginsDir,
+        builtinSkillsDir,
+        // The sidecar runs on system Node here, so only the shell's flag can
+        // turn Electron's Node mode on.
+        mcpNodePath: process.execPath,
+        mcpNodeIsElectron: true,
+        expectedApiVersion: String(PROTOCOL_VERSION),
+        handshakeTimeoutMs: 60_000,
+        healthIntervalMs: 60_000,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const headers = { authorization: "Bearer sidecar-secret" };
+    type ServerStatus = { id: string; status: string; detail?: string };
+    let server: ServerStatus | undefined;
+    for (let i = 0; i < 150; i++) {
+      const { servers } = await (
+        await fetch(`${sidecar.baseUrl}/mcp-servers`, { headers })
+      ).json() as { servers: ServerStatus[] };
+      server = servers.find((s) => s.id === "fallback");
+      if (!["missing", "loading", "retrying"].includes(server?.status ?? "missing")) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    expect(server).toMatchObject({ status: "connected" });
   }, 90_000);
 
   it("builds and forks the packaged server bundle with its runtime dependencies", async () => {
@@ -228,7 +305,7 @@ describe("startSidecar (real api-server)", () => {
       nativeModulesPath: path.join(distServer, "node_modules"),
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
     });
@@ -249,7 +326,7 @@ describe("startSidecar (real api-server)", () => {
       dataRoot,
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 50,
       healthTimeoutMs: 50,
@@ -285,7 +362,7 @@ describe("startSidecar (real api-server)", () => {
       dataRoot,
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 50,
       healthTimeoutMs: 50,
@@ -323,7 +400,7 @@ describe("startSidecar (real api-server)", () => {
       apiToken: "restart-secret",
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
       onEndpointChanged: (baseUrl) => resolveEndpoint(baseUrl),
@@ -374,7 +451,7 @@ describe("startSidecar (real api-server)", () => {
       dataRoot,
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
       // This test is about the exit report, not the restart loop: trip the

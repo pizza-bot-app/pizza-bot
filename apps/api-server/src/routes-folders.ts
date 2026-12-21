@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import type { AgentHost } from "./agent-host.js";
+import { readJsonObject } from "./request-body.js";
 
 const MAX_FOLDER_NAME_LENGTH = 80;
 
@@ -10,7 +11,7 @@ export function folderRoutes(host: AgentHost): Hono {
   app.get("/folders", (c) => c.json(host.folderStore.list()));
 
   app.post("/folders", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { name?: unknown };
+    const body = (await readJsonObject(c)) as { name?: unknown };
     const name = validName(body.name);
     if (!name) {
       return c.json(
@@ -30,7 +31,7 @@ export function folderRoutes(host: AgentHost): Hono {
 
   app.patch("/folders/:folder_id", async (c) => {
     const folderId = c.req.param("folder_id");
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = (await readJsonObject(c)) as {
       name?: unknown;
       sortOrder?: unknown;
     };

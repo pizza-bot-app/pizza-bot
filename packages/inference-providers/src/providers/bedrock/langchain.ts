@@ -11,11 +11,11 @@ import {
   type ProviderFieldOption,
   type ResolvedProviderConfig,
 } from "@pizza-bot/core";
+import { ProviderBuildError, resolveMaxTokens } from "../../provider-helpers.js";
 import { discoverAwsProfiles } from "./aws-profiles.js";
 import {
   reasoningRequestFields,
   resolveRegion,
-  resolveMaxTokens,
   supportedToolChoiceValues,
   translateBedrockError,
   type BedrockProviderOptions,
@@ -26,7 +26,6 @@ import {
   sanitizeDocumentNamesForBedrock,
   stripUnreplayableBlocksForBedrock,
 } from "./outbound-messages.js";
-import { repairEmptyToolCallEvent, repairEmptyToolCalls } from "./tool-call-fix.js";
 import { normalizeMultimodalToolResultsForBedrock } from "./multimodal-fix.js";
 import {
   enrichModelDescriptors,
@@ -60,17 +59,6 @@ type CatalogSource = "foundation models" | "inference profiles" | "Mantle";
 interface RoutedModel {
   descriptor: ModelDescriptor;
   protocol: BedrockProtocol;
-}
-
-class BedrockBuildError extends Error {
-  constructor(
-    message: string,
-    readonly code: "AUTH_EXPIRED" | "RATE_LIMIT",
-    options?: { cause?: unknown },
-  ) {
-    super(message, options);
-    this.name = "BedrockBuildError";
-  }
 }
 
 export class BedrockLangChainModelProvider implements ModelProvider {
@@ -245,7 +233,10 @@ export class BedrockLangChainModelProvider implements ModelProvider {
         ListFoundationModelsCommand,
         ListInferenceProfilesCommand,
       } = await import("@aws-sdk/client-bedrock");
-      const client = this.client ?? new BedrockClient(await this.clientConfig());
+      const ownedClient = this.client
+        ? undefined
+        : new BedrockClient(await this.clientConfig());
+      const client = this.client ?? ownedClient!;
       const [foundationResult, profileResult, mantleResult] = await Promise.allSettled([
         client.send(new ListFoundationModelsCommand({
           byInferenceType: "ON_DEMAND",
@@ -253,7 +244,7 @@ export class BedrockLangChainModelProvider implements ModelProvider {
         })),
         client.send(new ListInferenceProfilesCommand({ maxResults: 1000 })),
         this.listMantleModels(),
-      ]);
+      ]).finally(() => ownedClient?.destroy());
       if (
         foundationResult.status === "rejected" &&
         profileResult.status === "rejected" &&
@@ -325,7 +316,7 @@ export class BedrockLangChainModelProvider implements ModelProvider {
       return await this.construct(modelId);
     } catch (err) {
       const code = translateBedrockError(err);
-      if (code) throw new BedrockBuildError(err instanceof Error ? err.message : String(err), code, { cause: err });
+      if (code) throw new ProviderBuildError("BedrockBuildError", err instanceof Error ? err.message : String(err), code, { cause: err });
       throw err;
     }
   }
@@ -422,15 +413,7 @@ export class BedrockLangChainModelProvider implements ModelProvider {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       override async _generate(messages: BaseMessage[], ...rest: [options: any, runManager?: any]) {
         const [outMessages, outOptions] = this.outbound(messages, rest[0]);
-        const result = await super._generate(outMessages, outOptions, rest[1]);
-        let changed = false;
-        const generations = result.generations.map((generation) => {
-          const message = repairEmptyToolCalls(generation.message);
-          if (message === generation.message) return generation;
-          changed = true;
-          return { ...generation, message };
-        });
-        return changed ? { ...result, generations } : result;
+        return super._generate(outMessages, outOptions, rest[1]);
       }
 
       override _streamResponseChunks(
@@ -440,17 +423,6 @@ export class BedrockLangChainModelProvider implements ModelProvider {
       ) {
         const [outMessages, outOptions] = this.outbound(messages, rest[0]);
         return super._streamResponseChunks(outMessages, outOptions, rest[1]);
-      }
-
-      override async *_streamChatModelEvents(
-        messages: BaseMessage[],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ...rest: [options: any, runManager?: any]
-      ) {
-        const [outMessages, outOptions] = this.outbound(messages, rest[0]);
-        for await (const event of super._streamChatModelEvents(outMessages, outOptions, rest[1])) {
-          yield repairEmptyToolCallEvent(event);
-        }
       }
     }
 
@@ -462,7 +434,10 @@ export class BedrockLangChainModelProvider implements ModelProvider {
       region: this.region,
       ...auth,
       ...(reasoningFields ? { additionalModelRequestFields: reasoningFields } : {}),
-      maxTokens: this.maxTokens,
+      maxTokens: Math.min(
+        this.maxTokens,
+        descriptor?.maxOutputTokens ?? Number.POSITIVE_INFINITY,
+      ),
       streamIdleTimeout: STREAM_IDLE_TIMEOUT_MS,
       ...(() => {
         const v = supportedToolChoiceValues(modelId);

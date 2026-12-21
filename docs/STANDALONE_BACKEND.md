@@ -127,8 +127,11 @@ curl -s \
 A compatible backend returns:
 
 ```json
-{"service":"pizza-bot","protocolVersion":1,"apiVersion":"1"}
+{"service":"pizza-bot","protocolVersion":2,"apiVersion":"2"}
 ```
+
+The desktop client refuses a backend whose `apiVersion` differs from its own,
+so upgrade the backend and its desktop clients together.
 
 ## Browser UI quickstart
 
@@ -229,7 +232,7 @@ curl -s -X PUT \
 
 A green backend connection alongside a red inference-provider status means the
 connection succeeded but no usable model provider is configured on the server.
-An unavailable skill usually means its required MCP server or tools are not
+An unavailable agent usually means its required MCP server or tools are not
 configured there.
 
 ## Deploy on Linux
@@ -343,7 +346,7 @@ Values passed with `--env` override the same names in `--env-file`.
 
 Only one API process may run against a data root at a time. Stop a host service
 before starting a container against the same directory, and back the directory
-up first. Automations stored there run as soon as the server starts.
+up first. Routines stored there run as soon as the server starts.
 
 ### Compose
 
@@ -441,7 +444,7 @@ export PIZZA_API_TOKEN="$(openssl rand -hex 32)"
 PIZZA_DATA_ROOT=/srv/pizza-bot \
 PIZZA_HOST=0.0.0.0 \
 PORT=8080 \
-PIZZA_ALLOWED_ORIGINS="null,https://app.example.com" \
+PIZZA_ALLOWED_ORIGINS="app://pizza-bot,https://app.example.com" \
 node dist/backend/start.mjs
 ```
 
@@ -449,7 +452,7 @@ Use the server's actual DNS name or IP address in clients, never `0.0.0.0`.
 
 | Client | Origin to allow |
 | --- | --- |
-| Packaged Electron app | `null` |
+| Packaged Electron app | `app://pizza-bot` |
 | Root `npm run dev` | `http://localhost:5273` by default |
 | Standalone Vite UI | `http://localhost:5173` by default |
 | Deployed browser UI | Its exact `https://...` origin |
@@ -458,6 +461,28 @@ The API has no rate limiting, account model, or per-user authorization. Do not
 expose it directly to the public internet. Put it behind TLS on a VPN or trusted
 private network, or use an SSH tunnel. See [SECURITY.md](../SECURITY.md).
 
+## Push notifications
+
+A browser or installed web app served by the backend can receive Web Push alerts
+while Pizza Bot is closed. Each device turns them on under **Settings > General**
+and keeps its own **Unread results** and **Action required** switches. Action
+required covers pending approvals and questions as well as `notify_user`
+messages from Todos.
+
+- The app must be served over HTTPS. `localhost` also works for development.
+- On iPhone and iPad (iOS 16.4 or later), open the app in Safari, choose
+  **Share > Add to Home Screen**, and turn notifications on from the Home Screen
+  app. Safari tabs on iOS do not expose Web Push.
+- The backend sends each alert itself. It needs outbound HTTPS to the push
+  services browsers use, such as `web.push.apple.com` and
+  `fcm.googleapis.com`.
+- The VAPID key pair is generated on first start and stored in `app.sqlite`.
+  Restoring a different data root invalidates every subscription. Devices then
+  turn notifications on again.
+- Push services require a contact in each request. By default it is the https
+  origin a device subscribed from. Set `PIZZA_VAPID_SUBJECT` to a `mailto:` or
+  `https:` URL to choose another. Apple rejects `localhost` contacts.
+
 ## Operations and backups
 
 - Run exactly one backend process per local data root. Do not share the SQLite
@@ -465,7 +490,8 @@ private network, or use an SSH tunnel. See [SECURITY.md](../SECURITY.md).
 - Persist and back up `PIZZA_DATA_ROOT`, not the application artifact. Stop the
   service or use a SQLite-aware snapshot before copying live database files.
 - Upgrade by replacing the artifact or container image, then restarting the one
-  process. Keep a data backup before upgrades.
+  process. Keep a data backup before upgrades. Moving from 1.x to 2.0 has
+  [breaking changes](../README.md#upgrading-from-1x).
 - Provider credentials and MCP environment variables must be supplied to the
   server process. They are not forwarded from remote Electron clients.
 - Local-folder grants refer to backend-host paths. Restore or deploy those paths
@@ -478,12 +504,12 @@ private network, or use an SSH tunnel. See [SECURITY.md](../SECURITY.md).
 | Symptom | What to check |
 | --- | --- |
 | `401 unauthorized` | The client bearer token must exactly match `PIZZA_API_TOKEN`. |
-| `403 origin_not_allowed` | Add the client's exact origin; packaged Electron uses `null`. |
+| `403 origin_not_allowed` | Add the client's exact origin; packaged Electron uses `app://pizza-bot`. |
 | API version mismatch | Update the client and backend from compatible Pizza Bot versions. |
 | Connection refused | Check the listener, firewall, container port, service, and proxy. |
 | Desktop rejects the URL | Use HTTPS outside loopback, or connect through a loopback SSH tunnel. |
 | Runs or sidebar updates stall | Disable reverse-proxy buffering for both SSE endpoints. |
 | Backend green, provider red | Configure a model provider and credentials on the backend. |
 | Playwright reports `browser_not_found` | Install a browser where the backend runs, or set `PIZZA_PLAYWRIGHT_BROWSER_PATH`; a host browser is not visible inside a container. |
-| Skill unavailable | Configure the required server-side MCP server and tools. |
+| Agent unavailable | Configure the required server-side MCP server and tools. |
 | Container cannot write the data root | Run it as the account that owns the directory, or set `fsGroup` on the pod. |

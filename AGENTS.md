@@ -7,11 +7,11 @@ design decisions) — this file is the operational overlay, not a duplicate.
 ## The one-line mental model
 
 A stateful agentic inbox running one runtime (DeepAgents/LangGraph). The runtime
-emits native
-`@langchain/protocol` `ProtocolEvent` frames via `streamEvents(v3)`; every
-frontend consumes them through the `@langchain/langgraph-sdk`
-`Client`/`ThreadStream`/`StreamController` over HTTP/SSE. The seam is that
-**protocol + SDK projection** boundary; keep React coupling outside it.
+streams each run as `graph.stream()` stream-mode chunks (`subgraphs: true`), and
+the server serves them on the LangGraph standard runs wire; every frontend
+consumes it through the `@langchain/langgraph-sdk` `Client` / `StreamOrchestrator`
+over HTTP/SSE. The seam is that **runs wire + SDK projection** boundary; keep
+React coupling outside it.
 
 ## Layering discipline (don't break these)
 
@@ -31,11 +31,10 @@ frontend consumes them through the `@langchain/langgraph-sdk`
   `deepagents` — the graph engine.** The `tests/langgraph-compat` workspace is a
   test-only exception because it pins DeepAgents' public exports. If the
   DeepAgents API churns, the runtime blast radius must stay one package. In
-  production, two narrow, deliberate exceptions touch
+  production, one narrow, deliberate exception touches
   `@langchain/langgraph` WITHOUT the engine: `packages/storage` imports its
   `InMemoryStore` (a checkpoint-store primitive, kept out of runtime-langgraph
-  because it's Node-bound), and `apps/api-server` imports `ProtocolEvent` as a
-  TYPE only (the wire event). The conformance workspace may import upstream
+  because it's Node-bound). The conformance workspace may import upstream
   types for tests. The eslint layering guards enforce the core/ui purity +
   frontend rules; the `deepagents` "only" invariant is a convention, not
   lint-enforced.
@@ -45,19 +44,18 @@ frontend consumes them through the `@langchain/langgraph-sdk`
 - The api-server assembles the concrete runtime through
   `createPizzaBotAgent` (`packages/runtime-langgraph`). Core knows only the
   minimal structural `AgentHandle` (`core/src/agent-run.ts`) the concrete agent
-  satisfies (state read/write; the streaming method `streamProtocol` lives on
-  the concrete `LangGraphAgent`, since its `ProtocolEvent`s can't be named
-  without a `@langchain/langgraph` import). The runtime is stateful and
-  checkpointer-backed.
+  satisfies (state read/write; the streaming method `streamRun` lives on the
+  concrete `LangGraphAgent`). The runtime is stateful and checkpointer-backed.
 
 ## Where things live (for the common asks)
 
-- **Runtime → protocol stream** (LangGraph → `ProtocolEvent` frames):
-  `runtime-langgraph/src/stream-protocol.ts` holds `streamProtocolEvents` +
-  `toLangGraphInput`; `index.ts`'s `LangGraphAgent.streamProtocol()` is the thin
-  driver over it and the only streaming path. Native v3 correlation is
-  reassembled client-side by the SDK `StreamController`. The offline conformance
-  guard is `tests/langgraph-compat/protocol-stream-conformance.test.ts`.
+- **Runtime → run stream** (LangGraph → stream-mode chunks): `streamRun()`
+  (`runtime-langgraph/src/stream-run.ts`) streams a run as `graph.stream()`
+  `{namespace, mode, data}` chunks with `subgraphs: true`; `run-input.ts` maps
+  `RunInput` onto LangGraph input (`toLangGraphInput`). Message chunks are
+  assembled client-side by the SDK. The offline guards are
+  `tests/langgraph-compat/stream-run-conformance.test.ts` and
+  `graph-run-conformance.test.ts`.
 - **The protocol/wire types**: `packages/core/src/protocol-types.ts`
   (`NormalizedMessage`, `ThreadStateValues`, HITL vocab, `ErrorCode`, `RunStatus`,
   `PROTOCOL_VERSION`, and wire schemas).
@@ -67,27 +65,34 @@ frontend consumes them through the `@langchain/langgraph-sdk`
   `packages/core/src/agent-run.ts`.
 - **Server composition root** (wires the runtime factory + storage + model):
   `apps/api-server` (`agent-host.ts` is the assembly; `index.ts` serves it). The
-  in-process run registry is `ProtocolRunManager` (`protocol-run-manager.ts` —
-  buffers frames per run, fans out to observers with `since`-based replay,
-  cancels via `AbortSignal`); the SDK-facing wire is `routes-protocol.ts` (4
-  Agent-Protocol endpoints: `POST /threads/:id/commands`, `POST
-  /threads/:id/runs/:run_id/cancel` — what the SDK's `stop()` calls — `POST
-  /threads/:id/stream/events`, `GET /threads/:id/state`).
+  in-process run registry is `RunManager` (`run-manager.ts` — one writer per
+  thread, detached runs buffering stream-mode chunks under per-run SSE ids,
+  cancels via `AbortSignal`). `routes-runs.ts` serves it as the LangGraph
+  standard runs wire: `POST /threads/:id/runs[/stream]`, run join
+  `GET /threads/:id/runs/:run_id/stream` with `Last-Event-ID`,
+  `POST /threads/:id/runs/:run_id/cancel`, and the lifecycle-only thread watcher
+  `GET /threads/:id/stream`; state and history are `routes-langgraph.ts`. Chat,
+  graph runs (`routes-graphs.ts`) and triggers (`standardRunLauncher`,
+  `run-launcher.ts`) all start runs there.
 - **Message/thread projection** (SDK projections → feed messages/cards): the
   pure helpers in `apps/web/src/projection` (`messages.ts` =
   `messagesToUI`/interrupt overlays/hydrate helpers, `thread-slice.ts` =
   `ThreadSlice`/`StreamStatus`). The web binds via
-  `apps/web/src/protocol-stream-store.ts` (a headless SDK `StreamController` per
-  thread) behind the thin `use-thread-slice.ts` hook;
-  `components/ActivityRail.tsx` renders delegated work in the Activity panel.
+  `apps/web/src/protocol-stream-store.ts` (a headless SDK `StreamOrchestrator`
+  per thread) behind the thin `use-thread-slice.ts` hook; graph runs bind the
+  same way in `graph-run-store.ts`. Delegations fold from root `tasks` chunks
+  (`projection/delegations.ts`); `components/ActivityRail.tsx` renders them in
+  the Activity panel.
 - **Model providers**: `packages/inference-providers` (one adapter per provider
   under `src/providers/`, with flat files except for Bedrock's multi-file shim in
   `src/providers/bedrock/`).
-- **Agent definition**: `packages/core/src/agent.ts` (`pizzaBotSystemPrompt` + the
-  single `PIZZA_BOT_AGENT` orchestrator). Capabilities come from skills under
-  `skills/<id>/SKILL.md`, projected into delegatable subagents by
-  `resolveSkillSubagents` and seeded into run state by `buildSkillSeed` /
-  `withSkillSeed` (`runtime-langgraph/src/index.ts`).
+- **Orchestrator and subagents**: `packages/core/src/agent.ts`
+  (`pizzaBotSystemPrompt` + the single `PIZZA_BOT_AGENT` orchestrator). Specialists
+  are agent definitions (`agents/<id>.md`, types in `core/src/agent-definition.ts`,
+  loader in `plugin-sdk/src/agent-catalog.ts`) compiled into DeepAgents subagents by
+  `resolveAgentSubagents` (`runtime-langgraph/src/index.ts`). Skills
+  (`skills/<id>/SKILL.md`) load through DeepAgents' native skills middleware from a
+  read-only `/skills/` backend route (`runtime-langgraph/src/backend.ts`).
 
 ## Testing
 
@@ -116,8 +121,10 @@ are written — keep them in mind when adding assertions or temp-dir cleanup:
   `0o700`/`0o600` assertions can never hold. Gate them on
   `process.platform !== "win32"` (see `packages/logging` `file-store.test.ts` and
   `packages/storage` `app-db.test.ts`).
-- **Symlinks need elevation.** `symlink()` throws `EPERM` without Developer Mode,
-  so symlink-behavior tests use `it.skipIf(process.platform === "win32")`.
+- **Symlinks need elevation; junctions don't.** `symlink()` throws `EPERM`
+  without Developer Mode, so a test that links a directory passes `"junction"`
+  as the type (ignored elsewhere) and runs everywhere. Only tests that need a
+  file symlink use `it.skipIf(process.platform === "win32")`.
 - **CRLF checkouts.** `core.autocrlf` yields CRLF and the repo has no
   `.gitattributes`, so never assert an exact `\n` against on-disk repo content —
   match `\r?\n`. Production parsers already tolerate both (e.g.
@@ -139,23 +146,27 @@ has no `postinstall`; `index.js` downloads the binary lazily on first launch.
 For frontend/runtime-seam work, passing unit tests are necessary but not
 sufficient — tests inject fakes and have missed real cross-environment bugs.
 Actually run it. Fastest loop for a runtime-side change: a small `tsx` script that
-drives `createPizzaBotAgent(systemPrompt, deps).then(a => a.streamProtocol(input, opts))`
-against live Bedrock and inspects the emitted `ProtocolEvent` frames (needs
+drives `createPizzaBotAgent(systemPrompt, deps).then(a => a.streamRun(input, opts))`
+against live Bedrock and inspects the emitted stream-mode chunks (needs
 `AWS_REGION` + Bedrock creds). For UI work,
 launch the app per `docs/RUNNING.md` and drive it. Delete throwaway probe scripts
 when done.
 
-When driving the protocol endpoints by hand, two contracts trip people up:
+When driving the runs endpoints by hand, a few contracts trip people up:
 
-- `POST /threads/:id/commands` expects `{id, method, params}` (`run.start`,
-  `input.respond`, …). A body that is not a JSON object returns `400
-  invalid_argument`; an unrecognized method returns `422 unknown_command`. The
-  only empty `204` is `run.stop`'s acknowledgement, whether it stopped a run or
-  found none.
-- `POST /threads/:id/stream/events` filters by `channels`, and an empty/absent
-  array *silently* matches no frames (`frameMatchesFilter`), which looks like a
-  broken server. Name them explicitly:
-  `values`, `messages`, `updates`, `lifecycle`, `tools`, `tasks`, `input`, `custom`.
+- `POST /threads/:id/runs[/stream]` takes `{assistant_id, input, config,
+  stream_mode, stream_subgraphs, multitask_strategy}`; `multitask_strategy`
+  defaults to `enqueue`. An absent `stream_mode` streams every mode, and
+  subgraph events (`<mode>|<namespace>`) arrive only with `stream_subgraphs`.
+- A resume is `command: {resume: {<interruptId>: answer}}` naming exactly one
+  interrupt; approvals answer `{decisions: [{decision}]}`. An answer to an
+  interrupt that is no longer pending ends the run with an SSE `error` event
+  `UnknownInterruptError` (`reason: "not_pending"`) and changes nothing.
+- `POST /threads/:id/runs/:run_id/cancel` answers `202` at once, or with
+  `?wait=1` waits and answers `200`, or `409 cancellation_pending` if the run
+  outlives the deadline.
+- `GET /threads/:id/stream` carries only lifecycle events; asking it for any
+  other `stream_mode` returns `422`.
 
 `apps/api-server` needs `PIZZA_ALLOWED_ORIGINS` set to the web origin when Vite
 runs on a non-default port, or every request fails `403 origin_not_allowed`. Point

@@ -1,12 +1,14 @@
 /** Shared adapter for hosted OpenAI-compatible gateways; each gateway is a spec. */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type {
+  DecisionCapability,
   ModelDescriptor,
   ModelProvider,
   ProviderAuthField,
   ProviderAuthMethod,
   ResolvedProviderConfig,
 } from "@pizza-bot/core";
+import { positiveInteger, ProviderBuildError } from "../provider-helpers.js";
 import {
   enrichModelDescriptors,
   resolveModelsDevCatalog,
@@ -23,6 +25,7 @@ import {
   type RequestOverrides,
 } from "../request-overrides.js";
 import { createOpenAiChatModel } from "./openai.js";
+import { servesDecisions, SystemOneDecisionModel } from "./system-one.js";
 
 const DEFAULT_MAX_TOKENS = 8_192;
 const FETCH_TIMEOUT_MS = 5_000;
@@ -63,6 +66,11 @@ export interface OpenAiCompatibleSpec {
   ): Promise<CompatibleModelFacts[]>;
   /** With no key, requests go out without an `Authorization` header. */
   keyOptional?: boolean;
+  /**
+   * Path under the base URL of a System One endpoint. When set, `/models` entries
+   * whose output modalities include `decisions` are served as decision models.
+   */
+  decisionsPath?: string;
 }
 
 export interface OpenAiCompatibleProviderOptions {
@@ -75,17 +83,11 @@ export interface OpenAiCompatibleProviderOptions {
   modelsDevFetch?: typeof fetch;
 }
 
-class OpenAiCompatibleBuildError extends Error {
-  constructor(message: string, readonly code: "AUTH_EXPIRED") {
-    super(message);
-    this.name = "OpenAiCompatibleBuildError";
-  }
-}
-
 export class OpenAiCompatibleProvider implements ModelProvider {
   readonly id: string;
   readonly label: string;
   readonly authSchema: readonly ProviderAuthMethod[];
+  readonly decisions?: DecisionCapability;
   private readonly models: ModelDescriptor[] | undefined;
   private readonly fetchFn: typeof fetch;
   private readonly modelsDev: ModelsDevCatalogLoader;
@@ -135,6 +137,29 @@ export class OpenAiCompatibleProvider implements ModelProvider {
     for (const descriptor of opts.models ?? []) {
       this.descriptors.set(descriptor.id, descriptor);
     }
+    const decisionsPath = spec.decisionsPath;
+    if (decisionsPath) {
+      this.decisions = {
+        listModels: () => this.listDecisionModels(),
+        buildModel: async (modelId) => {
+          const apiKey = this.resolveApiKey();
+          if (!apiKey && !this.spec.keyOptional) {
+            throw new ProviderBuildError(
+              "OpenAiCompatibleBuildError",
+              `No ${this.spec.label} API key configured (set ${this.spec.envPrefix}_API_KEY).`,
+              "AUTH_EXPIRED",
+            );
+          }
+          return new SystemOneDecisionModel({
+            model: modelId,
+            provider: this.id,
+            endpoint: `${this.resolveBaseUrl()}${decisionsPath}`,
+            ...(apiKey ? { apiKey } : {}),
+            fetch: this.fetchFn,
+          });
+        },
+      };
+    }
   }
 
   configure(cfg: ResolvedProviderConfig): void {
@@ -153,13 +178,7 @@ export class OpenAiCompatibleProvider implements ModelProvider {
   async listModels(): Promise<ModelDescriptor[]> {
     if (this.models) return this.models;
     const { label } = this.spec;
-    const apiKey = this.resolveApiKey();
-    if (!apiKey && !this.spec.keyOptional) throw missingCatalogCredentials(label);
-    // A keyless default URL (often localhost) is only probed once the user has set the provider up;
-    // otherwise every catalog load would wait on a port that may accept and never answer.
-    if (!apiKey && !this.configured && !process.env[`${this.spec.envPrefix}_BASE_URL`]) {
-      throw missingCatalogCredentials(label);
-    }
+    const apiKey = this.catalogApiKey();
 
     try {
       const fetchListing = (path: string) => this.fetchModels(path, apiKey);
@@ -194,7 +213,8 @@ export class OpenAiCompatibleProvider implements ModelProvider {
   async buildModel(modelId: string): Promise<BaseChatModel> {
     const apiKey = this.resolveApiKey();
     if (!apiKey && !this.spec.keyOptional) {
-      throw new OpenAiCompatibleBuildError(
+      throw new ProviderBuildError(
+        "OpenAiCompatibleBuildError",
         `No ${this.spec.label} API key configured (set ${this.spec.envPrefix}_API_KEY).`,
         "AUTH_EXPIRED",
       );
@@ -220,6 +240,19 @@ export class OpenAiCompatibleProvider implements ModelProvider {
     });
   }
 
+  private async listDecisionModels(): Promise<ModelDescriptor[]> {
+    const apiKey = this.catalogApiKey();
+    try {
+      const entries = await this.fetchModels("/models", apiKey);
+      return entries.flatMap((entry): ModelDescriptor[] => {
+        if (!servesDecisions(entry) || typeof entry.id !== "string" || !entry.id) return [];
+        return [{ id: entry.id, provider: this.id, displayName: `${entry.id} (${this.spec.label})` }];
+      });
+    } catch (cause) {
+      throw catalogConnectionError(this.spec.label, cause);
+    }
+  }
+
   private async discoverFromModels(
     fetchListing: (path: string) => Promise<RawModelEntry[]>,
   ): Promise<(CompatibleModelFacts | undefined)[]> {
@@ -230,8 +263,8 @@ export class OpenAiCompatibleProvider implements ModelProvider {
     ]);
     const readModel = this.spec.readModel ?? readCommonModelFields;
     return [
-      ...featured.map((entry) => readModel(entry, true)),
-      ...catalog.map((entry) => readModel(entry, false)),
+      ...featured.filter((entry) => !servesDecisions(entry)).map((entry) => readModel(entry, true)),
+      ...catalog.filter((entry) => !servesDecisions(entry)).map((entry) => readModel(entry, false)),
     ];
   }
 
@@ -245,6 +278,17 @@ export class OpenAiCompatibleProvider implements ModelProvider {
     return Array.isArray(body.data)
       ? body.data.filter((entry): entry is RawModelEntry => !!entry && typeof entry === "object")
       : [];
+  }
+
+  private catalogApiKey(): string | undefined {
+    const apiKey = this.resolveApiKey();
+    if (!apiKey && !this.spec.keyOptional) throw missingCatalogCredentials(this.spec.label);
+    // A keyless default URL (often localhost) is only probed once the user has set the provider up;
+    // otherwise every catalog load would wait on a port that may accept and never answer.
+    if (!apiKey && !this.configured && !process.env[`${this.spec.envPrefix}_BASE_URL`]) {
+      throw missingCatalogCredentials(this.spec.label);
+    }
+    return apiKey;
   }
 
   private resolveApiKey(): string | undefined {
@@ -271,10 +315,6 @@ export function readCommonModelFields(entry: RawModelEntry): CompatibleModelFact
   };
 }
 
-export function positiveInteger(value: unknown): number | undefined {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
 
 function withoutAuthorization(fetchFn: typeof fetch): typeof fetch {
   return (input, init) => {

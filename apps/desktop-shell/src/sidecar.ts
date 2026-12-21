@@ -18,6 +18,7 @@ import {
   type HealthState,
   type ProbeOutcome,
 } from "./sidecar-health.js";
+import { DESKTOP_RENDERER_ORIGIN } from "./renderer-protocol.js";
 
 /**
  * Development native modules target system Node's ABI, not Electron's. Resolve a
@@ -59,9 +60,10 @@ export interface SidecarOptions {
   nativeModulesPath?: string;
   /** Node binary for independent stdio MCP processes. */
   mcpNodePath?: string;
+  mcpNodeIsElectron?: boolean;
   dataRoot: string;
   apiToken?: string;
-  /** CORS allowlist for the child; dev sets the Vite origin, packaged pages are origin "null". */
+  /** CORS allowlist for the child; defaults to the desktop app origin plus Vite dev origins. */
   allowedOrigins?: string;
   /**
    * Decrypted secret values keyed by env-ref name. Fixed sidecar variables override
@@ -297,6 +299,8 @@ async function spawnOnce(
       // Constrain native resolution to the unpacked, matching-ABI modules.
       ...(opts.nativeModulesPath ? { NODE_PATH: opts.nativeModulesPath } : {}),
       ...(opts.mcpNodePath ? { PIZZA_MCP_NODE_PATH: opts.mcpNodePath } : {}),
+      PIZZA_MCP_ELECTRON_RUN_AS_NODE:
+        opts.mcpNodePath && opts.mcpNodeIsElectron ? "1" : "0",
       ...(opts.pluginsDir ? { PIZZA_PLUGINS_DIR: opts.pluginsDir } : {}),
       ...(opts.builtinSkillsDir
         ? { PIZZA_BUILTIN_SKILLS_DIR: opts.builtinSkillsDir }
@@ -307,7 +311,8 @@ async function spawnOnce(
       PIZZA_HOST: "127.0.0.1",
       PIZZA_API_TOKEN: opts.apiToken ?? "",
       PIZZA_ALLOWED_ORIGINS:
-        opts.allowedOrigins ?? "null,http://localhost:5173,http://127.0.0.1:5173",
+        opts.allowedOrigins ??
+        `${DESKTOP_RENDERER_ORIGIN},http://localhost:5173,http://127.0.0.1:5173`,
       PIZZA_DATA_ROOT: opts.dataRoot,
       PIZZA_ALLOW_LOCAL_FOLDER_CONFIGURATION: "1",
     },

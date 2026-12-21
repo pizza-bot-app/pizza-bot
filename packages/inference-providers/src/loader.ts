@@ -15,8 +15,45 @@ import { LlmtrLangChainModelProvider } from "./providers/llmtr.js";
 import { MorseLangChainModelProvider } from "./providers/morse.js";
 import { AtlaraLangChainModelProvider } from "./providers/atlara.js";
 import { InferLangChainModelProvider } from "./providers/infer.js";
+import { ScrokroadLangChainModelProvider } from "./providers/scrokroad.js";
+import { HopscotchLangChainModelProvider } from "./providers/hopscotch.js";
 import { LiteLLMLangChainModelProvider } from "./providers/litellm.js";
 import { OllamaLangChainModelProvider } from "./providers/ollama.js";
+import { LlamaAppLangChainModelProvider, LlamaCppLangChainModelProvider } from "./providers/llamacpp.js";
+
+type ProviderFactory = () => ModelProvider;
+
+const FACTORIES: readonly ProviderFactory[] = [
+  () => new BedrockLangChainModelProvider(),
+  () => new AnthropicLangChainModelProvider(),
+  () => new GoogleLangChainModelProvider(),
+  () => new OpenAiLangChainModelProvider(),
+  () => new OpenRouterLangChainModelProvider(),
+  () => new RequestyLangChainModelProvider(),
+  () => new OpperLangChainModelProvider(),
+  () => new UberLlmLangChainModelProvider(),
+  () => new CheaperInferenceLangChainModelProvider(),
+  () => new TrustedRouterLangChainModelProvider(),
+  () => new LlmtrLangChainModelProvider(),
+  () => new MorseLangChainModelProvider(),
+  () => new AtlaraLangChainModelProvider(),
+  () => new InferLangChainModelProvider(),
+  () => new ScrokroadLangChainModelProvider(),
+  () => new HopscotchLangChainModelProvider(),
+  () => new LiteLLMLangChainModelProvider(),
+  () => new OllamaLangChainModelProvider(),
+  () => new LlamaCppLangChainModelProvider(),
+  () => new LlamaAppLangChainModelProvider(),
+];
+
+/** A built-in provider with no saved settings, so only environment credentials apply. */
+export function createBuiltinProvider(id: string): ModelProvider | undefined {
+  for (const create of FACTORIES) {
+    const provider = create();
+    if (provider.id === id) return provider;
+  }
+  return undefined;
+}
 
 /** Resolve saved secret references before a provider can build its first model. */
 export async function registerBuiltinProviders(registry: ModelRegistry, configs?: ProviderConfigPort): Promise<void> {
@@ -24,24 +61,11 @@ export async function registerBuiltinProviders(registry: ModelRegistry, configs?
   const configuredProfile = bedrockConfig?.method === "aws-profile"
     ? bedrockConfig.values.profile?.trim() || undefined
     : undefined;
-  const providers: ModelProvider[] = [
-    new BedrockLangChainModelProvider(configuredProfile ? { profile: configuredProfile } : {}),
-    new AnthropicLangChainModelProvider(),
-    new GoogleLangChainModelProvider(),
-    new OpenAiLangChainModelProvider(),
-    new OpenRouterLangChainModelProvider(),
-    new RequestyLangChainModelProvider(),
-    new OpperLangChainModelProvider(),
-    new UberLlmLangChainModelProvider(),
-    new CheaperInferenceLangChainModelProvider(),
-    new TrustedRouterLangChainModelProvider(),
-    new LlmtrLangChainModelProvider(),
-    new MorseLangChainModelProvider(),
-    new AtlaraLangChainModelProvider(),
-    new InferLangChainModelProvider(),
-    new LiteLLMLangChainModelProvider(),
-    new OllamaLangChainModelProvider(),
-  ];
+  const providers = FACTORIES.map((create) => create()).map((provider) =>
+    configuredProfile && provider.id === "bedrock"
+      ? new BedrockLangChainModelProvider({ profile: configuredProfile })
+      : provider
+  );
   for (const provider of providers) {
     const saved = configs?.getConfig(provider.id);
     if (saved && provider.configure) {

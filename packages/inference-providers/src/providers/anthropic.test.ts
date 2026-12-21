@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AnthropicLangChainModelProvider, normalizeBaseUrl } from "./anthropic.js";
+import { AIMessage, HumanMessage, type AIMessageChunk } from "@langchain/core/messages";
+import { AnthropicLangChainModelProvider, dropUnreplayableAssistantTurns, normalizeBaseUrl } from "./anthropic.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -296,6 +297,58 @@ function anthropicError(message: string): Response {
   });
 }
 
+describe("Anthropic replay", () => {
+  it("drops an assistant turn left with neither content nor tool calls", async () => {
+    // A turn whose only tool call was cut off at the output limit keeps nothing to
+    // replay, and Anthropic rejects an assistant message with empty content.
+    const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return eventStream([
+        {
+          type: "message_start",
+          message: {
+            id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5",
+            content: [], stop_reason: null, stop_sequence: null,
+            usage: { input_tokens: 3, output_tokens: 0 },
+          },
+        },
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
+        { type: "message_stop" },
+      ]);
+    }));
+    const provider = new AnthropicLangChainModelProvider({
+      apiKey: "test-key",
+      models: [{ id: "claude-opus-5", provider: "anthropic", displayName: "Claude Opus 5" }],
+    });
+    const model = await provider.buildModel("claude-opus-5");
+    const cutOff = new AIMessage({
+      content: [],
+      invalid_tool_calls: [{ type: "invalid_tool_call", id: "toolu_1", name: "write_file", args: '{"content":"unfin', error: "cut off" }],
+      response_metadata: { stop_reason: "max_tokens" },
+    });
+
+    for await (const _ of await model.stream([new HumanMessage("first"), cutOff, new HumanMessage("again")])) void _;
+
+    expect(bodies[0]!.messages.map((m) => m.role)).not.toContain("assistant");
+  });
+
+  it("keeps assistant turns with text or tool calls", () => {
+    const messages = [
+      new HumanMessage("hi"),
+      new AIMessage("hello"),
+      new AIMessage({ content: "", tool_calls: [{ id: "a", name: "ls", args: {} }] }),
+      new AIMessage({ content: [{ type: "text", text: " " }] }),
+    ];
+    expect(dropUnreplayableAssistantTurns(messages)).toEqual(messages.slice(0, 3));
+    const replayable = messages.slice(0, 3);
+    expect(dropUnreplayableAssistantTurns(replayable)).toBe(replayable);
+  });
+});
+
 describe("Anthropic refusals", () => {
   async function streamedMessage(stopReason: string, stopDetails?: Record<string, unknown>) {
     vi.stubGlobal("fetch", vi.fn(async () => eventStream([
@@ -322,7 +375,12 @@ describe("Anthropic refusals", () => {
       models: [{ id: "claude-opus-5", provider: "anthropic", displayName: "Claude Opus 5" }],
     });
     const model = await provider.buildModel("claude-opus-5");
-    return await model.streamEvents("hello");
+    let message: AIMessageChunk | undefined;
+    for await (const chunk of await model.stream("hello")) {
+      message = message ? message.concat(chunk) : chunk;
+    }
+    if (!message) throw new Error("Expected a streamed message");
+    return message;
   }
 
   it("keeps a streamed refusal as a refusal content block", async () => {
@@ -352,6 +410,23 @@ describe("Anthropic refusals", () => {
     const message = await streamedMessage("end_turn");
 
     expect(message.contentBlocks.map((block) => block.type)).toEqual(["text"]);
+  });
+
+  it("caps the output budget at the model's advertised limit", async () => {
+    const provider = new AnthropicLangChainModelProvider({
+      apiKey: "test-key",
+      maxTokens: 8_192,
+      models: [{
+        id: "claude-small",
+        provider: "anthropic",
+        displayName: "Claude Small",
+        maxOutputTokens: 4_096,
+      }],
+    });
+
+    const model = await provider.buildModel("claude-small");
+
+    expect((model as unknown as { maxTokens: number }).maxTokens).toBe(4_096);
   });
 });
 
