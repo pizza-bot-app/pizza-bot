@@ -33,6 +33,7 @@ let controllers: FakeController[] = [];
 let clientStateReads: string[] = [];
 let transportStateReads: string[] = [];
 let protocolStopCalls: Array<{ url: string; body: unknown }> = [];
+let transportCloses: string[] = [];
 
 vi.mock("@langchain/langgraph-sdk", () => ({
   Client: class {
@@ -60,6 +61,9 @@ vi.mock("@langchain/langgraph-sdk", () => ({
     async getState() {
       transportStateReads.push(this.threadId);
       return null;
+    }
+    async close() {
+      transportCloses.push(this.threadId);
     }
   },
 }));
@@ -219,6 +223,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     clientStateReads = [];
     transportStateReads = [];
     protocolStopCalls = [];
+    transportCloses = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       protocolStopCalls.push({
         url: String(input),
@@ -1089,6 +1094,52 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     expect(original.hydrateCalls).toBe(1);
     expect(original.releaseCalls).toBe(1);
     expect(controllers[1]!.hydrateCalls).toBe(1);
+  });
+
+  it("releases each paused conversation's streams once nothing observes it", async () => {
+    const paused = ["one", "two", "three"];
+    for (const threadId of paused) {
+      const unsubscribe = store.subscribe(threadId, vi.fn());
+      await store.attach(threadId, true);
+      last.interrupt = { id: `int-${threadId}`, value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+      last.notify();
+      expect(store.getSlice(threadId).status).toBe("interrupted");
+      unsubscribe();
+    }
+
+    expect(controllers.map((c) => c.releaseCalls)).toEqual([1, 1, 1]);
+    expect(transportCloses).toEqual(paused);
+    expect(store.getSlice("two").status).toBe("interrupted");
+
+    store.subscribe("two", vi.fn());
+    await store.attach("two", true);
+    expect(controllers).toHaveLength(4);
+    expect(controllers[3]!.hydrateCalls).toBe(1);
+  });
+
+  it("keeps a paused conversation's controller while input waits on its approval", async () => {
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    await store.attach(TID, true);
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+    last.notify();
+    await store.send(TID, "after approval");
+    unsubscribe();
+
+    expect(last.releaseCalls).toBe(0);
+    expect(store.getSlice(TID).queued).toEqual(["after approval"]);
+  });
+
+  it("releases a background run's controller when the run pauses for input", async () => {
+    const unsubscribe = store.subscribe(TID, vi.fn());
+    await store.send(TID, "draft a reply");
+    unsubscribe();
+    expect(last.releaseCalls).toBe(0);
+
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "ask_user", args: {} }] } };
+    last.fireCompleted();
+
+    expect(last.releaseCalls).toBe(1);
+    expect(store.getSlice(TID).status).toBe("interrupted");
   });
 
   it("releases a controller whose observer unmounted during hydration", async () => {

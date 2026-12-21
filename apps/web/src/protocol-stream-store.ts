@@ -77,6 +77,7 @@ interface ThreadEntry {
   threadId: string;
   client: Client;
   controller: StreamController<DefaultValues>;
+  transport: HttpAgentServerAdapter;
   release: () => void;
   unsub: Array<() => void>;
   needsInitialBinding: boolean;
@@ -329,6 +330,7 @@ export class ProtocolStreamStore {
       threadId,
       client,
       controller,
+      transport,
       release,
       unsub,
       needsInitialBinding: !serverBacked,
@@ -363,6 +365,9 @@ export class ProtocolStreamStore {
     if (!entry) return;
     for (const unsub of entry.unsub) unsub();
     entry.release();
+    // The SDK's dispose waits seconds on a paused thread's parked pump before it
+    // aborts the SSE fetches; closing the transport we own frees the sockets now.
+    void entry.transport.close().catch(() => undefined);
     this.entries.delete(threadId);
   }
 
@@ -377,16 +382,17 @@ export class ProtocolStreamStore {
       entry.steerCancellationPending ||
       entry.queued.length > 0 ||
       (this.listeners.get(threadId)?.size ?? 0) > 0 ||
-      status === "streaming" ||
-      status === "interrupted"
+      status === "streaming"
     ) {
       return;
     }
+    // A paused thread's controller holds two SSE sockets until disposed; its
+    // waiting state comes from the server's thread rows, and reopening rehydrates.
     this.disposeController(threadId);
   }
 
-  // Bound live controllers: evict only fully-idle, unobserved threads (their
-  // slice survives for reopen; the SDK rehydrates from the server on demand).
+  // Bound live controllers: evict only unobserved threads with no run in flight
+  // (their slice survives for reopen; the SDK rehydrates from the server on demand).
   private evictInactiveControllers(preserveThreadId?: string): void {
     if (this.entries.size <= this.maxInactiveControllers) return;
     const candidates = [...this.entries.entries()]
@@ -400,8 +406,7 @@ export class ProtocolStreamStore {
           !entry.steerCancellationPending &&
           entry.queued.length === 0 &&
           (this.listeners.get(threadId)?.size ?? 0) === 0 &&
-          status !== "streaming" &&
-          status !== "interrupted"
+          status !== "streaming"
         );
       })
       .sort(([, left], [, right]) => left.lastAccessed - right.lastAccessed);
