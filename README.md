@@ -197,12 +197,12 @@ apps/        api-server (Hono) | cli | desktop-shell (Electron) | web (React)
 packages/    core | runtime-langgraph | inference-providers | plugin-api | plugin-sdk | storage | logging
 plugins/     bundled Plugin packages and their packaging workspace
 skills/      optional Built-in Agent Skills
-tests/       LangGraph compatibility and protocol conformance
+tests/       LangGraph compatibility and stream-run conformance
 ```
 
 The production graph engine is isolated to `packages/runtime-langgraph`;
-frontends consume protocol projections rather than importing runtime or model
-bindings.
+frontends consume the standard runs wire through SDK projections rather than
+importing runtime or model bindings.
 
 ## Documentation
 

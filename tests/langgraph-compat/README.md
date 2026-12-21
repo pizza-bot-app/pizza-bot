@@ -1,9 +1,9 @@
 # LangGraph dependency conformance
 
-Pizza Bot does not implement the LangGraph Agent Server API. It owns a
-thread-centric commands/SSE protocol, while carrying LangGraph `graph.stream()`
-stream-mode chunks and exposing a small checkpoint-shaped state/history
-surface.
+Pizza Bot does not implement the whole LangGraph Agent Server API. It serves
+the subset of the standard runs wire the SDK's `StreamOrchestrator` calls,
+carrying LangGraph `graph.stream()` stream-mode chunks, and a small
+checkpoint-shaped state/history surface.
 
 This suite protects the dependency boundaries Pizza Bot actually uses:
 
