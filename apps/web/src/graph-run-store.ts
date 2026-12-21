@@ -62,6 +62,8 @@ interface Entry {
   unsub: Array<() => void>;
   historyFrames: TaskFrame[];
   historyError?: unknown;
+  // Reads overlap when a run settles while the open's read is in flight; only the latest started applies.
+  historyReads: number;
   hydrated: boolean;
   wasLoading: boolean;
 }
@@ -185,6 +187,7 @@ export class GraphRunStore {
       respondsInFlight: 0,
       unsub: [orchestrator.subscribe(() => this.recompute(threadId))],
       historyFrames: [],
+      historyReads: 0,
       hydrated: false,
       wasLoading: false,
     };
@@ -194,15 +197,22 @@ export class GraphRunStore {
   }
 
   private async loadHistory(threadId: string, e: Entry): Promise<void> {
+    const read = ++e.historyReads;
     const streamed = e.liveFrames.length;
+    let outcome: { history: Parameters<typeof taskFramesFromHistory>[0] } | { error: unknown };
     try {
-      const history = await e.client.threads.getHistory(threadId, { limit: HISTORY_LIMIT });
-      e.historyFrames = taskFramesFromHistory(history);
+      outcome = { history: await e.client.threads.getHistory(threadId, { limit: HISTORY_LIMIT }) };
+    } catch (error) {
+      outcome = { error };
+    }
+    if (read !== e.historyReads) return;
+    if ("history" in outcome) {
+      e.historyFrames = taskFramesFromHistory(outcome.history);
       // The checkpoints already hold the tasks streamed before the read.
       e.liveFrames = e.liveFrames.slice(streamed);
       e.historyError = undefined;
-    } catch (error) {
-      e.historyError = error;
+    } else {
+      e.historyError = outcome.error;
     }
     e.hydrated = true;
     if (this.entries.get(threadId) === e) this.recompute(threadId);

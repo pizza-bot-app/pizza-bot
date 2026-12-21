@@ -12,6 +12,7 @@ interface FakeOrchestrator {
 let controllers: FakeOrchestrator[] = [];
 let watches: AbortSignal[] = [];
 let history: unknown[] = [];
+let heldReads: Array<(answer: unknown[]) => void> | undefined;
 
 vi.mock("@langchain/langgraph-sdk", () => ({
   Client: class {
@@ -20,7 +21,10 @@ vi.mock("@langchain/langgraph-sdk", () => ({
       watches.push((pending as Promise<Response> & { signal: AbortSignal }).signal);
       pending.catch(() => {});
     }
-    threads = { getHistory: async () => history };
+    threads = {
+      getHistory: async () =>
+        heldReads ? new Promise<unknown[]>((resolve) => heldReads!.push(resolve)) : history,
+    };
   },
 }));
 
@@ -79,6 +83,7 @@ describe("GraphRunStore", () => {
     controllers = [];
     watches = [];
     history = [];
+    heldReads = undefined;
     vi.stubGlobal("fetch", vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
       const signal = init?.signal ?? new AbortController().signal;
       const pending = new Promise<Response>((_resolve, reject) => {
@@ -171,5 +176,32 @@ describe("GraphRunStore", () => {
     await flush();
 
     expect(store.getSnapshot("run").frames).toEqual(taskFramesFromHistory(history as never));
+  });
+
+  it("keeps the settled run's checkpoints when the open's earlier history read answers last", async () => {
+    heldReads = [];
+    store.subscribe("run", vi.fn());
+    await flush();
+    const o = controllers[0]!;
+    o.isLoading = true;
+    o.notify();
+    o.isLoading = false;
+    o.notify();
+    await flush();
+    const [openRead, settledRead] = heldReads;
+    const settled = [
+      {
+        checkpoint: { checkpoint_id: "c2" },
+        tasks: [{ id: "t1", name: "draft", result: {}, interrupts: [] }],
+        created_at: "2026-01-01T00:00:01.000Z",
+      },
+    ];
+
+    settledRead!(settled);
+    await flush();
+    openRead!([]);
+    await flush();
+
+    expect(store.getSnapshot("run").frames).toEqual(taskFramesFromHistory(settled as never));
   });
 });
