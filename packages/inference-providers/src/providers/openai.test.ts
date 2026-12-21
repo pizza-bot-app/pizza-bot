@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import { ContextOverflowError } from "@langchain/core/errors";
 import {
   HumanMessage,
@@ -19,6 +20,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
+
+class StreamingHandler extends BaseCallbackHandler {
+  name = "streaming";
+  lc_prefer_streaming = true;
+}
+
+function completionsStreamCutOffAtLimit(): Response {
+  const chunk = (delta: unknown, finishReason: string | null = null) => ({
+    id: "chunk-1",
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "test-model",
+    choices: [{ index: 0, delta, finish_reason: finishReason }],
+  });
+  const body = [chunk({ role: "assistant", content: "Partial" }), chunk({}, "length"), "[DONE]"]
+    .map((frame) => `data: ${typeof frame === "string" ? frame : JSON.stringify(frame)}\n\n`)
+    .join("");
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
 
 describe("OpenAI model discovery", () => {
   it("lists chat models returned by the configured endpoint", async () => {
@@ -180,6 +200,27 @@ describe("OpenAI output token cap recovery", () => {
     expect(retryOutputCap(new Error("rate limit"), 8_192)).toBeUndefined();
     expect(retryOutputCap(new Error("max_tokens exceeds max_total_tokens=8192"), 4_096))
       .toBeUndefined();
+  });
+});
+
+describe("OpenAI streamed finish reason", () => {
+  it("keeps an output-limit stop on a streamed Chat Completions reply", async () => {
+    const model = await createOpenAiChatModel({
+      modelId: "test-model",
+      apiKey: "test-key",
+      maxTokens: 10,
+      apiMode: "chat-completions",
+      fetch: vi.fn(async () => completionsStreamCutOffAtLimit()),
+    });
+
+    const reply = await model.withConfig({}).invoke([new HumanMessage("go")], {
+      callbacks: [new StreamingHandler()],
+    });
+
+    expect(reply.response_metadata).toMatchObject({
+      finish_reason: "length",
+      normalized_finish_reason: "length",
+    });
   });
 });
 

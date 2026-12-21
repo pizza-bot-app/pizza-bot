@@ -32,6 +32,7 @@ import {
   REQUEST_OVERRIDES_FIELD,
   type RequestOverrides,
 } from "../request-overrides.js";
+import { withFinishReasonOnMessage } from "../stream-finish-reason.js";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 // The Decisions API has no listing endpoint and serves one model.
@@ -428,11 +429,13 @@ export async function createOpenAiChatModel(
       runManager?: CallbackManagerForLLMRun,
     ): AsyncGenerator<ChatGenerationChunk> {
       try {
-        yield* super._streamResponseChunks(
+        for await (const chunk of super._streamResponseChunks(
           this.outbound(messages, callOptions),
           callOptions,
           runManager,
-        );
+        )) {
+          yield withFinishReasonOnMessage(chunk);
+        }
       } catch (error) {
         throw normalizeOpenAIModelError(error);
       }

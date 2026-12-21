@@ -1,5 +1,8 @@
 /** OpenRouter provider backed by the native LangChain `ChatOpenRouter` integration. */
+import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import type { BaseMessage } from "@langchain/core/messages";
+import type { ChatGenerationChunk } from "@langchain/core/outputs";
 import type {
   DecisionCapability,
   ModelDescriptor,
@@ -19,6 +22,7 @@ import {
   REQUEST_OVERRIDES_FIELD,
   type RequestOverrides,
 } from "../request-overrides.js";
+import { withFinishReasonOnMessage } from "../stream-finish-reason.js";
 import {
   catalogConnectionError,
   catalogHttpError,
@@ -206,6 +210,16 @@ export class OpenRouterLangChainModelProvider implements ModelProvider {
     class ContextAwareChatOpenRouter extends ChatOpenRouter {
       override get profile() {
         return withContextWindow(super.profile, descriptor?.contextWindow);
+      }
+
+      override async *_streamResponseChunks(
+        messages: BaseMessage[],
+        options: this["ParsedCallOptions"],
+        runManager?: CallbackManagerForLLMRun,
+      ): AsyncGenerator<ChatGenerationChunk> {
+        for await (const chunk of super._streamResponseChunks(messages, options, runManager)) {
+          yield withFinishReasonOnMessage(chunk);
+        }
       }
     }
 
