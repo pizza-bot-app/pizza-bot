@@ -47,48 +47,67 @@ export function openAppDatabase(dbPath: string, attachmentsDir?: string): AppDat
   if (!isMemory) ensurePrivateDirectory(path.dirname(dbPath));
   const db = new Database(dbPath);
   if (!isMemory) ensurePrivateFile(dbPath);
-  // Configure WAL once on the shared handle.
+  // Configure WAL once on the shared handle; it cannot change inside a transaction.
   db.pragma("journal_mode = WAL");
-  // Read before the stores run, since ThreadStore creates `threads` on a fresh file.
-  const isPre2 = db.pragma("user_version", { simple: true }) === 0 && hasTable(db, "threads");
-  const stores = {
-    folders: new FolderStore(db),
-    todos: new TodoStore(db),
-    triggers: new TriggerStore(db),
-    threadStore: new ThreadStore(db),
-    search: new SearchStore(db),
-    settings: new SettingsStore(db),
-    providerConfigs: new ProviderConfigStore(db),
-    threadActivity: new ThreadActivityStore(db),
-    pushSubscriptions: new PushSubscriptionStore(db),
-    capabilityPreferences: new CapabilityPreferencesStore(db),
-    localFolders: new LocalFolderStore(db),
-    ...(attachmentsDir ? { attachments: new AttachmentStore(db, attachmentsDir) } : {}),
-  };
-  migrateAppDatabase(db, isPre2);
-  return {
-    db,
-    ...stores,
-    close() {
-      db.close();
-    },
-  };
+  try {
+    // One transaction, so a first start interrupted after ThreadStore creates
+    // `threads` cannot leave a fresh file that later reads as pre-2.0.
+    const stores = db.transaction(() => {
+      const isPre2 = db.pragma("user_version", { simple: true }) === 0 && hasTable(db, "threads");
+      const created = {
+        folders: new FolderStore(db),
+        todos: new TodoStore(db),
+        triggers: new TriggerStore(db),
+        threadStore: new ThreadStore(db),
+        search: new SearchStore(db),
+        settings: new SettingsStore(db),
+        providerConfigs: new ProviderConfigStore(db),
+        threadActivity: new ThreadActivityStore(db),
+        pushSubscriptions: new PushSubscriptionStore(db),
+        capabilityPreferences: new CapabilityPreferencesStore(db),
+        localFolders: new LocalFolderStore(db),
+        ...(attachmentsDir ? { attachments: new AttachmentStore(db, attachmentsDir) } : {}),
+      };
+      migrateAppDatabase(db, isPre2);
+      return created;
+    }).immediate();
+    return {
+      db,
+      ...stores,
+      close() {
+        db.close();
+      },
+    };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
 function hasTable(db: Database.Database, name: string): boolean {
   return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
 }
 
-/** Runs after the stores have created their tables. */
+/** Runs after the stores have created their tables, inside their transaction. */
 function migrateAppDatabase(db: Database.Database, isPre2: boolean): void {
   if (db.pragma("user_version", { simple: true }) !== 0) return;
-  db.transaction(() => {
-    // Memories default on from 2.0; an existing install keeps them off unless it chose otherwise.
-    if (isPre2) {
-      db.prepare(
-        "INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES ('enableMemories', 'false', ?)",
-      ).run(new Date().toISOString());
-    }
-    db.pragma(`user_version = ${APP_DB_SCHEMA_VERSION}`);
-  })();
+  // Memories default on from 2.0. A 1.x install keeps its effective setting: only a
+  // saved boolean survives, since 1.x read anything else as its default of off.
+  if (isPre2 && typeof savedSetting(db, "enableMemories") !== "boolean") {
+    db.prepare(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES ('enableMemories', 'false', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    ).run(new Date().toISOString());
+  }
+  db.pragma(`user_version = ${APP_DB_SCHEMA_VERSION}`);
+}
+
+function savedSetting(db: Database.Database, key: string): unknown {
+  const row = db.prepare<[string], { value: string }>("SELECT value FROM app_settings WHERE key = ?").get(key);
+  if (!row) return undefined;
+  try {
+    return JSON.parse(row.value) as unknown;
+  } catch {
+    return undefined;
+  }
 }

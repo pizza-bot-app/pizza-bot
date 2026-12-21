@@ -398,9 +398,9 @@ FTS message index, and attachment metadata — lives in one
 `app.sqlite`, opened once via `openAppDatabase()`: a **single**
 `better-sqlite3` handle (one WAL lock) shared by the stores, rather than one
 handle per store on the same file. Its `PRAGMA user_version` is the app schema
-version (`APP_DB_SCHEMA_VERSION`): `openAppDatabase()` checks it before the stores
-run and stamps it after, so a one-time upgrade step can tell a 1.x database from
-a fresh one. The data-root layout
+version (`APP_DB_SCHEMA_VERSION`): `openAppDatabase()` reads it, builds the stores'
+schemas, and runs any upgrade step in one transaction, so a one-time step can tell
+a 1.x database from a fresh one even after an interrupted first start. The data-root layout
 (`storage/src/layout.ts`) maps a root path to these files; a `:memory:` root
 keeps everything in-process for tests, and because the stores share the one
 handle they coexist in that single in-memory db.

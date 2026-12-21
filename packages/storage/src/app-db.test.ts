@@ -1,10 +1,22 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { APP_DB_SCHEMA_VERSION, openAppDatabase } from "./app-db.js";
 import { ThreadStore } from "./threads.js";
+
+const searchInit = vi.hoisted(() => ({ fail: false }));
+vi.mock("./search.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./search.js")>();
+  class FailableSearchStore extends actual.SearchStore {
+    constructor(...args: ConstructorParameters<typeof actual.SearchStore>) {
+      if (searchInit.fail) throw new Error("search init failed");
+      super(...args);
+    }
+  }
+  return { ...actual, SearchStore: FailableSearchStore };
+});
 
 const tmpFiles: string[] = [];
 function tmpDb(): string {
@@ -132,6 +144,49 @@ describe("openAppDatabase: schema version and the 2.0 settings migration", () =>
 
     const app = openAppDatabase(dbPath);
     expect(app.settings.get().enableMemories).toBe(true);
+    app.close();
+  });
+
+  it("keeps a fresh install fresh when its first start fails after threads exist", () => {
+    const dbPath = tmpDb();
+    searchInit.fail = true;
+    try {
+      expect(() => openAppDatabase(dbPath)).toThrow("search init failed");
+    } finally {
+      searchInit.fail = false;
+    }
+
+    const app = openAppDatabase(dbPath);
+    expect(userVersion(app)).toBe(APP_DB_SCHEMA_VERSION);
+    expect(app.settings.get().enableMemories).toBe(true);
+    app.close();
+  });
+
+  it.each([
+    ["a JSON string", JSON.stringify("true")],
+    ["malformed JSON", "not json"],
+  ])("keeps Memories off when a pre-2.0 install saved %s", (_label, stored) => {
+    const dbPath = tmpDb();
+    seedPre2(dbPath, (db) => {
+      new ThreadStore(db);
+      db.exec("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)");
+      db.prepare("INSERT INTO app_settings VALUES ('enableMemories', ?, '2026-01-01')").run(stored);
+    });
+
+    const app = openAppDatabase(dbPath);
+    expect(app.settings.get().enableMemories).toBe(false);
+    app.close();
+  });
+
+  it("keeps a saved false through the upgrade", () => {
+    const dbPath = tmpDb();
+    const app1 = openAppDatabase(dbPath);
+    app1.settings.patch({ enableMemories: false });
+    app1.db.pragma("user_version = 0");
+    app1.close();
+
+    const app = openAppDatabase(dbPath);
+    expect(app.settings.get().enableMemories).toBe(false);
     app.close();
   });
 
