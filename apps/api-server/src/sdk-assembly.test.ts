@@ -11,8 +11,8 @@ import {
   classifyError,
   type ThreadStateValues,
 } from "@pizza-bot/core";
-import { createPizzaBotAgent } from "@pizza-bot/runtime-langgraph";
-import { Client } from "@langchain/langgraph-sdk";
+import { createPizzaBotAgent, UnknownInterruptError } from "@pizza-bot/runtime-langgraph";
+import { Client, isUnknownInterruptError } from "@langchain/langgraph-sdk";
 import { StreamOrchestrator } from "@langchain/langgraph-sdk/ui";
 import type { AgentHost } from "./agent-host.js";
 import { RunManager, type RunChunk, type StreamRunFn } from "./run-manager.js";
@@ -95,13 +95,16 @@ interface Snapshot {
   values: Record<string, unknown>;
   error: unknown;
   isLoading: boolean;
+  subagentStatuses: string[];
+  /** What `onError` last received; a refused answer reaches it but not `error`. */
+  reportedError: unknown;
 }
 
 async function runThroughOrchestrator(
   streamFn: StreamRunFn,
   threadId: string,
   onUpdate?: (s: Snapshot) => void,
-  resume?: Record<string, unknown>,
+  answer?: { interruptId: string; decisions: unknown[] },
 ): Promise<Snapshot> {
   const runs = new RunManager(streamFn);
   const host = {
@@ -115,19 +118,37 @@ async function runThroughOrchestrator(
   const fetch = async (input: string | URL | Request, init?: RequestInit) =>
     app.request(String(input instanceof Request ? input.url : input).replace(/^https?:\/\/[^/]+/, ""), init);
   const client = new Client({ apiUrl: "http://pizza.test", callerOptions: { fetch, maxRetries: 0 } });
+  let reportedError: unknown;
   const o = new StreamOrchestrator<Record<string, unknown>>(
-    { assistantId: "pizza-bot", client, optimistic: false, throttle: false, watchThread: false },
+    {
+      assistantId: "pizza-bot",
+      client,
+      optimistic: false,
+      throttle: false,
+      watchThread: false,
+      onError: (error) => {
+        reportedError = error;
+      },
+    },
     { getClient: () => client, getAssistantId: () => "pizza-bot", getMessagesKey: () => "messages" },
   );
   o.trackStreamMode("messages-tuple");
   const release = o.activate();
-  const snapshot = (): Snapshot => ({ messages: o.messages, values: o.values, error: o.streamError, isLoading: o.isLoading });
+  const snapshot = (): Snapshot => ({
+    messages: o.messages,
+    values: o.values,
+    error: o.streamError,
+    isLoading: o.isLoading,
+    subagentStatuses: [...o.subagents.values()].map((subagent) => subagent.status),
+    reportedError,
+  });
   const unsubscribe = o.subscribe(() => onUpdate?.(snapshot()));
   try {
     await o.submit({ messages: [{ role: "user", content: "hi" }] }, { threadId });
     await settle();
-    if (resume) {
-      await o.submit({}, { threadId, command: { resume } });
+    if (answer) {
+      const { interruptId, decisions } = answer;
+      await o.respond({ decisions }, { interruptId });
       await settle();
     }
     return snapshot();
@@ -225,10 +246,28 @@ describe("runs assembled by the SDK", () => {
       const snapshot = await runThroughOrchestrator(async function* (input): AsyncIterable<RunChunk> {
         if ("command" in input) throw unavailable();
         yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: "int-1", value: {} }] } };
-      }, "t-error-code-resume", record, { "int-1": { decisions: [{ decision: "approve" }] } });
+      }, "t-error-code-resume", record, { interruptId: "int-1", decisions: [{ decision: "approve" }] });
 
       expect(classifyError(snapshot.error)).toBe("MODEL_UNAVAILABLE");
       expect(new Set(codes)).toEqual(new Set(["MODEL_UNAVAILABLE"]));
+    });
+
+    // An id containing "429" makes the refusal's message classify as a rate limit.
+    it.each(["int-1", "a4290b"])("does not hide that answer %s was stale, which would fail open subagents", async (interruptId) => {
+      const delegation = new AIMessageChunk({
+        id: "ai-1",
+        content: "",
+        tool_calls: [{ id: "task-1", name: "task", args: { description: "send", subagent_type: "mailer" } }],
+      });
+      const snapshot = await runThroughOrchestrator(async function* (input): AsyncIterable<RunChunk> {
+        if ("command" in input) throw new UnknownInterruptError(interruptId, ["int-2"]);
+        yield { namespace: [], mode: "messages", data: [delegation, { langgraph_node: "model" }] };
+        yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: interruptId, value: {} }] } };
+      }, `t-stale-${interruptId}`, undefined, { interruptId, decisions: [{ decision: "approve" }] });
+
+      expect(isUnknownInterruptError(snapshot.reportedError)).toBe(true);
+      expect(snapshot.error).toBeUndefined();
+      expect(snapshot.subagentStatuses).toEqual(["pending"]);
     });
   });
 });

@@ -578,21 +578,27 @@ export function serialiseAsDict(value: unknown, opts: { keepChunkTypes?: boolean
 }
 
 function serializeError(error: unknown): Record<string, unknown> {
-  const code = classifyError(error);
   if (error instanceof Error) {
     const extra = error as Error & { reason?: unknown; interruptIds?: unknown; pendingIds?: unknown };
     return {
-      error: error.name,
-      message: error.message,
-      code,
-      // The SDK's StreamError drops `code` but keeps `name`.
-      name: code,
+      ...taggedError(error, error.name, error.message),
       ...(extra.reason !== undefined ? { reason: extra.reason } : {}),
       ...(extra.interruptIds !== undefined ? { interrupt_ids: extra.interruptIds } : {}),
       ...(extra.pendingIds !== undefined ? { pending_ids: extra.pendingIds } : {}),
     };
   }
-  return { error: "Error", message: JSON.stringify(error), code, name: code };
+  return taggedError(error, "Error", JSON.stringify(error));
+}
+
+/**
+ * The SDK's StreamError drops `code` but reads `name` over `error`, so a code the client could
+ * not derive itself travels as the name. Otherwise the real name must survive: the SDK
+ * recognizes a stale answer by `UnknownInterruptError`.
+ * TODO: send only `code` once StreamError keeps it (https://github.com/langchain-ai/langgraphjs/issues/3627).
+ */
+function taggedError(error: unknown, name: string, message: string): Record<string, unknown> {
+  const code = classifyError(error);
+  return { error: name, message, code, ...(classifyError({ name, message }) !== code ? { name: code } : {}) };
 }
 
 function aborted(signal: AbortSignal): Promise<void> {

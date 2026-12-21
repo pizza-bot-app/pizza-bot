@@ -20,7 +20,8 @@ export function classifyError(err: unknown): ErrorCode {
   // Provider-tagged taxonomy codes take precedence over message matching.
   if (err && typeof err === "object") {
     const { code, name } = err as { code?: unknown; name?: unknown };
-    // The LangGraph SDK's StreamError keeps only `name` and `message`, so the server sends the code as the name.
+    // The LangGraph SDK's StreamError drops `code`, so the server may send it as the name.
+    // TODO: read only `code` once https://github.com/langchain-ai/langgraphjs/issues/3627 is fixed.
     for (const tag of [code, name]) {
       if (typeof tag === "string" && (ERROR_CODES as readonly string[]).includes(tag)) {
         return tag as ErrorCode;
