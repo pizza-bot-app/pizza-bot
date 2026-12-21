@@ -218,8 +218,9 @@ export async function generateGraphDraft(
     const reply = await complete(messages);
     let errors: string[];
     try {
-      const spec = normalizeGraphDraft(parseSkillDraftJson(reply), context.takenIds);
-      const parsed = parseGraphSpec(spec);
+      const normalized = normalizeGraphDraft(parseSkillDraftJson(reply), context.takenIds);
+      const parsed = parseGraphSpec(normalized);
+      const spec = parsed.ok ? parsed.spec : normalized;
       errors = parsed.ok ? graphReferenceErrors(spec, context) : parsed.errors;
       draft = { spec, errors };
     } catch {

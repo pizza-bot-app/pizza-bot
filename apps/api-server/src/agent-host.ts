@@ -554,7 +554,7 @@ export class AgentHost {
     this.explicitModelId = explicitModelId ?? process.env.PIZZA_MODEL ?? null;
     this.modelId = this.selectDefaultModel();
     if (this.appDb.attachments) this.attachments = this.appDb.attachments;
-    this.graphRegistry = new GraphRegistry(join(dataRoot, "graphs"));
+    this.graphRegistry = new GraphRegistry(resolveLayout(dataRoot).graphsDir);
     this.triggerService = new TriggerService(protocolRunLauncher(this.protocolRuns), this.triggers, {
       awaitsInput: async (threadId) => stateAwaitsAction(await (await this.threadGraph(threadId)).getState(threadId)),
       bindAgent: (threadId, agentId) => {

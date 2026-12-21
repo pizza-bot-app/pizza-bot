@@ -34,6 +34,9 @@ export interface AppDatabase {
   close(): void;
 }
 
+/** `PRAGMA user_version` of a current app.sqlite; 0 means pre-2.0 or brand new. */
+export const APP_DB_SCHEMA_VERSION = 1;
+
 /**
  * All stores share this handle, including in `:memory:` mode. Each store applies
  * its own idempotent schema.
@@ -46,10 +49,10 @@ export function openAppDatabase(dbPath: string, attachmentsDir?: string): AppDat
   if (!isMemory) ensurePrivateFile(dbPath);
   // Configure WAL once on the shared handle.
   db.pragma("journal_mode = WAL");
-  const folders = new FolderStore(db);
-  return {
-    db,
-    folders,
+  // Read before the stores run, since ThreadStore creates `threads` on a fresh file.
+  const isPre2 = db.pragma("user_version", { simple: true }) === 0 && hasTable(db, "threads");
+  const stores = {
+    folders: new FolderStore(db),
     todos: new TodoStore(db),
     triggers: new TriggerStore(db),
     threadStore: new ThreadStore(db),
@@ -61,8 +64,31 @@ export function openAppDatabase(dbPath: string, attachmentsDir?: string): AppDat
     capabilityPreferences: new CapabilityPreferencesStore(db),
     localFolders: new LocalFolderStore(db),
     ...(attachmentsDir ? { attachments: new AttachmentStore(db, attachmentsDir) } : {}),
+  };
+  migrateAppDatabase(db, isPre2);
+  return {
+    db,
+    ...stores,
     close() {
       db.close();
     },
   };
+}
+
+function hasTable(db: Database.Database, name: string): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+}
+
+/** Runs after the stores have created their tables. */
+function migrateAppDatabase(db: Database.Database, isPre2: boolean): void {
+  if (db.pragma("user_version", { simple: true }) !== 0) return;
+  db.transaction(() => {
+    // Memories default on from 2.0; an existing install keeps them off unless it chose otherwise.
+    if (isPre2) {
+      db.prepare(
+        "INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES ('enableMemories', 'false', ?)",
+      ).run(new Date().toISOString());
+    }
+    db.pragma(`user_version = ${APP_DB_SCHEMA_VERSION}`);
+  })();
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { graphStateKeys, graphSuccessors, parseGraphSpec } from "./graph-spec.js";
+import { graphStateKeys, graphSuccessors, parseGraphSpec, GRAPH_SPEC_VERSION } from "./graph-spec.js";
 
 const valid = {
   id: "triage",
@@ -27,6 +27,13 @@ function errorsOf(raw: unknown): string[] {
 }
 
 describe("parseGraphSpec", () => {
+  it("reads an unversioned spec as version 1 and rejects other versions", () => {
+    const parsed = parseGraphSpec(valid);
+    expect(parsed.ok && parsed.spec.version).toBe(GRAPH_SPEC_VERSION);
+    expect(Object.keys(parsed.ok ? parsed.spec : {})[0]).toBe("version");
+    expect(errorsOf({ ...valid, version: 2 })).toEqual([expect.stringContaining("version:")]);
+  });
+
   it("accepts a branching spec and derives successors and state keys", () => {
     const parsed = parseGraphSpec(valid);
     expect(parsed.ok).toBe(true);

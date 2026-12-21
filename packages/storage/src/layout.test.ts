@@ -12,6 +12,7 @@ describe("data root layout", () => {
       join("/data", "plugin-materializations"),
     );
     expect(l.skillsDir).toBe(join("/data", "skills"));
+    expect(l.graphsDir).toBe(join("/data", "graphs"));
     expect(l.logsDir).toBe(join("/data", "logs"));
   });
 });

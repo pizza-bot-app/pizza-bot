@@ -6,6 +6,7 @@ import { GraphEditor } from "./GraphEditor.js";
 import { checkGraphText, formatGraphJson } from "./graph-editor.js";
 
 const spec: GraphSpec = {
+  version: 1,
   id: "digest",
   name: "Digest",
   nodes: [{ id: "summarize", type: "llm", prompt: "Summarize {{input.text}}", output: "summary" }],

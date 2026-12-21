@@ -111,6 +111,7 @@ describe("generateGraphDraft", () => {
     const draft = await generateGraphDraft(complete, "news digest", context);
     expect(draft.errors).toEqual([]);
     expect(parseGraphSpec(draft.spec).ok).toBe(true);
+    expect(draft.spec.version).toBe(1);
     expect(calls).toHaveLength(1);
   });
 

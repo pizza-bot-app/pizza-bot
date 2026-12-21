@@ -1,6 +1,6 @@
 /** Durable thread metadata; message content remains in the checkpointer. */
 import Database from "better-sqlite3";
-import type { GraphSpec } from "@pizza-bot/core";
+import { GRAPH_SPEC_VERSION, type GraphSpec } from "@pizza-bot/core";
 import { DEFAULT_TITLE } from "@pizza-bot/core";
 
 export type ThreadSource = "user" | "trigger" | "fork";
@@ -223,7 +223,10 @@ export class ThreadStore {
     const row = this.db
       .prepare<[string], { graph_spec: string | null }>("SELECT graph_spec FROM threads WHERE thread_id = ?")
       .get(threadId);
-    return row?.graph_spec ? (JSON.parse(row.graph_spec) as GraphSpec) : undefined;
+    if (!row?.graph_spec) return undefined;
+    // Not re-parsed: a run keeps the spec it started with even if validation tightens later.
+    const spec = JSON.parse(row.graph_spec) as Omit<GraphSpec, "version"> & { version?: GraphSpec["version"] };
+    return { ...spec, version: spec.version ?? GRAPH_SPEC_VERSION };
   }
 
   /** Only the first pin counts: the run's checkpoints belong to that spec. */

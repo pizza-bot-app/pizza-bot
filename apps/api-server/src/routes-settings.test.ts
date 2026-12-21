@@ -78,18 +78,18 @@ describe("settings routes: GET/PUT /settings", () => {
 
   it("PUT persists the memories flag and ignores a non-boolean", async () => {
     expect(((await (await put({ enableMemories: "yes" })).json()) as { enableMemories: boolean }).enableMemories)
-      .toBe(false);
+      .toBe(true);
     const firstAgent = host.agent;
-    const res = await put({ enableMemories: true });
+    const res = await put({ enableMemories: false });
     const body = (await res.json()) as { enableMemories: boolean };
-    expect(body.enableMemories).toBe(true);
+    expect(body.enableMemories).toBe(false);
     expect(host.agent).not.toBe(firstAgent);
-    expect(await host.memoriesDirectory()).toBe(join(dataRoot, "memories"));
-
-    const enabledAgent = host.agent;
-    await put({ enableMemories: false });
-    expect(host.agent).not.toBe(enabledAgent);
     expect(await host.memoriesDirectory()).toBe(false);
+
+    const disabledAgent = host.agent;
+    await put({ enableMemories: true });
+    expect(host.agent).not.toBe(disabledAgent);
+    expect(await host.memoriesDirectory()).toBe(join(dataRoot, "memories"));
   });
 
   it("persists tool-call limits and rebuilds the warm graph", async () => {
