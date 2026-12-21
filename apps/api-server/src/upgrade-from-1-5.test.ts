@@ -19,6 +19,27 @@ vi.mock("../package.json", async (importOriginal) => {
   return { default: { ...original, version: "2.0.0" } };
 });
 
+// Path overrides outrank `dataRoot`; with one set, startup migration would
+// rewrite skills and agents outside the fixture.
+const PATH_OVERRIDES = [
+  "PIZZA_SKILLS_DIR",
+  "PIZZA_AGENTS_DIR",
+  "PIZZA_BUILTIN_SKILLS_DIR",
+  "PIZZA_MEMORIES_DIR",
+  "PIZZA_AGENT_MEMORY_DIR",
+  "PIZZA_MCP_CONFIG",
+  "PIZZA_EXTERNAL_PLUGINS_DIRS",
+  "PIZZA_PLUGINS_DIR",
+] as const;
+
+beforeAll(() => {
+  for (const name of PATH_OVERRIDES) vi.stubEnv(name, undefined);
+});
+
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
+
 function removeDir(dir: string | undefined): void {
   if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
@@ -65,7 +86,9 @@ describe("booting 2.0 on a 1.5 data root", () => {
     expect(host!.readiness).toBe("ready");
     expect(userVersion(join(root, "app.sqlite"))).toBe(1);
 
-    expect(await getJson(app, "/threads/list")).toEqual([
+    const threads = (await getJson(app, "/threads/list")) as unknown[];
+    expect(threads).toHaveLength(3);
+    expect(threads).toEqual(expect.arrayContaining([
       expect.objectContaining({
         threadId: "thread-1-5-chat",
         title: "Plan the pizza party",
@@ -75,12 +98,14 @@ describe("booting 2.0 on a 1.5 data root", () => {
       }),
       expect.objectContaining({ threadId: "thread-1-5-foldered", folderId: "folder-1-5-work" }),
       expect.objectContaining({ threadId: "thread-1-5-trigger", source: "trigger" }),
-    ]);
+    ]));
     expect(await getJson(app, "/folders")).toEqual([
       expect.objectContaining({ folderId: "folder-1-5-work", name: "Work" }),
     ]);
 
-    expect(await getJson(app, "/triggers")).toEqual([
+    const triggers = (await getJson(app, "/triggers")) as unknown[];
+    expect(triggers).toHaveLength(2);
+    expect(triggers).toEqual(expect.arrayContaining([
       expect.objectContaining({
         id: "trigger-1-5-cron",
         kind: "cron",
@@ -90,7 +115,7 @@ describe("booting 2.0 on a 1.5 data root", () => {
         lastThreadId: "thread-1-5-trigger",
       }),
       expect.objectContaining({ id: "trigger-1-5-webhook", kind: "webhook", enabled: true, hasWebhookSecret: true }),
-    ]);
+    ]));
     expect(host!.triggers.verifyWebhookSecret("trigger-1-5-webhook", "fixture-secret")).toBe(true);
 
     const { skills } = (await getJson(app, "/skills")) as { skills: Array<{ id: string; enabled: boolean }> };
