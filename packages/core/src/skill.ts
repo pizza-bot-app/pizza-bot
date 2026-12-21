@@ -98,7 +98,17 @@ export interface SkillCatalogEntry {
   /** The skill folder is a symlink; it is read-only here and edited at `linkTarget`. */
   linked?: boolean;
   linkTarget?: string;
+  /** Grants a user SKILL.md still declares; skills cannot grant tools, so these stay inert until an agent declares them. */
+  ignoredToolGrants?: IgnoredToolGrants;
   files: SkillFile[];
+}
+
+export interface IgnoredToolGrants {
+  /** The legacy frontmatter keys the skill declares. */
+  keys: Array<"tools" | "mcp" | "interruptOn">;
+  tools: string[];
+  /** Refs whose `interruptOn` rule asks first; `false` rules are omitted. */
+  interruptOn: string[];
 }
 
 export type SkillCatalog = Map<string, SkillCatalogEntry>;
@@ -112,6 +122,7 @@ export interface SkillInfo {
   pluginName?: string;
   linked?: boolean;
   linkTarget?: string;
+  ignoredToolGrants?: IgnoredToolGrants;
   enabled?: boolean;
   /** Agents that mount this skill; an unclaimed enabled skill belongs to the orchestrator. */
   usedBy?: string[];
@@ -127,6 +138,7 @@ export function skillInfoOf(entry: SkillCatalogEntry): SkillInfo {
     ...(entry.pluginName ? { pluginName: entry.pluginName } : {}),
     ...(entry.linked ? { linked: true } : {}),
     ...(entry.linkTarget ? { linkTarget: entry.linkTarget } : {}),
+    ...(entry.ignoredToolGrants ? { ignoredToolGrants: entry.ignoredToolGrants } : {}),
   };
 }
 

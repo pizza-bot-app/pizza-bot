@@ -190,4 +190,10 @@ describe("skillInfoOf", () => {
     expect(skillInfoOf({ ...entry("customized", []), source: "user", overrides: "builtin" }))
       .toMatchObject({ source: "user", overrides: "builtin" });
   });
+
+  it("carries the tool grants a user skill still declares", () => {
+    const ignoredToolGrants = { keys: ["tools" as const], tools: ["mcp:gmail:*"], interruptOn: [] };
+    expect(skillInfoOf({ ...entry("linked", []), source: "user", ignoredToolGrants }))
+      .toMatchObject({ ignoredToolGrants });
+  });
 });

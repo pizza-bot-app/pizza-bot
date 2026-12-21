@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { SkillBundle, SkillCatalogEntryInfo } from "@/api-client";
-import { Bot, BookOpen, FileText, ScrollText, Unlink } from "lucide-react";
+import { AlertTriangle, Bot, BookOpen, FileText, ScrollText, Unlink } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
 import { CapabilityStatusDot, type CapabilityVisualState } from "../CapabilityControls.js";
 import { EditAction, PluginLink, ResourceSection, ResourceView } from "../ResourceView.js";
@@ -65,6 +65,9 @@ export function SkillView({
       }
     >
       <p className="resource-card-lede">{skill.description}</p>
+      {skill.ignoredToolGrants && (
+        <IgnoredToolGrantsNotice skill={skill} grants={skill.ignoredToolGrants} />
+      )}
       {enablement}
       <ResourceSection title="Instructions" icon={<ScrollText size={14} />}>
         {bundle === undefined ? (
@@ -100,5 +103,57 @@ export function SkillView({
         </ResourceSection>
       )}
     </ResourceView>
+  );
+}
+
+function DeclaredKeys({ keys }: { keys: string[] }) {
+  return keys.map((key, i) => (
+    <span key={key}>
+      {i > 0 && (i === keys.length - 1 ? " and " : ", ")}
+      <code>{key}</code>
+    </span>
+  ));
+}
+
+function IgnoredToolGrantsNotice({
+  skill,
+  grants,
+}: {
+  skill: SkillCatalogEntryInfo;
+  grants: NonNullable<SkillCatalogEntryInfo["ignoredToolGrants"]>;
+}) {
+  const refs = [...new Set([...grants.tools, ...grants.interruptOn])];
+  const where = skill.linked ? `the source SKILL.md${skill.linkTarget ? ` in ${skill.linkTarget}` : ""}` : "its SKILL.md";
+  return (
+    <div className="mcp-load-error skill-grant-notice" role="note">
+      <AlertTriangle size={16} />
+      <div className="mcp-load-error-copy">
+        {refs.length > 0 ? (
+          <p>
+            <strong>These tool grants are ignored.</strong> This skill still declares{" "}
+            <DeclaredKeys keys={grants.keys} />, but skills no longer grant tools; agents do.
+            Add them to an agent that mounts “{skill.name}”, then remove them from {where}.
+          </p>
+        ) : (
+          <p>
+            <strong>Unused tool settings.</strong> This skill still declares{" "}
+            <DeclaredKeys keys={grants.keys} />, which grants nothing. Skills no longer grant tools;
+            you can remove {grants.keys.length > 1 ? "these keys" : "this key"} from {where}.
+          </p>
+        )}
+        {refs.length > 0 && (
+          <ul className="resource-chip-list">
+            {refs.map((ref) => (
+              <li key={ref}>
+                <span className="resource-tool-chip">
+                  <code>{ref}</code>
+                  {grants.interruptOn.includes(ref) && <span className="skill-grant-asks">asks first</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
   );
 }

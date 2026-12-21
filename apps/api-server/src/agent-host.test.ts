@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +20,7 @@ import {
 } from "@pizza-bot/core";
 import { pluginManifestSchema } from "@pizza-bot/plugin-api";
 import { AgentHost } from "./agent-host.js";
+import { toolsRoutes } from "./routes-tools.js";
 import type { ImportedPlugin } from "./plugin-import.js";
 
 function deferred() {
@@ -197,6 +199,29 @@ describe("AgentHost lifecycle and identity", () => {
     rmSync(skillDir, { recursive: true });
     await host.reloadSkills();
     expect(await host.skillFor("researcher")).toBeUndefined();
+  });
+
+  it("lists the tool grants a linked skill still declares", async () => {
+    const source = mkdtempSync(join(tmpdir(), "linked-skill-source-"));
+    try {
+      writeFileSync(
+        join(source, "SKILL.md"),
+        "---\nname: shared\ndescription: Lives elsewhere.\ntools: [mcp:gmail:*]\n---\n",
+      );
+      mkdirSync(join(dataRoot, "skills"), { recursive: true });
+      // A junction needs no privilege on Windows; other platforms ignore the type.
+      symlinkSync(source, join(dataRoot, "skills", "shared"), "junction");
+      await host.reloadSkills();
+
+      const response = await toolsRoutes(host).request("/skills");
+      const { skills } = (await response.json()) as { skills: Array<{ id: string }> };
+      expect(skills.find((skill) => skill.id === "shared")).toMatchObject({
+        linked: true,
+        ignoredToolGrants: { keys: ["tools"], tools: ["mcp:gmail:*"], interruptOn: [] },
+      });
+    } finally {
+      rmSync(source, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 
   it("rolls back a plugin whose first materialization fails", async () => {

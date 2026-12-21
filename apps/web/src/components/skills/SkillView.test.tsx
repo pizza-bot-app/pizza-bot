@@ -52,6 +52,35 @@ describe("SkillView", () => {
     expect(html).toContain("Linked from /repos/skills/shared; edit it at the source");
   });
 
+  it("explains how to move tool grants a linked skill still declares", () => {
+    const html = render({
+      ...linked,
+      ignoredToolGrants: {
+        keys: ["tools", "interruptOn"],
+        tools: ["mcp:gmail:*", "mcp:gmail:list_labels"],
+        interruptOn: ["mcp:gmail:send_email"],
+      },
+    });
+    expect(html).toContain("These tool grants are ignored.");
+    expect(html).toContain("<code>tools</code></span><span> and <code>interruptOn</code>");
+    expect(html).toContain("Add them to an agent that mounts “Shared”, then remove them from the source SKILL.md in /repos/skills/shared.");
+    expect(html).toMatch(/<code>mcp:gmail:\*<\/code><\/span>/);
+    expect(html).toMatch(/<code>mcp:gmail:list_labels<\/code><\/span>/);
+    expect(html).toContain("<code>mcp:gmail:send_email</code><span class=\"skill-grant-asks\">asks first</span>");
+  });
+
+  it("tells the user to remove legacy keys that grant nothing", () => {
+    const html = render({ ...linked, ignoredToolGrants: { keys: ["mcp"], tools: [], interruptOn: [] } });
+    expect(html).not.toContain("These tool grants are ignored.");
+    expect(html).toContain("<code>mcp</code></span>, which grants nothing.");
+    expect(html).toContain("you can remove this key from the source SKILL.md in /repos/skills/shared.");
+    expect(html).not.toContain("resource-chip-list");
+  });
+
+  it("shows no grant notice for a skill that declares none", () => {
+    expect(render(linked)).not.toContain("tool grants are ignored");
+  });
+
   it("offers no action for a linked built-in skill", () => {
     expect(render({ ...linked, source: "builtin" })).not.toContain("<button");
   });

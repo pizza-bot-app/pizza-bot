@@ -4,9 +4,12 @@ import { join, relative, resolve, sep } from "node:path";
 import {
   PIZZA_BOT_AGENT,
   SKILL_MD,
+  parseDeclaredTools,
+  parseInterruptOn,
   SKILLS_ROOT,
   isBinarySkillMimeType,
   skillMimeType,
+  type IgnoredToolGrants,
   type SkillCatalog,
   type SkillCatalogEntry,
   type SkillFile,
@@ -162,7 +165,8 @@ async function readSkillBundle(
   const description = typeof fm.description === "string" ? fm.description : "";
   if (!description) return null;
   const name = displayName(fm, id);
-  if ("tools" in fm || "mcp" in fm || "interruptOn" in fm) {
+  const declaresGrants = "tools" in fm || "mcp" in fm || "interruptOn" in fm;
+  if (declaresGrants) {
     log(`skill "${id}": ignoring tools/interruptOn; tool grants belong to an agent that mounts the skill`);
   }
 
@@ -206,9 +210,27 @@ async function readSkillBundle(
   }
 
   const base = { id, name, description, files };
-  return provenance.source === "plugin"
-    ? { ...base, source: "plugin", pluginName: provenance.pluginName }
+  if (provenance.source === "plugin") {
+    return { ...base, source: "plugin", pluginName: provenance.pluginName };
+  }
+  // Startup migration moves these out of ordinary user skills, so what remains
+  // (linked sources, or an agent id already taken) needs the user to act.
+  return provenance.source === "user" && declaresGrants
+    ? { ...base, source: "user", ignoredToolGrants: ignoredToolGrants(fm) }
     : { ...base, source: provenance.source };
+}
+
+const LEGACY_GRANT_KEYS = ["tools", "mcp", "interruptOn"] as const;
+
+function ignoredToolGrants(frontmatter: Record<string, unknown>): IgnoredToolGrants {
+  return {
+    keys: LEGACY_GRANT_KEYS.filter((key) => key in frontmatter),
+    tools: parseDeclaredTools({ tools: frontmatter.tools ?? frontmatter.mcp }),
+    // The runtime skips `false` rules, so only the rest would pause a run.
+    interruptOn: Object.entries(parseInterruptOn(frontmatter))
+      .filter(([, config]) => config !== false)
+      .map(([ref]) => ref),
+  };
 }
 
 function displayName(frontmatter: Record<string, unknown>, fallback: string): string {

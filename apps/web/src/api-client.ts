@@ -1027,6 +1027,12 @@ export interface SkillCatalogEntryInfo {
   /** The skill folder is a symlink; it is read-only here and edited at `linkTarget`. */
   linked?: boolean;
   linkTarget?: string;
+  /** Grants the skill's SKILL.md still declares; skills cannot grant tools, so these are inert. */
+  ignoredToolGrants?: {
+    keys: Array<"tools" | "mcp" | "interruptOn">;
+    tools: string[];
+    interruptOn: string[];
+  };
   enabled: boolean;
   /** Ids of the agents that mount this skill; an unclaimed skill is Pizza Bot's own. */
   usedBy?: string[];
