@@ -7,7 +7,7 @@ import type {
   ToolCatalogInfo,
   AgentMemory,
 } from "@/api-client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Bot } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
 import { AgentEditor } from "./AgentEditor.js";
@@ -140,6 +140,11 @@ function AgentDetail({
   onSaveMemory,
 }: ResourceDetailArgs<AgentEntry> & AgentsModuleProps) {
   const [savedRevision, setSavedRevision] = useState(0);
+  const [seedTools, setSeedTools] = useState(newAgentTools);
+  // The seed fills only the first new-agent editor; a later New Agent starts empty.
+  useEffect(() => {
+    if (selection?.mode !== "new") setSeedTools(undefined);
+  }, [selection]);
   const definition = useKeyedDoc(
     selected && selection?.mode !== "new" ? selected.id : null,
     onGetDefinition,
@@ -183,7 +188,7 @@ function AgentDetail({
     return <AgentEditor
         key="new"
         agent={null}
-        {...(newAgentTools ? { initialTools: newAgentTools } : {})}
+        {...(seedTools ? { initialTools: seedTools } : {})}
         {...editorProps} onCancel={() => setSelection(null)} />;
   }
   if (!selected) return null;

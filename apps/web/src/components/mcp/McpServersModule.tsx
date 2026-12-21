@@ -192,12 +192,7 @@ function McpServerDetail({
   const reconnectControl = selected ? (
     <McpReconnectControl server={selected} onReconnect={onReconnect} />
   ) : undefined;
-  const dependents = selected ? (
-    <McpDependents
-      agents={selected.dependentAgents}
-      {...(onCreateAgent ? { onCreateAgent: () => onCreateAgent(selected.id) } : {})}
-    />
-  ) : undefined;
+  const dependents = selected ? <McpDependents agents={selected.dependentAgents} /> : undefined;
 
   if (selection?.mode === "new") {
     return <McpServerEditor key="new" server={null} onSave={handleSave} onCancel={leaveEditor} />;
@@ -235,7 +230,12 @@ function McpServerDetail({
         onGetTools={onGetTools}
         enablement={enablement}
         reconnectControl={reconnectControl}
-        dependents={dependents}
+        dependents={
+          <McpDependents
+            agents={selected.dependentAgents}
+            {...(onCreateAgent ? { onCreateAgent: () => onCreateAgent(selected.id) } : {})}
+          />
+        }
         headerAction={
           selected.source === "plugin" && selected.pluginName ? (
             <PluginLink
