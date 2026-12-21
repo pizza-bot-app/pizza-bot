@@ -168,6 +168,20 @@ describe("streamRun", () => {
     expect(lastRootValues(resumed)?.messages?.at(-1)?.content).toBe("Delegation completed.");
   });
 
+  it("rejects a resume naming a stale interrupt id and leaves the approval pending", async () => {
+    const agent = await mailerAgent();
+    const threadId = newThread("stale");
+    const interrupts = rootInterrupts(await collect(agent.streamRun(say("send it"), { threadId })));
+
+    await expect(collect(agent.streamRun(approve("stale-interrupt"), { threadId }))).rejects.toThrow(
+      /no pending step has interrupt id stale-interrupt/i,
+    );
+    expect((await agent.getState(threadId)).awaitingInput).toBe(true);
+
+    const resumed = await collect(agent.streamRun(approve(interrupts[0]!.id), { threadId }));
+    expect(lastRootValues(resumed)?.messages?.at(-1)?.content).toBe("Delegation completed.");
+  });
+
   it("gives parallel delegations their own task frames and namespaces", async () => {
     const agents: AgentCatalog = new Map([[
       "specialist",

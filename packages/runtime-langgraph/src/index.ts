@@ -416,6 +416,7 @@ class LangGraphAgent extends LangGraphThreadGraph {
 
   /** Reloads skills only on message turns. */
   protected override async runInput(input: RunInput, opts: RunOptions): Promise<object | null> {
+    if ("command" in input) return super.runInput(input, opts);
     let lgInput = toLangGraphInput(input);
     if ("messages" in lgInput) {
       // Without readable state there is no earlier turn to recognize; the run proceeds as sent.
