@@ -109,6 +109,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { ProtocolRunManager } from "./protocol-run-manager.js";
+import { RunManager, type RunChunk, type RunEnd } from "./run-manager.js";
 import { GraphRegistry } from "./graph-registry.js";
 import { GraphCatalog } from "./graph-catalog.js";
 import type { ImportedPlugin } from "./plugin-import.js";
@@ -456,8 +457,18 @@ function toolInputSchema(tool: unknown): unknown {
   }
 }
 
+/** A graph thread's spec was deleted or no longer parses. */
+export class GraphSpecMissingError extends Error {
+  constructor(graphId: string) {
+    super(`Graph ${graphId} does not exist or does not parse.`);
+    this.name = "GraphSpecMissingError";
+  }
+}
+
 export class AgentHost {
   readonly protocolRuns: ProtocolRunManager;
+  /** Runs on the standard runs wire; one run per thread across both managers. */
+  readonly runs: RunManager;
 
   readonly triggers: TriggerStore;
   readonly triggerService: TriggerService;
@@ -532,6 +543,7 @@ export class AgentHost {
     pushSend: PushSend | undefined,
   ) {
     this.protocolRuns = new ProtocolRunManager((input, opts) => this.streamProtocolReady(input, opts));
+    this.runs = new RunManager((input, opts) => this.streamRunReady(input, opts));
     // All app stores share one SQLite handle and one close owner.
     this.appDb = openAppDatabase(appDbPath, attachmentsDir || undefined);
     this.triggers = this.appDb.triggers;
@@ -576,9 +588,11 @@ export class AgentHost {
       triggers: this.triggers,
       scheduler: () => this.triggerService,
       // Until its end is recorded, a paused check-in has not yet marked its thread as waiting.
-      isRunning: (threadId) => this.protocolRuns.isRunning(threadId) || this.endingRuns.has(threadId),
+      isRunning: (threadId) =>
+        this.protocolRuns.isRunning(threadId) || this.runs.isRunning(threadId) || this.endingRuns.has(threadId),
       cancelRun: (threadId) => {
         this.protocolRuns.cancel(threadId);
+        this.runs.cancel(threadId);
       },
       agentStatus: (agentId) => this.agentStatus(agentId),
       readyAgents: () =>
@@ -639,7 +653,7 @@ export class AgentHost {
       },
       log: (m) => console.log(m),
     });
-    this.protocolEndUnsub = this.protocolRuns.onEnd(({ threadId, runId, status, inputType, error }) => {
+    const recordRunEnd = ({ threadId, runId, status, inputType, error }: RunEnd) => {
       const outcome = terminalActivityOutcome(status);
       if (!outcome) return;
       this.endingRuns.set(threadId, (this.endingRuns.get(threadId) ?? 0) + 1);
@@ -719,7 +733,13 @@ export class AgentHost {
           }
         }
       });
-    });
+    };
+    const protocolEndUnsub = this.protocolRuns.onEnd(recordRunEnd);
+    const runsEndUnsub = this.runs.onEnd(recordRunEnd);
+    this.runEndUnsub = () => {
+      protocolEndUnsub();
+      runsEndUnsub();
+    };
     this.warmup = warm(this).then(
       (graphs) => {
         this.graphs = graphs;
@@ -736,7 +756,7 @@ export class AgentHost {
     );
   }
 
-  private readonly protocolEndUnsub: () => void;
+  private readonly runEndUnsub: () => void;
   /** Runs per thread whose end is still being recorded. */
   private readonly endingRuns = new Map<string, number>();
   private readonly runMaintenance: RunMaintenance;
@@ -762,7 +782,14 @@ export class AgentHost {
   private async deleteThreadResources(threadId: string): Promise<boolean> {
     let releaseRunDeletion = this.deletionFences.get(threadId);
     if (!releaseRunDeletion) {
-      releaseRunDeletion = await this.protocolRuns.beginThreadDeletion(threadId);
+      const [releaseProtocol, releaseRuns] = await Promise.all([
+        this.protocolRuns.beginThreadDeletion(threadId),
+        this.runs.beginThreadDeletion(threadId),
+      ]);
+      releaseRunDeletion = () => {
+        releaseProtocol();
+        releaseRuns();
+      };
       this.deletionFences.set(threadId, releaseRunDeletion);
     }
     let completed = false;
@@ -1108,17 +1135,30 @@ export class AgentHost {
   }
 
   private async *streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent> {
+    // One run writes a thread's checkpoints, whichever wire started it.
+    if (this.runs.isRunning(opts.threadId)) await this.runs.cancelAndWait(opts.threadId);
+    const target = await this.runTarget(input, opts);
+    yield* target.graph.streamProtocol(input, target.opts);
+  }
+
+  private async *streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk> {
+    const target = await this.runTarget(input, opts);
+    yield* target.graph.streamRun(input, target.opts);
+  }
+
+  /** The graph a run executes on, with the configurable keys that only select it removed. */
+  private async runTarget(
+    input: RunInput,
+    opts: RunOptions,
+  ): Promise<{ graph: LangGraphThreadGraph; opts: RunOptions }> {
     const requestedGraph = opts.configurable?.graph_id;
     const graphId =
       typeof requestedGraph === "string" && requestedGraph.length > 0
         ? requestedGraph
         : this.threadStore.get(opts.threadId)?.graphId;
-    if (graphId) {
-      yield* this.streamGraphRun(graphId, input, opts);
-      return;
-    }
+    if (graphId) return this.graphRunTarget(graphId, input, opts);
     const { agent, cleaned } = await this.resolveTurn(opts);
-    yield* agent.streamProtocol(input, cleaned);
+    return { graph: agent, opts: cleaned };
   }
 
   /**
@@ -1152,11 +1192,11 @@ export class AgentHost {
     };
   }
 
-  private async *streamGraphRun(
+  private async graphRunTarget(
     graphId: string,
     input: RunInput,
     opts: RunOptions,
-  ): AsyncIterable<ProtocolEvent> {
+  ): Promise<{ graph: LangGraphThreadGraph; opts: RunOptions }> {
     const thread = this.threadStore.get(opts.threadId);
     // A thread's checkpoints belong to one graph; another graph would misread them.
     if (thread && thread.graphId !== graphId) {
@@ -1185,7 +1225,7 @@ export class AgentHost {
       const { graph_id: _graphId, model: _model, ...rest } = opts.configurable;
       cleaned.configurable = rest;
     }
-    yield* graph.streamProtocol(input, cleaned);
+    return { graph, opts: cleaned };
   }
 
   /** The graph whose checkpoints a thread holds: its graph run, its agent, or the assistant. */
@@ -1206,7 +1246,7 @@ export class AgentHost {
 
   private async runSpec(threadId: string, graphId: string): Promise<GraphSpec> {
     const spec = await this.threadGraphSpec(threadId);
-    if (!spec) throw new Error(`Graph ${graphId} does not exist or does not parse.`);
+    if (!spec) throw new GraphSpecMissingError(graphId);
     return spec;
   }
 
@@ -1872,8 +1912,7 @@ export class AgentHost {
 
   private retireMcpClient(client: McpClientPool | undefined): void {
     if (!client || client === this.mcpClient) return;
-    const retirement = this.protocolRuns
-      .whenIdle()
+    const retirement = Promise.all([this.protocolRuns.whenIdle(), this.runs.whenIdle()])
       .then(() => client.close());
     this.mcpRetirements.add(retirement);
     void retirement
@@ -2460,8 +2499,8 @@ export class AgentHost {
     await this.warmup.catch(() => {});
     // Refuse new runs, abort in-flight ones, and drain them; run-end side effects
     // fire through the still-subscribed onEnd listener before we detach it.
-    await this.protocolRuns.shutdown();
-    this.protocolEndUnsub();
+    await Promise.all([this.protocolRuns.shutdown(), this.runs.shutdown()]);
+    this.runEndUnsub();
     // Run-end and pending-delete maintenance write through the app stores, so let
     // them settle before any store closes.
     await this.drainMaintenance();

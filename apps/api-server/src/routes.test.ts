@@ -9,7 +9,7 @@ import {
   parseLocalFolderBrowseRoots,
   resolveServerNetworkConfig,
 } from "./index.js";
-import type { AgentHost } from "./agent-host.js";
+import { GraphSpecMissingError, type AgentHost } from "./agent-host.js";
 
 function fakeHost(
   readiness: "warming" | "ready" | "failed" = "ready",
@@ -134,6 +134,10 @@ function fakeHost(
       isRunning: () => false,
       cancelAndWait: async () => ({ accepted: false, settled: false }),
       async *observe() {},
+    },
+    runs: {
+      isRunning: () => false,
+      get: () => undefined,
     },
   } as unknown as AgentHost;
   return host;
@@ -408,6 +412,25 @@ describe("api-server: checkpoint-shaped state surface", () => {
     const body = (await res.json()) as { thread_id: string; status: string };
     expect(body.thread_id).toMatch(/^thread_/);
     expect(body.status).toBe("idle");
+  });
+
+  it("answers 404 graph_missing, not 500, for a graph thread whose spec is gone", async () => {
+    const host = fakeHost();
+    Object.assign(host, {
+      threadGraph: async () => {
+        throw new GraphSpecMissingError("digest");
+      },
+    });
+    const app = buildApp(host);
+    for (const [method, path] of [
+      ["GET", "/threads/graph-thread/state"],
+      ["GET", "/threads/graph-thread/history"],
+      ["POST", "/threads/graph-thread/history"],
+    ] as const) {
+      const res = await app.request(path, { method, ...(method === "POST" ? { body: "{}" } : {}) });
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ error: "graph_missing" });
+    }
   });
 
   it("GET /threads/:id/state returns snake_case state", async () => {

@@ -7,7 +7,6 @@ import {
   dispatchProtocolCommand,
   graphRefusal,
   ProtocolCommandError,
-  toProtocolState,
 } from "./protocol-commands.js";
 import { readJsonObject } from "./request-body.js";
 import { streamSignal } from "./stream-signal.js";
@@ -115,22 +114,6 @@ export function protocolRoutes(host: AgentHost): Hono {
     }
   });
 
-  app.post("/threads/:thread_id/runs/:run_id/cancel", async (c) => {
-    // SDK stop() uses this REST route rather than run.stop. Matching runId keeps
-    // a delayed cancellation from aborting a replacement run on the same thread.
-    const runs = host.protocolRuns;
-    const threadId = c.req.param("thread_id");
-    const runId = c.req.param("run_id");
-    const result = await runs.cancelAndWait(threadId, runId);
-    if (result.accepted && !result.settled) {
-      return c.json(
-        { run_id: runId, status: "cancellation_pending", error: "run did not stop before the cancellation deadline" },
-        409,
-      );
-    }
-    return c.json({ run_id: runId, status: result.accepted ? "cancelled" : "no_run" });
-  });
-
   app.post("/threads/:thread_id/stream/events", async (c) => {
     const runs = host.protocolRuns;
     const threadId = c.req.param("thread_id");
@@ -170,13 +153,6 @@ export function protocolRoutes(host: AgentHost): Hono {
         clearInterval(heartbeat);
       }
     });
-  });
-
-  app.get("/threads/:thread_id/state", async (c) => {
-    await host.whenReady();
-    const threadId = c.req.param("thread_id");
-    const state = await (await host.threadGraph(threadId)).getState(threadId);
-    return c.json({ ...toProtocolState(state), running: host.protocolRuns.isRunning(threadId) });
   });
 
   return app;

@@ -72,10 +72,15 @@ frontend consumes them through the `@langchain/langgraph-sdk`
   `apps/api-server` (`agent-host.ts` is the assembly; `index.ts` serves it). The
   in-process run registry is `ProtocolRunManager` (`protocol-run-manager.ts` —
   buffers frames per run, fans out to observers with `since`-based replay,
-  cancels via `AbortSignal`); the SDK-facing wire is `routes-protocol.ts` (4
-  Agent-Protocol endpoints: `POST /threads/:id/commands`, `POST
-  /threads/:id/runs/:run_id/cancel` — what the SDK's `stop()` calls — `POST
-  /threads/:id/stream/events`, `GET /threads/:id/state`).
+  cancels via `AbortSignal`); the SDK-facing wire is 4 Agent-Protocol endpoints:
+  `POST /threads/:id/commands` and `POST /threads/:id/stream/events`
+  (`routes-protocol.ts`), `POST /threads/:id/runs/:run_id/cancel` — what the
+  SDK's `stop()` calls, in `routes-runs.ts` — and `GET /threads/:id/state`
+  (`routes-langgraph.ts`). Beside them,
+  `routes-runs.ts` serves `streamRun()` over the LangGraph standard runs wire
+  (`/threads/:id/runs[/stream]`, run join with `Last-Event-ID`, `/threads/:id/stream`)
+  from `RunManager` (`run-manager.ts`), whose detached runs buffer stream-mode
+  chunks under per-run SSE ids.
 - **Message/thread projection** (SDK projections → feed messages/cards): the
   pure helpers in `apps/web/src/projection` (`messages.ts` =
   `messagesToUI`/interrupt overlays/hydrate helpers, `thread-slice.ts` =

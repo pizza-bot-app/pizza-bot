@@ -25,6 +25,7 @@ import { threadRoutes } from "./routes-threads.js";
 import { pluginRoutes } from "./routes-plugins.js";
 import { statusRoutes } from "./routes-status.js";
 import { toolsRoutes } from "./routes-tools.js";
+import { runsRoutes } from "./routes-runs.js";
 import { protocolRoutes } from "./routes-protocol.js";
 import { attachmentRoutes } from "./routes-attachments.js";
 import { folderRoutes } from "./routes-folders.js";
@@ -237,6 +238,7 @@ export function buildApp(
   app.route("/", folderRoutes(host));
   app.route("/", todoRoutes(host));
   app.route("/", protocolRoutes(host));
+  app.route("/", runsRoutes(host));
   app.route("/", langGraphRoutes(host));
   app.route("/", graphRoutes(host));
   app.route(

@@ -25,6 +25,13 @@ export function toRunInput(body: unknown): RunInput {
   return { messages: [] };
 }
 
+const LANGCHAIN_ROLES: Record<string, NormalizedMessage["role"]> = {
+  human: "user",
+  ai: "assistant",
+  system: "system",
+  tool: "tool",
+};
+
 function userMessage(text: string): NormalizedMessage {
   return { id: "u_0", role: "user", parts: [{ type: "text", text }] };
 }
@@ -32,10 +39,14 @@ function userMessage(text: string): NormalizedMessage {
 function normalizeMessage(raw: unknown, i: number): NormalizedMessage {
   const m = (raw ?? {}) as Record<string, unknown>;
   const id = typeof m.id === "string" ? m.id : `m_${i}`;
-  const role = (m.role as NormalizedMessage["role"]) ?? "user";
+  const role = (m.role as NormalizedMessage["role"]) ?? LANGCHAIN_ROLES[String(m.type)] ?? "user";
   // Sanitize rich parts at the request boundary instead of accepting synthetic tool events.
   if (Array.isArray(m.parts)) {
     return { id, role, parts: m.parts.map(normalizePart).filter((p): p is MessagePart => p !== null) };
+  }
+  // LangChain message dicts, as the LangGraph SDK sends them, carry string or block content.
+  if (Array.isArray(m.content)) {
+    return { id, role, parts: m.content.map(normalizePart).filter((p): p is MessagePart => p?.type === "text") };
   }
   const content = typeof m.content === "string" ? m.content : "";
   return { id, role, parts: [{ type: "text", text: content }] };

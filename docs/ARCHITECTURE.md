@@ -460,7 +460,9 @@ cap, so a future provider adapter declares its own without touching the store.
 
 `apps/api-server` (Hono) is the remote harness. Its streaming surface is the
 **Agent-Protocol** wire the `@langchain/langgraph-sdk` transport speaks
-(`routes-protocol.ts`), four thread-centric endpoints:
+(`routes-protocol.ts`; the cancel route lives in `routes-runs.ts` and the state
+read in `routes-langgraph.ts`, since both wires share them), four thread-centric
+endpoints:
 
 - `POST /threads/:id/commands` — a `ProtocolCommand` (JSON). `run.start` returns
   a success envelope with `result.run_id` synchronously (or the SDK deadlocks
@@ -479,16 +481,35 @@ cap, so a future provider adapter declares its own without touching the store.
   watchdog so a half-open connection is re-established.
 - `GET /threads/:id/state` — checkpointed thread state for hydration.
 
+Beside it, `routes-runs.ts` serves `streamRun()` over the LangGraph **standard
+runs** wire the SDK's `StreamOrchestrator` speaks: `POST /threads/:id/runs/stream`
+and `POST /threads/:id/runs` (create), `GET /threads/:id/runs[/:run_id]`,
+`GET /threads/:id/runs/:run_id/stream` (join, with `Last-Event-ID`), the shared
+`POST …/runs/:run_id/cancel` (`wait=1` waits for the run to settle), and
+`GET /threads/:id/stream`, a thread's lifecycle events. SSE events are named
+`<mode>` or `<mode>|<namespace…>` (subgraph output, only when the run asked for
+`stream_subgraphs`), open with `metadata` and close with `end`; `messages` events
+carry the SDK's `[message, metadata]` tuple with messages written as their dicts.
+A resume is the standard `command: { resume: { [interruptId]: answer } }`, mapped
+to the runtime's `RunInput` command so `runInput()` validates it against the
+pending interrupt. A paused run ends `success` (the pause is its root
+`updates.__interrupt__`) and a cancelled one `interrupted`, as the SDK reads them.
+`multitask_strategy` defaults to `enqueue`; `interrupt`/`rollback` supersede the
+thread's unfinished runs (rollback deletes no checkpoints) and `reject` answers 409.
+A run started on either wire first stops the other wire's run on that thread.
+
 `routes-langgraph.ts` also exposes the checkpoint-shaped subset Pizza Bot needs:
-`POST /threads`, a state update, and `GET`/`POST` history queries (the state read
-is the `GET` above). `routes-threads.ts` adds `GET /threads/events`, the SSE
+`POST /threads`, the `GET` state read above, a state update, and `GET`/`POST`
+history queries. A graph thread whose spec is gone answers these with
+`404 graph_missing`, since nothing can compile the graph its checkpoints need. `routes-threads.ts` adds `GET /threads/events`, the SSE
 ready/heartbeat/changed stream that refreshes the inbox, plus
 `GET /threads/activity/events`, a cursor-based stream of durable terminal run
 outcomes used by desktop notifications. `routes-push.ts` registers Web Push
 subscriptions (`GET /push`, `PUT /push/subscription`, and `remove`/`test`
 under it). This is not the LangGraph Agent Server
-API: assistants, standard runs, stores, and crons are absent, and standard
-Agent Server clients are not a compatibility target. Platform routes provide
+API: assistants, stores, crons and stateless runs are absent, and the standard
+runs wire is held to what the SDK's `StreamOrchestrator` calls, not to every
+Agent Server client. Platform routes provide
 thread list/search/fork/PATCH/DELETE behavior plus folder CRUD, and `GET /ping`
 is the desktop-sidecar health probe.
 
@@ -501,6 +522,19 @@ drop the connection, and re-attach with `since` to get the buffered gap then
 live tail. Its `onEnd(...)` hook is where run-end side effects (§7, §10)
 subscribe.
 
+**`RunManager`** (`run-manager.ts`) is the standard wire's registry. Runs execute
+detached from any request, so a trigger run or a reloaded client can join one
+mid-stream. Each run buffers its chunks (serialized once) in a bounded ring under
+per-run ordinals, which are the SSE ids: `metadata` is id `0`, `Last-Event-ID: -1`
+replays from the start, no id reads only what comes next, and a cursor older than
+the ring re-sends `metadata`, which the SDK treats as a replay boundary that
+later `values` events repair. Ended runs stay joinable for two minutes (and the
+last ten per thread). Each thread also keeps a small lifecycle log with
+process-unique ids (`metadata` when a run starts and with `status: "run_done"`
+when it ends, `interrupts` when a resume answers one); a cursor it can't continue
+from opens with a `gap`, which tells the SDK to reload. Its `onEnd` feeds the same
+run-end bookkeeping as `ProtocolRunManager`'s.
+
 ---
 
 ## 7. Triggers
@@ -508,7 +542,8 @@ subscribe.
 `packages/core/src/trigger.ts` defines `TriggerDef` (cron | webhook); the
 `TriggerService` in `api-server` is the single scheduler owner — the API server
 process arms them, with no cross-process lease. Every trigger fires a run through a
-`RunLauncher` backed by the `ProtocolRunManager` (`protocol-run-launcher.ts`) and
+`RunLauncher` backed by the `ProtocolRunManager` (`protocol-run-launcher.ts`;
+`standardRunLauncher` launches onto `RunManager` instead) and
 is tracked by a durable `trigger_occurrences` row (pending → running →
 succeeded/failed/dead, or `waiting` while a run is paused for a person; the
 resumed run on the same thread closes it out, and a refused or cancelled resume

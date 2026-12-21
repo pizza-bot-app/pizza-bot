@@ -453,6 +453,55 @@ writeFileSync(
     ]);
   });
 
+  it("records a standard-wire run's pause like a protocol run's", async () => {
+    const maintenance = (
+      host as unknown as { runMaintenance: { reindexThread(threadId: string): Promise<void> } }
+    ).runMaintenance;
+    vi.spyOn(maintenance, "reindexThread").mockImplementation(async (threadId) => {
+      host.threadStore.ensure({ threadId });
+    });
+    (
+      host as unknown as {
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<unknown>;
+      }
+    ).streamRunReady = async function* () {
+      yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: "approval-1", value: {} }] } };
+    };
+
+    host.runs.start("standard-paused", { messages: [] });
+
+    await vi.waitFor(() => {
+      expect(host.threadStore.get("standard-paused")).toMatchObject({ unread: true, awaitingAction: true });
+    });
+    expect(host.threadActivity.listAfter(0)).toEqual([
+      expect.objectContaining({ threadId: "standard-paused", outcome: "interrupted" }),
+    ]);
+  });
+
+  it("lets a protocol run supersede a standard-wire run on the same thread", async () => {
+    let aborted = false;
+    let entered!: () => void;
+    const streaming = new Promise<void>((resolve) => (entered = resolve));
+    (
+      host as unknown as {
+        streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<unknown>;
+      }
+    ).streamRunReady = async function* (_input, opts) {
+      entered();
+      await new Promise<void>((resolve) => opts.signal?.addEventListener("abort", () => resolve(), { once: true }));
+      aborted = true;
+      yield* [];
+    };
+    host.runs.start("shared-thread", { messages: [] });
+    await streaming;
+
+    host.protocolRuns.start("shared-thread", { messages: [] });
+
+    await vi.waitFor(() => expect(host.runs.isRunning("shared-thread")).toBe(false));
+    expect(aborted).toBe(true);
+    await host.protocolRuns.cancelAndWait("shared-thread");
+  });
+
   it("keeps a thread in the Action filter when a run is cancelled while paused", async () => {
     const maintenance = (
       host as unknown as { runMaintenance: { onRunEnd(threadId: string): Promise<void> } }
