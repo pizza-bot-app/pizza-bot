@@ -139,6 +139,7 @@ function fakeHost(
       isRunning: () => false,
       get: () => undefined,
     },
+    isThreadRunning: () => false,
   } as unknown as AgentHost;
   return host;
 }
@@ -385,6 +386,25 @@ describe("api-server: network safety", () => {
     expect(res.headers.get("access-control-allow-headers")?.toLowerCase()).toContain(
       "authorization",
     );
+  });
+
+  it("lets an allowed cross-origin client rejoin a stream with Last-Event-ID and read where its run lives", async () => {
+    const app = buildApp(fakeHost(), { allowedOrigins: ["https://pizza.example"] });
+    const preflight = await app.request("/threads/t1/runs/r1/stream", {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://pizza.example",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "last-event-id",
+      },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-headers")?.toLowerCase()).toContain("last-event-id");
+
+    const res = await app.request("/threads/t1/runs/r1", { headers: { origin: "https://pizza.example" } });
+    const exposed = res.headers.get("access-control-expose-headers")?.toLowerCase() ?? "";
+    expect(exposed).toContain("content-location");
+    expect(exposed).toContain("location");
   });
 
   it("requires the configured bearer token except for health checks", async () => {

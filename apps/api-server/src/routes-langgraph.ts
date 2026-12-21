@@ -19,7 +19,7 @@ export function langGraphRoutes(host: AgentHost): Hono {
     const state = await graph.getState(threadId);
     return c.json({
       ...toProtocolState(state),
-      running: host.runs.isRunning(threadId) || host.protocolRuns.isRunning(threadId),
+      running: host.isThreadRunning(threadId),
     });
   });
 

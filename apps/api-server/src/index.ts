@@ -145,7 +145,9 @@ export function buildApp(
     "*",
     cors({
       origin: allowedOrigins,
-      allowHeaders: ["Authorization", "Content-Type", "X-Trigger-Secret"],
+      // The SDK sends Last-Event-ID to rejoin streams and reads where a created run lives.
+      allowHeaders: ["Authorization", "Content-Type", "X-Trigger-Secret", "Last-Event-ID"],
+      exposeHeaders: ["Content-Location", "Location"],
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     }),
   );

@@ -34,6 +34,7 @@ function harness(
       cancelAndWait: async () => ({ accepted: false, settled: false }),
     },
     threadStore: { get: (threadId: string) => threads[threadId] },
+    isThreadRunning: (threadId: string) => runs.isRunning(threadId),
     todoService: { holdsWork: () => opts.holdsWork ?? false },
     clearThreadAwaitingAction: async (threadId: string, answer: unknown) => {
       cleared.push([threadId, answer]);
@@ -260,6 +261,23 @@ describe("standard runs routes", () => {
     expect(await stale.json()).toMatchObject({ error: "work_thread" });
   });
 
+  it("rejects a run with multitask_strategy reject while one is in progress", async () => {
+    const release = latch();
+    const { app, client } = harness(async function* () {
+      await release.opened;
+      yield* [];
+    });
+    await client.runs.create("thread_r", "pizza-bot");
+    const res = await app.request("/threads/thread_r/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ multitask_strategy: "reject" }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "busy" });
+    release.open();
+  });
+
   it("answers unsupported stream modes with 422 so the SDK retries without them", async () => {
     const { app } = harness(chat);
     const res = await app.request("/threads/thread_g/runs/stream", {
@@ -287,7 +305,7 @@ describe("standard runs routes", () => {
     expect(order).toEqual([`start ${first.run_id}`, `end ${first.run_id}`, `start ${second.run_id}`, `end ${second.run_id}`]);
   });
 
-  it("lets a client join a trigger-started run from the thread stream", async () => {
+  it("lets a client join a run standardRunLauncher starts from the thread stream", async () => {
     const release = latch();
     const { client, runs } = harness(async function* () {
       yield { namespace: ["tools:t1"], mode: "values", data: { step: 1 } };
@@ -312,6 +330,21 @@ describe("standard runs routes", () => {
     const { app } = harness(chat);
     const res = await app.request("/threads/thread_v3/runs/run_x/cancel", { method: "POST" });
     expect(await res.json()).toEqual({ run_id: "run_x", status: "no_run" });
+  });
+
+  it("opens a run cancelled while queued with metadata before its end", async () => {
+    const release = latch();
+    const { client } = harness(async function* () {
+      await release.opened;
+      yield { namespace: [], mode: "values", data: {} };
+    });
+    await client.runs.create("thread_q", "pizza-bot");
+    const queued = await client.runs.create("thread_q", "pizza-bot");
+    await client.runs.cancel("thread_q", queued.run_id, true);
+    const events = await collect(client.runs.joinStream("thread_q", queued.run_id, { lastEventId: "-1" }));
+    expect(events.map((e) => e.event)).toEqual(["metadata", "end"]);
+    expect(events.at(-1)!.data).toMatchObject({ status: "interrupted" });
+    release.open();
   });
 
   it("answers 404 for a run it doesn't know", async () => {

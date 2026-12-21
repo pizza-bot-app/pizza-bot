@@ -203,6 +203,12 @@ export class ProtocolRunManager {
     return !!state && !state.done;
   }
 
+  /** Resolves once the thread's current run, if any, has settled. */
+  whenThreadSettled(threadId: string): Promise<void> {
+    const state = this.runs.get(threadId);
+    return state && !state.done ? state.settled : Promise.resolve();
+  }
+
   /** Resolves once every run that was active at the call boundary has settled. */
   async whenIdle(): Promise<void> {
     await Promise.all([...this.activeRuns].map((state) => state.settled));

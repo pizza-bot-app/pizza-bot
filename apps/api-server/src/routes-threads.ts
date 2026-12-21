@@ -287,7 +287,7 @@ export function threadRoutes(host: AgentHost): Hono {
     }
     await host.whenReady();
     // Forking an active thread could capture a partially-written model cycle.
-    if (host.protocolRuns.isRunning(sourceThreadId)) {
+    if (host.isThreadRunning(sourceThreadId)) {
       return c.json({ error: "cannot fork a thread while a run is active" }, 409);
     }
 

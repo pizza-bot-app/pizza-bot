@@ -100,7 +100,7 @@ export function graphRefusal(
   if (typeof requested === "string" && requested.length > 0 && requested !== threadGraphId) {
     return {
       error: "graph_mismatch",
-      message: `This thread does not run graph ${requested}; start a run with POST /graphs/:id/runs.`,
+      message: `This thread does not run graph ${requested}; start a graph run with POST /graphs/:id/runs or POST /plugins/:plugin/graphs/:id/runs.`,
     };
   }
   if (threadGraphId && command.method === "run.start" && "messages" in runStartInput(command.params)) {

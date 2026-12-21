@@ -34,12 +34,20 @@ export function runsRoutes(host: AgentHost): Hono {
     }
     const refusal = graphRunRefusal(request, thread?.graphId);
     if (refusal) return c.json(refusal, 409);
-    const busy = host.runs.isRunning(threadId) || host.protocolRuns.isRunning(threadId);
-    if (request.multitaskStrategy === "reject" && busy) {
+    if (request.multitaskStrategy === "reject" && host.isThreadRunning(threadId)) {
       return c.json({ error: "busy", message: `Thread ${threadId} already has a run in progress.` }, 409);
     }
-    // One run writes a thread's checkpoints, whichever wire started it.
-    if (host.protocolRuns.isRunning(threadId)) await host.protocolRuns.cancelAndWait(threadId);
+    // An enqueued run waits out the protocol run (RunManager's admission); a superseding one stops it first.
+    const supersedes = request.multitaskStrategy === "interrupt" || request.multitaskStrategy === "rollback";
+    if (supersedes && host.protocolRuns.isRunning(threadId)) {
+      const { accepted, settled } = await host.protocolRuns.cancelAndWait(threadId);
+      if (accepted && !settled) {
+        return c.json(
+          { error: "cancellation_pending", message: "The thread's run did not stop before the cancellation deadline." },
+          409,
+        );
+      }
+    }
     let run: RunRecord;
     try {
       run = host.runs.start(threadId, request.input, {

@@ -543,7 +543,9 @@ export class AgentHost {
     pushSend: PushSend | undefined,
   ) {
     this.protocolRuns = new ProtocolRunManager((input, opts) => this.streamProtocolReady(input, opts));
-    this.runs = new RunManager((input, opts) => this.streamRunReady(input, opts));
+    this.runs = new RunManager((input, opts) => this.streamRunReady(input, opts), {
+      admit: (threadId, signal) => this.afterProtocolRun(threadId, signal),
+    });
     // All app stores share one SQLite handle and one close owner.
     this.appDb = openAppDatabase(appDbPath, attachmentsDir || undefined);
     this.triggers = this.appDb.triggers;
@@ -588,8 +590,7 @@ export class AgentHost {
       triggers: this.triggers,
       scheduler: () => this.triggerService,
       // Until its end is recorded, a paused check-in has not yet marked its thread as waiting.
-      isRunning: (threadId) =>
-        this.protocolRuns.isRunning(threadId) || this.runs.isRunning(threadId) || this.endingRuns.has(threadId),
+      isRunning: (threadId) => this.isThreadRunning(threadId) || this.endingRuns.has(threadId),
       cancelRun: (threadId) => {
         this.protocolRuns.cancel(threadId);
         this.runs.cancel(threadId);
@@ -1134,9 +1135,32 @@ export class AgentHost {
     await this.initialMcpStartup;
   }
 
+  /** Whether either wire has a run pending or in progress on the thread. */
+  isThreadRunning(threadId: string): boolean {
+    return this.protocolRuns.isRunning(threadId) || this.runs.isRunning(threadId);
+  }
+
+  /**
+   * One run writes a thread's checkpoints, whichever wire started it. A standard run
+   * waits out the thread's protocol run; a protocol run supersedes standard runs, and
+   * any standard run created meanwhile waits for it here.
+   */
+  private async afterProtocolRun(threadId: string, signal: AbortSignal): Promise<void> {
+    while (this.protocolRuns.isRunning(threadId) && !signal.aborted) {
+      await Promise.race([
+        this.protocolRuns.whenThreadSettled(threadId),
+        new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+      ]);
+    }
+  }
+
   private async *streamProtocolReady(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent> {
-    // One run writes a thread's checkpoints, whichever wire started it.
-    if (this.runs.isRunning(opts.threadId)) await this.runs.cancelAndWait(opts.threadId);
+    if (this.runs.isRunning(opts.threadId)) {
+      const { accepted, settled } = await this.runs.cancelAndWait(opts.threadId);
+      if (accepted && !settled) {
+        throw new Error("The thread's previous run did not stop before the cancellation deadline; try again.");
+      }
+    }
     const target = await this.runTarget(input, opts);
     yield* target.graph.streamProtocol(input, target.opts);
   }

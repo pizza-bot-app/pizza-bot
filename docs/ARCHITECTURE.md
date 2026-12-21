@@ -496,7 +496,11 @@ pending interrupt. A paused run ends `success` (the pause is its root
 `updates.__interrupt__`) and a cancelled one `interrupted`, as the SDK reads them.
 `multitask_strategy` defaults to `enqueue`; `interrupt`/`rollback` supersede the
 thread's unfinished runs (rollback deletes no checkpoints) and `reject` answers 409.
-A run started on either wire first stops the other wire's run on that thread.
+One run writes a thread at a time across both wires: an enqueued standard run waits
+for the thread's v3 run, a superseding one cancels it, and a v3 run cancels the
+thread's standard runs. If the old run outlives its cancellation deadline the new
+one does not start (`409 cancellation_pending` on the standard wire, a failed run
+on v3).
 
 `routes-langgraph.ts` also exposes the checkpoint-shaped subset Pizza Bot needs:
 `POST /threads`, the `GET` state read above, a state update, and `GET`/`POST`

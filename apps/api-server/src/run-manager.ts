@@ -15,6 +15,9 @@ export interface RunChunk {
 
 export type StreamRunFn = (input: RunInput, opts: RunOptions) => AsyncIterable<RunChunk>;
 
+/** Resolves when the run may write the thread's checkpoints; the signal aborts if it is cancelled meanwhile. */
+export type RunAdmission = (threadId: string, signal: AbortSignal) => Promise<void>;
+
 export type MultitaskStrategy = "reject" | "interrupt" | "rollback" | "enqueue";
 
 /** The SDK's `RunStatus`: a run that paused for input ended `success`; a cancelled one is `interrupted`. */
@@ -130,12 +133,15 @@ export class RunManager {
     (err, v) => `[run-manager] end listener threw (thread=${v.threadId}): ${classifyError(err)}`,
   );
 
+  private readonly admit: RunAdmission;
+
   constructor(
     private readonly streamFn: StreamRunFn,
-    opts: { bufferCap?: number; evictAfterMs?: number } = {},
+    opts: { bufferCap?: number; evictAfterMs?: number; admit?: RunAdmission } = {},
   ) {
     this.cap = opts.bufferCap ?? DEFAULT_BUFFER_CAP;
     this.evictAfterMs = opts.evictAfterMs ?? DEFAULT_EVICT_AFTER_MS;
+    this.admit = opts.admit ?? (async () => {});
   }
 
   start(threadId: string, input: RunInput, opts: StartRunOptions = {}): RunRecord {
@@ -193,8 +199,13 @@ export class RunManager {
     const priors = unfinished.map((prior) => prior.settled);
     void withLogContext({ threadId, runId }, async () => {
       // One run writes a thread's checkpoints at a time, whichever strategy queued it.
-      await Promise.all(priors);
+      // A run cancelled while queued never writes, so it ends without waiting its turn.
+      await Promise.race([Promise.all(priors), aborted(run.abort.signal)]);
+      if (!run.abort.signal.aborted) await this.admit(threadId, run.abort.signal);
       if (run.abort.signal.aborted) {
+        // A joiner still sees the run open before it ends.
+        run.started = startedEvent(run);
+        run.nextOrdinal = 1;
         this.finish(run, "cancelled");
         return;
       }
@@ -359,10 +370,9 @@ export class RunManager {
   private async pump(run: ManagedRun, input: RunInput, opts: RunOptions): Promise<void> {
     run.status = "running";
     run.updatedAt = new Date();
-    const startedData = JSON.stringify({ run_id: run.runId, attempt: 1 });
-    run.started = { id: "0", event: "metadata", namespace: [], data: startedData };
+    run.started = startedEvent(run);
     run.nextOrdinal = 1;
-    this.publish(run.threadId, "metadata", startedData);
+    this.publish(run.threadId, "metadata", run.started.data);
     if ("command" in input) {
       this.publish(run.threadId, "interrupts", JSON.stringify({ run_id: run.runId, answered: [input.command.interruptId] }));
     }
@@ -480,6 +490,10 @@ export class RunManager {
   }
 }
 
+function startedEvent(run: ManagedRun): RunEvent {
+  return { id: "0", event: "metadata", namespace: [], data: JSON.stringify({ run_id: run.runId, attempt: 1 }) };
+}
+
 function toRecord(run: ManagedRun): RunRecord {
   return {
     run_id: run.runId,
@@ -556,6 +570,13 @@ function serializeError(error: unknown): Record<string, unknown> {
     };
   }
   return { error: "Error", message: JSON.stringify(error), code: classifyError(error) };
+}
+
+function aborted(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener("abort", () => resolve(), { once: true });
+  });
 }
 
 function waitOn(waiters: Set<() => void>, signal?: AbortSignal): Promise<void> {
