@@ -7,7 +7,7 @@ import type {
   ToolCatalogInfo,
   AgentMemory,
 } from "@/api-client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Bot } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
 import { AgentEditor } from "./AgentEditor.js";
@@ -36,6 +36,8 @@ export interface AgentsModuleProps {
   onGetDefinition: (id: string) => Promise<AgentDefinition | undefined>;
   onGenerate: (prompt: string) => Promise<AgentDraft>;
   onOpenPlugin?: (pluginName: string) => void;
+  /** Opens on a new agent that starts with these tool refs. */
+  newAgentTools?: readonly string[];
   /** Starts a new conversation with the agent. */
   onMessage?: (id: string) => void;
   /** The Todos each agent owns. */
@@ -72,6 +74,7 @@ export function AgentsModule(props: AgentsModuleProps) {
     <ResourceModule
       items={catalog}
       getId={(a) => a.id}
+      startNew={props.newAgentTools !== undefined}
       icon={<Bot size={18} />}
       emptyIcon={<Bot size={40} strokeWidth={1} />}
       title={L.agentsSection}
@@ -129,6 +132,7 @@ function AgentDetail({
   onGetDefinition,
   onGenerate,
   onOpenPlugin,
+  newAgentTools,
   onMessage,
   todosFor,
   onOpenTodo,
@@ -136,6 +140,11 @@ function AgentDetail({
   onSaveMemory,
 }: ResourceDetailArgs<AgentEntry> & AgentsModuleProps) {
   const [savedRevision, setSavedRevision] = useState(0);
+  const [seedTools, setSeedTools] = useState(newAgentTools);
+  // The seed fills only the first new-agent editor; a later New Agent starts empty.
+  useEffect(() => {
+    if (selection?.mode !== "new") setSeedTools(undefined);
+  }, [selection]);
   const definition = useKeyedDoc(
     selected && selection?.mode !== "new" ? selected.id : null,
     onGetDefinition,
@@ -176,7 +185,11 @@ function AgentDetail({
   const editorProps = { tools, models, skills, onSave: handleSave, onGenerate };
 
   if (selection?.mode === "new") {
-    return <AgentEditor key="new" agent={null} {...editorProps} onCancel={() => setSelection(null)} />;
+    return <AgentEditor
+        key="new"
+        agent={null}
+        {...(seedTools ? { initialTools: seedTools } : {})}
+        {...editorProps} onCancel={() => setSelection(null)} />;
   }
   if (!selected) return null;
 

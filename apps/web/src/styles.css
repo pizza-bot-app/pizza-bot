@@ -1668,6 +1668,7 @@ button.sidebar-folder-row:hover,
 }
 .resource-card-link:hover { color: var(--brand-hover); text-decoration: underline; }
 .resource-card-empty { font-size: 13px; color: var(--dim); margin: 12px 0 0; }
+.mcp-dependents-create { margin-top: 10px; }
 .resource-card-prompts, .resource-card-schedules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .resource-card-prompt { display: flex; flex-direction: column; gap: 2px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
 .resource-card-prompt-label { font-size: 13px; font-weight: 600; }

@@ -145,6 +145,19 @@ agent or skill can replace a Plugin or Built-in one with the same id without
 modifying the original; removing the customization reveals the original again. The Built-in **Pizza Bot Guide** can explain
 features, suggest workflows, help with setup, and point to project documentation.
 
+Pizza Bot itself holds no MCP tools. It delegates with `task()` to an agent, and
+that agent can call only the tools its `tools:` list declares. A connected MCP
+server that no agent lists is never called. Its card shows **Create an agent
+with these tools** for that case.
+
+```mermaid
+flowchart LR
+  you([You]) --> pb[Pizza Bot]
+  pb -- "task()" --> agent["Agent<br/>tools: mcp:github:*"]
+  agent --> mcp[(github MCP server)]
+  pb -. no MCP tools .-x mcp
+```
+
 See [Extending Pizza Bot](docs/EXTENDING.md) for configuration, environment
 references, skill authoring, approval gates, and plugin installation.
 

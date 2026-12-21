@@ -167,4 +167,34 @@ describe("AgentEditor", () => {
     expect(html).toMatch(/<option value="email">Email<\/option>/);
     expect(html).not.toMatch(/<option value="calendar">/);
   });
+
+  it("starts a new agent with the tools it was opened for", () => {
+    const html = renderToStaticMarkup(
+      <HotkeyProvider>
+      <AppToastProvider>
+        <AgentEditor
+          agent={null}
+          initialTools={["mcp:fs:*"]}
+          tools={{
+            builtins: [],
+            servers: [
+              {
+                server: "fs",
+                wildcard: "mcp:fs:*",
+                tools: ["read_file", "list_directory"].map((name) => ({ ref: `mcp:fs:${name}`, name })),
+              },
+            ],
+          }}
+          models={{ models: [] }}
+          skills={{ skills: [] }}
+          onSave={vi.fn()}
+          onGenerate={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      </AppToastProvider>
+      </HotkeyProvider>,
+    );
+
+    expect(html).toMatch(/<code>All tools<\/code><span class="tool-source">fs<\/span><span class="tool-chip-count">2 tools<\/span>/);
+  });
 });

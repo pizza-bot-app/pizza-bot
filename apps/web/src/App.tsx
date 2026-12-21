@@ -187,6 +187,15 @@ export function App() {
     setTodoFocus((prev) => ({ id: todoId, token: (prev?.token ?? 0) + 1 }));
     setView("todos");
   }, []);
+  const [newAgentSeed, setNewAgentSeed] = useState<{ tools: string[]; token: number } | null>(null);
+  const createAgentForMcpServer = useCallback((serverId: string) => {
+    setNewAgentSeed((prev) => ({ tools: [`mcp:${serverId}:*`], token: (prev?.token ?? 0) + 1 }));
+    setView("agents");
+  }, []);
+  // The seed opens the editor once; returning to Agents later shows the list.
+  useEffect(() => {
+    if (view !== "agents") setNewAgentSeed(null);
+  }, [view]);
   const [graphFocus, setGraphFocus] = useState<{ id: string; token: number } | null>(null);
   const openGraph = useCallback((graphId: string) => {
     setGraphFocus((prev) => ({ id: graphId, token: (prev?.token ?? 0) + 1 }));
@@ -882,6 +891,8 @@ export function App() {
           ) : view === "agents" ? (
             <div className="module-hub">
               <AgentsModule
+                key={newAgentSeed?.token ?? 0}
+                {...(newAgentSeed ? { newAgentTools: newAgentSeed.tools } : {})}
                 agents={agentsAdmin.agents}
                 tools={agentsAdmin.tools}
                 models={selectableModels}
@@ -936,6 +947,7 @@ export function App() {
                 onGetDoc={mcpAdmin.getDoc}
                 onGetTools={mcpAdmin.getTools}
                 onOpenPlugin={openPlugin}
+                onCreateAgent={createAgentForMcpServer}
               />
             </div>
           ) : view === "plugins" ? (

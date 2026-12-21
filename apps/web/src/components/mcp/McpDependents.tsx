@@ -1,11 +1,14 @@
 import type { McpServerRow } from "@/api-client";
-import { Bot, LockKeyhole } from "lucide-react";
+import { Bot, LockKeyhole, Plus } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
 
 export function McpDependents({
   agents,
+  onCreateAgent,
 }: {
   agents: McpServerRow["dependentAgents"];
+  /** Opens a new agent with this server's tools granted. */
+  onCreateAgent?: () => void;
 }) {
   return (
     <section className="resource-card-section mcp-dependents">
@@ -13,10 +16,17 @@ export function McpDependents({
         <Bot size={14} /> Required by agents
       </h3>
       {agents.length === 0 ? (
-        <p className="resource-card-empty">
-          No agent uses this server’s tools yet. The assistant calls MCP tools only through an agent
-          that lists them, so add one to put this server to work.
-        </p>
+        <>
+          <p className="resource-card-empty">
+            No agent uses this server’s tools yet. The assistant calls MCP tools only through an agent
+            that lists them, so add one to put this server to work.
+          </p>
+          {onCreateAgent && (
+            <button type="button" className="btn-secondary mcp-dependents-create" onClick={onCreateAgent}>
+              <Plus size={14} /> Create an agent with these tools
+            </button>
+          )}
+        </>
       ) : (
         <ul className="mcp-dependent-list">
           {agents.map((agent) => (
