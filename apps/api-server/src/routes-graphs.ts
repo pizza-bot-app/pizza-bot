@@ -45,6 +45,22 @@ export function graphRoutes(host: AgentHost): Hono {
     }
   });
 
+  // Create-only, unlike PUT, so a copy made from a stale listing never replaces a graph.
+  app.post("/graphs", async (c) => {
+    const body: unknown = await c.req.json().catch(() => undefined);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return c.json({ error: "invalid", detail: ["body must be a graph spec object"] }, 400);
+    }
+    const id = (body as { id?: unknown }).id;
+    if (typeof id === "string" && parseGraphRef(id)?.source === "plugin") return c.json(READ_ONLY, 400);
+    const parsed = parseGraphSpec(body);
+    if (!parsed.ok) return c.json({ error: "invalid", detail: parsed.errors }, 400);
+    if (!(await host.graphRegistry.create(parsed.spec))) {
+      return c.json({ error: "exists", detail: `A graph named ${parsed.spec.id} already exists.` }, 409);
+    }
+    return c.json(parsed.spec, 201);
+  });
+
   app.get("/graphs/:id", async (c) => {
     const spec = await host.graphRegistry.get(c.req.param("id"));
     return spec ? c.json(spec) : c.json({ error: "not_found" }, 404);
@@ -77,9 +93,15 @@ export function graphRoutes(host: AgentHost): Hono {
       : c.json({ error: "not_found" }, 404);
   });
 
+  // Plugin graphs answer only under /plugins/:plugin/graphs, so a flat route never takes a qualified id.
+  const userGraph = (c: Context) => {
+    const id = c.req.param("id")!;
+    return parseGraphRef(id)?.source === "user" ? id : undefined;
+  };
+
   app.get("/graphs/:id/runs", (c) => {
-    const id = c.req.param("id");
-    return c.json(host.threadStore.listByGraph(id));
+    const id = userGraph(c);
+    return id ? c.json(host.threadStore.listByGraph(id)) : c.json({ error: "not_found" }, 404);
   });
 
   app.get("/threads/:thread_id/graph", async (c) => {
@@ -87,7 +109,10 @@ export function graphRoutes(host: AgentHost): Hono {
     return spec ? c.json(spec) : c.json({ error: "not_found" }, 404);
   });
 
-  app.post("/graphs/:id/runs", (c) => startRun(c, c.req.param("id")));
+  app.post("/graphs/:id/runs", (c) => {
+    const id = userGraph(c);
+    return id ? startRun(c, id) : c.json({ error: "not_found" }, 404);
+  });
 
   // Plugin graphs get their own prefix so a qualified id never travels as `%2F`.
   const pluginGraph = (c: Context) => pluginGraphId(c.req.param("plugin")!, c.req.param("id")!);

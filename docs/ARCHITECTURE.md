@@ -741,8 +741,10 @@ using a supported subset of the Claude Code plugin format:
   no `/`. `GraphCatalog` (api-server) resolves either form for triggers, threads,
   and runs; `GET /graphs` lists both with their `source`. Plugin graphs are
   served read-only under `/plugins/:plugin/graphs/:id[/runs]`, so a qualified id
-  never travels as `%2F`, and the web Duplicate action saves an editable user
-  copy. A trigger whose plugin graph disappears stays editable; its runs fail
+  never travels as `%2F`; the flat `/graphs/:id/runs` routes take only flat ids.
+  The web Duplicate action saves an editable user copy with create-only
+  `POST /graphs` (`409 exists` when the id is taken, then it tries the next free
+  id), so a stale listing can never replace a user graph. A trigger whose plugin graph disappears stays editable; its runs fail
   until it points at a graph that exists, and earlier runs keep their pinned spec.
 - **Skills** — `SKILL.md` bundles are playbooks agents read on demand.
   **Three sources** feed one catalog: built-in skills under the repo/package

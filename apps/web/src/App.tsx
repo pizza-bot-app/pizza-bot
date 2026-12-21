@@ -844,6 +844,7 @@ export function App() {
                 defaultTimezone={serverStatus?.timezone}
                 triggers={triggers.triggers}
                 graphs={graphs.listing.graphs}
+                graphsLoaded={graphs.loaded}
                 agents={catalogAgents}
                 onOpenGraph={openGraph}
                 loading={triggers.loading}
@@ -862,6 +863,7 @@ export function App() {
                 listing={graphs.listing}
                 onOpenRun={onOpenGraphRun}
                 onSave={graphs.save}
+                onCreate={graphs.create}
                 onDelete={graphs.remove}
                 onGenerate={graphs.generate}
                 onOpenPlugin={openPlugin}

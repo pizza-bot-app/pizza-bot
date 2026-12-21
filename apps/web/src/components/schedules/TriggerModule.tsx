@@ -28,6 +28,8 @@ export interface TriggerModuleProps {
   defaultTimezone?: string;
   triggers: TriggerDef[];
   graphs: GraphSpec[];
+  /** False until the graph list first loads, so an empty list is not read as every graph gone. */
+  graphsLoaded?: boolean;
   agents: readonly AgentCatalogEntryInfo[];
   onOpenGraph: (graphId: string) => void;
   loading: boolean;
@@ -53,6 +55,7 @@ export function TriggerModule({
   defaultTimezone,
   triggers,
   graphs,
+  graphsLoaded = true,
   agents,
   onOpenGraph,
   loading,
@@ -190,6 +193,7 @@ export function TriggerModule({
           apiBase={apiBase}
           defaultTimezone={defaultTimezone}
           graphs={graphs}
+          graphsLoaded={graphsLoaded}
           agents={agents}
           revealedSecret={revealedSecret}
           setRevealedSecret={setRevealedSecret}
@@ -214,6 +218,7 @@ function TriggerDetail({
   apiBase,
   defaultTimezone,
   graphs,
+  graphsLoaded,
   agents,
   revealedSecret,
   setRevealedSecret,
@@ -228,6 +233,7 @@ function TriggerDetail({
   apiBase: string;
   defaultTimezone?: string;
   graphs: GraphSpec[];
+  graphsLoaded: boolean;
   agents: readonly AgentCatalogEntryInfo[];
   revealedSecret: { id: string; secret: string } | null;
   setRevealedSecret: (next: { id: string; secret: string } | null) => void;
@@ -273,6 +279,7 @@ function TriggerDetail({
         defaultTimezone={defaultTimezone}
         revealedWebhookSecret={revealedWebhookSecret}
         graphs={graphs}
+        graphsLoaded={graphsLoaded}
         agents={agents}
         onOpenGraph={onOpenGraph}
         onEnabledChange={async (enabled) => {
@@ -292,6 +299,7 @@ function TriggerDetail({
         kind={kind}
         defaultTimezone={defaultTimezone}
         graphs={graphs}
+        graphsLoaded={graphsLoaded}
         agents={agents}
         trigger={selection.mode === "edit" ? selectedTrigger : null}
         onSave={handleSave}

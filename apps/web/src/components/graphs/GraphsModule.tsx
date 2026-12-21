@@ -11,7 +11,7 @@ import { useAppToast } from "../AppToast.js";
 import { L } from "../../lexicon.js";
 import { GraphCanvas } from "./GraphCanvas.js";
 import { GraphEditor } from "./GraphEditor.js";
-import { duplicateGraph, graphSpecOf } from "./graph-editor.js";
+import { graphSpecOf, saveDuplicate } from "./graph-editor.js";
 
 const RUNS_POLL_MS = 5_000;
 
@@ -26,6 +26,7 @@ export function GraphsModule({
   focusId,
   onOpenRun,
   onSave,
+  onCreate,
   onDelete,
   onGenerate,
   onOpenPlugin,
@@ -35,6 +36,8 @@ export function GraphsModule({
   focusId?: string;
   onOpenRun: (run: ThreadInfo) => void;
   onSave: (spec: GraphSpec) => Promise<unknown>;
+  /** Refuses an id a graph already holds, rather than replacing it. */
+  onCreate: (spec: GraphSpec) => Promise<unknown>;
   onDelete: (id: string) => Promise<unknown>;
   onGenerate: (prompt: string) => Promise<GraphDraft>;
   onOpenPlugin?: (pluginName: string) => void;
@@ -109,7 +112,10 @@ export function GraphsModule({
               key="new"
               graph={null}
               takenIds={takenIds}
-              onSave={save}
+              onSave={async (spec) => {
+                await onCreate(spec);
+                setSelection({ mode: "view", id: spec.id });
+              }}
               onGenerate={onGenerate}
               onCancel={() => setSelection(null)}
             />
@@ -150,9 +156,9 @@ export function GraphsModule({
             onOpenRun={onOpenRun}
             onEdit={() => setSelection({ mode: "edit", id: selected.id })}
             onDuplicate={async () => {
-              const copy = duplicateGraph(selected, takenIds);
+              let copy: GraphSpec;
               try {
-                await onSave(copy);
+                copy = await saveDuplicate(selected, takenIds, onCreate);
               } catch (e) {
                 notify({ title: "Could not duplicate graph", description: errorMessage(e), tone: "error" });
                 return;

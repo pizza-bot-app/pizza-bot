@@ -43,7 +43,7 @@ function parsePluginGraph(localId: string, text: string): GraphSpec {
   } catch (error) {
     throw new Error(`invalid JSON: ${(error as Error).message}`, { cause: error });
   }
-  const parsed = parseGraphSpec(raw && typeof raw === "object" ? { id: localId, ...raw } : raw);
+  const parsed = parseGraphSpec(raw && typeof raw === "object" && !Array.isArray(raw) ? { id: localId, ...raw } : raw);
   if (!parsed.ok) throw new Error(parsed.errors.join("; "));
   if (parsed.spec.id !== localId) throw new Error(`id "${parsed.spec.id}" does not match the file name`);
   return parsed.spec;

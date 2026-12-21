@@ -21,6 +21,8 @@ export interface ScheduleEditorProps {
   kind: Extract<TriggerKind, "cron" | "webhook">;
   defaultTimezone?: string;
   graphs: GraphSpec[];
+  /** False until the graph list first loads, so an empty list is not read as every graph gone. */
+  graphsLoaded?: boolean;
   agents: readonly AgentCatalogEntryInfo[];
   trigger: TriggerDef | null;
   onSave: (patch: Partial<TriggerDef>) => Promise<void>;
@@ -40,6 +42,7 @@ export function ScheduleEditor({
   kind,
   defaultTimezone,
   graphs,
+  graphsLoaded = true,
   agents,
   trigger,
   onSave,
@@ -77,9 +80,8 @@ export function ScheduleEditor({
   const cronValid = useMemo(() => (kind === "cron" ? parseCron(cron) !== null : true), [kind, cron]);
   const effectiveTimezone = trigger?.timezone ?? defaultTimezone;
   const runsGraph = target === "graph";
-  // An empty list may still be loading, so only a loaded list marks the graph missing.
   const missingGraph =
-    runsGraph && graphId !== "" && graphs.length > 0 && !graphs.some((g) => g.id === graphId);
+    runsGraph && graphId !== "" && graphsLoaded && !graphs.some((g) => g.id === graphId);
   const agentOptions = useMemo(() => {
     const options = recipientOptions(agents, PIZZA_BOT_AGENT.name);
     // A saved agent that is gone or off stays selectable so editing other fields keeps it.
@@ -243,10 +245,10 @@ export function ScheduleEditor({
               ))}
             </select>
             <span className={`field-hint${graphValid && !missingGraph ? "" : " error"}`}>
-              {graphs.length === 0
-                ? <>No graphs yet. Add one with <code>PUT /graphs/&lt;id&gt;</code>.</>
-                : missingGraph
-                  ? `This graph is unavailable because ${missingGraphReason(graphId)}. Choose another one.`
+              {missingGraph
+                ? `This graph is unavailable because ${missingGraphReason(graphId)}. Choose another one.`
+                : graphs.length === 0
+                  ? <>No graphs yet. Add one with <code>PUT /graphs/&lt;id&gt;</code>.</>
                   : !graphValid
                     ? "Choose the graph this runs."
                     : kind === "cron"

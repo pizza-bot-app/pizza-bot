@@ -370,9 +370,12 @@ export function useGraphs(client: ApiClient, intervalMs = 5_000, enabled = true)
     enabled,
   );
   const save = refreshAfter((spec: GraphSpec) => client.saveGraph(spec), refresh);
+  const create = refreshAfter((spec: GraphSpec) => client.createGraph(spec), refresh);
   const remove = refreshAfter((id: string) => client.deleteGraph(id), refresh);
   const generate = useCallback((prompt: string) => client.generateGraph(prompt), [client]);
-  return { listing, loading, refresh, save, remove, generate };
+  // Only a successful load replaces the placeholder, so an empty loaded list is distinguishable.
+  const loaded = listing !== EMPTY_GRAPH_LISTING;
+  return { listing, loaded, loading, refresh, save, create, remove, generate };
 }
 
 const EMPTY_GRAPH_LISTING: GraphListing = { graphs: [], invalid: [] };

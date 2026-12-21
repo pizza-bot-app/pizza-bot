@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { GraphSpec } from "@pizza-bot/core";
 import { AppToastProvider } from "../AppToast.js";
 import { GraphEditor } from "./GraphEditor.js";
-import { checkGraphText, duplicateGraph, formatGraphJson, graphSpecOf } from "./graph-editor.js";
+import { ApiError } from "@/api-client";
+import { checkGraphText, duplicateGraph, formatGraphJson, graphSpecOf, saveDuplicate } from "./graph-editor.js";
 
 const spec: GraphSpec = {
   version: 1,
@@ -29,6 +30,36 @@ describe("duplicateGraph", () => {
   it("picks a free id when the local id is taken", () => {
     expect(duplicateGraph(triage, new Set(["triage"])).id).toBe("triage-copy");
     expect(duplicateGraph(triage, new Set(["triage", "triage-copy"])).id).toBe("triage-copy-2");
+  });
+
+  it("moves to the next free id when the server already holds one the listing missed", async () => {
+    const stored = new Set(["triage"]);
+    const create = vi.fn(async (copy: GraphSpec) => {
+      if (stored.has(copy.id)) throw new ApiError("create graph", 409, "Conflict", "a graph named it already exists", "exists");
+      stored.add(copy.id);
+    });
+    expect((await saveDuplicate(triage, none, create)).id).toBe("triage-copy");
+    expect((await saveDuplicate(triage, none, create)).id).toBe("triage-copy-2");
+    expect(create).toHaveBeenCalledTimes(5);
+  });
+
+  it("gives two concurrent copies different ids", async () => {
+    const stored = new Set<string>();
+    const create = async (copy: GraphSpec) => {
+      await Promise.resolve();
+      if (stored.has(copy.id)) throw new ApiError("create graph", 409, "Conflict");
+      stored.add(copy.id);
+    };
+    const [a, b] = await Promise.all([saveDuplicate(triage, none, create), saveDuplicate(triage, none, create)]);
+    expect(new Set([a.id, b.id])).toEqual(new Set(["triage", "triage-copy"]));
+  });
+
+  it("reports a failure that is not an id conflict", async () => {
+    const create = vi.fn(async () => {
+      throw new ApiError("create graph", 400, "Bad Request", "invalid");
+    });
+    await expect(saveDuplicate(triage, none, create)).rejects.toMatchObject({ status: 400 });
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it("strips listing provenance from a spec", () => {

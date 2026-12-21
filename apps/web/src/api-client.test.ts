@@ -810,9 +810,27 @@ describe("ApiClient", () => {
     await client.listGraphRuns("digest");
     expect(urls).toEqual(["http://x/plugins/mail-tools/graphs/triage/runs", "http://x/graphs/digest/runs"]);
     expect(graphPath("mail-tools/triage")).toBe("/plugins/mail-tools/graphs/triage");
-    await expect(client.saveGraph({ id: "mail-tools/triage", name: "T", nodes: [], edges: [] })).rejects.toThrow(/read-only/);
+    await expect(client.saveGraph({ version: 1, id: "mail-tools/triage", name: "T", nodes: [], edges: [] })).rejects.toThrow(/read-only/);
     await expect(client.deleteGraph("mail-tools/triage")).rejects.toThrow(/read-only/);
     expect(urls).toHaveLength(2);
+  });
+
+  it("asks the server to create a graph without replacing one", async () => {
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async (url: string, init: RequestInit) => {
+        requests.push({ url, init });
+        return new Response(JSON.stringify({ error: "exists", detail: "a graph named g already exists" }), { status: 409 });
+      }) as unknown as typeof fetch,
+    });
+    const error = await client
+      .createGraph({ version: 1, id: "g", name: "G", nodes: [], edges: [] })
+      .catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ status: 409 });
+    expect(requests[0]).toMatchObject({ url: "http://x/graphs", init: { method: "POST" } });
+    await expect(client.createGraph({ version: 1, id: "mail-tools/triage", name: "T", nodes: [], edges: [] })).rejects.toThrow(/read-only/);
+    expect(requests).toHaveLength(1);
   });
 
   it("joins a list of validation problems into one detail", async () => {

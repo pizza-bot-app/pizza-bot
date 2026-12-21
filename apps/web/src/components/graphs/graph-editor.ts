@@ -1,4 +1,5 @@
 import { GRAPH_ID_PATTERN, parseGraphRef, parseGraphSpec, type GraphSpec, type ListedGraph } from "@pizza-bot/core";
+import { ApiError } from "@/api-client";
 
 export interface GraphTextCheck {
   spec: GraphSpec | null;
@@ -50,4 +51,28 @@ export function duplicateGraph(graph: ListedGraph, takenIds: ReadonlySet<string>
   let id = base;
   for (let n = 1; takenIds.has(id) || !GRAPH_ID_PATTERN.test(id); n++) id = `${base}-copy${n > 1 ? `-${n}` : ""}`;
   return { ...graphSpecOf(graph), id, name: `${graph.name} (copy)`.slice(0, 120) };
+}
+
+const DUPLICATE_ATTEMPTS = 20;
+
+/**
+ * Saves a copy create-only, moving to the next free id when the server reports
+ * one taken, since the listing the ids came from may be stale.
+ */
+export async function saveDuplicate(
+  graph: ListedGraph,
+  takenIds: ReadonlySet<string>,
+  create: (spec: GraphSpec) => Promise<unknown>,
+): Promise<GraphSpec> {
+  const taken = new Set(takenIds);
+  for (let attempt = 1; ; attempt++) {
+    const copy = duplicateGraph(graph, taken);
+    try {
+      await create(copy);
+      return copy;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 409) || attempt >= DUPLICATE_ATTEMPTS) throw error;
+      taken.add(copy.id);
+    }
+  }
 }

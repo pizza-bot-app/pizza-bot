@@ -541,6 +541,12 @@ export class ApiClient {
     return this.json("save graph", userGraphPath(spec.id), { method: "PUT", body: spec });
   }
 
+  /** Saves only under a free id; refused (409) when a graph already holds it. */
+  async createGraph(spec: GraphSpec): Promise<GraphSpec> {
+    assertUserGraph(spec.id);
+    return this.json("create graph", "/graphs", { method: "POST", body: spec });
+  }
+
   /** Refused (409) while a trigger targets the graph. */
   async deleteGraph(id: string): Promise<boolean> {
     return deletedFlag(await this.json("delete graph", userGraphPath(id), { method: "DELETE" }));
@@ -901,8 +907,12 @@ export function graphPath(id: string): string {
   return `/graphs/${encodeURIComponent(id)}`;
 }
 
-function userGraphPath(id: string): string {
+function assertUserGraph(id: string): void {
   if (parseGraphRef(id)?.source === "plugin") throw new Error(`Graph ${id} comes from a plugin and is read-only.`);
+}
+
+function userGraphPath(id: string): string {
+  assertUserGraph(id);
   return `/graphs/${encodeURIComponent(id)}`;
 }
 

@@ -18,6 +18,7 @@ afterEach(() => {
 });
 
 const spec = {
+  version: 1 as const,
   name: "Digest",
   nodes: [{ id: "greet", type: "transform", set: { text: "hi {{input.who}}" } }],
   edges: [{ from: "start", to: "greet" }, { from: "greet", to: "end" }],
@@ -170,6 +171,31 @@ describe("graph routes", () => {
       { threadId: starts[0]!.threadId, graphId: "mail-tools/triage" },
     ]);
     expect((await app.request("/plugins/mail-tools/graphs/nope/runs", { method: "POST" })).status).toBe(404);
+  });
+
+  it("creates a graph with POST without replacing one that holds its id", async () => {
+    const { app } = setup();
+    const post = (body: unknown) => ({ ...put(body), method: "POST" });
+    const created = await app.request("/graphs", post({ ...spec, id: "digest" }));
+    expect(created.status).toBe(201);
+    const again = await app.request("/graphs", post({ ...spec, id: "digest", name: "Replacement" }));
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: "exists" });
+    expect(await (await app.request("/graphs/digest")).json()).toMatchObject({ name: "Digest" });
+    expect((await app.request("/graphs", post({ ...spec, id: "mail-tools/triage" }))).status).toBe(400);
+    expect((await app.request("/graphs", post({ ...spec, id: "../escape" }))).status).toBe(400);
+  });
+
+  it("runs a plugin graph only under its plugin prefix", async () => {
+    const { app, pluginGraphs, starts } = setup();
+    pluginGraphs.set("mail-tools/triage", {
+      pluginName: "mail-tools",
+      localId: "triage",
+      spec: { ...spec, id: "mail-tools/triage" } as GraphSpec,
+    });
+    expect((await app.request("/graphs/mail-tools%2Ftriage/runs", { method: "POST" })).status).toBe(404);
+    expect((await app.request("/graphs/mail-tools%2Ftriage/runs")).status).toBe(404);
+    expect(starts).toEqual([]);
   });
 
   it("offers no way to change a plugin graph", async () => {

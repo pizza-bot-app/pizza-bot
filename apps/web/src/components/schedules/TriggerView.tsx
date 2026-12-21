@@ -29,6 +29,7 @@ export function TriggerView({
   defaultTimezone,
   revealedWebhookSecret,
   graphs,
+  graphsLoaded = true,
   agents,
   onOpenGraph,
   onEnabledChange,
@@ -40,6 +41,7 @@ export function TriggerView({
   defaultTimezone?: string;
   revealedWebhookSecret?: string;
   graphs: GraphSpec[];
+  graphsLoaded?: boolean;
   agents: readonly AgentCatalogEntryInfo[];
   onOpenGraph: (graphId: string) => void;
   onEnabledChange: (enabled: boolean) => Promise<void>;
@@ -125,8 +127,7 @@ export function TriggerView({
               {graphOptionLabel(graph)}
               <code>{graph.id}</code>
             </button>
-          ) : graphs.length === 0 ? (
-            // The graph list may still be loading; only a loaded list can show the graph is gone.
+          ) : !graphsLoaded ? (
             <code>{trigger.graphId}</code>
           ) : (
             <p className="resource-card-empty">

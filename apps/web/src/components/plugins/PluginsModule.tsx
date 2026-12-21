@@ -74,7 +74,7 @@ export function PluginsModule({
           label={L.pluginsSection}
           searchPlaceholder="Search plugins..."
           emptyTitle={L.noPlugins}
-          emptySub="Import a plugin ZIP to add skills and MCP servers."
+          emptySub="Import a plugin ZIP to add agents, skills, MCP servers, or graphs."
           noMatchSub={(q) => `No plugins match “${q}”`}
           renderRow={(plugin) => (
             <span className="resource-row-main">
@@ -104,7 +104,7 @@ export function PluginsModule({
             onOpenGraphs={onOpenGraphs}
             onRemove={() =>
               void confirmAction(
-                `Remove “${selected.displayName ?? selected.name}”? Its skills and MCP servers will no longer be available.${
+                `Remove “${selected.displayName ?? selected.name}”? Its agents, skills, MCP servers, and graphs will no longer be available.${
                   selected.linked ? " Only the link is removed; the linked folder stays in place." : ""
                 }`,
                 () => onDelete(selected.name),
@@ -222,7 +222,7 @@ function PluginView({
                   : "Sync failed"}
             </div>
             <div className="resource-inline-action-detail">
-              {plugin.materialization.detail ?? "Regenerate this plugin’s skills and MCP servers from its sources."}
+              {plugin.materialization.detail ?? "Regenerate this plugin’s agents, skills, MCP servers, and graphs from its sources."}
             </div>
           </div>
           <button type="button" className="btn-secondary" onClick={() => void refresh()} disabled={refreshing}>
