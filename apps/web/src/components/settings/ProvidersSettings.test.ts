@@ -20,7 +20,6 @@ function provider(overrides: Partial<ProviderView>): ProviderView {
     label: "Example",
     configurable: true,
     availableWithoutConfig: false,
-    modelPreferences: { mode: "all", selected: [] },
     ...overrides,
   };
 }

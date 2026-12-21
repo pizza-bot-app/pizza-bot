@@ -1,7 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
-import { ChevronDown, Cloud, Search, X } from "lucide-react";
+import { ChevronDown, Cloud, Search, SlidersHorizontal, X } from "lucide-react";
 import type { ModelsInfo } from "@/api-client";
-import { groupModelsByProvider, providerLabel } from "../model-options.js";
+import { L } from "../lexicon.js";
+import { providerLabel, sectionModels, type ModelFavorites } from "../model-options.js";
+import { FavoriteModelButton } from "./FavoriteModelButton.js";
 import { useLayer } from "../hotkeys/index.js";
 
 type ModelOption = ModelsInfo["models"][number];
@@ -17,6 +19,8 @@ export function ModelCombobox({
   className = "",
   formatModelLabel = (model) => model.displayName,
   providerLabels,
+  favorites,
+  onOpenModelSettings,
 }: {
   models: ModelOption[];
   value: string;
@@ -27,8 +31,12 @@ export function ModelCombobox({
   className?: string;
   formatModelLabel?: (model: ModelOption) => string;
   providerLabels?: ModelsInfo["providerLabels"];
+  favorites?: ModelFavorites;
+  onOpenModelSettings?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  // Fixed while the menu is open, so starring a model never moves rows under the pointer.
+  const [orderedFavoriteIds, setOrderedFavoriteIds] = useState<readonly string[]>([]);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -44,7 +52,7 @@ export function ModelCombobox({
       ),
     [models, normalized],
   );
-  const groups = groupModelsByProvider(filteredModels);
+  const sections = sectionModels(filteredModels, orderedFavoriteIds, providerLabels);
   const selected = models.find((model) => model.id === value);
   const triggerLabel = selected
     ? formatModelLabel(selected)
@@ -56,9 +64,17 @@ export function ModelCombobox({
   if (emptyOption) leadingRows.push({ value: emptyValue });
   if (unavailableOption) leadingRows.push({ value: unavailableOption.value, disabled: true });
   const modelOffset = leadingRows.length;
-  const rows: Row[] = [...leadingRows, ...filteredModels.map((model) => ({ value: model.id }))];
+  const rows: Row[] = [
+    ...leadingRows,
+    ...sections.flatMap((section) => section.models.map(({ model }) => ({ value: model.id }))),
+  ];
   const firstEnabled = Math.max(rows.findIndex((row) => !row.disabled), 0);
   const optionId = (index: number) => `${listId}-option-${index}`;
+
+  const openMenu = () => {
+    setOrderedFavoriteIds(favorites?.ids ?? []);
+    setOpen(true);
+  };
 
   const refocusOnEnable = useRef(false);
   const close = (restoreFocus: boolean) => {
@@ -133,7 +149,7 @@ export function ModelCombobox({
     if (open) return;
     if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
       event.preventDefault();
-      if (!disabled) setOpen(true);
+      if (!disabled) openMenu();
     }
   };
 
@@ -170,7 +186,7 @@ export function ModelCombobox({
         aria-haspopup="listbox"
         aria-expanded={open}
         disabled={disabled || (models.length === 0 && !emptyOption && !unavailableOption)}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={onTriggerKeyDown}
       >
         <Cloud size={15} aria-hidden="true" />
@@ -228,26 +244,43 @@ export function ModelCombobox({
                 </button>
               </li>
             )}
-            {groups.map((group) => (
-              <li className="model-picker-group" role="presentation" key={group.provider}>
-                <div className="model-picker-group-label">{providerLabel(group.provider, providerLabels)}</div>
-                <ul className="model-picker-group-items" role="group" aria-label={providerLabel(group.provider, providerLabels)}>
-                  {group.models.map(({ model, index }) => (
-                    <li key={model.id}>
-                      <button
-                        type="button"
-                        role="option"
-                        id={optionId(modelOffset + index)}
-                        tabIndex={-1}
-                        aria-selected={model.id === value}
-                        className={optionClass(modelOffset + index, model.id === value)}
-                        onClick={() => pick(model.id)}
-                      >
-                        <Cloud size={14} aria-hidden="true" />
-                        {formatModelLabel(model)}
-                      </button>
-                    </li>
-                  ))}
+            {sections.map((section) => (
+              <li className="model-picker-group" role="presentation" key={section.key}>
+                <div className="model-picker-group-label">{section.label}</div>
+                <ul className="model-picker-group-items" role="group" aria-label={section.label}>
+                  {section.models.map(({ model, index }) => {
+                    const row = modelOffset + index;
+                    return (
+                      <li className="model-picker-row" key={model.id}>
+                        <button
+                          type="button"
+                          role="option"
+                          id={optionId(row)}
+                          tabIndex={-1}
+                          aria-selected={model.id === value}
+                          className={optionClass(row, model.id === value)}
+                          onClick={() => pick(model.id)}
+                        >
+                          <Cloud size={14} aria-hidden="true" />
+                          {formatModelLabel(model)}
+                          {section.key === "favorites" && (
+                            <span className="model-picker-provider">
+                              {providerLabel(model.provider, providerLabels)}
+                            </span>
+                          )}
+                        </button>
+                        {favorites && (
+                          <FavoriteModelButton
+                            modelId={model.id}
+                            modelName={model.displayName}
+                            favorites={favorites}
+                            // Tab from the search box reaches only the highlighted row's star.
+                            tabIndex={row === cursor ? 0 : -1}
+                          />
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </li>
             ))}
@@ -255,6 +288,19 @@ export function ModelCombobox({
               <li className="provider-model-empty">No models found.</li>
             )}
           </ul>
+          {onOpenModelSettings && (
+            <button
+              type="button"
+              className="model-picker-settings"
+              onClick={() => {
+                close(false);
+                onOpenModelSettings();
+              }}
+            >
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              {L.modelSettingsLink}
+            </button>
+          )}
         </div>
       )}
     </div>

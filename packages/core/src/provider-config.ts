@@ -4,11 +4,6 @@ export interface SavedProviderConfig {
   values: Record<string, string>;
 }
 
-export interface ProviderModelPreferences {
-  mode: "all" | "selected";
-  selected: string[];
-}
-
 const ENV_REFERENCE = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
 
 /** A secret field may only be persisted as a `${NAME}` reference, never a raw value. */
@@ -33,7 +28,4 @@ export interface ProviderConfigPort {
    */
   getAutomaticModel(): string | undefined;
   setAutomaticModel(qualified: string | null): void;
-  getModelPreferences(providerId: string): ProviderModelPreferences | undefined;
-  setModelPreferences(providerId: string, preferences: ProviderModelPreferences): void;
-  removeModelPreferences(providerId: string): void;
 }

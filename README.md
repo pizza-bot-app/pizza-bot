@@ -135,6 +135,14 @@ does not understand the result.
   messages with `content`; the `prompt` shorthand and message `parts` are no
   longer accepted.
 
+- **Favorites replace the "Selected" model filter.** Every model of a connected
+  provider is now listed, with your favorites first, and models can no longer be
+  hidden. Models you had selected become favorites. If you used **Selected** and
+  left the default model on automatic, the model in use becomes your default;
+  change it under **Settings > Providers**. `PUT /providers/:id/models` and the
+  `include_disabled` option of `GET /models` are gone; use
+  `PUT /settings/favorite-models`.
+
 Memory stays as you had it in 1.x, which is off unless you turned it on. Change
 it under **Settings > General > Features**.
 

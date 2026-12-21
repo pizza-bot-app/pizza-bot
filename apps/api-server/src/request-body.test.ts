@@ -80,7 +80,7 @@ describe("JSON request bodies", () => {
     ["PUT", "/settings", 200],
     ["PUT", "/providers/default", 400],
     ["PUT", "/providers/stub", 400],
-    ["PUT", "/providers/stub/models", 400],
+    ["PUT", "/settings/favorite-models", 400],
   ])("%s %s treats non-object JSON like an empty object", async (method, path, status) => {
     for (const body of ["null", "5", "[]"]) {
       expect((await send(method, path, body)).status, body).toBe(status);

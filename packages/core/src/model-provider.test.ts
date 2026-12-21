@@ -262,25 +262,6 @@ describe("ModelRegistry.listAll", () => {
     expect(calls).toBe(2);
   });
 
-  it("filters selected models while retaining an unfiltered catalog view", async () => {
-    const registry = new ModelRegistry();
-    registry.register(stubProvider({
-      models: [
-        { id: "model-a", provider: "stub", displayName: "Model A" },
-        { id: "model-b", provider: "stub", displayName: "Model B" },
-      ],
-    }));
-
-    registry.setEnabledModels("stub", ["model-b"]);
-    await expect(registry.listAll()).resolves.toEqual([
-      expect.objectContaining({ id: "model-b" }),
-    ]);
-    await expect(registry.listAll({ includeDisabled: true })).resolves.toHaveLength(2);
-
-    registry.setEnabledModels("stub", undefined);
-    await expect(registry.listAll()).resolves.toHaveLength(2);
-  });
-
   it("reports provider failures without hiding successful catalogs", async () => {
     const registry = new ModelRegistry();
     registry.register(stubProvider({ id: "healthy" }));
@@ -645,30 +626,6 @@ describe("automaticModelCatalog", () => {
     ).resolves.toEqual({
       ids: ["anthropic:claude-sonnet-5"],
       complete: true,
-    });
-  });
-
-  it("does not resurrect a remembered model the user has since disabled", async () => {
-    const registry = new ModelRegistry();
-    const provider = stubProvider({
-      id: "stub",
-      models: [
-        { id: "claude-sonnet-5", provider: "stub", displayName: "Claude Sonnet 5" },
-        { id: "claude-opus-5", provider: "stub", displayName: "Claude Opus 5" },
-      ],
-    });
-    provider.catalogDegradation = () => ({
-      code: "network",
-      message: "One source timed out.",
-      retryable: true,
-      stale: false,
-    });
-    registry.register(provider);
-    registry.setEnabledModels("stub", ["claude-sonnet-5"]);
-
-    await expect(automaticModelCatalog(registry, "stub:claude-opus-5")).resolves.toEqual({
-      ids: ["stub:claude-sonnet-5"],
-      complete: false,
     });
   });
 });

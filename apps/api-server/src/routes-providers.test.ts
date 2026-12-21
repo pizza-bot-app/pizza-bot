@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildApp } from "./index.js";
 import { AgentHost } from "./agent-host.js";
-import type { ProviderModelPreferences } from "@pizza-bot/core";
 
 interface ProviderView {
   id: string;
@@ -19,7 +18,6 @@ interface ProviderView {
     method: string;
     values: Record<string, { hasValue: boolean; available?: boolean } | string>;
   };
-  modelPreferences: ProviderModelPreferences;
 }
 
 describe("provider routes", () => {
@@ -57,13 +55,6 @@ describe("provider routes", () => {
     });
 
   const list = async () => ((await (await app.request("/providers")).json()) as { providers: ProviderView[] }).providers;
-  const putModels = (id: string, body: unknown) =>
-    app.request(`/providers/${id}/models`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
   it("lists the built-in providers with their label, availability, and authSchema", async () => {
     const providers = await list();
     expect(providers.map((p) => p.id)).toEqual(expect.arrayContaining(["anthropic", "bedrock", "ollama"]));
@@ -88,7 +79,6 @@ describe("provider routes", () => {
       "access-keys",
       "bedrock-api-key",
     ]);
-    expect(anthropic.modelPreferences).toEqual({ mode: "all", selected: [] });
   });
 
   it("keeps host AWS profile names out of the provider list", async () => {
@@ -347,12 +337,9 @@ describe("provider routes", () => {
 
   it("DELETE forgets a provider's config", async () => {
     await put("anthropic", { method: "api-key", values: { apiKey: "${ANTHROPIC_API_KEY}" } });
-    await putModels("anthropic", { mode: "selected", selected: ["claude-test"] });
     const del = await app.request("/providers/anthropic", { method: "DELETE" });
     expect(del.status).toBe(200);
     expect((await list()).find((p) => p.id === "anthropic")!.config).toBeUndefined();
-    expect((await list()).find((p) => p.id === "anthropic")!.modelPreferences)
-      .toEqual({ mode: "all", selected: [] });
   });
 
   it("DELETE stops the live provider using its removed credentials", async () => {
@@ -377,48 +364,6 @@ describe("provider routes", () => {
 
     expect(host.providerConfigs.getDefaultModel()).toBe("anthropic:claude-test");
     await expect(host.reloadSettings()).resolves.toBeUndefined();
-  });
-
-  it("persists model preferences and applies them to the live catalog", async () => {
-    vi.spyOn(host, "listModelCatalog").mockImplementation(async (includeDisabled = false) => {
-      const models = [
-        { id: "anthropic:claude-a", displayName: "Claude A", provider: "anthropic" },
-        { id: "anthropic:claude-b", displayName: "Claude B", provider: "anthropic" },
-      ];
-      const preferences = host.providerConfigs.getModelPreferences("anthropic");
-      return {
-        models: !includeDisabled && preferences?.mode === "selected"
-          ? models.filter((model) =>
-              preferences.selected.includes(model.id.slice("anthropic:".length))
-            )
-          : models,
-        providers: [{
-          provider: "anthropic",
-          status: "ready",
-          modelCount: models.length,
-          stale: false,
-        }],
-      };
-    });
-
-    const res = await putModels("anthropic", {
-      mode: "selected",
-      selected: ["claude-b", "claude-b"],
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ mode: "selected", selected: ["claude-b"] });
-    expect((await list()).find((p) => p.id === "anthropic")!.modelPreferences)
-      .toEqual({ mode: "selected", selected: ["claude-b"] });
-    const models = await (await app.request("/models")).json() as {
-      models: Array<{ id: string }>;
-    };
-    expect(models.models).toEqual([expect.objectContaining({ id: "anthropic:claude-b" })]);
-  });
-
-  it("rejects malformed model preferences and unknown providers", async () => {
-    expect((await putModels("anthropic", { mode: "selected", selected: "claude" })).status)
-      .toBe(400);
-    expect((await putModels("nope", { mode: "all", selected: [] })).status).toBe(404);
   });
 
   it("404s an unknown provider on PUT", async () => {

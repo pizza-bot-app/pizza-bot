@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type ApiClient } from "@/api-client";
 import type { AppSettings, ThemePreference } from "@pizza-bot/core";
 import { DEFAULT_SETTINGS } from "@pizza-bot/core";
+import type { ModelFavorites } from "./model-options.js";
 import { useAppToast } from "./components/AppToast.js";
 import {
   applyTheme,
@@ -40,6 +41,7 @@ export interface UseSettingsResult {
     maxSubagentToolCalls: number;
     setToolCallLimit: (key: ToolCallLimitKey, value: number) => void;
   };
+  favoriteModels: ModelFavorites;
 }
 
 export type ToolCallLimitKey = "maxToolCalls" | "maxSubagentToolCalls";
@@ -204,6 +206,41 @@ export function useSettings(client: ApiClient): UseSettingsResult {
     [toast, writeSetting],
   );
 
+  const favoriteIdsRef = useRef(settings.favoriteModels);
+  favoriteIdsRef.current = settings.favoriteModels;
+  const favoriteQueueRef = useRef<Promise<void>>(Promise.resolve());
+  // Each save returns the whole saved list, so saves run in order and only the
+  // newest one replaces the optimistic list.
+  const toggleFavoriteModel = useCallback(
+    (modelId: string) => {
+      const withModel = (ids: readonly string[], favorite: boolean) => {
+        const others = ids.filter((id) => id !== modelId);
+        return favorite ? [...others, modelId] : others;
+      };
+      const apply = (next: string[]) => {
+        favoriteIdsRef.current = next;
+        setSettings((s) => ({ ...s, favoriteModels: next }));
+      };
+      const favorite = !favoriteIdsRef.current.includes(modelId);
+      const version = (requestVersionsRef.current.favoriteModels ?? 0) + 1;
+      requestVersionsRef.current.favoriteModels = version;
+      const isLatest = () => requestVersionsRef.current.favoriteModels === version;
+      apply(withModel(favoriteIdsRef.current, favorite));
+      favoriteQueueRef.current = favoriteQueueRef.current.then(async () => {
+        try {
+          const saved = await client.setFavoriteModel(modelId, favorite);
+          if (isLatest()) apply(saved);
+        } catch (err) {
+          toast({ title: "Couldn't save favorite models", description: errorMessage(err), tone: "error" });
+          const saved = await client.getSettings().catch(() => null);
+          if (saved && isLatest()) apply(saved.favoriteModels);
+          else if (!saved) apply(withModel(favoriteIdsRef.current, !favorite));
+        }
+      });
+    },
+    [client, toast],
+  );
+
   const savedPersonaRef = useRef(settings.customPromptAddendum);
   savedPersonaRef.current = settings.customPromptAddendum;
   const savePersona = useCallback(() => {
@@ -235,6 +272,7 @@ export function useSettings(client: ApiClient): UseSettingsResult {
         maxSubagentToolCalls: settings.maxSubagentToolCalls,
         setToolCallLimit,
       },
+      favoriteModels: { ids: settings.favoriteModels, toggle: toggleFavoriteModel },
     }),
     [
       settings.theme,
@@ -249,6 +287,8 @@ export function useSettings(client: ApiClient): UseSettingsResult {
       savePersona,
       setFlag,
       setToolCallLimit,
+      settings.favoriteModels,
+      toggleFavoriteModel,
     ],
   );
 }

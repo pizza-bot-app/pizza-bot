@@ -17,6 +17,7 @@ import { ResourceList } from "../ResourceList.js";
 import { ResourceEditorSkeleton } from "../ResourceDetailSkeleton.js";
 import { useKeyedDoc } from "../../use-keyed-doc.js";
 import { L } from "../../lexicon.js";
+import type { ModelFavorites } from "../../model-options.js";
 import { agentRemovalPresentation, agentUnlinkAction } from "./agent-actions.js";
 import {
   CapabilityEnablement,
@@ -28,6 +29,7 @@ export interface AgentsModuleProps {
   agents: AgentCatalogInfo;
   tools: ToolCatalogInfo;
   models: Pick<ModelsInfo, "models" | "providerLabels">;
+  favoriteModels: ModelFavorites;
   skills: SkillCatalogInfo;
   onCreate: (definition: AgentDefinition) => Promise<AgentDefinition>;
   onUpdate: (id: string, definition: AgentDefinition) => Promise<AgentDefinition>;
@@ -124,6 +126,7 @@ function AgentDetail({
   confirmAction,
   tools,
   models,
+  favoriteModels,
   skills,
   onCreate,
   onUpdate,
@@ -182,7 +185,7 @@ function AgentDetail({
     selected?.enabled && selected.status !== "ready"
       ? selected.statusDetail ?? "Enabled, but currently unavailable"
       : undefined;
-  const editorProps = { tools, models, skills, onSave: handleSave, onGenerate };
+  const editorProps = { tools, models, favoriteModels, skills, onSave: handleSave, onGenerate };
 
   if (selection?.mode === "new") {
     return <AgentEditor

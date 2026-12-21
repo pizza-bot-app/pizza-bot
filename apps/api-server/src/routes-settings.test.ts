@@ -110,4 +110,25 @@ describe("settings routes: GET/PUT /settings", () => {
     expect(await res.json()).not.toHaveProperty("enableAutomations");
     expect(reload).not.toHaveBeenCalled();
   });
+
+  it("saves one favorite model at a time without rebuilding the agent", async () => {
+    const favorite = (body: unknown) =>
+      app.request("/settings/favorite-models", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const agent = host.agent;
+    await favorite({ model: "bedrock:amazon.nova-pro-v1:0", favorite: true });
+    const added = await favorite({ model: "openai:gpt-5", favorite: true });
+    expect(await added.json()).toEqual({ favoriteModels: ["bedrock:amazon.nova-pro-v1:0", "openai:gpt-5"] });
+    const removed = await favorite({ model: "bedrock:amazon.nova-pro-v1:0", favorite: false });
+    expect(await removed.json()).toEqual({ favoriteModels: ["openai:gpt-5"] });
+
+    expect((await favorite({ model: "unqualified", favorite: true })).status).toBe(400);
+    expect((await favorite({ model: "openai:gpt-5" })).status).toBe(400);
+    await put({ favoriteModels: [] });
+    expect(host.settings.get().favoriteModels).toEqual(["openai:gpt-5"]);
+    expect(host.agent).toBe(agent);
+  });
 });

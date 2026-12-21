@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import {
   isMaxToolCalls,
   isPromptAddendum,
+  isQualifiedModelId,
   isThemePreference,
   type AppSettingsPatch,
 } from "@pizza-bot/core";
@@ -35,6 +36,14 @@ export function settingsRoutes(host: AgentHost): Hono {
       await host.reloadSettings();
     }
     return c.json(settings);
+  });
+
+  app.put("/settings/favorite-models", async (c) => {
+    const raw = await readJsonObject(c);
+    if (!isQualifiedModelId(raw.model) || typeof raw.favorite !== "boolean") {
+      return c.json({ error: "Body must be { model: \"provider:model\", favorite: boolean }." }, 400);
+    }
+    return c.json({ favoriteModels: host.settings.setFavoriteModel(raw.model, raw.favorite) });
   });
 
   return app;

@@ -145,27 +145,14 @@ export function App() {
     retry: retryModels,
   } = useModels(client);
   const {
-    models: allModels,
-    refresh: refreshAllModels,
-    retry: retryAllModels,
-  } = useModels(client, true);
-  const refreshModelCatalogs = useCallback(
-    () => Promise.all([refreshModels(), refreshAllModels()]),
-    [refreshAllModels, refreshModels],
-  );
-  const {
     status: serverStatus,
     reachable: serverReachable,
     refresh: refreshStatus,
   } = useStatus(client);
   const providersAdmin = useProvidersAdmin(
     client,
-    refreshModelCatalogs,
+    refreshModels,
     refreshStatus,
-  );
-  const retryModelCatalogs = useCallback(
-    () => Promise.all([retryModels(), retryAllModels()]),
-    [retryAllModels, retryModels],
   );
   const selectableModels = useMemo(
     () =>
@@ -202,7 +189,7 @@ export function App() {
     setView("graphs");
   }, []);
 
-  const { theme, persona, features, agent: agentSettings } = useSettings(client);
+  const { theme, persona, features, agent: agentSettings, favoriteModels } = useSettings(client);
 
   const [threadTitles, setThreadTitles] = useState<Map<string, string>>(() => new Map());
   const [threadActivity, setThreadActivity] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -729,6 +716,10 @@ export function App() {
     setSettingsCategory("connection");
     setView("settings");
   }, []);
+  const openModelSettings = useCallback(() => {
+    setSettingsCategory("providers");
+    setView("settings");
+  }, []);
   useHotkey("app.toggleRail", useCallback(() => setShowRail((v) => !v), []));
   useHotkey("app.newChat", useCallback(() => void onNewChat(), [onNewChat]));
   useHotkey("app.toggleHelp", useCallback(() => setHelpOpen((v) => !v), []));
@@ -896,6 +887,7 @@ export function App() {
                 agents={agentsAdmin.agents}
                 tools={agentsAdmin.tools}
                 models={selectableModels}
+                favoriteModels={favoriteModels}
                 skills={skillsAdmin.skills}
                 onCreate={agentsAdmin.create}
                 onUpdate={agentsAdmin.update}
@@ -981,13 +973,14 @@ export function App() {
                 onPersonaSave={persona.save}
                 providers={providersAdmin.providers}
                 models={selectableModels}
-                allModels={allModels}
+                allModels={models}
                 defaultModel={providersAdmin.defaultModel}
                 onProviderSave={providersAdmin.save}
                 onProviderRemove={providersAdmin.remove}
                 onLoadProviderFieldOptions={providersAdmin.fieldOptions}
-                onRetryModels={retryModelCatalogs}
+                onRetryModels={retryModels}
                 onSetDefaultModel={providersAdmin.setDefault}
+                favoriteModels={favoriteModels}
                 providerStatuses={serverStatus?.inference.providers}
                 enableMemories={features.enableMemories}
                 onFeatureToggle={features.setFlag}
@@ -1134,6 +1127,8 @@ export function App() {
                           onRename={(title) => onRename(activeThreadId, title)}
                           models={selectableModels}
                           initialModel={activeModelId}
+                          favoriteModels={favoriteModels}
+                          onOpenModelSettings={openModelSettings}
                           onModelChange={(modelId) => {
                             setSelectedThreadModels((prev) => {
                               if (prev.get(activeThreadId) === modelId) return prev;

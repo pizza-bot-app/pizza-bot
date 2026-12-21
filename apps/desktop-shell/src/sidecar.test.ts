@@ -147,11 +147,11 @@ describe("startSidecar (real api-server)", () => {
     });
     expect(providerSave.status).toBe(200);
     const preferenceSave = await fetch(
-      `${sidecar.baseUrl}/providers/openai/models`,
+      `${sidecar.baseUrl}/settings/favorite-models`,
       {
         method: "PUT",
         headers: authHeaders,
-        body: JSON.stringify({ mode: "all", selected: [] }),
+        body: JSON.stringify({ model: "openai:gpt-5", favorite: true }),
       },
     );
     expect(preferenceSave.status).toBe(200);

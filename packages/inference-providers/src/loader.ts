@@ -81,9 +81,5 @@ export async function registerBuiltinProviders(registry: ModelRegistry, configs?
       }
     }
     registry.register(provider);
-    const preferences = configs?.getModelPreferences(provider.id);
-    if (preferences?.mode === "selected") {
-      registry.setEnabledModels(provider.id, preferences.selected);
-    }
   }
 }
