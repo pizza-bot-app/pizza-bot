@@ -14,6 +14,7 @@ import type { ProviderView, ModelsInfo, StatusInfo } from "@/api-client";
 import { ModuleHeader } from "../ModuleHeader.js";
 import { getProviderStatus, ProvidersSettings, type LoadFieldOptions } from "./ProvidersSettings.js";
 import { L } from "../../lexicon.js";
+import type { ModelFavorites } from "../../model-options.js";
 import type { ThemePreference } from "../../theme-storage.js";
 import type { DesktopConnection } from "../../use-desktop-connection.js";
 import { useIsMobile } from "../../use-is-mobile.js";
@@ -42,12 +43,12 @@ export interface SettingsModuleProps {
   onProviderSave: (
     id: string,
     config: { method: string; values: Record<string, string> },
-    preferences: import("@/api-client").ProviderModelPreferences,
   ) => Promise<unknown>;
   onProviderRemove: (id: string) => Promise<unknown>;
   onLoadProviderFieldOptions: LoadFieldOptions;
   onRetryModels: () => Promise<unknown>;
   onSetDefaultModel: (model: string | null) => Promise<unknown>;
+  favoriteModels: ModelFavorites;
   enableMemories: boolean;
   onFeatureToggle: (key: "enableMemories", value: boolean) => void;
   maxToolCalls: number;
@@ -165,6 +166,7 @@ export function SettingsModule({
   onLoadProviderFieldOptions,
   onRetryModels,
   onSetDefaultModel,
+  favoriteModels,
   enableMemories,
   onFeatureToggle,
   maxToolCalls,
@@ -421,6 +423,7 @@ export function SettingsModule({
               onLoadFieldOptions={onLoadProviderFieldOptions}
               onRetryModels={onRetryModels}
               onSetDefault={onSetDefaultModel}
+              favoriteModels={favoriteModels}
               selectedProviderId={selectedProviderId}
               onSelectProvider={setProviderId}
             />

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, type PointerEvent, type ReactNode } from "react";
 import { Square } from "lucide-react";
 import type { ModelsInfo, ApiClient } from "@/api-client";
+import type { ModelFavorites } from "../model-options.js";
 import { useThreadSlice } from "../use-thread-slice.js";
 import type { PromptHistoryCycler } from "../use-prompt-history.js";
 import { ChatFeed } from "./ChatFeed.js";
@@ -36,6 +37,8 @@ export interface ChatPaneProps {
   models: ModelsInfo;
   initialModel?: string;
   onModelChange?: (modelId: string) => void;
+  favoriteModels?: ModelFavorites;
+  onOpenModelSettings?: () => void;
   client: ApiClient;
   title?: string;
   composerRef?: React.RefObject<HTMLTextAreaElement | null>;
@@ -60,6 +63,8 @@ export function ChatPane({
   models,
   initialModel,
   onModelChange,
+  favoriteModels,
+  onOpenModelSettings,
   client,
   title,
   composerRef,
@@ -179,6 +184,8 @@ export function ChatPane({
         queued={queued}
         onCancelQueued={cancelQueued}
         models={models}
+        favoriteModels={favoriteModels}
+        onOpenModelSettings={onOpenModelSettings}
         initialModel={initialModel}
         onModelChange={trackModel}
         client={client}

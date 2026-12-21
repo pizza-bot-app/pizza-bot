@@ -4,6 +4,7 @@ import {
   DEFAULT_SETTINGS,
   isMaxToolCalls,
   isPromptAddendum,
+  isQualifiedModelId,
   isThemePreference,
   type AppSettings,
   type AppSettingsPatch,
@@ -57,7 +58,25 @@ export class SettingsStore {
       maxSubagentToolCalls: isMaxToolCalls(stored.maxSubagentToolCalls)
         ? stored.maxSubagentToolCalls
         : DEFAULT_SETTINGS.maxSubagentToolCalls,
+      favoriteModels: Array.isArray(stored.favoriteModels)
+        ? [...new Set(stored.favoriteModels.filter(isQualifiedModelId))]
+        : [],
     };
+  }
+
+  setFavoriteModel(modelId: string, favorite: boolean): string[] {
+    const write = this.db.transaction(() => {
+      const others = this.get().favoriteModels.filter((id) => id !== modelId);
+      const next = favorite ? [...others, modelId] : others;
+      this.db
+        .prepare(
+          `INSERT INTO app_settings (key, value, updated_at) VALUES ('favoriteModels', @value, @updated_at)
+           ON CONFLICT(key) DO UPDATE SET value = @value, updated_at = @updated_at`,
+        )
+        .run({ value: JSON.stringify(next), updated_at: new Date().toISOString() });
+      return next;
+    });
+    return write.immediate();
   }
 
   /** Writes provided keys atomically; undefined fields leave stored values intact. */

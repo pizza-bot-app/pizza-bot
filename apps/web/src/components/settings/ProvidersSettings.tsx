@@ -5,7 +5,6 @@ import type {
   ProviderView,
   ProviderConfigView,
   ProviderFieldOptionsView,
-  ProviderModelPreferences,
   ModelsInfo,
   StatusInfo,
 } from "@/api-client";
@@ -17,7 +16,9 @@ import type {
 } from "@pizza-bot/core";
 import { isEnvReference } from "@pizza-bot/core";
 import { L } from "../../lexicon.js";
+import type { ModelFavorites } from "../../model-options.js";
 import { DetailHeader } from "../DetailHeader.js";
+import { FavoriteModelButton } from "../FavoriteModelButton.js";
 import { ModelCombobox } from "../ModelCombobox.js";
 import { useAppToast } from "../AppToast.js";
 import { useIsMobile } from "../../use-is-mobile.js";
@@ -38,12 +39,12 @@ export interface ProvidersSettingsProps {
   onSave: (
     id: string,
     config: { method: string; values: Record<string, string> },
-    preferences: ProviderModelPreferences,
   ) => Promise<unknown>;
   onRemove: (id: string) => Promise<unknown>;
   onLoadFieldOptions: LoadFieldOptions;
   onRetryModels: () => Promise<unknown>;
   onSetDefault: (model: string | null) => Promise<unknown>;
+  favoriteModels: ModelFavorites;
   selectedProviderId: string | null;
   onSelectProvider: (id: string | null) => void;
   providerStatuses?: StatusInfo["inference"]["providers"];
@@ -86,6 +87,7 @@ export function ProvidersSettings({
   onLoadFieldOptions,
   onRetryModels,
   onSetDefault,
+  favoriteModels,
   selectedProviderId,
   onSelectProvider,
   providerStatuses,
@@ -102,7 +104,12 @@ export function ProvidersSettings({
       <h2 className="settings-group-title">{L.providersTitle}</h2>
 
       <div className="settings-provider-overview-panel" hidden={selectedProviderId !== null}>
-        <DefaultModelRow models={models} defaultModel={defaultModel} onSetDefault={onSetDefault} />
+        <DefaultModelRow
+          models={models}
+          defaultModel={defaultModel}
+          onSetDefault={onSetDefault}
+          favoriteModels={favoriteModels}
+        />
         <div className="settings-provider-overview">
           {providers.map((provider) => (
             <ProviderSummary
@@ -138,6 +145,7 @@ export function ProvidersSettings({
             onRemove={onRemove}
             onLoadFieldOptions={onLoadFieldOptions}
             onRetryModels={onRetryModels}
+            favoriteModels={favoriteModels}
           />
         </div>
       ))}
@@ -159,10 +167,7 @@ function ProviderSummary({
   onSelect: () => void;
 }) {
   const status = getProviderStatus(provider, catalog, health);
-  const modelSummary =
-    provider.modelPreferences.mode === "selected"
-      ? `${provider.modelPreferences.selected.length} selected`
-      : `${modelCount} model${modelCount === 1 ? "" : "s"}`;
+  const modelSummary = `${modelCount} model${modelCount === 1 ? "" : "s"}`;
 
   return (
     <button type="button" className="settings-provider-summary" onClick={onSelect}>
@@ -182,10 +187,12 @@ function DefaultModelRow({
   models,
   defaultModel,
   onSetDefault,
+  favoriteModels,
 }: {
   models: ModelsInfo;
   defaultModel: string | null;
   onSetDefault: (model: string | null) => Promise<unknown>;
+  favoriteModels: ModelFavorites;
 }) {
   const notify = useAppToast();
   const [busy, setBusy] = useState(false);
@@ -217,6 +224,7 @@ function DefaultModelRow({
         className="settings-provider-default"
         models={models.models}
         providerLabels={models.providerLabels}
+        favorites={favoriteModels}
         value={defaultModel ?? ""}
         emptyOption={{
           label: `${L.defaultModelServerFallback}${automaticModel ? ` - ${automaticModel.displayName}` : ""}`,
@@ -241,6 +249,7 @@ function ProviderRow({
   onRemove,
   onLoadFieldOptions,
   onRetryModels,
+  favoriteModels,
 }: {
   provider: ProviderView;
   models: ModelsInfo["models"];
@@ -248,11 +257,11 @@ function ProviderRow({
   onSave: (
     id: string,
     config: { method: string; values: Record<string, string> },
-    preferences: ProviderModelPreferences,
   ) => Promise<unknown>;
   onRemove: (id: string) => Promise<unknown>;
   onLoadFieldOptions: LoadFieldOptions;
   onRetryModels: () => Promise<unknown>;
+  favoriteModels: ModelFavorites;
 }) {
   const notify = useAppToast();
   const methods = provider.authSchema ?? [];
@@ -283,12 +292,7 @@ function ProviderRow({
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modelQuery, setModelQuery] = useState("");
-  const [modelPreferences, setModelPreferences] = useState(provider.modelPreferences);
   const localSecretStore = isDesktop();
-
-  useEffect(() => {
-    setModelPreferences(provider.modelPreferences);
-  }, [provider.modelPreferences]);
 
   const [dynamicOptions, setDynamicOptions] = useState<
     Record<string, readonly ProviderFieldOption[]>
@@ -378,7 +382,6 @@ function ProviderRow({
       await onSave(
         provider.id,
         { method: method.id, values: out },
-        modelPreferences,
       );
       notify({ title: `${provider.label} saved`, tone: "success" });
     } catch (e) {
@@ -400,7 +403,6 @@ function ProviderRow({
       await onRemove(provider.id);
       await deleteStoredSecrets(provider);
       setValues(seedValues(method, undefined));
-      setModelPreferences({ mode: "all", selected: [] });
       notify({ title: `${provider.label} removed`, tone: "success" });
     } catch (e) {
       setError(errorMessage(e) ?? "Remove failed");
@@ -454,12 +456,11 @@ function ProviderRow({
           providerId={provider.id}
           models={models}
           query={modelQuery}
-          preferences={modelPreferences}
+          favorites={favoriteModels}
           catalog={catalog}
           catalogTone={status.tone === "error" ? "error" : "unavailable"}
           retrying={retrying}
           onQueryChange={setModelQuery}
-          onChange={setModelPreferences}
           onRetry={
             catalog && catalog.status !== "ready" && catalog.retryable
               ? async () => {
@@ -491,59 +492,50 @@ function ProviderRow({
   );
 }
 
+const MAX_LISTED_MODELS = 100;
+
 function ProviderModelsField({
   providerId,
   models,
   query,
-  preferences,
+  favorites,
   catalog,
   catalogTone,
   retrying,
   onQueryChange,
-  onChange,
   onRetry,
 }: {
   providerId: string;
   models: ModelsInfo["models"];
   query: string;
-  preferences: ProviderModelPreferences;
+  favorites: ModelFavorites;
   catalog?: ModelCatalogStatus;
   catalogTone: "error" | "unavailable";
   retrying: boolean;
   onQueryChange: (query: string) => void;
-  onChange: (preferences: ProviderModelPreferences) => void;
   onRetry?: () => Promise<void>;
 }) {
-  const selected = new Set(preferences.selected);
   const normalized = query.trim().toLowerCase();
-  const rawId = (qualified: string) =>
-    qualified.startsWith(`${providerId}:`)
-      ? qualified.slice(providerId.length + 1)
-      : qualified;
-  const discovered = models.map((model) => ({
-    id: rawId(model.id),
-    displayName: model.displayName,
-    savedOnly: false,
-  }));
-  const discoveredIds = new Set(discovered.map((model) => model.id));
-  const choices = [
-    ...discovered,
-    ...preferences.selected
-      .filter((id) => !discoveredIds.has(id))
-      .map((id) => ({ id, displayName: id, savedOnly: true })),
-  ];
-  const visible = choices
-    .filter((model) =>
-      !normalized ||
-      `${model.displayName} ${model.id}`.toLowerCase().includes(normalized)
-    )
-    .slice(0, 100);
-  const toggle = (modelId: string) => {
-    const next = new Set(selected);
-    if (next.has(modelId)) next.delete(modelId);
-    else next.add(modelId);
-    onChange({ mode: "selected", selected: [...next] });
-  };
+  const matches = (model: { id: string; displayName: string }) =>
+    !normalized || `${model.displayName} ${model.id}`.toLowerCase().includes(normalized);
+  const favoriteIds = new Set(favorites.ids);
+  const listedIds = new Set(models.map((model) => model.id));
+  const unlistedFavorites = favorites.ids
+    .filter((id) => id.startsWith(`${providerId}:`) && !listedIds.has(id))
+    .map((id) => ({
+      id,
+      displayName: `${id.slice(providerId.length + 1)} ${L.modelCatalogSavedOnly}`,
+    }));
+  const favoriteModels = [
+    ...models.filter((model) => favoriteIds.has(model.id)),
+    ...unlistedFavorites,
+  ].filter(matches);
+  const others = models.filter((model) => !favoriteIds.has(model.id) && matches(model));
+  const hidden = Math.max(others.length - MAX_LISTED_MODELS, 0);
+  const groups = [
+    { label: L.modelFavorites, models: favoriteModels },
+    { label: L.modelOthers, models: others.slice(0, MAX_LISTED_MODELS) },
+  ].filter((group) => group.models.length > 0);
 
   return (
     <div className="provider-models-field">
@@ -574,69 +566,50 @@ function ProviderModelsField({
           )}
         </div>
       )}
-      <div className="segmented provider-model-mode" role="group" aria-label={`${providerId} models`}>
-        <button
-          type="button"
-          className={`segmented-btn${preferences.mode === "all" ? " active" : ""}`}
-          aria-pressed={preferences.mode === "all"}
-          onClick={() => onChange({ ...preferences, mode: "all" })}
-        >
-          All
-        </button>
-        <button
-          type="button"
-          className={`segmented-btn${preferences.mode === "selected" ? " active" : ""}`}
-          aria-pressed={preferences.mode === "selected"}
-          onClick={() => onChange({ ...preferences, mode: "selected" })}
-        >
-          Selected
-          <span className="segmented-count">{preferences.selected.length}</span>
-        </button>
+      <p className="settings-row-hint">{L.modelFavoritesHint}</p>
+      <div className="sidebar-search-wrap provider-model-search">
+        <Search size={15} className="sidebar-search-icon" />
+        <input
+          className="sidebar-search"
+          aria-label={`Search ${providerId} models`}
+          placeholder="Search models..."
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+        />
+        {query && (
+          <button
+            type="button"
+            className="sidebar-search-clear"
+            aria-label="Clear model search"
+            onClick={() => onQueryChange("")}
+          >
+            <X size={14} />
+          </button>
+        )}
       </div>
-      {preferences.mode === "selected" && (
-        <>
-          <div className="sidebar-search-wrap provider-model-search">
-            <Search size={15} className="sidebar-search-icon" />
-            <input
-              className="sidebar-search"
-              aria-label={`Search ${providerId} models`}
-              placeholder="Search models..."
-              value={query}
-              onChange={(event) => onQueryChange(event.target.value)}
-            />
-            {query && (
-              <button
-                type="button"
-                className="sidebar-search-clear"
-                aria-label="Clear model search"
-                onClick={() => onQueryChange("")}
-              >
-                <X size={14} />
-              </button>
-            )}
+      <div className="provider-model-list">
+        {groups.length === 0 && (
+          <div className="provider-model-empty">
+            {normalized && models.length + unlistedFavorites.length > 0 ? L.modelSearchEmpty : L.modelCatalogEmpty}
           </div>
-          <div className="provider-model-list">
-            {visible.length === 0 && (
-              <div className="provider-model-empty">{L.modelCatalogEmpty}</div>
-            )}
-            {visible.map((model) => {
-              return (
-                <label className="provider-model-option" key={model.id}>
-                  <input
-                    type="checkbox"
-                    checked={selected.has(model.id)}
-                    onChange={() => toggle(model.id)}
-                  />
-                  <span>
-                    {model.displayName}
-                    {model.savedOnly ? ` ${L.modelCatalogSavedOnly}` : ""}
-                  </span>
-                </label>
-              );
-            })}
+        )}
+        {groups.map((group) => (
+          <div role="group" aria-label={group.label} key={group.label}>
+            <div className="model-picker-group-label">{group.label}</div>
+            {group.models.map((model) => (
+              <div className="provider-model-option" key={model.id}>
+                <span>{model.displayName}</span>
+                <FavoriteModelButton
+                  modelId={model.id}
+                  modelName={model.displayName}
+                  favorites={favorites}
+                />
+              </div>
+            ))}
           </div>
-        </>
-      )}
+        ))}
+        {hidden > 0 && <div className="provider-model-empty">{L.modelMoreHidden(hidden)}</div>}
+      </div>
     </div>
   );
 }

@@ -140,3 +140,5 @@ INSERT INTO capability_preferences(kind,source,id,enabled,updated_at) VALUES('sk
 INSERT INTO capability_preferences(kind,source,id,enabled,updated_at) VALUES('mcp','user','filesystem',0,'2026-06-01T12:00:00.000Z');
 INSERT INTO app_settings("key",value,updated_at) VALUES('theme','"dark"','2026-06-01T12:00:00.000Z');
 INSERT INTO app_settings("key",value,updated_at) VALUES('enableAutomations','false','2026-06-01T12:00:00.000Z');
+INSERT INTO provider_model_preferences(provider_id,preferences,updated_at) VALUES('bedrock','{"mode":"selected","selected":["global.anthropic.claude-sonnet-4-5"]}','2026-06-01T12:00:00.000Z');
+INSERT INTO app_defaults("key",value,updated_at) VALUES('automatic_model','"bedrock:global.anthropic.claude-sonnet-4-5"','2026-06-01T12:00:00.000Z');

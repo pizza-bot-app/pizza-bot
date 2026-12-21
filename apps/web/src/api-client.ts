@@ -321,9 +321,8 @@ export class ApiClient {
     return this.json("clear logs", "/logs", { method: "DELETE" });
   }
 
-  async listModels(includeDisabled = false, refresh = false): Promise<ModelsInfo> {
+  async listModels(refresh = false): Promise<ModelsInfo> {
     const query = new URLSearchParams();
-    if (includeDisabled) query.set("include_disabled", "true");
     if (refresh) query.set("refresh", "true");
     return this.json("list models", `/models${query.size > 0 ? `?${query}` : ""}`);
   }
@@ -656,6 +655,16 @@ export class ApiClient {
     return this.json("update settings", "/settings", { method: "PUT", body: patch, keepalive: true });
   }
 
+  /** Returns the full saved list, which other clients may also have changed. */
+  async setFavoriteModel(model: string, favorite: boolean): Promise<string[]> {
+    const body = (await this.json("save favorite model", "/settings/favorite-models", {
+      method: "PUT",
+      body: { model, favorite },
+      keepalive: true,
+    })) as { favoriteModels: string[] };
+    return body.favoriteModels;
+  }
+
   async listLocalFolders(): Promise<LocalFolderList> {
     return this.json("list local folders", "/local-folders");
   }
@@ -715,16 +724,6 @@ export class ApiClient {
         ok: boolean;
       }
     ).ok;
-  }
-
-  async updateProviderModels(
-    id: string,
-    preferences: ProviderModelPreferences,
-  ): Promise<ProviderModelPreferences> {
-    return this.json("update provider models", `/providers/${encodeURIComponent(id)}/models`, {
-      method: "PUT",
-      body: preferences,
-    });
   }
 
   /** Returns null when no default model is set. */
@@ -1262,18 +1261,12 @@ export interface ProviderView {
   availableWithoutConfig: boolean;
   authSchema?: readonly ProviderAuthMethod[];
   config?: ProviderConfigView;
-  modelPreferences: ProviderModelPreferences;
 }
 
 export interface ProviderFieldOptionsView {
   options: ProviderFieldOption[];
   /** The saved value, which `/providers` redacts for dynamic-option fields. */
   selected?: string;
-}
-
-export interface ProviderModelPreferences {
-  mode: "all" | "selected";
-  selected: string[];
 }
 
 export interface AgentInfo {

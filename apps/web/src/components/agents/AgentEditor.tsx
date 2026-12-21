@@ -10,6 +10,7 @@ import type {
 import type { InterruptOnPolicy } from "@pizza-bot/core";
 import { RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 import { L } from "../../lexicon.js";
+import type { ModelFavorites } from "../../model-options.js";
 import { slugify } from "../../lib/utils.js";
 import { useAppToast } from "../AppToast.js";
 import { DetailHeader } from "../DetailHeader.js";
@@ -22,6 +23,7 @@ export interface AgentEditorProps {
   initialTools?: readonly string[];
   tools: ToolCatalogInfo;
   models: Pick<ModelsInfo, "models" | "providerLabels">;
+  favoriteModels: ModelFavorites;
   skills: SkillCatalogInfo;
   onSave: (definition: AgentDefinition) => Promise<void>;
   onGenerate: (prompt: string) => Promise<AgentDraft>;
@@ -40,6 +42,7 @@ export function AgentEditor({
   initialTools = [],
   tools,
   models,
+  favoriteModels,
   skills,
   onSave,
   onGenerate,
@@ -219,6 +222,7 @@ export function AgentEditor({
               modelKnown ? undefined : { value: model, label: `${model} (currently unavailable)` }
             }
             disabled={saving}
+            favorites={favoriteModels}
             onChange={setModel}
           />
         </div>

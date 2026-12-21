@@ -198,3 +198,66 @@ describe("openAppDatabase: schema version and the 2.0 settings migration", () =>
     app.close();
   });
 });
+
+describe("openAppDatabase: selected models become favorites", () => {
+  function seedVersion1(rows: Record<string, unknown>, defaults: Record<string, string> = {}): string {
+    const dbPath = tmpDb();
+    const app = openAppDatabase(dbPath);
+    app.db.exec(
+      "CREATE TABLE provider_model_preferences (provider_id TEXT PRIMARY KEY, preferences TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    );
+    const insert = app.db.prepare("INSERT INTO provider_model_preferences VALUES (?, ?, '2026-01-01')");
+    for (const [id, value] of Object.entries(rows)) {
+      insert.run(id, typeof value === "string" ? value : JSON.stringify(value));
+    }
+    if (defaults.automatic) app.providerConfigs.setAutomaticModel(defaults.automatic);
+    if (defaults.explicit) app.providerConfigs.setDefaultModel(defaults.explicit);
+    app.db.pragma("user_version = 1");
+    app.close();
+    return dbPath;
+  }
+
+  it("imports active selections and pins the automatic model they bounded", () => {
+    const dbPath = seedVersion1(
+      {
+        bedrock: { mode: "selected", selected: ["amazon.nova-pro-v1:0", "claude-sonnet-5"] },
+        openai: { mode: "all", selected: ["gpt-5"] },
+        google: "not json",
+      },
+      { automatic: "bedrock:claude-sonnet-5" },
+    );
+
+    const app = openAppDatabase(dbPath);
+    expect(app.settings.get().favoriteModels).toEqual([
+      "bedrock:amazon.nova-pro-v1:0",
+      "bedrock:claude-sonnet-5",
+    ]);
+    expect(app.providerConfigs.getDefaultModel()).toBe("bedrock:claude-sonnet-5");
+    app.settings.setFavoriteModel("bedrock:claude-sonnet-5", false);
+    app.close();
+
+    const reopened = openAppDatabase(dbPath);
+    expect(reopened.settings.get().favoriteModels).toEqual(["bedrock:amazon.nova-pro-v1:0"]);
+    reopened.close();
+  });
+
+  it("keeps an explicit default", () => {
+    const app = openAppDatabase(
+      seedVersion1(
+        { bedrock: { mode: "selected", selected: ["a"] } },
+        { automatic: "bedrock:a", explicit: "openai:gpt-5" },
+      ),
+    );
+    expect(app.providerConfigs.getDefaultModel()).toBe("openai:gpt-5");
+    app.close();
+  });
+
+  it("leaves automatic selection alone when no filter was active", () => {
+    const app = openAppDatabase(
+      seedVersion1({ bedrock: { mode: "all", selected: ["a"] } }, { automatic: "bedrock:a" }),
+    );
+    expect(app.settings.get().favoriteModels).toEqual([]);
+    expect(app.providerConfigs.getDefaultModel()).toBeUndefined();
+    app.close();
+  });
+});

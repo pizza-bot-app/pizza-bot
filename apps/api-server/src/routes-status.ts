@@ -26,7 +26,7 @@ export function statusRoutes(host: AgentHost): Hono {
     const [rows, providerRows, catalog, decisionModels] = await Promise.all([
       host.listMcpServers(),
       host.listProviders(),
-      host.listModelCatalog(true),
+      host.listModelCatalog(),
       host.listDecisionModels(),
     ]);
     const health = host.mcpHealthSnapshot();
@@ -90,10 +90,9 @@ export function statusRoutes(host: AgentHost): Hono {
   });
 
   app.get("/models", async (c) => {
-    const includeDisabled = c.req.query("include_disabled") === "true";
     const refresh = c.req.query("refresh") === "true";
     const [catalog, providerRows] = await Promise.all([
-      host.listModelCatalog(includeDisabled, refresh),
+      host.listModelCatalog(refresh),
       host.listProviders(),
     ]);
     return c.json({

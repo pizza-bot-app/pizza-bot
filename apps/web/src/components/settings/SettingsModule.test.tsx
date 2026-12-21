@@ -20,6 +20,7 @@ function renderSettings(maxToolCalls: number, maxSubagentToolCalls: number): str
       onProviderRemove={async () => undefined}
       onLoadProviderFieldOptions={async () => ({ options: [] })}
       onRetryModels={async () => undefined}
+      favoriteModels={{ ids: [], toggle: vi.fn() }}
       onSetDefaultModel={async () => undefined}
       enableMemories={false}
       onFeatureToggle={vi.fn()}

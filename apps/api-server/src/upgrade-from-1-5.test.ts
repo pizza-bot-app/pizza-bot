@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import type { Hono } from "hono";
+import { APP_DB_SCHEMA_VERSION } from "@pizza-bot/storage";
 import { AgentHost } from "./agent-host.js";
 import { buildApp } from "./index.js";
 import {
@@ -84,7 +85,7 @@ describe("booting 2.0 on a 1.5 data root", () => {
 
   it("migrates app.sqlite and keeps threads, folders, triggers, and preferences", async () => {
     expect(host!.readiness).toBe("ready");
-    expect(userVersion(join(root, "app.sqlite"))).toBe(1);
+    expect(userVersion(join(root, "app.sqlite"))).toBe(APP_DB_SCHEMA_VERSION);
 
     const threads = (await getJson(app, "/threads/list")) as unknown[];
     expect(threads).toHaveLength(3);
@@ -127,6 +128,15 @@ describe("booting 2.0 on a 1.5 data root", () => {
     expect(servers.find((server) => server.id === "filesystem")).toMatchObject({
       enabled: false,
       status: "disabled",
+    });
+  });
+
+  it("turns selected models into favorites and pins the automatic default", async () => {
+    expect(await getJson(app, "/settings")).toMatchObject({
+      favoriteModels: ["bedrock:global.anthropic.claude-sonnet-4-5"],
+    });
+    expect(await getJson(app, "/providers/default")).toEqual({
+      default: "bedrock:global.anthropic.claude-sonnet-4-5",
     });
   });
 
@@ -216,7 +226,7 @@ describe("booting 2.0 on a 1.5 data root", () => {
     host = await AgentHost.create({ dataRoot: root, pluginsDir: shippedPlugins });
     app = buildApp(host);
 
-    expect(userVersion(join(root, "app.sqlite"))).toBe(1);
+    expect(userVersion(join(root, "app.sqlite"))).toBe(APP_DB_SCHEMA_VERSION);
     expect(await getJson(app, "/settings")).toMatchObject({ enableMemories: false });
     expect(readFileSync(agentFile, "utf8")).toBe(agentBefore);
     const { agents } = (await getJson(app, "/agents")) as { agents: Array<{ id: string }> };
@@ -243,6 +253,6 @@ describe("booting 2.0 on a fresh data root", () => {
 
   it("defaults Memory on and stamps the schema version", () => {
     expect(host!.settings.get().enableMemories).toBe(true);
-    expect(userVersion(join(root, "app.sqlite"))).toBe(1);
+    expect(userVersion(join(root, "app.sqlite"))).toBe(APP_DB_SCHEMA_VERSION);
   });
 });

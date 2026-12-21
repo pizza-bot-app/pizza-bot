@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { delimiter as pathDelimiter } from "node:path";
 import { ToolMessage } from "@langchain/core/messages";
 import { PROTOCOL_VERSION } from "@pizza-bot/core";
@@ -165,6 +165,13 @@ describe("api-server: health probe", () => {
       protocolVersion: PROTOCOL_VERSION,
       apiVersion: String(PROTOCOL_VERSION),
     });
+  });
+
+  it("GET /status reads the cached catalog, since clients poll it", async () => {
+    const host = fakeHost();
+    const listModelCatalog = vi.spyOn(host, "listModelCatalog");
+    await buildApp(host).request("/status");
+    expect(listModelCatalog.mock.calls).toEqual([[]]);
   });
 
   it("GET /status publishes the server timezone used by default schedules", async () => {

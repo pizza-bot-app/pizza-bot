@@ -1,4 +1,5 @@
 import type { ModelsInfo, ProviderView, StatusInfo } from "@/api-client";
+import { L } from "./lexicon.js";
 
 export type ModelOption = ModelsInfo["models"][number];
 
@@ -15,6 +16,38 @@ export function groupModelsByProvider(models: ModelOption[]): ModelGroup[] {
     groups.set(model.provider, group);
   });
   return Array.from(groups, ([provider, group]) => ({ provider, models: group }));
+}
+
+export interface ModelFavorites {
+  ids: readonly string[];
+  toggle: (modelId: string) => void;
+}
+
+export interface ModelSection {
+  key: string;
+  label: string;
+  models: Array<{ model: ModelOption; index: number }>;
+}
+
+/** Favorites first, then provider groups; `index` is the row's position in render order. */
+export function sectionModels(
+  models: ModelOption[],
+  favoriteIds: readonly string[],
+  labels?: Readonly<Record<string, string>>,
+): ModelSection[] {
+  const favorites = new Set(favoriteIds);
+  const groups = [
+    { key: "favorites", label: L.modelFavorites, models: models.filter((model) => favorites.has(model.id)) },
+    ...groupModelsByProvider(models.filter((model) => !favorites.has(model.id))).map((group) => ({
+      key: `provider:${group.provider}`,
+      label: providerLabel(group.provider, labels),
+      models: group.models.map(({ model }) => model),
+    })),
+  ];
+  let index = 0;
+  return groups
+    .filter((group) => group.models.length > 0)
+    .map((group) => ({ ...group, models: group.models.map((model) => ({ model, index: index++ })) }));
 }
 
 /** Falls back to the title-cased id for a provider the server sent no label for. */
@@ -34,16 +67,7 @@ export function configuredModels(models: ModelsInfo, providers: ProviderView[]):
       .filter((provider) => provider.availableWithoutConfig || provider.config !== undefined)
       .map((provider) => provider.id),
   );
-  const preferences = new Map(providers.map((provider) => [provider.id, provider.modelPreferences]));
-  const available = models.models.filter((model) => {
-    if (!configuredProviderIds.has(model.provider)) return false;
-    const selection = preferences.get(model.provider);
-    if (!selection || selection.mode === "all") return true;
-    const rawId = model.id.startsWith(`${model.provider}:`)
-      ? model.id.slice(model.provider.length + 1)
-      : model.id;
-    return selection.selected.includes(rawId);
-  });
+  const available = models.models.filter((model) => configuredProviderIds.has(model.provider));
   const defaultModel = available.some((model) => model.id === models.default)
     ? models.default
     : available[0]?.id ?? "";
