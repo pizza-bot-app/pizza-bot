@@ -14,6 +14,7 @@ import { LocalFolderStore } from "./local-folders.js";
 import { ensurePrivateDirectory, ensurePrivateFile } from "./private-files.js";
 import { FolderStore } from "./folders.js";
 import { TodoStore } from "./todos.js";
+import { backupBeforeUpgrade, type UpgradeBackupOptions } from "./upgrade-backup.js";
 
 /** `close()` is the sole owner of the shared handle's lifecycle. */
 export interface AppDatabase {
@@ -41,15 +42,31 @@ export const APP_DB_SCHEMA_VERSION = 2;
  * All stores share this handle, including in `:memory:` mode. Each store applies
  * its own idempotent schema.
  */
-export function openAppDatabase(dbPath: string, attachmentsDir?: string): AppDatabase {
+export function openAppDatabase(
+  dbPath: string,
+  attachmentsDir?: string,
+  upgradeBackup?: UpgradeBackupOptions,
+): AppDatabase {
   // better-sqlite3 does not create the parent directory.
   const isMemory = dbPath === ":memory:" || dbPath.startsWith("file::memory:");
   if (!isMemory) ensurePrivateDirectory(path.dirname(dbPath));
   const db = new Database(dbPath);
-  if (!isMemory) ensurePrivateFile(dbPath);
-  // Configure WAL once on the shared handle; it cannot change inside a transaction.
-  db.pragma("journal_mode = WAL");
   try {
+    if (!isMemory) ensurePrivateFile(dbPath);
+    const storedVersion = db.pragma("user_version", { simple: true }) as number;
+    if (storedVersion > APP_DB_SCHEMA_VERSION) {
+      throw new Error(
+        `This data was last used by a newer version of Pizza Bot, and opening it here could damage it. ` +
+          `Update Pizza Bot, or restore a backup made before the upgrade. ` +
+          `(${dbPath} has schema version ${storedVersion}; this version supports up to ${APP_DB_SCHEMA_VERSION}.)`,
+      );
+    }
+    if (upgradeBackup && storedVersion < APP_DB_SCHEMA_VERSION && hasTable(db, "threads")) {
+      const backup = backupBeforeUpgrade(db, storedVersion, upgradeBackup);
+      console.log(`[storage] backed up data before upgrading: ${backup}`);
+    }
+    // Configure WAL once on the shared handle; it cannot change inside a transaction.
+    db.pragma("journal_mode = WAL");
     // One transaction, so a first start interrupted after ThreadStore creates
     // `threads` cannot leave a fresh file that later reads as pre-2.0.
     const stores = db.transaction(() => {

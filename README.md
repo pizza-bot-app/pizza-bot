@@ -107,9 +107,20 @@ Each release also publishes a multi-architecture backend image,
 
 Pizza Bot 2.0 opens a 1.x data root and upgrades it on first start. Your
 conversations, folders, schedules, webhooks, and provider settings carry over.
-Back up the data root (`~/.pizza-bot-oss` by default) before upgrading: the
-upgrade changes the database, rewrites skill files, and adds agent files, and 1.x
-does not understand the result.
+The upgrade changes the database, rewrites skill files, and adds agent files, and
+1.x does not understand the result.
+
+Before changing anything, Pizza Bot copies `app.sqlite` and your `skills` and
+`agents` folders to `backups/schema-<version>-<time>` in the data root
+(`~/.pizza-bot-oss` by default). If it cannot, it does not start. To return to 1.x:
+
+1. Quit Pizza Bot.
+2. Delete `app.sqlite`, `app.sqlite-wal`, `app.sqlite-shm`, and the `agents` folder.
+3. Copy the backup's contents into the data root, replacing the skills it contains.
+
+The backup leaves out conversation history (`checkpoints.sqlite`, which can be
+large), attachments, and linked skills. Copy the whole data root first if you want
+a complete backup. Delete old backups whenever you like.
 
 ### Breaking changes in 2.0
 
@@ -123,12 +134,17 @@ does not understand the result.
   - Linked (symlinked) skills. Move the grants into an agent that mounts the
     skill; the skill's page lists what to move.
   - Plugin skills. The plugin's author must ship an agent that mounts the skill.
+- **Old checkpoints are not kept forever.** A later 2.x release may delete a
+  conversation's older checkpoints to save disk space. Its messages stay, but do
+  not rely on `/threads/:id/history` returning every past state.
 - **Plugins must support 2.x.** A plugin whose `engines.pizzaBot` range excludes
   2.x, such as `>=1.0.0 <2.0.0`, does not load and shows as incompatible until
   its author updates it. See the [plugin guide](plugins/README.md).
 - **Upgrade the backend and every client together.** The protocol version is now
   2. The 1.x desktop app refuses a 2.0 backend, and a 1.x web client or CLI gets
-  `404` responses when it tries to run anything.
+  `404` responses when it tries to run anything. From 2.0 on, the web app and the
+  CLI also say when the server is a different version, and Pizza Bot refuses to
+  open data that a newer version has upgraded.
 - **The run API changed.** `POST /threads/:id/commands` and
   `POST /threads/:id/stream/events` are gone, replaced by the LangGraph runs
   routes such as `POST /threads/:id/runs/stream`. Run input takes LangChain

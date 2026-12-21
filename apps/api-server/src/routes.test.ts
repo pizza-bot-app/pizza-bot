@@ -178,6 +178,7 @@ describe("api-server: health probe", () => {
     const res = await buildApp(fakeHost()).request("/status");
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
+      protocolVersion: PROTOCOL_VERSION,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       inference: {
         available: true,

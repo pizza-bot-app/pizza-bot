@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { build } from "esbuild";
 import {
@@ -216,6 +217,26 @@ describe("startSidecar (real api-server)", () => {
       await new Promise((r) => setTimeout(r, 200));
     }
     expect(server).toMatchObject({ status: "connected" });
+  }, 90_000);
+
+  it("fails with the server's own message when it refuses the data root", async () => {
+    const dataRoot = tempRoot("electron-shell-newer-");
+    const { pluginsDir, builtinSkillsDir } = emptyContributionDirs(dataRoot);
+    const db = new DatabaseSync(path.join(dataRoot, "app.sqlite"));
+    db.exec("PRAGMA user_version = 9999");
+    db.close();
+
+    await expect(
+      startSidecar({
+        serverModulePath: serverEntry(),
+        dataRoot,
+        apiToken: "sidecar-secret",
+        pluginsDir,
+        builtinSkillsDir,
+        expectedApiVersion: String(PROTOCOL_VERSION),
+        handshakeTimeoutMs: 60_000,
+      }),
+    ).rejects.toThrow(/^This data was last used by a newer version of Pizza Bot/);
   }, 90_000);
 
   it("builds and forks the packaged server bundle with its runtime dependencies", async () => {

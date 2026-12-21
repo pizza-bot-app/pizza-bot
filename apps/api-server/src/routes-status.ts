@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { PROTOCOL_VERSION } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
 
 interface McpServerStatus {
@@ -69,6 +70,7 @@ export function statusRoutes(host: AgentHost): Hono {
     const contextWindow = await host.contextWindow();
 
     return c.json({
+      protocolVersion: PROTOCOL_VERSION,
       model: host.modelId,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(contextWindow ? { contextWindow } : {}),

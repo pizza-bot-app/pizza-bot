@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
@@ -201,6 +201,15 @@ describe("booting 2.0 on a 1.5 data root", () => {
         contributions: { agents: 0, skills: 0, mcpServers: 0, graphs: 0 },
       }),
     ]);
+  });
+
+  it("backs up the 1.x database and skills before converting them", () => {
+    const [backup, ...others] = readdirSync(join(root, "backups"));
+    expect(others).toEqual([]);
+    expect(userVersion(join(root, "backups", backup!, "app.sqlite"))).toBe(0);
+    expect(readFileSync(join(root, "backups", backup!, "skills", "release-check", "SKILL.md"), "utf8")).toBe(
+      LEGACY_SKILL_FRONTMATTER("release-check", "release-tools"),
+    );
   });
 
   it("rejects a 1.x client handshake", async () => {
