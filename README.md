@@ -144,6 +144,7 @@ configuration persists only environment-variable references.
 | Atlara | `atlara` | — |
 | Cheaper Inference | `cheaperinference` | — |
 | Google Gemini | `google` | Auto-detects AI Studio vs Vertex AI Express from the key. Optional Vertex AI project ID and location (or `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`); leave the project blank for an AI Studio key. An AI Studio key also serves decision models (`gemini-decision-2`); Vertex AI's Decisions API takes no API keys. |
+| Hopscotch | `hopscotch` | Model ids are pinned `provider/model`, such as `hopscotch:z-ai/glm-5.3`. |
 | Infer | `infer` | Model ids end in a route: `:low-cost`, `:balanced`, `:stable` or `:official`. |
 | LiteLLM | `litellm` | Proxy URL (default `http://localhost:4000/v1`); a key only if the proxy has a master key. |
 | llama.app | `llama-app` | No key; optional base URL (default `http://127.0.0.1:9931/v1`). Also serves decision models. |
