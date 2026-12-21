@@ -114,7 +114,7 @@ export interface AutomaticModelCatalog {
  * have keeps the remembered pick rather than resolving a different default.
  */
 export async function automaticModelCatalog(
-  registry: Pick<ModelRegistry, "listCatalog" | "isModelEnabled">,
+  registry: Pick<ModelRegistry, "listCatalog">,
   remembered?: string,
 ): Promise<AutomaticModelCatalog> {
   const snapshot = await registry.listCatalog();
@@ -123,7 +123,7 @@ export async function automaticModelCatalog(
     ids.length > 0 &&
     snapshot.providers.every(providerCatalogIsComplete) &&
     mayReplaceRemembered(snapshot.providers, remembered);
-  if (complete || !remembered || !registry.isModelEnabled(remembered)) {
+  if (complete || !remembered) {
     return { ids, complete };
   }
   return {
@@ -312,7 +312,6 @@ export type ModelAvailability =
 
 export class ModelRegistry {
   private providers = new Map<string, ModelProvider>();
-  private enabledModels = new Map<string, Set<string>>();
   private chatCatalog = new ProviderCatalog(() => [...this.providers.values()]);
   private decisionCatalog = new ProviderCatalog(() =>
     [...this.providers.values()].flatMap((provider) => {
@@ -350,19 +349,6 @@ export class ModelRegistry {
     );
     if (!provider?.fieldOptions || !dynamic) return undefined;
     return provider.fieldOptions(fieldKey);
-  }
-
-  setEnabledModels(providerId: string, modelIds: readonly string[] | undefined): void {
-    if (modelIds === undefined) this.enabledModels.delete(providerId);
-    else this.enabledModels.set(providerId, new Set(modelIds));
-  }
-
-  /** Preference-filtered availability for callers that bypass `listCatalog`. */
-  isModelEnabled(qualified: string): boolean {
-    const parsed = this.parse(qualified);
-    if (!parsed) return false;
-    const enabled = this.enabledModels.get(parsed.provider);
-    return enabled === undefined || enabled.has(parsed.modelId);
   }
 
   private parse(qualified: string): { provider: string; modelId: string } | undefined {
@@ -425,21 +411,12 @@ export class ModelRegistry {
     }
   }
 
-  async listAll(options: { includeDisabled?: boolean } = {}): Promise<ModelDescriptor[]> {
-    return (await this.listCatalog(options)).models;
+  async listAll(): Promise<ModelDescriptor[]> {
+    return (await this.listCatalog()).models;
   }
 
-  async listCatalog(
-    options: { includeDisabled?: boolean; refresh?: boolean } = {},
-  ): Promise<ModelCatalogSnapshot> {
-    const snapshot = await this.chatCatalog.load(options.refresh === true);
-    const models = options.includeDisabled
-      ? snapshot.models
-      : snapshot.models.filter((model) => {
-          const enabled = this.enabledModels.get(model.provider);
-          return enabled === undefined || enabled.has(model.id);
-        });
-    return { models, providers: snapshot.providers };
+  async listCatalog(options: { refresh?: boolean } = {}): Promise<ModelCatalogSnapshot> {
+    return this.chatCatalog.load(options.refresh === true);
   }
 
   /** Decision models are listed apart so they never reach chat selection or the automatic default. */

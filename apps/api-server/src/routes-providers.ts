@@ -3,7 +3,6 @@ import {
   envReferenceName,
   isEnvReference,
   type ProviderAuthMethod,
-  type ProviderModelPreferences,
   type SavedProviderConfig,
 } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
@@ -22,7 +21,6 @@ interface ProviderView {
   availableWithoutConfig: boolean;
   authSchema?: readonly ProviderAuthMethod[];
   config?: { method: string; values: Record<string, RedactedValue> };
-  modelPreferences: ProviderModelPreferences;
 }
 
 function secretKeys(authSchema?: readonly ProviderAuthMethod[]): Set<string> {
@@ -66,10 +64,6 @@ export function providerRoutes(host: AgentHost): Hono {
               },
             }
           : {}),
-        modelPreferences: host.providerConfigs.getModelPreferences(p.id) ?? {
-          mode: "all",
-          selected: [],
-        },
       };
     });
     return c.json({ providers: views });
@@ -100,34 +94,6 @@ export function providerRoutes(host: AgentHost): Hono {
     if (!options) return c.json({ error: `No dynamic options for "${id}" field "${key}".` }, 404);
     const saved = host.providerConfigs.getConfig(id)?.values[key];
     return c.json({ options, ...(saved ? { selected: saved } : {}) });
-  });
-
-  app.put("/providers/:id/models", async (c) => {
-    const id = c.req.param("id");
-    const provider = (await host.listProviders()).find((candidate) => candidate.id === id);
-    if (!provider) return c.json({ error: `Unknown provider "${id}".` }, 404);
-    const raw = (await readJsonObject(c)) as {
-      mode?: unknown;
-      selected?: unknown;
-    };
-    if (
-      (raw.mode !== "all" && raw.mode !== "selected") ||
-      !Array.isArray(raw.selected) ||
-      !raw.selected.every((modelId) =>
-        typeof modelId === "string" &&
-        modelId.length > 0 &&
-        modelId.length <= 512
-      ) ||
-      raw.selected.length > 5_000
-    ) {
-      return c.json({ error: "Body must be { mode: \"all\" | \"selected\", selected: string[] }." }, 400);
-    }
-    const preferences: ProviderModelPreferences = {
-      mode: raw.mode,
-      selected: [...new Set(raw.selected)],
-    };
-    await host.setProviderModelPreferences(id, preferences);
-    return c.json(preferences);
   });
 
   app.put("/providers/:id", async (c) => {

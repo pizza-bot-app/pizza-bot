@@ -893,7 +893,7 @@ describe("ApiClient", () => {
     expect(errorMessage("not an error")).toBeUndefined();
   });
 
-  it("requests an unfiltered forced model catalog refresh", async () => {
+  it("requests a forced model catalog refresh", async () => {
     const captured: { url?: string } = {};
     const client = new ApiClient({
       baseUrl: "http://x",
@@ -903,9 +903,9 @@ describe("ApiClient", () => {
       }) as unknown as typeof fetch,
     });
 
-    await client.listModels(true, true);
+    await client.listModels(true);
 
-    expect(captured.url).toBe("http://x/models?include_disabled=true&refresh=true");
+    expect(captured.url).toBe("http://x/models?refresh=true");
   });
 
   it("createTrigger POSTs the def and returns the server's created trigger", async () => {

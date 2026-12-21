@@ -14,7 +14,6 @@ import {
   type AutomaticModelCatalog,
   type McpDependencyState,
   type ProviderInfo,
-  type ProviderModelPreferences,
   type ResolvedProviderConfig,
   type RunInput,
   type RunOptions,
@@ -1287,9 +1286,9 @@ export class AgentHost {
     return { agent, cleaned };
   }
 
-  async listModelCatalog(includeDisabled = false, refresh = false) {
+  async listModelCatalog(refresh = false) {
     await this.warmup;
-    return this.graphs!.listModelCatalog(includeDisabled, refresh);
+    return this.graphs!.listModelCatalog(refresh);
   }
 
   async listDecisionModels(): Promise<ModelDescriptor[]> {
@@ -1423,8 +1422,6 @@ export class AgentHost {
   async removeProviderConfig(providerId: string): Promise<void> {
     await this.warmup;
     this.providerConfigs.removeConfig(providerId);
-    this.providerConfigs.removeModelPreferences(providerId);
-    this.graphs!.setEnabledModels(providerId, undefined);
     const provider = createBuiltinProvider(providerId);
     if (!provider) return;
     await this.graphs!.replaceProvider(provider);
@@ -1439,21 +1436,6 @@ export class AgentHost {
     if (!sameStringRecord(this.providerMcpEnv, nextMcpEnv)) {
       this.providerMcpEnv = nextMcpEnv;
       await this.reloadMcpServers();
-    }
-  }
-
-  async setProviderModelPreferences(
-    providerId: string,
-    preferences: ProviderModelPreferences,
-  ): Promise<void> {
-    await this.warmup;
-    this.graphs!.setEnabledModels(
-      providerId,
-      preferences.mode === "selected" ? preferences.selected : undefined,
-    );
-    this.providerConfigs.setModelPreferences(providerId, preferences);
-    if (!this.explicitModelId && !this.providerConfigs.getDefaultModel()) {
-      await this.setDefaultModel(null);
     }
   }
 

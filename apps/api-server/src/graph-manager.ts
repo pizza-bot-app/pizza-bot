@@ -175,10 +175,7 @@ export class GraphManager {
     };
   }
 
-  async listModelCatalog(
-    includeDisabled = false,
-    refresh = false,
-  ): Promise<{
+  async listModelCatalog(refresh = false): Promise<{
     models: Array<{
       id: string;
       displayName: string;
@@ -187,7 +184,7 @@ export class GraphManager {
     }>;
     providers: ModelCatalogStatus[];
   }> {
-    const snapshot = await this.models.listCatalog({ includeDisabled, refresh });
+    const snapshot = await this.models.listCatalog({ refresh });
     return {
       models: snapshot.models.map((descriptor) => ({
         id: `${descriptor.provider}:${descriptor.id}`,
@@ -217,10 +214,6 @@ export class GraphManager {
 
   providerFieldOptions(providerId: string, fieldKey: string) {
     return this.models.fieldOptions(providerId, fieldKey);
-  }
-
-  setEnabledModels(providerId: string, modelIds: readonly string[] | undefined): void {
-    this.models.setEnabledModels(providerId, modelIds);
   }
 
   providerProcessEnv(): Record<string, string> {

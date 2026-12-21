@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_SETTINGS } from "@pizza-bot/core";
+import { DEFAULT_SETTINGS, MAX_FAVORITE_MODELS } from "@pizza-bot/core";
 import { buildApp } from "./index.js";
 import { AgentHost } from "./agent-host.js";
 
@@ -109,5 +109,44 @@ describe("settings routes: GET/PUT /settings", () => {
     const res = await put({ enableAutomations: false });
     expect(await res.json()).not.toHaveProperty("enableAutomations");
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("saves one favorite model at a time without rebuilding the agent", async () => {
+    const favorite = (body: unknown) =>
+      app.request("/settings/favorite-models", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const agent = host.agent;
+    await favorite({ model: "bedrock:amazon.nova-pro-v1:0", favorite: true });
+    const added = await favorite({ model: "openai:gpt-5", favorite: true });
+    expect(await added.json()).toEqual({ favoriteModels: ["bedrock:amazon.nova-pro-v1:0", "openai:gpt-5"] });
+    const removed = await favorite({ model: "bedrock:amazon.nova-pro-v1:0", favorite: false });
+    expect(await removed.json()).toEqual({ favoriteModels: ["openai:gpt-5"] });
+
+    for (const model of ["unqualified", " : ", "a:b\nc", "a:b\n"]) {
+      expect((await favorite({ model, favorite: true })).status, JSON.stringify(model)).toBe(400);
+    }
+    expect((await favorite({ model: "openai:gpt-5" })).status).toBe(400);
+    await put({ favoriteModels: [] });
+    expect(host.settings.get().favoriteModels).toEqual(["openai:gpt-5"]);
+    expect(host.agent).toBe(agent);
+  });
+
+  it("caps the favorites list but still allows removal at the cap", async () => {
+    const full = Array.from({ length: MAX_FAVORITE_MODELS }, (_, i) => `stub:m${i}`);
+    vi.spyOn(host.settings, "get").mockReturnValue({ ...DEFAULT_SETTINGS, favoriteModels: full });
+    const favorite = async (model: string, on: boolean) =>
+      (
+        await app.request("/settings/favorite-models", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model, favorite: on }),
+        })
+      ).status;
+    expect(await favorite("stub:extra", true)).toBe(400);
+    expect(await favorite("stub:m0", true)).toBe(200);
+    expect(await favorite("stub:m0", false)).toBe(200);
   });
 });

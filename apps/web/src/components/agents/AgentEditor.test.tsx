@@ -40,6 +40,7 @@ describe("AgentEditor", () => {
           models={{ models: [] }}
           skills={{ skills: [] }}
           onSave={vi.fn()}
+          favoriteModels={{ ids: [], toggle: vi.fn() }}
           onGenerate={vi.fn()}
           onCancel={vi.fn()}
         />
@@ -76,6 +77,7 @@ describe("AgentEditor", () => {
           models={{ models: [] }}
           skills={{ skills: [] }}
           onSave={vi.fn()}
+          favoriteModels={{ ids: [], toggle: vi.fn() }}
           onGenerate={vi.fn()}
           onCancel={vi.fn()}
         />
@@ -105,7 +107,7 @@ describe("AgentEditor", () => {
       <HotkeyProvider>
       <AppToastProvider>
         <AgentEditor agent={base} tools={{ builtins: [], servers: [] }} models={MODELS} skills={{ skills: [] }}
-          onSave={vi.fn()} onGenerate={vi.fn()} onCancel={vi.fn()} />
+          onSave={vi.fn()} favoriteModels={{ ids: [], toggle: vi.fn() }} onGenerate={vi.fn()} onCancel={vi.fn()} />
       </AppToastProvider>
       </HotkeyProvider>,
     );
@@ -115,7 +117,7 @@ describe("AgentEditor", () => {
       <HotkeyProvider>
       <AppToastProvider>
         <AgentEditor agent={{ ...base, model: "anthropic:claude-haiku-4-5" }} tools={{ builtins: [], servers: [] }}
-          models={MODELS} skills={{ skills: [] }} onSave={vi.fn()} onGenerate={vi.fn()} onCancel={vi.fn()} />
+          models={MODELS} skills={{ skills: [] }} onSave={vi.fn()} favoriteModels={{ ids: [], toggle: vi.fn() }} onGenerate={vi.fn()} onCancel={vi.fn()} />
       </AppToastProvider>
       </HotkeyProvider>,
     );
@@ -125,7 +127,7 @@ describe("AgentEditor", () => {
       <HotkeyProvider>
       <AppToastProvider>
         <AgentEditor agent={{ ...base, model: "nope:gone" }} tools={{ builtins: [], servers: [] }}
-          models={MODELS} skills={{ skills: [] }} onSave={vi.fn()} onGenerate={vi.fn()} onCancel={vi.fn()} />
+          models={MODELS} skills={{ skills: [] }} onSave={vi.fn()} favoriteModels={{ ids: [], toggle: vi.fn() }} onGenerate={vi.fn()} onCancel={vi.fn()} />
       </AppToastProvider>
       </HotkeyProvider>,
     );
@@ -156,6 +158,7 @@ describe("AgentEditor", () => {
             ],
           }}
           onSave={vi.fn()}
+          favoriteModels={{ ids: [], toggle: vi.fn() }}
           onGenerate={vi.fn()}
           onCancel={vi.fn()}
         />
@@ -188,6 +191,7 @@ describe("AgentEditor", () => {
           models={{ models: [] }}
           skills={{ skills: [] }}
           onSave={vi.fn()}
+          favoriteModels={{ ids: [], toggle: vi.fn() }}
           onGenerate={vi.fn()}
           onCancel={vi.fn()}
         />

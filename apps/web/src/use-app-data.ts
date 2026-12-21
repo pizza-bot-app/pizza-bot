@@ -269,13 +269,11 @@ export function useProvidersAdmin(
   const save = useCallback(async (
     id: string,
     config: { method: string; values: Record<string, string> },
-    preferences: import("@/api-client").ProviderModelPreferences,
   ) => {
     let mutationFailed = false;
     let mutationError: unknown;
     try {
       await client.updateProvider(id, config);
-      await client.updateProviderModels(id, preferences);
     } catch (cause) {
       mutationFailed = true;
       mutationError = cause;
@@ -302,10 +300,7 @@ export function useProvidersAdmin(
   return { providers, loading, defaultModel, refresh, save, remove, setDefault, fieldOptions };
 }
 
-export function useModels(
-  client: ApiClient,
-  includeDisabled = false,
-): {
+export function useModels(client: ApiClient): {
   models: ModelsInfo;
   refresh: () => Promise<ModelsInfo>;
   retry: () => Promise<ModelsInfo>;
@@ -315,8 +310,8 @@ export function useModels(
     useCallback(async () => {
       const force = forceRefresh.current;
       forceRefresh.current = false;
-      return client.listModels(includeDisabled, force);
-    }, [client, includeDisabled]),
+      return client.listModels(force);
+    }, [client]),
     { models: [], providers: [], default: "", automatic: null } as ModelsInfo,
   );
   const retry = useCallback(() => {

@@ -35,7 +35,7 @@ export interface AppDatabase {
 }
 
 /** `PRAGMA user_version` of a current app.sqlite; 0 means pre-2.0 or brand new. */
-export const APP_DB_SCHEMA_VERSION = 1;
+export const APP_DB_SCHEMA_VERSION = 2;
 
 /**
  * All stores share this handle, including in `:memory:` mode. Each store applies
@@ -90,23 +90,63 @@ function hasTable(db: Database.Database, name: string): boolean {
 
 /** Runs after the stores have created their tables, inside their transaction. */
 function migrateAppDatabase(db: Database.Database, isPre2: boolean): void {
-  if (db.pragma("user_version", { simple: true }) !== 0) return;
+  const version = db.pragma("user_version", { simple: true }) as number;
   // Memories default on from 2.0. A 1.x install keeps its effective setting: only a
   // saved boolean survives, since 1.x read anything else as its default of off.
-  if (isPre2 && typeof savedSetting(db, "enableMemories") !== "boolean") {
+  if (version < 1 && isPre2 && typeof savedSetting(db, "enableMemories") !== "boolean") {
     db.prepare(
       `INSERT INTO app_settings (key, value, updated_at) VALUES ('enableMemories', 'false', ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
     ).run(new Date().toISOString());
   }
-  db.pragma(`user_version = ${APP_DB_SCHEMA_VERSION}`);
+  if (version < 2) migrateSelectedModels(db);
+  if (version < APP_DB_SCHEMA_VERSION) db.pragma(`user_version = ${APP_DB_SCHEMA_VERSION}`);
+}
+
+/**
+ * Turns per-provider "selected models" filters into favorites. The filter also
+ * bounded automatic selection, so an install relying on that gets its current
+ * model pinned rather than being moved to one the user had left out.
+ */
+function migrateSelectedModels(db: Database.Database): void {
+  if (!hasTable(db, "provider_model_preferences")) return;
+  const rows = db
+    .prepare<[], { provider_id: string; preferences: string }>(
+      "SELECT provider_id, preferences FROM provider_model_preferences ORDER BY provider_id",
+    )
+    .all();
+  let filtered = false;
+  const favorites = new Set<string>();
+  for (const { provider_id, preferences } of rows) {
+    const { mode, selected } = (parseJson(preferences) ?? {}) as { mode?: unknown; selected?: unknown };
+    if (mode !== "selected" || !Array.isArray(selected)) continue;
+    filtered = true;
+    for (const id of selected) if (typeof id === "string") favorites.add(`${provider_id}:${id}`);
+  }
+  const now = new Date().toISOString();
+  if (favorites.size > 0) {
+    db.prepare(
+      "INSERT INTO app_settings (key, value, updated_at) VALUES ('favoriteModels', ?, ?) ON CONFLICT(key) DO NOTHING",
+    ).run(JSON.stringify([...favorites]), now);
+  }
+  if (filtered) {
+    db.prepare(
+      `INSERT INTO app_defaults (key, value, updated_at)
+       SELECT 'default_model', value, ? FROM app_defaults WHERE key = 'automatic_model'
+       ON CONFLICT(key) DO NOTHING`,
+    ).run(now);
+  }
+  db.exec("DROP TABLE provider_model_preferences");
 }
 
 function savedSetting(db: Database.Database, key: string): unknown {
   const row = db.prepare<[string], { value: string }>("SELECT value FROM app_settings WHERE key = ?").get(key);
-  if (!row) return undefined;
+  return row ? parseJson(row.value) : undefined;
+}
+
+function parseJson(json: string): unknown {
   try {
-    return JSON.parse(row.value) as unknown;
+    return JSON.parse(json) as unknown;
   } catch {
     return undefined;
   }
