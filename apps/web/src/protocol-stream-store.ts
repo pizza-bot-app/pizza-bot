@@ -92,7 +92,8 @@ interface ThreadEntry {
   /** Settles the submit waiting for its run to be created. */
   pendingCreate?: { resolve: () => void; reject: (error: unknown) => void };
   queued: QueuedSteer[];
-  cancellationPending: boolean;
+  /** The stop or steer cancellation in flight; queued and new input waits for it. */
+  cancelling?: Promise<void>;
   // An approval or answer still being sent; closing the transport would abort it.
   respondsInFlight: number;
   // HITL resumes require one decision per gated call in the current interrupt.
@@ -326,7 +327,6 @@ export class ProtocolStreamStore {
       unsub: [orchestrator.subscribe(() => this.recompute(threadId))],
       hydrationStatus: "unattached",
       queued: this.parkedQueues.get(threadId) ?? [],
-      cancellationPending: false,
       respondsInFlight: 0,
       tasks: new Map(),
       lastAccessed: Date.now(),
@@ -405,7 +405,7 @@ export class ProtocolStreamStore {
       !entry.runId &&
       !this.activeRunThreads.has(threadId) &&
       !entry.hydrationPromise &&
-      !entry.cancellationPending &&
+      !entry.cancelling &&
       entry.respondsInFlight === 0 &&
       // Input queued behind an approval cannot drain until the interrupt clears, so it can be parked.
       (entry.queued.length === 0 || status === "interrupted") &&
@@ -572,7 +572,7 @@ export class ProtocolStreamStore {
     if (
       status === "streaming" ||
       status === "interrupted" ||
-      e.cancellationPending ||
+      e.cancelling !== undefined ||
       this.activeRunThreads.has(threadId) ||
       this.pendingRunThreadSet.has(threadId) ||
       e.queued.length > 0 ||
@@ -647,7 +647,7 @@ export class ProtocolStreamStore {
   private drainQueued(threadId: string): void {
     const e = this.entries.get(threadId);
     if (!e || e.queued.length === 0) return;
-    if (e.cancellationPending) return;
+    if (e.cancelling !== undefined) return;
     const status = this.getSlice(threadId).status;
     if (status === "streaming" || status === "interrupted") return;
     if (this.activeRunThreads.has(threadId)) return;
@@ -670,7 +670,7 @@ export class ProtocolStreamStore {
       if (!e || e.queued.length === 0 || this.activeRunThreads.has(threadId)) continue;
       const status = this.getSlice(threadId).status;
       if (
-        e.cancellationPending ||
+        e.cancelling !== undefined ||
         status === "streaming" ||
         status === "interrupted"
       ) {
@@ -758,10 +758,16 @@ export class ProtocolStreamStore {
   /**
    * Cancels the thread's run and then drops its stream. Queued input waits until
    * both settle: the cancelled run's terminal event can arrive first, and a
-   * follow-up started then would be the stream the local stop drops.
+   * follow-up started then would be the stream the local stop drops. Overlapping
+   * stops and steers share one cancellation, since a second one's late local stop
+   * would drop that follow-up too.
    */
-  private async cancelActiveRun(threadId: string, e: ThreadEntry): Promise<void> {
-    e.cancellationPending = true;
+  private cancelActiveRun(threadId: string, e: ThreadEntry): Promise<void> {
+    e.cancelling ??= this.cancelAndStop(threadId, e);
+    return e.cancelling;
+  }
+
+  private async cancelAndStop(threadId: string, e: ThreadEntry): Promise<void> {
     try {
       const runId = e.runId ?? e.streamingRunId;
       if (runId) {
@@ -775,13 +781,13 @@ export class ProtocolStreamStore {
       // cancellation deadline, so the server cancel above goes first.
       await e.orchestrator.stop({ cancel: false });
     } catch (err) {
-      e.cancellationPending = false;
+      e.cancelling = undefined;
       this.recompute(threadId);
       // The run's terminal event may have arrived while the cancel was pending.
       this.drainQueued(threadId);
       throw err;
     }
-    e.cancellationPending = false;
+    e.cancelling = undefined;
     this.activeRunThreads.delete(threadId);
     this.recompute(threadId);
     this.drainQueued(threadId);
@@ -801,7 +807,7 @@ export class ProtocolStreamStore {
       return;
     }
     const e = this.entry(threadId);
-    if (e.queued.length > 0 || e.cancellationPending || this.activeRunThreads.size >= this.maxParallelRuns) {
+    if (e.queued.length > 0 || e.cancelling !== undefined || this.activeRunThreads.size >= this.maxParallelRuns) {
       if (!e.queued.some((q) => q.retry)) {
         e.queued.push({ text: QUEUED_RETRY_LABEL, retry: true, ...(model ? { model } : {}) });
         this.recompute(threadId);

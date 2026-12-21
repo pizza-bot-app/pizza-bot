@@ -898,7 +898,7 @@ so a folder scope is never applied without a visible explanation.
 which the change feed and requests share). Each thread's orchestrator lives in
 the store (outside React), not in a mounted React component kept alive with
 `display:none` — so switching away doesn't drop it and only the active pane
-renders. Each entry's `Client` fetches through `ownedFetch` (`api-config.ts`),
+renders. Each entry's `Client` is built by `ownedClient` (`api-config.ts`),
 tied to an `AbortController` that is aborted when the entry is released, so
 releasing frees its sockets at once. Unobserved idle and paused threads are
 released: a paused thread's waiting state comes from the server's thread rows,

@@ -550,6 +550,53 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     });
   }
 
+  it("shares one cancellation between overlapping stops, so neither drops the next run", async () => {
+    await store.send(TID, "A");
+    last.isLoading = true;
+    last.notify();
+    let answerCancel!: () => void;
+    cancelPromise = new Promise<void>((resolve) => (answerCancel = resolve));
+
+    const first = store.stop(TID);
+    const second = store.stop(TID);
+    await flush();
+    last.isLoading = false;
+    last.fireCompleted();
+    await flush();
+    await store.send(TID, "B");
+    answerCancel();
+    await Promise.all([first, second]);
+    await flush();
+
+    expect(cancelCalls).toEqual([{ threadId: TID, runId: "r1", wait: true }]);
+    expect(last.submits).toHaveLength(2);
+    // One local stop, before B was submitted; a second would have dropped B's stream.
+    expect(last.stopCalls).toBe(1);
+    expect(store.getSlice(TID).queued).toEqual([]);
+  });
+
+  it("steers through a stop already cancelling the run", async () => {
+    await store.send(TID, "A");
+    last.isLoading = true;
+    last.notify();
+    let answerCancel!: () => void;
+    cancelPromise = new Promise<void>((resolve) => (answerCancel = resolve));
+
+    const stopping = store.stop(TID);
+    const steering = store.steerNow(TID, "now!");
+    await flush();
+    answerCancel();
+    await Promise.all([stopping, steering]);
+    await flush();
+
+    expect(cancelCalls).toHaveLength(1);
+    expect(last.stopCalls).toBe(1);
+    expect(last.submits.map((s) => s.input)).toEqual([
+      { messages: [{ role: "user", content: "A" }] },
+      { messages: [{ role: "user", content: "now!" }] },
+    ]);
+  });
+
   it("queues ordinary input while interrupted and drains after HITL resolves", async () => {
     await store.send(TID, "first");
     last.interrupt = { id: "int-1", value: { action_requests: [] } };
