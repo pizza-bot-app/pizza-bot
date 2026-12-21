@@ -120,6 +120,7 @@ describe("booting 2.0 on a 1.5 data root", () => {
 
     const { skills } = (await getJson(app, "/skills")) as { skills: Array<{ id: string; enabled: boolean }> };
     expect(skills.find((skill) => skill.id === "meeting-notes")?.enabled).toBe(false);
+    expect(skills.find((skill) => skill.id === "inbox-digest")).toBeUndefined();
     const { servers } = (await getJson(app, "/mcp-servers")) as {
       servers: Array<{ id: string; enabled: boolean; status: string }>;
     };
@@ -132,6 +133,7 @@ describe("booting 2.0 on a 1.5 data root", () => {
   it("keeps Memory off for the 1.x install and drops the Automations switch", async () => {
     const settings = (await getJson(app, "/settings")) as Record<string, unknown>;
     expect(settings).toMatchObject({ enableMemories: false, theme: "dark" });
+    expect(await host!.memoriesDirectory()).toBe(false);
     expect(settings).not.toHaveProperty("enableAutomations");
   });
 
