@@ -11,6 +11,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ChatPane } from "./components/ChatPane.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { ActivityRail } from "./components/ActivityRail.js";
+import { VersionMismatchBanner } from "./components/VersionMismatchBanner.js";
 import { StatusBar } from "./components/StatusBar.js";
 import {
   useRunningThreadIds,
@@ -800,6 +801,7 @@ export function App() {
       <AgentNamesContext.Provider value={agentNames}>
       <TabReselectContext.Provider value={tabReselectToken}>
       <div className="app has-sidebar">
+        <VersionMismatchBanner status={serverStatus} />
         <div className="body">
           <AppNavigation
             view={view}

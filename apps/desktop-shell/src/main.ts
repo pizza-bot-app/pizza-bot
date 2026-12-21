@@ -281,6 +281,10 @@ async function main(): Promise<void> {
       createWindow(connection);
     } catch (err) {
       console.error("[shell] failed to start sidecar:", err);
+      dialog.showErrorBox(
+        "Pizza Bot could not start",
+        err instanceof Error ? err.message : String(err),
+      );
       app.quit();
       return;
     }

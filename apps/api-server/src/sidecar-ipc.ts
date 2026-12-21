@@ -12,6 +12,21 @@ export interface SidecarSecretUpdateResult {
   ok: boolean;
 }
 
+/** Sent instead of the ready handshake, so the desktop app can show why the server will not start. */
+export interface SidecarStartupFailure {
+  type: "startup.failed";
+  message: string;
+}
+
+export function isSidecarStartupFailure(value: unknown): value is SidecarStartupFailure {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      (value as { type?: unknown }).type === "startup.failed" &&
+      typeof (value as { message?: unknown }).message === "string",
+  );
+}
+
 export function isDesktopSecretName(name: string): boolean {
   return /^PIZZA_SECRET_[A-Za-z0-9_]+$/.test(name);
 }

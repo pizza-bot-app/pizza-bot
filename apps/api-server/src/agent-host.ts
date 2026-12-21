@@ -67,6 +67,7 @@ import {
   type IndexableMessage,
   type Persistence,
   type CapabilityPreferenceKey,
+  type UpgradeBackupOptions,
 } from "@pizza-bot/storage";
 import {
   loadPlugins,
@@ -541,10 +542,11 @@ export class AgentHost {
     attachmentsDir: string | false,
     warm: (host: AgentHost) => Promise<GraphManager>,
     pushSend: PushSend | undefined,
+    upgradeBackup: UpgradeBackupOptions | undefined,
   ) {
     this.runs = new RunManager((input, opts) => this.streamRunReady(input, opts));
     // All app stores share one SQLite handle and one close owner.
-    this.appDb = openAppDatabase(appDbPath, attachmentsDir || undefined);
+    this.appDb = openAppDatabase(appDbPath, attachmentsDir || undefined, upgradeBackup);
     this.triggers = this.appDb.triggers;
     this.threadStore = this.appDb.threadStore;
     this.folderStore = this.appDb.folders;
@@ -2453,6 +2455,15 @@ export class AgentHost {
       attachmentsDir,
       warm,
       opts.pushSend,
+      dataRootIsMemory
+        ? undefined
+        : {
+            backupsDir: resolveLayout(opts.dataRoot).backupsDir,
+            directories: {
+              ...(skillsDir ? { skills: skillsDir } : {}),
+              ...(agentsDir ? { agents: agentsDir } : {}),
+            },
+          },
     );
   }
 

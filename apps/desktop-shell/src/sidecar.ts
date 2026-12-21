@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import {
   isDesktopSecretName,
   isSidecarSecretUpdateResult,
+  isSidecarStartupFailure,
   type SidecarSecretUpdate,
 } from "@pizza-bot/api-server/sidecar-ipc";
 import { findSystemNode } from "@pizza-bot/plugin-sdk/runtime-resolver";
@@ -336,6 +337,12 @@ async function spawnOnce(
     timer.unref?.();
 
     const onMessage = (msg: unknown): void => {
+      if (isSidecarStartupFailure(msg)) {
+        cleanup();
+        killTree(child, "SIGKILL");
+        reject(new Error(msg.message));
+        return;
+      }
       if (!isHandshake(msg)) return;
       cleanup();
       if (msg.apiVersion !== opts.expectedApiVersion) {
