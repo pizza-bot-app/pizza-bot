@@ -16,6 +16,22 @@
 - After fixing the cause of a failed run, choose **Retry** on the error, or send
   the same message again; either re-runs the turn without repeating the message.
 
+## Something changed after upgrading from 1.x
+
+- **Schedules or webhooks started firing.** Routines have no global switch, so
+  ones left enabled in 1.x run even if automations were turned off. Disable them
+  individually under **Routines**.
+- **A skill lost its tools, or a plugin is incompatible.** See those sections
+  below.
+- **The desktop app refuses a remote backend, or a web client or CLI gets 404
+  errors.** The backend and all its clients must be on the same major version.
+- **A script that calls the API fails.** The 1.x run endpoints were replaced.
+- **Memory is off.** An upgraded installation keeps its 1.x setting. Turn it on
+  under **Settings > General > Features**.
+
+The full list is in the README:
+https://github.com/pizza-bot-app/pizza-bot#upgrading-from-1x
+
 ## An agent is unavailable
 
 - Open the agent and review the tools, skills, and model it declares.
@@ -32,7 +48,8 @@ Skills carry no tools; agents do. A user skill that listed `tools` (or the older
 same id. A linked (symlinked) skill is not converted: add its `tools` and
 `interruptOn` to an agent that mounts it, then remove them from the skill's
 source `SKILL.md`. The skill's page in the Skills library lists the grants it
-ignores.
+ignores. Grants in a plugin skill are ignored too; its author must ship an agent
+that mounts the skill.
 
 ## A plugin is incompatible
 

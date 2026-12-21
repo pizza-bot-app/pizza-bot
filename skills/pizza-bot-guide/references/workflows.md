@@ -44,6 +44,25 @@ Agents can require human approval before consequential tools run. An approval
 can allow approve, edit, or reject decisions according to the agent's policy.
 The paused run is checkpointed so the decision can be made later.
 
+## Questions from agents
+
+Pizza Bot and any agent it delegates to can pause to ask the user a question
+when only the user can decide. So can an agent in its own conversation, a Todo
+check-in, and an agent step in a graph.
+
+- The conversation, graph run, or Todo appears under **Waiting** until the user
+  responds, and the question survives a restart or a closed window.
+- Type an answer on the question card. The agent continues from where it stopped,
+  with the work it had already done.
+- **Dismiss** on a conversation's card tells the agent to go on without an answer.
+- Several questions can arrive together, each with its own answer box. If tool
+  approvals arrive with them, one Approve or Reject covers those tools.
+- The terminal CLI shows that a run is paused but cannot answer; use the desktop
+  or web app.
+
+Agents are told not to ask for passwords, keys, or other secrets. Never put one
+in an answer: answers are saved in the conversation and sent to the model.
+
 ## Routines
 
 Routines are schedules (cron expressions with a time zone) and webhooks that
@@ -51,9 +70,8 @@ start work without an open conversation; set them up under **Routines**. Each
 one runs either a conversation, with Pizza Bot or a chosen agent, or a graph.
 **Run now** fires a routine immediately. There is no global switch: while the
 api-server is running, an enabled schedule fires when it comes due and an
-enabled webhook fires when it receives a request. A data root first used by
-Pizza Bot 1.x with automations turned off runs its enabled routines again after
-the upgrade; disable individual routines to keep them paused. This is useful for recurring summaries, checks, and other background tasks.
+enabled webhook fires when it receives a request. Routines suit recurring
+summaries, checks, and other background tasks.
 
 ## Graphs
 

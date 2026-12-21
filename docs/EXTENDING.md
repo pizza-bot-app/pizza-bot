@@ -92,6 +92,8 @@ report. Publish only when the user asks.
   complete tool surface beyond the filesystem.
 - `skills` mounts skills on the agent's own skills middleware.
 - `interruptOn` pauses a granted MCP tool for a human decision.
+- Every agent can also pause to ask the user a question with `ask_user`. Do not
+  list it in `tools`. A subagent started by `task()` inside `eval` does not get it.
 - `metadata.display-name` sets the name shown in the UI.
 
 An agent becomes callable only after every declared MCP server and tool is
