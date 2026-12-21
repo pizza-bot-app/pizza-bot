@@ -166,7 +166,12 @@ describe("compiled GraphSpec protocol stream (offline)", () => {
       )) {
         // drain
       }
-    })()).rejects.toThrow(`No pending step has interrupt id ${approval!.id}`);
+    })()).rejects.toMatchObject({
+      name: "UnknownInterruptError",
+      reason: "not_pending",
+      interruptIds: [approval!.id],
+      pendingIds: pending.map((it) => it.id),
+    });
   });
 
   it("lets an agent node make more tool calls than the outer graph's recursion limit", async () => {

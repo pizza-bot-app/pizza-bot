@@ -138,6 +138,25 @@ function toThreadState(threadId: string, snap: StateSnapshot, requestedNs?: stri
   };
 }
 
+/**
+ * A resume naming an interrupt that is no longer waiting. The LangGraph SDK
+ * reads `name` and `reason: "not_pending"` as a stale answer (another client
+ * answered first) and reloads instead of showing an error.
+ */
+export class UnknownInterruptError extends Error {
+  override readonly name = "UnknownInterruptError";
+  readonly reason = "not_pending";
+  readonly interruptIds: string[];
+
+  constructor(
+    interruptId: string,
+    readonly pendingIds: string[],
+  ) {
+    super(`No pending step has interrupt id ${interruptId}.`);
+    this.interruptIds = [interruptId];
+  }
+}
+
 export class LangGraphThreadGraph implements AgentHandle {
   constructor(protected readonly compiled: CompiledGraph) {}
 
@@ -158,7 +177,10 @@ export class LangGraphThreadGraph implements AgentHandle {
       const target = pending.find((it) => it.id === input.command.interruptId);
       // LangGraph reads a resume map keyed by anything but real interrupt ids as one
       // value for every pending interrupt, so each resume must name a pending one.
-      if (!target) throw new Error(`No pending step has interrupt id ${input.command.interruptId}.`);
+      if (!target) {
+        const pendingIds = pending.flatMap((it) => (typeof it.id === "string" ? [it.id] : []));
+        throw new UnknownInterruptError(input.command.interruptId, pendingIds);
+      }
       if ("decisions" in input.command && isHumanRequest(target.value)) {
         // An approval decision is not an answer; the human node would store it as one.
         throw new Error("A graph human step takes a response, not an approval decision.");
