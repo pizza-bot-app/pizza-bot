@@ -32,7 +32,7 @@ function run(commands, env = {}) {
     join(dir, "gh"),
     `#!/usr/bin/env bash
 case "$*" in
-  *pulls/7/files*) cat "$RUNNER_TEMP/changed" ;;
+  *pulls/7/files*) [ -z "$GH_FAILS" ] || exit 1; cat "$RUNNER_TEMP/changed" ;;
   *"--method POST"*) cp "$RUNNER_TEMP/verdict.md" "$RUNNER_TEMP/posted.md" ;;
 esac
 `,
@@ -108,6 +108,11 @@ describe("agent-review-verdict.sh", { skip: process.platform === "win32" }, () =
     });
     assert.equal(results[0].status, 1);
     assert.match(posted(), /## Agent review: incomplete[\s\S]*Not reviewed:\n- apps\/web\/src\/styles\.css/);
+  });
+
+  it("fails every command that needs the file list when GitHub cannot list it", () => {
+    const { results } = run(["prompt", "follow-up", "enforce"], { RESULT: answer([]), GH_FAILS: "1" });
+    assert.deepEqual(results.map((result) => result.status), [1, 1, 1]);
   });
 
   it("fails as incomplete without a verdict", () => {

@@ -29,7 +29,8 @@ required_files() {
 
 missing_files() {
   local required
-  required=$(required_files)
+  # Callers use $(missing_files), where bash turns `set -e` off.
+  required=$(required_files) || return 1
   comm -23 <(printf '%s\n' "$required") <(jq -r '.files_reviewed[]?' <<<"$RESULT" | sort -u) | sed '/^$/d'
 }
 
