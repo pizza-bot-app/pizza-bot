@@ -247,7 +247,7 @@ function DelegationGroup({
         ) : (
           <div className="delegation-detail muted">
             {g.status === "awaiting-input"
-              ? "Waiting for your approval…"
+              ? "Waiting for you…"
               : g.status === "running"
                 ? "Waiting for the subagent to report…"
                 : "No transcript available."}
@@ -348,8 +348,8 @@ function CallIndicator({ status }: { status: DelegationInfo["status"] }) {
   }
   if (status === "awaiting-input") {
     return (
-      <Clock className="activity-icon activity-icon-await" size={13} aria-label="Awaiting approval">
-        <title>Awaiting approval</title>
+      <Clock className="activity-icon activity-icon-await" size={13} aria-label="Waiting for you">
+        <title>Waiting for you</title>
       </Clock>
     );
   }

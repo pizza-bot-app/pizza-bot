@@ -1,8 +1,11 @@
 import { describe, it, expect } from "vitest";
+import type { HitlDecision } from "@pizza-bot/core";
 import type { UIPartLike, UIMessageLike } from "./adapter.js";
 import {
   buildResumeCommand,
+  DISMISSED_ANSWER,
   buildBatchResumeCommand,
+  isQuestionAction,
   parseInterruptActions,
   overlayInterrupt,
   sealOpenToolCalls,
@@ -61,30 +64,51 @@ describe("parseInterruptActions (batched-aware)", () => {
       reviewConfigs: [{ actionName: "email_read", allowedDecisions: ["approve", "reject"] }],
     };
     const { actions, allowedDecisions } = parseInterruptActions(value);
+    const review = ["approve", "reject"];
     expect(actions).toEqual([
-      { toolName: "email_read", args: { id: "1" } },
-      { toolName: "email_read", args: { id: "2" } },
-      { toolName: "email_read", args: { id: "3" } },
+      { toolName: "email_read", args: { id: "1" }, allowedDecisions: review },
+      { toolName: "email_read", args: { id: "2" }, allowedDecisions: review },
+      { toolName: "email_read", args: { id: "3" }, allowedDecisions: review },
     ]);
-    expect(allowedDecisions).toEqual(["approve", "reject"]);
+    expect(allowedDecisions).toEqual(review);
+  });
+
+  it("gives each action its own tool's review config", () => {
+    const { actions } = parseInterruptActions({
+      actionRequests: [
+        { name: "ask_user", args: { question: "Which room?" } },
+        { name: "send_email", args: { to: "x@y.z" } },
+      ],
+      reviewConfigs: [
+        { actionName: "ask_user", allowedDecisions: ["respond"] },
+        { actionName: "send_email", allowedDecisions: ["approve", "reject"] },
+      ],
+    });
+    expect(actions.map((action) => [action.toolName, action.allowedDecisions, isQuestionAction(action)])).toEqual([
+      ["ask_user", ["respond"], true],
+      ["send_email", ["approve", "reject"], false],
+    ]);
   });
 
   it("reads a lone interrupt as a single action; defaults decisions when absent", () => {
     const { actions, allowedDecisions } = parseInterruptActions({
       actionRequests: [{ name: "send_email", args: { to: "x@y.z" } }],
     });
-    expect(actions).toEqual([{ toolName: "send_email", args: { to: "x@y.z" } }]);
+    expect(actions).toEqual([
+      { toolName: "send_email", args: { to: "x@y.z" }, allowedDecisions: ["approve", "edit", "reject"] },
+    ]);
     expect(allowedDecisions).toEqual(["approve", "edit", "reject"]);
   });
 });
 
 describe("buildBatchResumeCommand", () => {
   it("emits ONE decision per gated call (the HITL middleware requires a matching count)", () => {
-    expect(buildBatchResumeCommand("i1", "approve", 3)).toEqual({
+    const gated = (n: number) => Array.from({ length: n }, () => ({ allowedDecisions: ["approve", "reject"] as HitlDecision[] }));
+    expect(buildBatchResumeCommand("i1", "approve", gated(3))).toEqual({
       interruptId: "i1",
       decisions: [{ decision: "approve" }, { decision: "approve" }, { decision: "approve" }],
     });
-    expect(buildBatchResumeCommand("i2", "reject", 2, undefined, undefined, "no")).toEqual({
+    expect(buildBatchResumeCommand("i2", "reject", gated(2), undefined, undefined, "no")).toEqual({
       interruptId: "i2",
       decisions: [
         { decision: "reject", message: "no" },
@@ -93,11 +117,40 @@ describe("buildBatchResumeCommand", () => {
     });
   });
 
-  it("degrades to a single decision for a lone interrupt (count 1)", () => {
-    expect(buildBatchResumeCommand("i3", "approve", 1)).toEqual({
+  it("degrades to a single decision for a lone interrupt", () => {
+    expect(buildBatchResumeCommand("i3", "approve", [{ allowedDecisions: ["approve"] }])).toEqual({
       interruptId: "i3",
       decisions: [{ decision: "approve" }],
     });
+  });
+
+  const question = { allowedDecisions: ["respond"] as HitlDecision[] };
+  const gatedCall = { allowedDecisions: ["approve", "reject"] as HitlDecision[] };
+
+  it("answers each question in a batch with its own reply", () => {
+    expect(buildBatchResumeCommand("q", "respond", [question, question], undefined, undefined, undefined, ["Lisbon", "Two"])).toEqual({
+      interruptId: "q",
+      decisions: [
+        { decision: "respond", message: "Lisbon" },
+        { decision: "respond", message: "Two" },
+      ],
+    });
+  });
+
+  it("answers the questions of a mixed batch and applies the decision to the rest", () => {
+    const { decisions } = buildBatchResumeCommand("m", "approve", [question, gatedCall], undefined, undefined, undefined, ["Friday"]);
+    expect(decisions).toEqual([{ decision: "respond", message: "Friday" }, { decision: "approve" }]);
+  });
+
+  it("sends a blank or dismissed question as dismissed, never as an approval", () => {
+    expect(buildBatchResumeCommand("r", "reject", [question, gatedCall], undefined, undefined, "no", [" "]).decisions).toEqual([
+      { decision: "respond", message: DISMISSED_ANSWER },
+      { decision: "reject", message: "no" },
+    ]);
+    expect(buildBatchResumeCommand("d", "respond", [question, question], undefined, undefined, DISMISSED_ANSWER, []).decisions).toEqual([
+      { decision: "respond", message: DISMISSED_ANSWER },
+      { decision: "respond", message: DISMISSED_ANSWER },
+    ]);
   });
 });
 

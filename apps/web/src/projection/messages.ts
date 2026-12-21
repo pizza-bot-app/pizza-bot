@@ -27,11 +27,29 @@ export function buildResumeCommand(
 export interface InterruptAction {
   toolName: string;
   args: unknown;
+  allowedDecisions: HitlDecision[];
+}
+
+/** Sent for a question the user dismisses, or leaves blank in a batch they decide. */
+export const DISMISSED_ANSWER =
+  "The user dismissed this question without answering. Do not ask it again; proceed without an answer or stop if you cannot.";
+
+/** A call the user answers in words instead of approving, such as `ask_user`. */
+export function isQuestionAction(action: { allowedDecisions?: readonly HitlDecision[] }): boolean {
+  return action.allowedDecisions?.length === 1 && action.allowedDecisions[0] === "respond";
+}
+
+/** An agent question's text when the tool call carries one as `question`. */
+export function questionText(input: unknown): string | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const question = (input as { question?: unknown }).question;
+  return typeof question === "string" && question.trim() ? question : undefined;
 }
 
 /**
- * Normalizes DeepAgents' batched `actionRequests` shape. Batched actions share
- * the first review config and resume atomically.
+ * Normalizes DeepAgents' batched `actionRequests` shape. A batch resumes
+ * atomically, with one decision per action; each action keeps its own tool's
+ * review config, and `allowedDecisions` is the first one's.
  */
 export function parseInterruptActions(value: unknown): {
   actions: InterruptAction[];
@@ -43,43 +61,59 @@ export function parseInterruptActions(value: unknown): {
   const review = (reviewConfigs[0] ?? {}) as { allowedDecisions?: unknown };
   const fallback = (v.action ?? v) as Record<string, unknown>;
 
-  const actions: InterruptAction[] =
-    rawActions.length > 0
-      ? rawActions.map((a) => {
-          const action = (a ?? {}) as { name?: string; args?: unknown };
-          return { toolName: String(action.name ?? "unknown"), args: action.args ?? {} };
-        })
-      : // Also accept a direct single-action interrupt payload.
-        [
-          {
-            toolName: String(fallback.name ?? fallback.tool ?? "unknown"),
-            args: fallback.args ?? fallback.input ?? {},
-          },
-        ];
-
   const allowedDecisions: HitlDecision[] = Array.isArray(review.allowedDecisions)
     ? (review.allowedDecisions as HitlDecision[])
     : Array.isArray(v.allowedDecisions)
       ? (v.allowedDecisions as HitlDecision[])
       : ["approve", "edit", "reject"];
+  const byTool = new Map<string, HitlDecision[]>();
+  for (const config of reviewConfigs as Array<{ actionName?: unknown; allowedDecisions?: unknown }>) {
+    if (typeof config?.actionName === "string" && Array.isArray(config.allowedDecisions)) {
+      byTool.set(config.actionName, config.allowedDecisions as HitlDecision[]);
+    }
+  }
+  const action = (toolName: string, args: unknown): InterruptAction => ({
+    toolName,
+    args,
+    allowedDecisions: byTool.get(toolName) ?? allowedDecisions,
+  });
+
+  const actions: InterruptAction[] =
+    rawActions.length > 0
+      ? rawActions.map((a) => {
+          const request = (a ?? {}) as { name?: string; args?: unknown };
+          return action(String(request.name ?? "unknown"), request.args ?? {});
+        })
+      : // Also accept a direct single-action interrupt payload.
+        [action(String(fallback.name ?? fallback.tool ?? "unknown"), fallback.args ?? fallback.input ?? {})];
 
   return { actions, allowedDecisions };
 }
 
 /**
- * Emits one identical decision per gated call. DeepAgents rejects resume
- * commands whose decision count differs from `actionRequests.length`.
+ * One decision per action, since the middleware rejects a resume whose count
+ * differs from `actionRequests.length`. A question can only be answered, so it
+ * gets `respond` with its entry in `answers` whatever was decided for the rest.
  */
 export function buildBatchResumeCommand(
   interruptId: string,
   decision: HitlDecision,
-  count: number,
+  actions: ReadonlyArray<Pick<InterruptAction, "allowedDecisions">>,
   editedArgs?: unknown,
   editedName?: string,
   message?: string,
+  answers?: ReadonlyArray<string | undefined>,
 ): ResumeCommand {
   const one = buildResumeCommand(interruptId, decision, editedArgs, editedName, message).decisions[0]!;
-  return { interruptId, decisions: Array.from({ length: Math.max(1, count) }, () => ({ ...one })) };
+  const list = actions.length > 0 ? actions : [{ allowedDecisions: [] }];
+  return {
+    interruptId,
+    decisions: list.map((action, i) => {
+      if (!isQuestionAction(action)) return { ...one };
+      const answer = answers?.[i]?.trim() || (decision === "respond" ? message : undefined);
+      return { decision: "respond" as const, message: answer || DISMISSED_ANSWER };
+    }),
+  };
 }
 
 interface RawToolCall {
@@ -376,7 +410,9 @@ export function interruptCard(
     state: "approval-requested",
     input: first.args,
     allowedDecisions,
-    ...(actions.length > 1 ? { batch: actions.map((a) => ({ toolName: a.toolName, args: a.args })) } : {}),
+    ...(actions.length > 1
+      ? { batch: actions.map((a) => ({ toolName: a.toolName, args: a.args, allowedDecisions: a.allowedDecisions })) }
+      : {}),
   };
 }
 

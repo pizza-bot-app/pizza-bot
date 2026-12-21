@@ -30,7 +30,7 @@ describe("ActivityRail delegation status", () => {
     const html = render([delegation({ status: "awaiting-input" })]);
 
     expect(html).toContain("activity-icon-await");
-    expect(html).toContain("Awaiting approval");
+    expect(html).toContain("Waiting for you");
     expect(html).not.toContain("activity-icon-error");
   });
 

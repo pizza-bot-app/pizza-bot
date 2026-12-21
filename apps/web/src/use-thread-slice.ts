@@ -60,8 +60,14 @@ export function useThreadSlice(
   );
   const stop = useCallback(() => streamStore.stop(threadId), [threadId]);
   const decide = useCallback(
-    (interruptId: string, decision: HitlDecision, editedArgs?: unknown, editedName?: string, message?: string) =>
-      streamStore.decide(threadId, interruptId, decision, editedArgs, editedName, message),
+    (
+      interruptId: string,
+      decision: HitlDecision,
+      editedArgs?: unknown,
+      editedName?: string,
+      message?: string,
+      answers?: ReadonlyArray<string | undefined>,
+    ) => streamStore.decide(threadId, interruptId, decision, editedArgs, editedName, message, answers),
     [threadId],
   );
 

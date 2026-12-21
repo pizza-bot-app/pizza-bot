@@ -23,7 +23,7 @@ describe("pendingCard", () => {
       },
     ]);
     expect(pending).toMatchObject({
-      count: 1,
+      actions: [{ toolName: "ask_user", allowedDecisions: ["respond"] }],
       card: { type: "tool-ask_user", toolCallId: "int-1", state: "approval-requested", allowedDecisions: ["respond"] },
     });
   });

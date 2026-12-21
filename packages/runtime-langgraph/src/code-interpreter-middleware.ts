@@ -13,6 +13,7 @@ import { isCommand } from "@langchain/langgraph";
 import { SUBAGENT_RESPONSE_FORMAT_CONFIG_KEY } from "deepagents";
 import type { EvalWorkerData, HostToWorker, WorkerToHost } from "./eval-worker-protocol.js";
 import { asResponseFormat } from "./structured-response-middleware.js";
+import { NO_ASK_USER_CONFIG_KEY } from "./ask-user.js";
 import { Watchdog } from "./sandbox-watchdog.js";
 
 export interface SandboxOptions {
@@ -21,7 +22,7 @@ export interface SandboxOptions {
   executionTimeoutMs: number;
   subagents: boolean;
   maxSubagentConcurrency: number;
-  /** Subagents whose tools pause for approval; task() refuses them, since a pause can't suspend guest code. */
+  /** Subagents whose tools pause for approval; task() refuses them, since a pause can't suspend guest code. `ask_user` is withheld instead. */
   approvalGatedSubagents?: readonly string[];
 }
 
@@ -251,12 +252,14 @@ export async function createWorkerCodeInterpreterMiddleware(
             args,
           },
         }),
-        ...(responseSchema !== undefined && {
-          configurable: {
-            ...session.config.configurable,
+        // A pause can't suspend guest code, so the subagent gets no `ask_user`.
+        configurable: {
+          ...session.config.configurable,
+          [NO_ASK_USER_CONFIG_KEY]: true,
+          ...(responseSchema !== undefined && {
             [SUBAGENT_RESPONSE_FORMAT_CONFIG_KEY]: asResponseFormat(responseSchema),
-          },
-        }),
+          }),
+        },
       };
       const content = unwrapToolEnvelope(await taskTool.invoke(args, config));
       const value =

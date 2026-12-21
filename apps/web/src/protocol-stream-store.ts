@@ -18,6 +18,7 @@ import {
   overlayInterrupt,
   parseInterruptActions,
   interruptCard,
+  type InterruptAction,
   type UIPartLike,
   type ThreadSlice,
   type StreamStatus,
@@ -97,7 +98,7 @@ interface ThreadEntry {
   // An approval or answer still being sent; closing the transport would abort it.
   respondsInFlight: number;
   // HITL resumes require one decision per gated call in the current interrupt.
-  pendingInterruptCount?: number;
+  pendingInterruptActions?: InterruptAction[];
   tasks: TaskDelegations;
   lastAccessed: number;
 }
@@ -122,7 +123,7 @@ export interface ThreadSnapshot {
   messages: UIMessageLike[];
   phase: "running" | "waiting" | "idle";
   /** The pending question or approval as the chat's card, when an agent's tool call is paused. */
-  pending?: { card: Extract<UIPartLike, { type: `tool-${string}` }>; count: number };
+  pending?: { card: Extract<UIPartLike, { type: `tool-${string}` }>; actions: InterruptAction[] };
 }
 
 function agentInterrupt(interrupts: ThreadState["interrupts"]): NonNullable<ThreadState["interrupts"]>[number] | undefined {
@@ -135,7 +136,7 @@ export function pendingCard(interrupts: ThreadState["interrupts"]): ThreadSnapsh
   if (!first) return undefined;
   const { actions, allowedDecisions } = parseInterruptActions(first.value);
   if (actions.length === 0) return undefined;
-  return { card: interruptCard(first.id, actions, allowedDecisions), count: actions.length };
+  return { card: interruptCard(first.id, actions, allowedDecisions), actions };
 }
 
 /** `next` alone misreads a run cut short by a server restart as still running. */
@@ -198,8 +199,17 @@ export class ProtocolStreamStore {
     editedArgs?: unknown,
     editedName?: string,
     message?: string,
+    answers?: ReadonlyArray<string | undefined>,
   ): Promise<void> {
-    const command = buildBatchResumeCommand(pending.card.toolCallId, decision, pending.count, editedArgs, editedName, message);
+    const command = buildBatchResumeCommand(
+      pending.card.toolCallId,
+      decision,
+      pending.actions,
+      editedArgs,
+      editedName,
+      message,
+      answers,
+    );
     await this.apiClient.respond(threadId, command);
   }
 
@@ -426,9 +436,9 @@ export class ProtocolStreamStore {
     if (interrupt) {
       const { actions, allowedDecisions } = parseInterruptActions(interrupt.value);
       messages = overlayInterrupt(messages, interrupt.id, actions, allowedDecisions);
-      e.pendingInterruptCount = actions.length;
+      e.pendingInterruptActions = actions;
     } else {
-      e.pendingInterruptCount = undefined;
+      e.pendingInterruptActions = undefined;
     }
 
     const delegations = projectDelegations({
@@ -844,12 +854,19 @@ export class ProtocolStreamStore {
     editedArgs?: unknown,
     editedName?: string,
     message?: string,
+    answers?: ReadonlyArray<string | undefined>,
   ): Promise<void> {
     const e = this.entries.get(threadId);
     if (!e) return;
-    const count = e.pendingInterruptCount ?? 1;
-    // The middleware rejects a batch whose decision count does not match.
-    const { decisions } = buildBatchResumeCommand(interruptId, decision, count, editedArgs, editedName, message);
+    const { decisions } = buildBatchResumeCommand(
+      interruptId,
+      decision,
+      e.pendingInterruptActions ?? [],
+      editedArgs,
+      editedName,
+      message,
+      answers,
+    );
     e.respondsInFlight++;
     try {
       await e.orchestrator.respond({ decisions }, { interruptId });

@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CircleStop, Loader2 } from "lucide-react";
 import type { GraphSpec } from "@pizza-bot/core";
 import {
   agentNodeNamespace,
   graphLayout,
   graphRequests,
+  isQuestionAction,
   parseInterruptActions,
+  questionText,
   traversedEdges,
   type GraphNodeRun,
   type GraphRequest,
@@ -259,6 +261,7 @@ export function RequestCard({
   nodeLabel: string | undefined;
 }) {
   const [answer, setAnswer] = useState("");
+  const [answers, setAnswers] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const act = async (action: () => Promise<void>) => {
@@ -320,25 +323,57 @@ export function RequestCard({
     );
   }
 
-  const { actions, allowedDecisions } = parseInterruptActions(request.value);
+  const { actions } = parseInterruptActions(request.value);
   const interrupt = { id: request.interruptId, value: request.value };
+  const approvals = actions.filter((action) => !isQuestionAction(action));
+  const answered = actions.every((action, index) => !isQuestionAction(action) || answers[index]?.trim());
   return (
     <div className="graph-request">
-      <div className="graph-request-head">{nodeLabel ?? "An agent"} asks to run</div>
-      {actions.map((action, index) => (
-        <div key={index} className="graph-request-action">
-          <code>{action.toolName}</code>
-          <pre>{outputText(action.args)}</pre>
-        </div>
-      ))}
+      <div className="graph-request-head">
+        {nodeLabel ?? "An agent"} {approvals.length > 0 ? "asks to run" : "needs your answer"}
+      </div>
+      {actions.map((action, index) =>
+        isQuestionAction(action) ? (
+          <Fragment key={index}>
+            <MessageResponse className="graph-request-prompt graph-markdown" literalHtml>
+              {questionText(action.args) ?? outputText(action.args)}
+            </MessageResponse>
+            <textarea
+              className="graph-request-input"
+              aria-label="Your answer"
+              data-answer-field=""
+              rows={3}
+              value={answers[index] ?? ""}
+              disabled={busy}
+              onChange={(event) => setAnswers((prev) => Object.assign([...prev], { [index]: event.target.value }))}
+            />
+          </Fragment>
+        ) : (
+          <div key={index} className="graph-request-action">
+            <code>{action.toolName}</code>
+            <pre>{outputText(action.args)}</pre>
+          </div>
+        ),
+      )}
       {error && <div className="graph-request-error">{error}</div>}
       <div className="graph-request-actions">
-        {allowedDecisions.includes("reject") && (
+        {approvals.length === 0 ? (
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={busy || !answered}
+            onClick={() => void act(() => graphRunStore.decide(threadId, interrupt, "respond", answers))}
+          >
+            {busy ? "Sending…" : "Send answer"}
+          </button>
+        ) : (
+          <>
+        {approvals.every((action) => action.allowedDecisions.includes("reject")) && (
           <button
             type="button"
             className="btn-secondary"
             disabled={busy}
-            onClick={() => void act(() => graphRunStore.decide(threadId, interrupt, "reject"))}
+            onClick={() => void act(() => graphRunStore.decide(threadId, interrupt, "reject", answers))}
           >
             Reject
           </button>
@@ -347,10 +382,12 @@ export function RequestCard({
           type="button"
           className="btn-primary"
           disabled={busy}
-          onClick={() => void act(() => graphRunStore.decide(threadId, interrupt, "approve"))}
+          onClick={() => void act(() => graphRunStore.decide(threadId, interrupt, "approve", answers))}
         >
           Approve
         </button>
+          </>
+        )}
       </div>
     </div>
   );

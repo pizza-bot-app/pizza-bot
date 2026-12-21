@@ -27,6 +27,29 @@ describe("graph run markdown", () => {
     expect(markdownText(["a"])).toBeUndefined();
   });
 
+  it("asks an agent node's ask_user question with an answer box instead of an approval", () => {
+    const html = renderToStaticMarkup(
+      <RequestCard
+        threadId="thread_graph_1"
+        nodeLabel="Research"
+        request={{
+          kind: "approval",
+          interruptId: "int-ask",
+          nodeId: "research",
+          value: {
+            actionRequests: [{ name: "ask_user", args: { question: "Which quarter?" } }],
+            reviewConfigs: [{ actionName: "ask_user", allowedDecisions: ["respond"] }],
+          },
+        }}
+      />,
+    );
+    expect(html).toContain("Research needs your answer");
+    expect(html).toContain("Which quarter?");
+    expect(html).toContain("data-answer-field");
+    expect(html).toContain("Send answer");
+    expect(html).not.toContain("Approve");
+  });
+
   it("tells the user Enter sends and Shift+Enter adds a line", () => {
     const html = renderToStaticMarkup(
       <RequestCard
