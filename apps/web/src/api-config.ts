@@ -18,3 +18,9 @@ export function resolveApiHeaders(): Record<string, string> {
   )?.trim();
   return token ? { authorization: `Bearer ${token}` } : {};
 }
+
+/** `fetch` whose requests also end when `owner` aborts, so a store can free its sockets at once. */
+export function ownedFetch(owner: AbortSignal): typeof fetch {
+  return (input, init) =>
+    fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, owner]) : owner });
+}

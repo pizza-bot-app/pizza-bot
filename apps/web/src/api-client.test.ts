@@ -66,26 +66,48 @@ describe("ApiClient", () => {
     expect(state).toEqual({ threadId: "t1", checkpointId: "c9", values: { a: 1 }, next: ["tools"], createdAt: "ts" });
   });
 
-  it("stops the current thread run through the protocol command endpoint", async () => {
-    const captured: { url?: string; method?: string; body?: unknown } = {};
+  it("stops the thread's running runs through the standard runs wire", async () => {
+    const calls: Array<{ url: string; method?: string | undefined }> = [];
     const client = new ApiClient({
       baseUrl: "http://x",
       fetch: (async (url: string, init?: RequestInit) => {
-        captured.url = url;
-        captured.method = init?.method;
-        captured.body = init?.body ? JSON.parse(init.body as string) : undefined;
-        return new Response(null, { status: 204 });
+        calls.push({ url, method: init?.method });
+        return url.includes("/cancel")
+          ? new Response(JSON.stringify({ status: "cancelled" }), { status: 200 })
+          : new Response(JSON.stringify([{ run_id: "run 1" }]), { status: 200 });
       }) as unknown as typeof fetch,
     });
 
     await client.stopRun("thread/1");
 
-    expect(captured).toMatchObject({
-      url: "http://x/threads/thread%2F1/commands",
-      method: "POST",
-      body: { method: "run.stop", params: {} },
+    expect(calls).toEqual([
+      { url: "http://x/threads/thread%2F1/runs?status=running&select=run_id", method: undefined },
+      { url: "http://x/threads/thread%2F1/runs/run%201/cancel?wait=1", method: "POST" },
+    ]);
+  });
+
+  it("answers a paused thread with a resume command keyed by interrupt id", async () => {
+    const captured: { url?: string; body?: unknown } = {};
+    const client = new ApiClient({
+      baseUrl: "http://x",
+      fetch: (async (url: string, init?: RequestInit) => {
+        captured.url = url;
+        captured.body = init?.body ? JSON.parse(init.body as string) : undefined;
+        return new Response(JSON.stringify({ run_id: "r" }), { status: 200 });
+      }) as unknown as typeof fetch,
     });
-    expect((captured.body as { id?: unknown }).id).toEqual(expect.any(Number));
+
+    await client.respond("t1", { interruptId: "int-1", decisions: [{ decision: "approve" }] });
+
+    expect(captured).toEqual({
+      url: "http://x/threads/t1/runs",
+      body: {
+        assistant_id: "pizza-bot",
+        command: { resume: { "int-1": { decisions: [{ decision: "approve" }] } } },
+        multitask_strategy: "enqueue",
+        stream_subgraphs: true,
+      },
+    });
   });
 
   it("generateSkill POSTs the prompt to /skills/generate and returns the draft", async () => {

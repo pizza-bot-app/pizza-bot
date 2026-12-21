@@ -7,7 +7,7 @@ import {
   graphLayout,
   graphRequests,
   isHumanRequest,
-  taskFrameFromEvent,
+  taskFrameFromChunk,
   taskFramesFromHistory,
   traversedEdges,
   type TaskFrame,
@@ -39,38 +39,35 @@ function spec(): GraphSpec {
   return parsed.spec;
 }
 
-const tasksEvent = (data: Record<string, unknown>, namespace: string[] = []) => ({
-  method: "tasks",
-  params: { namespace, timestamp: 0, data },
-});
+const tasksEvent = (data: Record<string, unknown>, namespace: string[] = []) => [data, namespace] as const;
 
 const human = { type: "graph.human", nodeId: "approve", prompt: "Owner?" };
 
-describe("taskFrameFromEvent", () => {
+describe("taskFrameFromChunk", () => {
   it("reads start and result frames at the root namespace", () => {
     expect(
-      taskFrameFromEvent(
-        tasksEvent({ id: "t1", name: "prepare", input: { input: {} }, triggers: ["branch:to:prepare"], interrupts: [] }),
+      taskFrameFromChunk(
+        ...tasksEvent({ id: "t1", name: "prepare", input: { input: {} }, triggers: ["branch:to:prepare"], interrupts: [] }),
       ),
     ).toEqual({ kind: "start", id: "t1", name: "prepare", input: { input: {} } });
     expect(
-      taskFrameFromEvent(tasksEvent({ id: "t1", name: "prepare", result: { ticket: "x" }, interrupts: [], error: null })),
+      taskFrameFromChunk(...tasksEvent({ id: "t1", name: "prepare", result: { ticket: "x" }, interrupts: [], error: null })),
     ).toEqual({ kind: "result", id: "t1", name: "prepare", result: { ticket: "x" }, interrupts: [] });
   });
 
   it("ignores an agent node's inner tasks and other channels", () => {
-    expect(taskFrameFromEvent(tasksEvent({ id: "t2", name: "model_request", input: {} }, ["draft:abc"]))).toBeUndefined();
-    expect(taskFrameFromEvent({ method: "values", params: { namespace: [], data: {} } })).toBeUndefined();
+    expect(taskFrameFromChunk(...tasksEvent({ id: "t2", name: "model_request", input: {} }, ["draft:abc"]))).toBeUndefined();
+    expect(taskFrameFromChunk({ messages: [] })).toBeUndefined();
   });
 
   it("keeps a pause's interrupts and an error's text", () => {
     expect(
-      taskFrameFromEvent(
-        tasksEvent({ id: "t3", name: "approve", result: {}, interrupts: [{ id: "i1", value: human }], error: null }),
+      taskFrameFromChunk(
+        ...tasksEvent({ id: "t3", name: "approve", result: {}, interrupts: [{ id: "i1", value: human }], error: null }),
       ),
     ).toMatchObject({ kind: "result", interrupts: [{ id: "i1", value: human }] });
     expect(
-      taskFrameFromEvent(tasksEvent({ id: "t4", name: "draft", interrupts: [], error: "boom" })),
+      taskFrameFromChunk(...tasksEvent({ id: "t4", name: "draft", interrupts: [], error: "boom" })),
     ).toMatchObject({ kind: "result", error: "boom" });
   });
 });
