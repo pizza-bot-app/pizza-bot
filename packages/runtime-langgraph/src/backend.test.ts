@@ -468,6 +468,12 @@ describe("paths outside the granted folders", () => {
     expect((await backend.read(toolPath(`${outer}-sibling/a.txt`))).error).not.toContain("/local/outer");
   });
 
+  it("does not resolve a relative path against the server's working directory", async () => {
+    const { error } = await threadBackend([grant(process.cwd())]).read("notes.txt");
+    expect(error).toContain("not found");
+    expect(error).not.toContain("/local/notes");
+  });
+
   it("leaves the conversation's own files and empty searches alone", async () => {
     const backend = threadBackend([], { "/tmp/draft.md": "hello" });
     expect((await backend.read("/tmp/draft.md")).content).toBe("hello");

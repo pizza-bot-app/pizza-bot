@@ -199,7 +199,10 @@ function grantedVirtualPath(
   hostPath: string,
 ): string | undefined {
   // Tools only accept paths with a leading slash, so `C:/x` arrives as `/C:/x`.
-  const candidate = path.resolve(hostPath.replace(/^\/(?=[A-Za-z]:)/, ""));
+  const absolute = hostPath.replace(/^\/(?=[A-Za-z]:)/, "");
+  // Resolving a relative path would place it under the server's working directory.
+  if (!path.isAbsolute(absolute)) return undefined;
+  const candidate = path.resolve(absolute);
   const [folder] = folders
     .filter((grant) => pathIsWithin(grant.path, candidate))
     .sort((left, right) => right.path.length - left.path.length);
