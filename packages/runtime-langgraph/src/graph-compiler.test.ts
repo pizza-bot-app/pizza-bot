@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MemorySaver, type ProtocolEvent } from "@langchain/langgraph";
+import { MemorySaver } from "@langchain/langgraph";
 import { AIMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { RunnableLambda } from "@langchain/core/runnables";
@@ -7,6 +7,7 @@ import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 import { parseGraphSpec, type DecisionRequest, type GraphSpec, type RunInput } from "@pizza-bot/core";
 import { compileGraphSpec, type GraphRuntimeDeps } from "./graph-compiler.js";
+import type { StreamRunChunk } from "./stream-run.js";
 
 class EchoModel extends BaseChatModel<Record<string, never>> {
   readonly prompts: string[] = [];
@@ -71,19 +72,29 @@ function harness(tier: string) {
   const graph = compileGraphSpec(triage, deps);
   const threadId = `graph_${Math.random().toString(36).slice(2)}`;
   const run = async (input: RunInput) => {
-    const events: ProtocolEvent[] = [];
-    for await (const ev of graph.streamProtocol(input, { threadId })) events.push(ev);
+    const events: StreamRunChunk[] = [];
+    for await (const ev of graph.streamRun(input, { threadId })) events.push(ev);
     return events;
   };
   return { graph, model, lookups, threadId, run };
 }
 
-const finishedNodes = (events: ProtocolEvent[]) =>
+const finishedNodes = (events: StreamRunChunk[]) =>
   events
-    .filter((e) => e.method === "tasks" && e.params.namespace.length === 0)
-    .map((e) => e.params.data as { name: string; result?: unknown })
+    .filter((e) => e.mode === "tasks" && e.namespace.length === 0)
+    .map((e) => e.data as { name: string; result?: unknown })
     .filter((d) => "result" in d)
     .map((d) => d.name);
+
+const requestedInputs = (events: StreamRunChunk[]) =>
+  events.flatMap(({ namespace, mode, data }) =>
+    namespace.length === 0 && mode === "updates" && data && typeof data === "object" && "__interrupt__" in data
+      ? (data as { __interrupt__: Array<{ id: string; value: unknown }> }).__interrupt__.map((it) => ({
+          interrupt_id: it.id,
+          payload: it.value,
+        }))
+      : [],
+  );
 
 describe("compileGraphSpec", () => {
   it("runs a deterministic path with templated tool args and reports each node on the tasks channel", async () => {
@@ -105,14 +116,14 @@ describe("compileGraphSpec", () => {
   it("pauses at a human node, continues from the checkpoint, and resumes with the response", async () => {
     const h = harness("gold");
     const paused = await h.run({ graphInput: { body: { user: "bo" } } });
-    const requested = paused.filter((e) => e.method === "input.requested");
+    const requested = requestedInputs(paused);
     expect(requested).toHaveLength(1);
-    const data = requested[0]!.params.data as { interrupt_id: string; payload: unknown };
+    const data = requested[0]!;
     expect(data.payload).toEqual({ type: "graph.human", nodeId: "ask", prompt: "Escalate bo?" });
 
     // A crashed or cancelled run continues where the checkpoint left off.
     const continued = await h.run({ graphInput: { body: { user: "bo" } }, continueFromCheckpoint: true });
-    expect(continued.some((e) => e.method === "input.requested")).toBe(true);
+    expect(requestedInputs(continued).length > 0).toBe(true);
     expect(h.lookups).toHaveLength(1);
 
     await expect(h.run({ command: { interruptId: data.interrupt_id, decisions: [{ decision: "approve" }] } }))
@@ -160,7 +171,7 @@ describe("compileGraphSpec", () => {
       },
     );
     const drain = async () => {
-      for await (const _ of graph.streamProtocol({ graphInput: {} }, { threadId: "broken" })) {
+      for await (const _ of graph.streamRun({ graphInput: {} }, { threadId: "broken" })) {
         // drain
       }
     };
@@ -187,7 +198,7 @@ describe("compileGraphSpec", () => {
         tool: () => undefined,
       },
     );
-    for await (const _ of graph.streamProtocol({ graphInput: {} }, { threadId: "named" })) {
+    for await (const _ of graph.streamRun({ graphInput: {} }, { threadId: "named" })) {
       // drain
     }
     expect(asked).toEqual([["m1", "researcher"]]);
@@ -232,17 +243,13 @@ describe("compileGraphSpec", () => {
       tool: () => undefined,
     });
     const run = async (threadId: string, input: RunInput) => {
-      const events: ProtocolEvent[] = [];
-      for await (const ev of graph.streamProtocol(input, { threadId })) events.push(ev);
+      const events: StreamRunChunk[] = [];
+      for await (const ev of graph.streamRun(input, { threadId })) events.push(ev);
       return events;
     };
     const start = async (threadId: string) => {
       const paused = await run(threadId, { graphInput: {} });
-      const data = paused.find((e) => e.method === "input.requested")!.params.data as {
-        interrupt_id: string;
-        payload: unknown;
-      };
-      return data;
+      return requestedInputs(paused)[0]!;
     };
 
     const first = await start("pick-some");
@@ -289,16 +296,14 @@ describe("compileGraphSpec", () => {
       tool: () => undefined,
     });
     const drain = async (graph: ReturnType<typeof compileGraphSpec>, threadId: string, input: RunInput) => {
-      const events: ProtocolEvent[] = [];
-      for await (const ev of graph.streamProtocol(input, { threadId })) events.push(ev);
+      const events: StreamRunChunk[] = [];
+      for await (const ev of graph.streamRun(input, { threadId })) events.push(ev);
       return events;
     };
 
     const graph = single(["a", "b"]);
     const paused = await drain(graph, "one", { graphInput: {} });
-    const { interrupt_id: interruptId } = paused.find((e) => e.method === "input.requested")!.params.data as {
-      interrupt_id: string;
-    };
+    const { interrupt_id: interruptId } = requestedInputs(paused)[0]!;
     await expect(drain(graph, "one", { command: { interruptId, response: { picked: [0, 1] } } }))
       .rejects.toThrow("this step takes at most one choice");
     await drain(graph, "one", { command: { interruptId, response: { picked: [1] } } });
@@ -371,7 +376,7 @@ describe("compileGraphSpec", () => {
     it("judges the templated state and routes on the answers", async () => {
       const h = decideHarness(0.95);
       const body = { from: "ada", text: "Checkout is down" };
-      for await (const _ of h.graph.streamProtocol({ graphInput: { body } }, { threadId: h.threadId })) { /* drain */ }
+      for await (const _ of h.graph.streamRun({ graphInput: { body } }, { threadId: h.threadId })) { /* drain */ }
 
       expect(h.models).toEqual(["local:lev"]);
       expect(h.requests).toEqual([{
@@ -387,7 +392,7 @@ describe("compileGraphSpec", () => {
 
     it("takes the default path below the threshold", async () => {
       const h = decideHarness(0.3);
-      for await (const _ of h.graph.streamProtocol({ graphInput: { body: { from: "bo" } } }, { threadId: h.threadId })) { /* drain */ }
+      for await (const _ of h.graph.streamRun({ graphInput: { body: { from: "bo" } } }, { threadId: h.threadId })) { /* drain */ }
       const state = await h.graph.getState(h.threadId);
       expect(state.values.paged).toBeUndefined();
     });
@@ -415,7 +420,7 @@ describe("compileGraphSpec", () => {
         tool: () => undefined,
       });
       const threadId = `graph_${Math.random().toString(36).slice(2)}`;
-      for await (const _ of graph.streamProtocol({ graphInput: { text: "hi" } }, { threadId })) { /* drain */ }
+      for await (const _ of graph.streamRun({ graphInput: { text: "hi" } }, { threadId })) { /* drain */ }
       return requests[0]?.questions;
     }
 

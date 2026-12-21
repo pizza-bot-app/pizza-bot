@@ -26,7 +26,6 @@ import {
   sanitizeDocumentNamesForBedrock,
   stripUnreplayableBlocksForBedrock,
 } from "./outbound-messages.js";
-import { repairEmptyToolCallEvent, repairEmptyToolCalls } from "./tool-call-fix.js";
 import { normalizeMultimodalToolResultsForBedrock } from "./multimodal-fix.js";
 import {
   enrichModelDescriptors,
@@ -414,15 +413,7 @@ export class BedrockLangChainModelProvider implements ModelProvider {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       override async _generate(messages: BaseMessage[], ...rest: [options: any, runManager?: any]) {
         const [outMessages, outOptions] = this.outbound(messages, rest[0]);
-        const result = await super._generate(outMessages, outOptions, rest[1]);
-        let changed = false;
-        const generations = result.generations.map((generation) => {
-          const message = repairEmptyToolCalls(generation.message);
-          if (message === generation.message) return generation;
-          changed = true;
-          return { ...generation, message };
-        });
-        return changed ? { ...result, generations } : result;
+        return super._generate(outMessages, outOptions, rest[1]);
       }
 
       override _streamResponseChunks(
@@ -432,17 +423,6 @@ export class BedrockLangChainModelProvider implements ModelProvider {
       ) {
         const [outMessages, outOptions] = this.outbound(messages, rest[0]);
         return super._streamResponseChunks(outMessages, outOptions, rest[1]);
-      }
-
-      override async *_streamChatModelEvents(
-        messages: BaseMessage[],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ...rest: [options: any, runManager?: any]
-      ) {
-        const [outMessages, outOptions] = this.outbound(messages, rest[0]);
-        for await (const event of super._streamChatModelEvents(outMessages, outOptions, rest[1])) {
-          yield repairEmptyToolCallEvent(event);
-        }
       }
     }
 

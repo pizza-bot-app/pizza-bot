@@ -26,7 +26,6 @@ import { pluginRoutes } from "./routes-plugins.js";
 import { statusRoutes } from "./routes-status.js";
 import { toolsRoutes } from "./routes-tools.js";
 import { runsRoutes } from "./routes-runs.js";
-import { protocolRoutes } from "./routes-protocol.js";
 import { attachmentRoutes } from "./routes-attachments.js";
 import { folderRoutes } from "./routes-folders.js";
 import { todoRoutes } from "./routes-todos.js";
@@ -234,12 +233,11 @@ export function buildApp(
   app.route("/", pluginRoutes(host));
   app.route("/", statusRoutes(host));
   app.route("/", toolsRoutes(host));
-  // Literal thread routes and protocol endpoints must precede parameterized
+  // Literal thread and run routes must precede parameterized
   // LangGraph routes that could otherwise capture the same paths.
   app.route("/", threadRoutes(host));
   app.route("/", folderRoutes(host));
   app.route("/", todoRoutes(host));
-  app.route("/", protocolRoutes(host));
   app.route("/", runsRoutes(host));
   app.route("/", langGraphRoutes(host));
   app.route("/", graphRoutes(host));

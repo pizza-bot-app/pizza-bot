@@ -3,7 +3,7 @@
   "version": "1.5.0",
   "private": true,
   "type": "module",
-  "description": "The stateful DeepAgents/LangGraph runtime and its native protocol stream.",
+  "description": "The stateful DeepAgents/LangGraph runtime and its stream-mode run stream.",
   "exports": {
     ".": "./src/index.ts"
   },

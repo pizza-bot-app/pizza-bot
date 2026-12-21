@@ -106,7 +106,7 @@ describe("ambient check-in tools", () => {
     ]);
     const { access, calls } = recordingAccess();
     const agent = await createAgentRootAgent(owner, { model, checkpointer: new MemorySaver() }, { ambient: access });
-    await drain(agent.streamProtocol(checkIn, { threadId: "bg-1" }));
+    await drain(agent.streamRun(checkIn, { threadId: "bg-1" }));
 
     expect(model.systemPrompts[0]).toContain("You research.");
     expect(model.systemPrompts[0]).toContain("Nothing you write in this conversation reaches the user.");
@@ -125,7 +125,7 @@ describe("ambient check-in tools", () => {
     const model = new ScriptedModel([update("   "), update("x".repeat(201)), update("  Compare fares  ")]);
     const { access, calls } = recordingAccess();
     const agent = await createAgentRootAgent(owner, { model, checkpointer: new MemorySaver() }, { ambient: access });
-    await drain(agent.streamProtocol(checkIn, { threadId: "bg-steps" }));
+    await drain(agent.streamRun(checkIn, { threadId: "bg-steps" }));
 
     expect(calls).toEqual([["progress", "bg-steps", { note: "Planned.", steps: [{ title: "Compare fares" }] }]]);
   });
@@ -134,7 +134,7 @@ describe("ambient check-in tools", () => {
     const model = new ScriptedModel([[{ name: "ask_user", args: { question: "Window or aisle?" } }]]);
     const { access, calls } = recordingAccess();
     const agent = await createAgentRootAgent(owner, { model, checkpointer: new MemorySaver() }, { ambient: access });
-    await drain(agent.streamProtocol(checkIn, { threadId: "bg-2" }));
+    await drain(agent.streamRun(checkIn, { threadId: "bg-2" }));
 
     const state = await agent.getState("bg-2");
     expect(state.awaitingInput).toBe(true);
@@ -155,7 +155,7 @@ describe("ambient check-in tools", () => {
     ]);
     const { access, calls } = recordingAccess();
     const agent = await createAgentRootAgent(owner, { model, checkpointer: new MemorySaver() }, { ambient: access });
-    await drain(agent.streamProtocol(checkIn, { threadId: "bg-4" }));
+    await drain(agent.streamRun(checkIn, { threadId: "bg-4" }));
     expect(model.boundToolSets[0]).toContain("snooze_until");
     expect(model.boundToolSets[0]).not.toContain("request_todo");
     expect(calls).toEqual([["snooze", "bg-4", { until: "2026-12-01T09:00:00-08:00", note: "Fares update Monday." }]]);
@@ -165,7 +165,7 @@ describe("ambient check-in tools", () => {
     const model = new ScriptedModel([[{ name: "read_origin_conversation", args: {} }]]);
     const { access, calls } = recordingAccess();
     const agent = await createAgentRootAgent(owner, { model, checkpointer: new MemorySaver() }, { ambient: access });
-    await drain(agent.streamProtocol(checkIn, { threadId: "bg-origin" }));
+    await drain(agent.streamRun(checkIn, { threadId: "bg-origin" }));
     expect(calls).toEqual([["origin", "bg-origin", undefined]]);
     const messages = (await agent.getState("bg-origin")).values as { messages: Array<{ content: unknown }> };
     expect(JSON.stringify(messages)).toContain("Book the cheapest fare.");
@@ -174,7 +174,7 @@ describe("ambient check-in tools", () => {
   it("is absent from an agent's ordinary conversations", async () => {
     const model = new ScriptedModel([]);
     const agent = await createAgentRootAgent(owner, { model, checkpointer: new MemorySaver() });
-    await drain(agent.streamProtocol(checkIn, { threadId: "chat" }));
+    await drain(agent.streamRun(checkIn, { threadId: "chat" }));
     expect(model.boundToolSets[0]).not.toContain("notify_user");
     expect(model.systemPrompts[0]).not.toContain("working unattended");
   });
@@ -206,11 +206,11 @@ describe("a run started from inside another run's tool", () => {
     let started: Promise<void> | undefined;
     const { access } = recordingAccess();
     access.notifyUser = () => {
-      started = drain(nextOwner.streamProtocol(checkIn, { threadId: "bg-next" }));
+      started = drain(nextOwner.streamRun(checkIn, { threadId: "bg-next" }));
     };
     const model = new ScriptedModel([[{ name: "notify_user", args: { message: "Over to Booker." } }]]);
     const agent = await createAgentRootAgent(owner, { model, checkpointer }, { ambient: access });
-    await drain(agent.streamProtocol(checkIn, { threadId: "bg-first" }));
+    await drain(agent.streamRun(checkIn, { threadId: "bg-first" }));
     await started;
     expect((await nextOwner.getState("bg-next")).values.messages).toHaveLength(2);
   });

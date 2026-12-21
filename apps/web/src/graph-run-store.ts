@@ -1,24 +1,17 @@
 /**
- * One headless SDK `StreamController` per open graph-run thread. Node status
- * folds checkpoint history (which outlives the server's per-run frame buffer)
- * with the live root `tasks` channel.
+ * One headless SDK `StreamOrchestrator` per open graph-run thread. Node status
+ * folds checkpoint history (which outlives the server's per-run event buffer)
+ * with the root `tasks` chunks of the runs it streams.
  */
 import { ASSISTANT_ID } from "@pizza-bot/core";
-import { Client, HttpAgentServerAdapter, type DefaultValues } from "@langchain/langgraph-sdk";
-import {
-  StreamController,
-  channelProjection,
-  messagesProjection,
-  type AcquiredProjection,
-  type Event,
-  type RootSnapshot,
-} from "@langchain/langgraph-sdk/stream";
+import { Client } from "@langchain/langgraph-sdk";
+import { StreamOrchestrator } from "@langchain/langgraph-sdk/ui";
 import {
   buildBatchResumeCommand,
   foldGraphRun,
   messagesToUI,
   parseInterruptActions,
-  taskFrameFromEvent,
+  taskFrameFromChunk,
   taskFramesFromHistory,
   type GraphNodeRuns,
   type PendingInterrupt,
@@ -27,7 +20,7 @@ import {
   type UIMessageLike,
 } from "@/projection";
 import { ApiClient, errorMessage } from "./api-client.js";
-import { resolveApiBase, resolveApiHeaders } from "./api-config.js";
+import { ownedClient, resolveApiBase, resolveApiHeaders } from "./api-config.js";
 
 export type GraphRunStatus = "loading" | "running" | "paused" | "idle" | "error";
 
@@ -59,15 +52,18 @@ const HISTORY_LIMIT = 100;
 
 interface Entry {
   client: Client;
-  controller: StreamController<DefaultValues>;
-  transport: HttpAgentServerAdapter;
-  tasks: AcquiredProjection<Event[]>;
+  orchestrator: StreamOrchestrator<Record<string, unknown>>;
+  /** Aborts every request the entry's client made. */
+  transport: AbortController;
+  liveFrames: TaskFrame[];
   release: () => void;
   // An answer or approval still being sent; closing the transport would abort it.
   respondsInFlight: number;
   unsub: Array<() => void>;
   historyFrames: TaskFrame[];
   historyError?: unknown;
+  // Reads overlap when a run settles while the open's read is in flight; only the latest started applies.
+  historyReads: number;
   hydrated: boolean;
   wasLoading: boolean;
 }
@@ -103,7 +99,7 @@ export class GraphRunStore {
   async respond(threadId: string, interruptId: string, response: unknown): Promise<void> {
     const e = this.entries.get(threadId);
     if (!e) return;
-    await this.sending(threadId, e, () => e.controller.respond({ interruptId, response }, { interruptId, namespace: [] }));
+    await this.sending(threadId, e, () => e.orchestrator.respond(response, { interruptId }));
   }
 
   async decide(threadId: string, interrupt: PendingInterrupt, decision: "approve" | "reject"): Promise<void> {
@@ -111,8 +107,8 @@ export class GraphRunStore {
     if (!e) return;
     // The approval middleware rejects a batch whose decision count does not match.
     const { actions } = parseInterruptActions(interrupt.value);
-    const command = buildBatchResumeCommand(interrupt.id, decision, actions.length);
-    await this.sending(threadId, e, () => e.controller.respond(command, { interruptId: interrupt.id, namespace: [] }));
+    const { decisions } = buildBatchResumeCommand(interrupt.id, decision, actions.length);
+    await this.sending(threadId, e, () => e.orchestrator.respond({ decisions }, { interruptId: interrupt.id }));
   }
 
   private async sending(threadId: string, e: Entry, send: () => Promise<unknown>): Promise<void> {
@@ -130,22 +126,19 @@ export class GraphRunStore {
     await this.apiClient.stopRun(threadId);
   }
 
-  /**
-   * Live transcript of an agent node's subgraph. The server keeps a run's frames
-   * only briefly after it ends, so an older run yields no messages.
-   */
+  /** An agent node's subgraph messages: streamed while its run streams, else read from its checkpoint. */
   openAgentTranscript(threadId: string, namespace: readonly string[]): AgentTranscriptHandle {
     // A child's effect can run before the pane's subscription attaches the thread.
     this.attach(threadId);
     const e = this.entries.get(threadId)!;
-    const acquired = e.controller.registry.acquire(messagesProjection(namespace));
+    const acquired = e.orchestrator.scopes.acquire([...namespace]);
     let lastRaw: unknown;
     let lastFolded: UIMessageLike[] | null = null;
     let released = false;
     return {
-      subscribe: (cb) => acquired.store.subscribe(cb),
+      subscribe: (cb) => acquired.subscribe(cb),
       getMessages: () => {
-        const raw = acquired.store.getSnapshot();
+        const raw = acquired.getSnapshot().messages;
         if (raw !== lastRaw) {
           lastRaw = raw;
           lastFolded = raw.length > 0 ? messagesToUI(raw as unknown as RawMessage[]) : null;
@@ -162,50 +155,64 @@ export class GraphRunStore {
 
   private attach(threadId: string): void {
     if (this.entries.has(threadId)) return;
-    const client = new Client({ apiUrl: this.apiBase, defaultHeaders: this.apiHeaders });
-    const transport = new HttpAgentServerAdapter({
-      apiUrl: this.apiBase,
-      threadId,
-      defaultHeaders: this.apiHeaders,
-    });
-    const controller = new StreamController<DefaultValues>({
-      assistantId: ASSISTANT_ID,
-      client,
-      threadId,
-      transport,
-    });
-    const release = controller.activate();
-    const tasks = controller.registry.acquire(channelProjection(["tasks"], []));
-    const recompute = () => this.recompute(threadId);
+    const transport = new AbortController();
+    const client = ownedClient(transport.signal, this.apiBase, this.apiHeaders);
+    const orchestrator = new StreamOrchestrator<Record<string, unknown>>(
+      {
+        assistantId: ASSISTANT_ID,
+        client,
+        // respond() takes no submit options; only this makes resumes ask for the
+        // subgraph events agent-node transcripts stream from.
+        scopedSubagents: true,
+        throttle: true,
+        onTaskEvent: (data, { namespace }) => {
+          const frame = taskFrameFromChunk(data, namespace ?? []);
+          const ent = this.entries.get(threadId);
+          if (!frame || !ent) return;
+          ent.liveFrames = [...ent.liveFrames, frame];
+          this.recompute(threadId);
+        },
+      },
+      { getClient: () => client, getAssistantId: () => ASSISTANT_ID, getMessagesKey: () => "messages" },
+    );
+    // Agent nodes' transcripts read their messages from the run's stream.
+    orchestrator.trackStreamMode("messages-tuple");
+    const release = orchestrator.activate();
     const e: Entry = {
       client,
-      controller,
+      orchestrator,
       transport,
-      tasks,
+      liveFrames: [],
       release,
       respondsInFlight: 0,
-      unsub: [controller.rootStore.subscribe(recompute), tasks.store.subscribe(recompute)],
+      unsub: [orchestrator.subscribe(() => this.recompute(threadId))],
       historyFrames: [],
+      historyReads: 0,
       hydrated: false,
       wasLoading: false,
     };
     this.entries.set(threadId, e);
     this.recompute(threadId);
-    void controller
-      .hydrate(threadId)
-      .catch(() => {
-        // The root snapshot carries the hydration error.
-      })
-      .then(() => this.loadHistory(threadId, e));
+    void orchestrator.hydrate(threadId).then(() => this.loadHistory(threadId, e));
   }
 
   private async loadHistory(threadId: string, e: Entry): Promise<void> {
+    const read = ++e.historyReads;
+    const streamed = e.liveFrames.length;
+    let outcome: { history: Parameters<typeof taskFramesFromHistory>[0] } | { error: unknown };
     try {
-      const history = await e.client.threads.getHistory(threadId, { limit: HISTORY_LIMIT });
-      e.historyFrames = taskFramesFromHistory(history);
-      e.historyError = undefined;
+      outcome = { history: await e.client.threads.getHistory(threadId, { limit: HISTORY_LIMIT }) };
     } catch (error) {
-      e.historyError = error;
+      outcome = { error };
+    }
+    if (read !== e.historyReads) return;
+    if ("history" in outcome) {
+      e.historyFrames = taskFramesFromHistory(outcome.history);
+      // The checkpoints already hold the tasks streamed before the read.
+      e.liveFrames = e.liveFrames.slice(streamed);
+      e.historyError = undefined;
+    } else {
+      e.historyError = outcome.error;
     }
     e.hydrated = true;
     if (this.entries.get(threadId) === e) this.recompute(threadId);
@@ -214,25 +221,22 @@ export class GraphRunStore {
   private recompute(threadId: string): void {
     const e = this.entries.get(threadId);
     if (!e) return;
-    const root = e.controller.rootStore.getSnapshot() as RootSnapshot;
+    const o = e.orchestrator;
+    const isLoading = o.isLoading;
     // A finished run's checkpoints are the durable record; reread them once it settles.
-    if (e.wasLoading && !root.isLoading) void this.loadHistory(threadId, e);
-    e.wasLoading = root.isLoading;
+    if (e.wasLoading && !isLoading) void this.loadHistory(threadId, e);
+    e.wasLoading = isLoading;
 
-    const live = e.tasks.store.getSnapshot().flatMap((event) => {
-      const frame = taskFrameFromEvent(event);
-      return frame ? [frame] : [];
-    });
-    const frames = [...e.historyFrames, ...live];
-    const interrupts = root.interrupts.flatMap((it) =>
+    const frames = [...e.historyFrames, ...e.liveFrames];
+    const interrupts = o.interrupts.flatMap((it) =>
       typeof it.id === "string" ? [{ id: it.id, value: it.value }] : [],
     );
-    const error = root.error ?? e.historyError;
+    const error = o.streamError ?? o.historyData.error ?? e.historyError;
     const status: GraphRunStatus = !e.hydrated
       ? "loading"
       : error !== undefined && error !== null
         ? "error"
-        : root.isLoading
+        : isLoading
           ? "running"
           : interrupts.length > 0
             ? "paused"
@@ -240,9 +244,9 @@ export class GraphRunStore {
     const next: GraphRunSnapshot = {
       status,
       frames,
-      runs: foldGraphRun(frames, root.isLoading),
+      runs: foldGraphRun(frames, isLoading),
       interrupts,
-      values: (root.values ?? {}) as Record<string, unknown>,
+      values: o.values,
       errorText: status === "error" ? (errorMessage(error) ?? String(error)) : undefined,
     };
     const prev = this.snapshots.get(threadId);
@@ -255,11 +259,10 @@ export class GraphRunStore {
     const e = this.entries.get(threadId);
     if (!e || e.respondsInFlight > 0) return;
     for (const unsub of e.unsub) unsub();
-    e.tasks.release();
     e.release();
-    // The SDK's dispose waits seconds on a paused run's parked pump before it
-    // aborts the SSE fetches; closing the transport we own frees the sockets now.
-    void e.transport.close().catch(() => undefined);
+    // Release disposes on the next macrotask; aborting the requests we own frees
+    // the thread watcher's and any run's socket now.
+    e.transport.abort();
     this.entries.delete(threadId);
     this.snapshots.delete(threadId);
   }

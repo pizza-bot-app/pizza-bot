@@ -4,7 +4,6 @@ import type { BaseMessage } from "@langchain/core/messages";
 import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import { ContextOverflowError } from "@langchain/core/errors";
 import type { ChatGenerationChunk, ChatResult } from "@langchain/core/outputs";
-import type { ChatModelStreamEvent } from "@langchain/core/language_models/event";
 import type { ChatOpenAIFields } from "@langchain/openai";
 import {
   classifyError,
@@ -33,6 +32,7 @@ import {
   REQUEST_OVERRIDES_FIELD,
   type RequestOverrides,
 } from "../request-overrides.js";
+import { withFinishReasonOnMessage } from "../stream-finish-reason.js";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 // The Decisions API has no listing endpoint and serves one model.
@@ -429,27 +429,13 @@ export async function createOpenAiChatModel(
       runManager?: CallbackManagerForLLMRun,
     ): AsyncGenerator<ChatGenerationChunk> {
       try {
-        yield* super._streamResponseChunks(
+        for await (const chunk of super._streamResponseChunks(
           this.outbound(messages, callOptions),
           callOptions,
           runManager,
-        );
-      } catch (error) {
-        throw normalizeOpenAIModelError(error);
-      }
-    }
-
-    override async *_streamChatModelEvents(
-      messages: BaseMessage[],
-      callOptions: this["ParsedCallOptions"],
-      runManager?: CallbackManagerForLLMRun,
-    ) {
-      try {
-        yield* super._streamChatModelEvents(
-          this.outbound(messages, callOptions),
-          callOptions,
-          runManager,
-        );
+        )) {
+          yield withFinishReasonOnMessage(chunk);
+        }
       } catch (error) {
         throw normalizeOpenAIModelError(error);
       }
@@ -513,31 +499,6 @@ export async function createOpenAiChatModel(
         const retry = emitted ? undefined : retryModel(error);
         if (!retry) throw error;
         yield* retry._streamResponseChunks(outboundMessages, callOptions, runManager);
-      }
-    }
-
-    override async *_streamChatModelEvents(
-      messages: BaseMessage[],
-      callOptions: this["ParsedCallOptions"],
-      runManager?: CallbackManagerForLLMRun,
-    ): AsyncGenerator<ChatModelStreamEvent> {
-      const outboundMessages = this._useResponsesApi(callOptions)
-        ? normalizeMultimodalToolResultsForOpenAiResponses(messages)
-        : messages;
-      let emitted = false;
-      try {
-        for await (const event of super._streamChatModelEvents(
-          outboundMessages,
-          callOptions,
-          runManager,
-        )) {
-          emitted = true;
-          yield event;
-        }
-      } catch (error) {
-        const retry = emitted ? undefined : retryModel(error);
-        if (!retry) throw error;
-        yield* retry._streamChatModelEvents(outboundMessages, callOptions, runManager);
       }
     }
   }

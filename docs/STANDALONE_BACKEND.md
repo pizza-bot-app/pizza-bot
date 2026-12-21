@@ -127,8 +127,11 @@ curl -s \
 A compatible backend returns:
 
 ```json
-{"service":"pizza-bot","protocolVersion":1,"apiVersion":"1"}
+{"service":"pizza-bot","protocolVersion":2,"apiVersion":"2"}
 ```
+
+The desktop client refuses a backend whose `apiVersion` differs from its own,
+so upgrade the backend and its desktop clients together.
 
 ## Browser UI quickstart
 

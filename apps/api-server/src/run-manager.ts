@@ -15,9 +15,6 @@ export interface RunChunk {
 
 export type StreamRunFn = (input: RunInput, opts: RunOptions) => AsyncIterable<RunChunk>;
 
-/** Resolves when the run may write the thread's checkpoints; the signal aborts if it is cancelled meanwhile. */
-export type RunAdmission = (threadId: string, signal: AbortSignal) => Promise<void>;
-
 export type MultitaskStrategy = "reject" | "interrupt" | "rollback" | "enqueue";
 
 /** The SDK's `RunStatus`: a run that paused for input ended `success`; a cancelled one is `interrupted`. */
@@ -138,15 +135,12 @@ export class RunManager {
     (err, v) => `[run-manager] end listener threw (thread=${v.threadId}): ${classifyError(err)}`,
   );
 
-  private readonly admit: RunAdmission;
-
   constructor(
     private readonly streamFn: StreamRunFn,
-    opts: { bufferCap?: number; evictAfterMs?: number; admit?: RunAdmission } = {},
+    opts: { bufferCap?: number; evictAfterMs?: number } = {},
   ) {
     this.cap = opts.bufferCap ?? DEFAULT_BUFFER_CAP;
     this.evictAfterMs = opts.evictAfterMs ?? DEFAULT_EVICT_AFTER_MS;
-    this.admit = opts.admit ?? (async () => {});
   }
 
   start(threadId: string, input: RunInput, opts: StartRunOptions = {}): RunRecord {
@@ -206,7 +200,6 @@ export class RunManager {
       // One run writes a thread's checkpoints at a time, whichever strategy queued it.
       // A run cancelled while queued never writes, so it ends without waiting its turn.
       await Promise.race([Promise.all(priors), aborted(run.abort.signal)]);
-      if (!run.abort.signal.aborted) await this.admit(threadId, run.abort.signal);
       if (run.abort.signal.aborted) {
         // A joiner still sees the run open before it ends.
         run.started = startedEvent(run);

@@ -22,12 +22,12 @@ export function graphRoutes(host: AgentHost): Hono {
       return c.json({ error: "invalid", detail: ["input must be an object"] }, 400);
     }
     const threadId = `thread_graph_${randomUUID()}`;
-    const { runId } = host.protocolRuns.start(
+    const { run_id } = host.runs.start(
       threadId,
       { graphInput: input as Record<string, unknown> },
-      { configurable: { graph_id: id } },
+      { configurable: { graph_id: id }, kwargs: { subgraphs: true } },
     );
-    return c.json({ thread_id: threadId, run_id: runId }, 201);
+    return c.json({ thread_id: threadId, run_id }, 201);
   };
 
   app.get("/graphs", async (c) => c.json(await host.graphCatalog.list()));

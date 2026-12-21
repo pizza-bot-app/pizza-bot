@@ -30,7 +30,7 @@
   <a href="https://github.com/pizza-bot-app/pizza-bot/discussions">Discussions</a>
 </p>
 
-![Pizza Bot inbox in the All view showing unread results, a graph run waiting for a decision, a completed launch brief, and delegated agent activity](docs/assets/pizza-bot-inbox.png)
+![Pizza Bot desktop app on macOS: the All inbox with an expense approval graph waiting for a decision, an open Lisbon team offsite plan with a venue shortlist table and a day-by-day agenda, and the Activity panel showing work delegated to the Venue scout and Budget planner agents](docs/assets/pizza-bot-inbox.png)
 
 Agents keep working when you navigate away or disconnect; only the api-server
 process must remain running. The same experience runs in Electron and the
@@ -197,12 +197,12 @@ apps/        api-server (Hono) | cli | desktop-shell (Electron) | web (React)
 packages/    core | runtime-langgraph | inference-providers | plugin-api | plugin-sdk | storage | logging
 plugins/     bundled Plugin packages and their packaging workspace
 skills/      optional Built-in Agent Skills
-tests/       LangGraph compatibility and protocol conformance
+tests/       LangGraph compatibility and stream-run conformance
 ```
 
 The production graph engine is isolated to `packages/runtime-langgraph`;
-frontends consume protocol projections rather than importing runtime or model
-bindings.
+frontends consume the standard runs wire through SDK projections rather than
+importing runtime or model bindings.
 
 ## Documentation
 

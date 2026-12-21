@@ -26,6 +26,7 @@ import type {
 } from "@pizza-bot/core";
 import type { ResumeCommand, ThreadStateValues } from "@pizza-bot/core";
 import {
+  ASSISTANT_ID,
   parseGraphRef,
   threadStateWireSchema,
   type ThreadStateWire,
@@ -144,19 +145,32 @@ export class ApiClient {
     return fromWireState(decode(threadStateWireSchema, await res.json(), "getState"));
   }
 
-  /** Resumes a paused thread without attaching a stream; the run's frames still reach any observer. */
+  /** Resumes a paused thread without attaching a stream; a client watching the thread joins the run. */
   async respond(threadId: string, response: ResumeCommand): Promise<void> {
-    await this.send("answer", `/threads/${encodeURIComponent(threadId)}/commands`, {
+    const { interruptId, ...answer } = response;
+    await this.send("answer", `/threads/${encodeURIComponent(threadId)}/runs`, {
       method: "POST",
-      body: { id: Date.now(), method: "input.respond", params: { response } },
+      body: {
+        assistant_id: ASSISTANT_ID,
+        command: { resume: { [interruptId]: answer } },
+        multitask_strategy: "enqueue",
+        stream_subgraphs: true,
+      },
     });
   }
 
+  /** Cancels the thread's running runs, waiting for each to stop. */
   async stopRun(threadId: string): Promise<void> {
-    await this.send("stop run", `/threads/${encodeURIComponent(threadId)}/commands`, {
-      method: "POST",
-      body: { id: Date.now(), method: "run.stop", params: {} },
-    });
+    const thread = `/threads/${encodeURIComponent(threadId)}`;
+    const running = await this.json<Array<{ run_id: string }>>(
+      "list runs",
+      `${thread}/runs?status=running&select=run_id`,
+    );
+    await Promise.all(
+      running.map((run) =>
+        this.send("stop run", `${thread}/runs/${encodeURIComponent(run.run_id)}/cancel?wait=1`, { method: "POST" }),
+      ),
+    );
   }
 
   async listThreads(): Promise<ThreadInfo[]> {

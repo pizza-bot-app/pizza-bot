@@ -7,8 +7,8 @@ import { graphRoutes } from "./routes-graphs.js";
 import { langGraphRoutes } from "./routes-langgraph.js";
 import { mcpRoutes } from "./routes-mcp.js";
 import { memoryRoutes } from "./routes-memories.js";
-import { protocolRoutes } from "./routes-protocol.js";
 import { providerRoutes } from "./routes-providers.js";
+import { runsRoutes } from "./routes-runs.js";
 import { settingsRoutes } from "./routes-settings.js";
 import { skillRoutes } from "./routes-skills.js";
 import { threadRoutes } from "./routes-threads.js";
@@ -22,13 +22,14 @@ const host = {
   listProviders: async () => [{ id: "stub" }],
   settings: { get: () => ({}), patch: () => ({}) },
   folderStore: { update: () => undefined },
-  threadStore: { update: () => undefined },
+  threadStore: { update: () => undefined, get: () => undefined },
   graphCatalog: { get: async () => ({ id: "g" }) },
   threadGraph: async () => ({
     updateState: async (threadId: string) => ({ threadId, checkpointId: "c" }),
     async *getStateHistory() {},
   }),
-  protocolRuns: { start: () => ({ runId: "r" }), async *observe() {} },
+  isThreadRunning: () => false,
+  runs: { start: () => ({ run_id: "r", thread_id: "t" }) },
 } as unknown as AgentHost;
 
 function send(method: string, path: string, body: string) {
@@ -38,7 +39,7 @@ function send(method: string, path: string, body: string) {
     folderRoutes,
     graphRoutes,
     threadRoutes,
-    protocolRoutes,
+    runsRoutes,
     langGraphRoutes,
     skillRoutes,
     mcpRoutes,
@@ -64,7 +65,7 @@ describe("JSON request bodies", () => {
     ["POST", "/threads/t/fork", 400],
     ["POST", "/threads/t/state", 200],
     ["POST", "/threads/t/history", 200],
-    ["POST", "/threads/t/stream/events", 200],
+    ["POST", "/threads/t/runs", 200],
     ["POST", "/agents/generate", 400],
     ["PUT", "/agents/a/enabled", 400],
     ["POST", "/graphs/generate", 400],
@@ -85,12 +86,4 @@ describe("JSON request bodies", () => {
       expect((await send(method, path, body)).status, body).toBe(status);
     }
   });
-
-  it.each([{ channels: "values" }, { channels: [1] }, { namespaces: [null] }, { namespaces: ["a"] }])(
-    "refuses a malformed stream filter %j",
-    async (filter) => {
-      const res = await send("POST", "/threads/t/stream/events", JSON.stringify(filter));
-      expect(res.status).toBe(400);
-    },
-  );
 });

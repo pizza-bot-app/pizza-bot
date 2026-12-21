@@ -78,7 +78,7 @@ async function dispatch(
     checkpointer: new MemorySaver(),
   });
   const frames: unknown[] = [];
-  for await (const frame of agent.streamProtocol(
+  for await (const frame of agent.streamRun(
     { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: userRequest }] }] },
     { threadId: `dispatch_${Math.random().toString(36).slice(2)}` },
   )) {
@@ -171,7 +171,7 @@ describe("subagent dispatch with a response schema", () => {
       checkpointer: new MemorySaver(),
     });
     const threadId = `schema_${Math.random().toString(36).slice(2)}`;
-    const stream = agent.streamProtocol(
+    const stream = agent.streamRun(
       { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Check it." }] }] },
       {
         threadId,

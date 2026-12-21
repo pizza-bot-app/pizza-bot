@@ -1,10 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import { HumanMessage } from "@langchain/core/messages";
 import { OpenRouterLangChainModelProvider } from "./openrouter.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+class StreamingHandler extends BaseCallbackHandler {
+  name = "streaming";
+  lc_prefer_streaming = true;
+}
+
+function completionsStreamCutOffAtLimit(): Response {
+  const chunk = (delta: unknown, finishReason: string | null = null) => ({
+    id: "chunk-1",
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "test-model",
+    choices: [{ index: 0, delta, finish_reason: finishReason }],
+  });
+  const body = [chunk({ role: "assistant", content: "Partial" }), chunk({}, "length"), "[DONE]"]
+    .map((frame) => `data: ${typeof frame === "string" ? frame : JSON.stringify(frame)}\n\n`)
+    .join("");
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
 
 describe("OpenRouter model discovery", () => {
   it("maps the native catalog to model descriptors", async () => {
@@ -139,6 +159,26 @@ describe("OpenRouter model construction", () => {
 
     await expect(provider.buildModel("openai/gpt-4o")).rejects.toMatchObject({
       code: "AUTH_EXPIRED",
+    });
+  });
+});
+
+describe("OpenRouter streamed finish reason", () => {
+  it("keeps an output-limit stop on a streamed reply", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => completionsStreamCutOffAtLimit()));
+    const provider = new OpenRouterLangChainModelProvider({
+      apiKey: "test-key",
+      models: [{ id: "vendor/test-model", provider: "openrouter", displayName: "Test" }],
+    });
+    const model = await provider.buildModel("vendor/test-model");
+
+    const reply = await model.invoke([new HumanMessage("go")], {
+      callbacks: [new StreamingHandler()],
+    });
+
+    expect(reply.response_metadata).toMatchObject({
+      finish_reason: "length",
+      normalized_finish_reason: "length",
     });
   });
 });

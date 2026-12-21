@@ -118,7 +118,7 @@ describe("prompt cache prefix across turns", () => {
     });
     const threadId = `clock_${Math.random().toString(36).slice(2)}`;
     const send = async (id: string, text: string) => {
-      for await (const _ of agent.streamProtocol(
+      for await (const _ of agent.streamRun(
         { messages: [{ id, role: "user", parts: [{ type: "text", text }] }] },
         { threadId },
       )) {
@@ -193,7 +193,7 @@ describe("subagent clock", () => {
         interruptOn: {},
       }]]),
     });
-    for await (const _ of agent.streamProtocol(
+    for await (const _ of agent.streamRun(
       { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "go" }] }] },
       { threadId: `sub_clock_${Math.random().toString(36).slice(2)}` },
     )) {

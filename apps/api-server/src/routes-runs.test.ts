@@ -7,7 +7,7 @@ import type { RunInput, RunOptions } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
 import { RunManager, type RunChunk, type StreamRunFn } from "./run-manager.js";
 import { runsRoutes } from "./routes-runs.js";
-import { standardRunLauncher } from "./protocol-run-launcher.js";
+import { standardRunLauncher } from "./run-launcher.js";
 
 interface Started {
   input: RunInput;
@@ -30,10 +30,6 @@ function harness(
   );
   const host = {
     runs,
-    protocolRuns: {
-      isRunning: () => false,
-      cancelAndWait: async () => ({ accepted: false, settled: false }),
-    },
     threadStore: { get: (threadId: string) => threads[threadId] },
     isThreadRunning: (threadId: string) => runs.isRunning(threadId),
     todoService: { holdsWork: () => opts.holdsWork ?? false },
@@ -414,10 +410,13 @@ describe("standard runs routes", () => {
     watcher.abort();
   });
 
-  it("serves the v3 SDK's cancel for a run it doesn't manage", async () => {
+  it("answers a cancel for a run it doesn't know with no_run, with or without waiting", async () => {
     const { app } = harness(chat);
-    const res = await app.request("/threads/thread_v3/runs/run_x/cancel", { method: "POST" });
-    expect(await res.json()).toEqual({ run_id: "run_x", status: "no_run" });
+    for (const path of ["/threads/thread_x/runs/run_x/cancel", "/threads/thread_x/runs/run_x/cancel?wait=1"]) {
+      const res = await app.request(path, { method: "POST" });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ run_id: "run_x", status: "no_run" });
+    }
   });
 
   it("opens a run cancelled while queued with metadata before its end", async () => {

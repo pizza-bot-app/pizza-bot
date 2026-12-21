@@ -50,12 +50,6 @@ vi.mock("@langchain/aws", () => ({
       return (async function* () {})();
     }
 
-    _streamChatModelEvents(messages: unknown[], options: Record<string, unknown>) {
-      sdk.outboundMessages = messages;
-      sdk.outboundOptions = options;
-      return (async function* () {})();
-    }
-
     get profile() {
       return { toolCalling: true };
     }
@@ -254,7 +248,7 @@ describe("BedrockLangChainModelProvider authentication", () => {
     expect(sdk.chatConfig?.additionalModelRequestFields).toBeUndefined();
   });
 
-  it.each(["_generate", "_streamResponseChunks", "_streamChatModelEvents"] as const)(
+  it.each(["_generate", "_streamResponseChunks"] as const)(
     "drops an incomplete tool-only turn before %s reaches Bedrock",
     async (entryPoint) => {
       const provider = new BedrockLangChainModelProvider();
@@ -275,14 +269,9 @@ describe("BedrockLangChainModelProvider authentication", () => {
         response_metadata: { output_version: "v1", finish_reason: "length" },
       });
 
-      const result = (model as unknown as Record<typeof entryPoint, (m: unknown[], o: object) => unknown>)[
+      await (model as unknown as Record<typeof entryPoint, (m: unknown[], o: object) => unknown>)[
         entryPoint
       ]([question, truncated, retry], {});
-      if (entryPoint === "_streamChatModelEvents") {
-        await (result as AsyncIterator<unknown>).next();
-      } else {
-        await result;
-      }
 
       expect(sdk.outboundMessages).toEqual([question, retry]);
     },

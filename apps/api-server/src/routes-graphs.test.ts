@@ -2,13 +2,14 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { GraphSpec, RunInput, RunOptions } from "@pizza-bot/core";
+import type { GraphSpec, RunInput } from "@pizza-bot/core";
 import { openAppDatabase, type AppDatabase } from "@pizza-bot/storage";
 import { graphRoutes } from "./routes-graphs.js";
 import { GraphRegistry } from "./graph-registry.js";
 import { GraphCatalog } from "./graph-catalog.js";
 import type { PluginGraphCatalog } from "@pizza-bot/plugin-sdk";
 import type { AgentHost } from "./agent-host.js";
+import type { StartRunOptions } from "./run-manager.js";
 
 const dirs: string[] = [];
 const dbs: AppDatabase[] = [];
@@ -29,7 +30,7 @@ function setup() {
   dirs.push(dir);
   const db = openAppDatabase(":memory:");
   dbs.push(db);
-  const starts: Array<{ threadId: string; input: RunInput; opts?: Partial<RunOptions> }> = [];
+  const starts: Array<{ threadId: string; input: RunInput; opts?: StartRunOptions }> = [];
   const graphRegistry = new GraphRegistry(path.join(dir, "graphs"));
   const pluginGraphs: PluginGraphCatalog = new Map();
   const host = {
@@ -37,10 +38,10 @@ function setup() {
     graphCatalog: new GraphCatalog(graphRegistry, async () => pluginGraphs),
     triggers: db.triggers,
     threadStore: db.threadStore,
-    protocolRuns: {
-      start(threadId: string, input: RunInput, opts?: Partial<RunOptions>) {
+    runs: {
+      start(threadId: string, input: RunInput, opts?: StartRunOptions) {
         starts.push({ threadId, input, ...(opts ? { opts } : {}) });
-        return { runId: "run_1" };
+        return { run_id: "run_1", thread_id: threadId };
       },
     },
   } as unknown as AgentHost;
@@ -89,9 +90,10 @@ describe("graph routes", () => {
     expect(run.status).toBe(201);
     expect(starts[0]).toMatchObject({
       input: { graphInput: { who: "ada" } },
-      opts: { configurable: { graph_id: "digest" } },
+      opts: { configurable: { graph_id: "digest" }, kwargs: { subgraphs: true } },
     });
     expect(starts[0]!.threadId).toMatch(/^thread_graph_/);
+    expect(await run.json()).toEqual({ thread_id: starts[0]!.threadId, run_id: "run_1" });
 
     host.triggers.create({ id: "t", kind: "cron", cron: "0 9 * * *", graphId: "digest", enabled: true });
     expect((await app.request("/graphs/digest", { method: "DELETE" })).status).toBe(409);

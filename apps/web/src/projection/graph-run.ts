@@ -1,4 +1,4 @@
-/** Framework-free graph-run projection: spec topology plus per-node status folded from v3 `tasks` frames and checkpoint history. */
+/** Framework-free graph-run projection: spec topology plus per-node status folded from `tasks` stream chunks and checkpoint history. */
 import {
   GRAPH_END,
   GRAPH_START,
@@ -51,11 +51,6 @@ export type GraphRequest =
     }
   | { kind: "approval"; interruptId: string; nodeId?: string; value: unknown };
 
-interface RawEvent {
-  method?: string;
-  params?: { namespace?: readonly string[]; data?: unknown };
-}
-
 interface RawHistoryTask {
   id?: unknown;
   name?: unknown;
@@ -71,11 +66,10 @@ interface RawHistoryState {
 // LangGraph's own entry task; not a spec node.
 const INTERNAL_TASKS = new Set(["__start__", "__end__"]);
 
-/** Root-namespace `tasks` frames only; an agent node's inner tasks sit at a deeper namespace. */
-export function taskFrameFromEvent(event: unknown): TaskFrame | undefined {
-  const e = event as RawEvent;
-  if (e?.method !== "tasks" || (e.params?.namespace?.length ?? 0) > 0) return undefined;
-  const data = e.params?.data as Record<string, unknown> | undefined;
+/** A root `tasks` chunk as a frame; an agent node's inner tasks sit at a deeper namespace. */
+export function taskFrameFromChunk(chunk: unknown, namespace: readonly string[] = []): TaskFrame | undefined {
+  if (namespace.length > 0) return undefined;
+  const data = chunk as Record<string, unknown> | undefined;
   if (!data || typeof data.id !== "string" || typeof data.name !== "string") return undefined;
   if (INTERNAL_TASKS.has(data.name)) return undefined;
   if (!("input" in data)) {

@@ -3,7 +3,7 @@
   "version": "1.5.0",
   "private": true,
   "type": "module",
-  "description": "Conformance suite for native LangGraph protocol events and DeepAgents assumptions (§12).",
+  "description": "Conformance suite for LangGraph stream-run chunks and DeepAgents assumptions.",
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
@@ -14,6 +14,7 @@
     "@pizza-bot/runtime-langgraph": "*"
   },
   "devDependencies": {
+    "@langchain/anthropic": "^1.6.9",
     "@langchain/core": "^1.5.5",
     "@langchain/langgraph": "^1.8.1",
     "@langchain/langgraph-checkpoint-sqlite": "^1.1.1",
