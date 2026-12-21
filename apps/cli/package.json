@@ -23,7 +23,6 @@
   },
   "dependencies": {
     "@langchain/langgraph-sdk": "~1.18.3",
-    "@langchain/protocol": "^0.0.21",
     "@pizza-bot/core": "*",
     "@pizza-bot/logging": "*"
   },
