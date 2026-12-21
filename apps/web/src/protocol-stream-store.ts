@@ -567,10 +567,12 @@ export class ProtocolStreamStore {
       ...(attachments?.length ? { attachments } : {}),
     };
     // Ordinary input cannot resume HITL; retain it until the interrupt settles.
+    // Input sent while a stop settles waits too, or the late local stop would drop its stream.
     const status = this.getSlice(threadId).status;
     if (
       status === "streaming" ||
       status === "interrupted" ||
+      e.cancellationPending ||
       this.activeRunThreads.has(threadId) ||
       this.pendingRunThreadSet.has(threadId) ||
       e.queued.length > 0 ||
@@ -799,7 +801,7 @@ export class ProtocolStreamStore {
       return;
     }
     const e = this.entry(threadId);
-    if (e.queued.length > 0 || this.activeRunThreads.size >= this.maxParallelRuns) {
+    if (e.queued.length > 0 || e.cancellationPending || this.activeRunThreads.size >= this.maxParallelRuns) {
       if (!e.queued.some((q) => q.retry)) {
         e.queued.push({ text: QUEUED_RETRY_LABEL, retry: true, ...(model ? { model } : {}) });
         this.recompute(threadId);

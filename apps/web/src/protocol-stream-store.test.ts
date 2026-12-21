@@ -513,6 +513,43 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     expect(store.getSlice(TID).queued).toEqual([]);
   });
 
+  for (const [label, act] of [
+    ["sent", (st: InstanceType<typeof ProtocolStreamStore>) => st.send(TID, "B")],
+    ["retried", (st: InstanceType<typeof ProtocolStreamStore>) => st.retry(TID)],
+  ] as const) {
+    it(`holds a turn ${label} after a stopped run ended but before its cancel answered`, async () => {
+      await store.send(TID, "A");
+      last.isLoading = true;
+      last.notify();
+      let answerCancel!: () => void;
+      cancelPromise = new Promise<void>((resolve) => (answerCancel = resolve));
+
+      const stopping = store.stop(TID);
+      await flush();
+      last.isLoading = false;
+      last.fireCompleted();
+      await flush();
+      // The queue is empty, so nothing but the cancellation window holds this turn.
+      await act(store);
+      await flush();
+      expect(last.submits).toHaveLength(1);
+
+      const stopCallsAtSubmit: number[] = [];
+      const submit = last.submit.bind(last);
+      last.submit = async (input, opts) => {
+        stopCallsAtSubmit.push(last.stopCalls);
+        return submit(input, opts);
+      };
+      answerCancel();
+      await stopping;
+      await flush();
+
+      expect(last.submits).toHaveLength(2);
+      expect(stopCallsAtSubmit).toEqual([1]);
+      expect(store.getSlice(TID).queued).toEqual([]);
+    });
+  }
+
   it("queues ordinary input while interrupted and drains after HITL resolves", async () => {
     await store.send(TID, "first");
     last.interrupt = { id: "int-1", value: { action_requests: [] } };
