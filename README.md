@@ -30,7 +30,7 @@
   <a href="https://github.com/pizza-bot-app/pizza-bot/discussions">Discussions</a>
 </p>
 
-![Pizza Bot inbox showing unread work, an approval request, a completed launch brief, and delegated agent activity](docs/assets/pizza-bot-inbox.png)
+![Pizza Bot inbox in the All view showing unread results, a graph run waiting for a decision, a completed launch brief, and delegated agent activity](docs/assets/pizza-bot-inbox.png)
 
 Agents keep working when you navigate away or disconnect; only the api-server
 process must remain running. The same experience runs in Electron and the
