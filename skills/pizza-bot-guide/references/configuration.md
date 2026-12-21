@@ -30,6 +30,12 @@ Studio key. Providers whose settings show an **Advanced request JSON** field
 merge it into every request, for provider options without their own
 setting, such as `{"service_tier": "flex"}` or `{"min_privacy": 2}`.
 
+Some providers also serve decision models, which graph **Decision** steps use
+for typed yes/no, choice, or score answers: OpenAI, OpenRouter, Google Gemini
+with an AI Studio key, Ollama with decision-model support, llama.cpp, and
+llama.app. Decision models are listed apart from chat models and never answer a
+conversation.
+
 Provider configuration can also use environment-variable references. The
 standalone backend must have access to the referenced variables.
 
@@ -43,7 +49,8 @@ settings apply only to the embedded backend.
 ## Data root
 
 `PIZZA_DATA_ROOT` selects where Pizza Bot stores conversations, checkpoints,
-memory, attachments, plugins, custom skills, configuration, and logs. The
+Todos, routines, memory and agent notes, attachments, plugins, custom agents,
+skills, and graphs, configuration, and logs. The
 default is `~/.pizza-bot-oss`.
 
 More detail:

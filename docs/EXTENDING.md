@@ -1,11 +1,12 @@
 # Extending Pizza Bot
 
-Pizza Bot combines MCP servers, agents, Agent Skills, and plugins:
+Pizza Bot combines MCP servers, agents, Agent Skills, graphs, and plugins:
 
 - **MCP servers** expose tools.
 - **Agents** are specialist subagents Pizza Bot delegates to, each with its own
   instructions, model, tools, skills, and approvals.
 - **Skills** are playbooks an agent reads on demand.
+- **Graphs** are declarative workflows that routines run.
 - **Plugins** package MCP servers, agents, skills, and graphs for installation
   and distribution.
 
@@ -128,10 +129,75 @@ appears after a restart (#217).
 A skill carries no tools. Mount it on an agent with `skills:` to pair it with
 the tools it needs; a skill no agent mounts is available to Pizza Bot itself.
 A user skill whose frontmatter still declares `tools` or `interruptOn` is
-converted on startup or import into an agent of the same id that mounts it.
+converted on startup or import into an agent of the same id that mounts it. A
+linked skill is never rewritten through its link: its `tools` and `interruptOn`
+are ignored, so move them into an agent that mounts it.
 
 See the [skills guide](../skills/README.md) for catalog precedence, Built-in
 skills, Plugin skills, sibling resources, and editing behavior.
+
+## Graphs
+
+A graph is one JSON spec at `<PIZZA_DATA_ROOT>/graphs/<id>.json`, where `<id>`
+matches the spec's `id` (lowercase letters, digits, `-`, and `_`). The **Graphs**
+screen can generate a draft from a description, edit the spec with a live
+preview, and show each run. A spec without a `version` field is read as
+`version: 1`.
+
+This example is driven by a webhook routine: it reads the text of the request
+the webhook receives, such as `{"text": "Checkout is down"}`.
+
+```json
+{
+  "version": 1,
+  "id": "triage-feedback",
+  "name": "Triage feedback",
+  "nodes": [
+    {
+      "id": "classify",
+      "type": "decide",
+      "model": "openai:gpt-6-luna",
+      "state": "{{input.body.text}}",
+      "questions": {
+        "urgent": { "type": "noul", "instructions": "Does this report an outage or data loss?" }
+      },
+      "output": "triage"
+    },
+    {
+      "id": "summarize",
+      "type": "llm",
+      "prompt": "Summarize this report in one line. Urgency check: {{triage.urgent}}\n\n{{input.body.text}}",
+      "output": "summary"
+    }
+  ],
+  "edges": [
+    { "from": "start", "to": "classify" },
+    { "from": "classify", "to": "summarize" },
+    { "from": "summarize", "to": "end" }
+  ]
+}
+```
+
+Steps are `transform`, `branch`, `tool`, `llm` (a model call), `agent`,
+`decide`, and `human`. A `decide` step asks a decision model, named by its
+`provider:model` id, yes/no (`noul`), `choice`, or `score` questions; there is no
+default decision model. A `human` step pauses the run until you answer it from
+the Inbox's **Waiting** view.
+
+Run a graph by choosing it as what a schedule or webhook runs under
+**Routines**, or start one with `POST /graphs/:id/runs` (plugin graphs:
+`POST /plugins/:plugin/graphs/:id/runs`) and a body of `{"input": {...}}`. Steps
+read the run's `input` with `{{path}}` templates. A routine's run gets:
+
+- `input.prompt`: the routine's **Seed prompt**, when it has one.
+- `input.body`: the JSON body of the request, only when a webhook receives one.
+  A schedule coming due and **Run now** have no body.
+- `input.trigger`: the routine's `id`, `name`, `reason`, and `scheduledAt`.
+
+To run the example on a schedule, give the routine a seed prompt holding the
+text to judge and use `{{input.prompt}}` in place of `{{input.body.text}}`. A
+`decide` step whose `state` template resolves to nothing fails the run; omit `state` to judge
+the whole run state instead.
 
 ## Plugins
 

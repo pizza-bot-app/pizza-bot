@@ -6,8 +6,8 @@
 
 <p align="center">
   <strong>A local-first inbox for long-running AI work.</strong><br />
-  Start or schedule a task, walk away, and come back to finished work in <b>Unread</b>
-  and decisions waiting for you in <b>Action</b>.
+  Start or schedule a task, walk away, and come back to finished work in <b>All</b>
+  and decisions waiting for you in <b>Waiting</b>.
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
   <a href="https://github.com/pizza-bot-app/pizza-bot/discussions">Discussions</a>
 </p>
 
-![Pizza Bot inbox showing unread work, an approval request, a completed launch brief, and delegated agent activity](docs/assets/pizza-bot-inbox.png)
+![Pizza Bot inbox in the All view showing unread results, a graph run waiting for a decision, a completed launch brief, and delegated agent activity](docs/assets/pizza-bot-inbox.png)
 
 Agents keep working when you navigate away or disconnect; only the api-server
 process must remain running. The same experience runs in Electron and the
@@ -42,22 +42,49 @@ Pizza Bot was developed at Amazon and is released under the Apache 2.0 license.
 ## Why Pizza Bot?
 
 - **Work asynchronously.** Switch conversations without stopping their runs.
-- **Return to the right queue.** Completed work lands in Unread; durable approval
-  requests land in Action.
+- **Return to the right queue.** The Inbox's **Waiting** view lists conversations,
+  graph decisions, and Todo questions that need you; **All** lists every
+  conversation, with unread results in bold.
 - **Organize conversations.** Group threads into folders without hiding matching
-  work from the global Unread and Action queues.
-- **Resume real work.** Checkpointed runs survive client disconnects, and cron or
-  webhook triggers can start work without an open conversation.
+  work from the Waiting queue, and snooze a waiting thread until later.
+- **Hand off Todos.** Assign a Todo to an agent and it works on it in background
+  check-ins, posting updates and asking you questions on the Todo itself.
 - **Delegate to specialists.** Agents you design, each with its own model, tools,
-  and skills, run as subagents whose progress appears in the Activity panel.
+  skills, and notes, run as subagents whose progress appears in the Activity
+  panel, or take a conversation of their own.
+- **Run routines.** Schedules and webhooks under **Routines** start a
+  conversation with Pizza Bot or an agent, or run a graph, without an open
+  window. Checkpointed runs survive client disconnects.
+- **Build graphs.** Describe a workflow and Pizza Bot drafts a graph of tool,
+  model, agent, decision, and human steps that you review, edit, and run from a
+  routine.
 - **Bring your model provider.** Amazon Bedrock, Anthropic, Google Gemini,
-  OpenAI, Ollama, and OpenAI-compatible gateways are supported; see
+  OpenAI, Ollama, and OpenAI-compatible gateways are supported, and several also
+  serve decision models for graph decision steps; see
   [Model providers](#model-providers).
 - **Keep control of consequential actions.** Human-in-the-loop approvals,
   long-term memory, file attachments, and desktop and mobile push notifications
   are built into the workflow.
 - **Grant local access explicitly.** Add individual read-only or writable folders
   under **Settings > Files**; Pizza Bot receives no default home-directory access.
+
+## How it works
+
+| Screen | What it holds |
+| --- | --- |
+| **Inbox** | Conversations, with **Waiting** and **All** views and folder filters. A Todo appears here while its agent waits on you or has an update you haven't opened. |
+| **Todos** | Your to-do list (Today, Planned, Important, All, Completed). Assign a Todo to an agent, optionally with a check-in schedule, and follow its timeline. |
+| **Routines** | Schedules (cron) and webhooks that run a conversation or a graph. While the api-server is running, an enabled schedule fires when it comes due and an enabled webhook fires when it receives a request. |
+| **Graphs** | Declarative workflows, generated with AI or written as JSON, with a live view of each run. A **Decision** step asks a decision model a yes/no, choice, or score question. |
+| **Memories** | The shared notes Pizza Bot reads and updates across conversations. Turn memory off under **Settings > General**. |
+| **Agents** | Specialists Pizza Bot delegates to. Each agent keeps its own **Notes**, which you can read and edit, plus the Todos it owns. **Message** starts a conversation addressed to it. |
+| **Skills**, **MCP Servers**, **Plugins** | Playbooks, external tools, and installable bundles; see [Extend it](#extend-it). |
+
+Memory is on for new installations. A data root created by Pizza Bot 1.x keeps
+its earlier memory setting, which was off unless you turned it on. Routines have
+no global switch, so a 1.x data root that had automations turned off runs its
+enabled schedules and webhooks again; disable individual routines to keep them
+paused.
 
 ## Download
 
@@ -123,7 +150,7 @@ configuration persists only environment-variable references.
 | llama.cpp | `llamacpp` | `llama-server` base URL (default `http://localhost:8080/v1`); a key only if started with `--api-key`. Also serves decision models. |
 | LLMTR | `llmtr` | — |
 | Morse | `morse` | — |
-| Ollama | `ollama` | No key; optional host. Ollama 0.35+ also serves decision models. |
+| Ollama | `ollama` | No key; optional host. Also serves decision models when the Ollama server supports them. |
 | OpenAI | `openai` | Optional base URL; Responses or Chat Completions. Also serves decision models (`gpt-6-luna`). |
 | OpenRouter | `openrouter` | Also serves decision models. |
 | Opper | `opper` | — |
@@ -138,9 +165,11 @@ JSON** merged into every request, such as `{"service_tier": "flex"}`.
 ## Extend it
 
 Add MCP servers from the UI or `<PIZZA_DATA_ROOT>/.mcp.json`. Design agents under
-`<PIZZA_DATA_ROOT>/agents` and Agent Skills under `<PIZZA_DATA_ROOT>/skills`, or
-install plugins that package MCP servers, agents, skills, and graphs together. An agent
-becomes available after its declared tools are enabled and connected. A custom
+`<PIZZA_DATA_ROOT>/agents`, Agent Skills under `<PIZZA_DATA_ROOT>/skills`, and
+graphs under `<PIZZA_DATA_ROOT>/graphs`, or install plugins that package MCP
+servers, agents, skills, and graphs together. Tool grants and approvals belong to
+agents; a skill is a playbook an agent mounts. An agent becomes available after
+its declared tools are enabled and connected. A custom
 agent or skill can replace a Plugin or Built-in one with the same id without
 modifying the original; removing the customization reveals the original again. The Built-in **Pizza Bot Guide** can explain
 features, suggest workflows, help with setup, and point to project documentation.
@@ -178,7 +207,7 @@ bindings.
 ## Documentation
 
 - **[Running](docs/RUNNING.md)** - desktop, browser, CLI, and package commands.
-- **[Extending](docs/EXTENDING.md)** - MCP servers, skills, and plugins.
+- **[Extending](docs/EXTENDING.md)** - MCP servers, agents, skills, graphs, and plugins.
 - **[Architecture](docs/ARCHITECTURE.md)** - system boundaries, event model,
   persistence, transports, and design decisions.
 - **[Standalone backend](docs/STANDALONE_BACKEND.md)** - authentication, remote
