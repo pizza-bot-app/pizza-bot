@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { PROTOCOL_VERSION } from "@pizza-bot/core";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
@@ -92,13 +93,13 @@ describe("startSidecar (real api-server)", () => {
       apiToken: "sidecar-secret",
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
     });
 
     expect(sidecar.handshake.type).toBe("ready");
-    expect(sidecar.handshake.apiVersion).toBe("1");
+    expect(sidecar.handshake.apiVersion).toBe(String(PROTOCOL_VERSION));
     expect(sidecar.handshake.port).toBeGreaterThan(0);
     expect(sidecar.handshake.pid).toBeGreaterThan(0);
     expect(sidecar.baseUrl).toBe(`http://127.0.0.1:${sidecar.handshake.port}`);
@@ -195,7 +196,7 @@ describe("startSidecar (real api-server)", () => {
         // turn Electron's Node mode on.
         mcpNodePath: process.execPath,
         mcpNodeIsElectron: true,
-        expectedApiVersion: "1",
+        expectedApiVersion: String(PROTOCOL_VERSION),
         handshakeTimeoutMs: 60_000,
         healthIntervalMs: 60_000,
       });
@@ -304,7 +305,7 @@ describe("startSidecar (real api-server)", () => {
       nativeModulesPath: path.join(distServer, "node_modules"),
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
     });
@@ -325,7 +326,7 @@ describe("startSidecar (real api-server)", () => {
       dataRoot,
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 50,
       healthTimeoutMs: 50,
@@ -361,7 +362,7 @@ describe("startSidecar (real api-server)", () => {
       dataRoot,
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 50,
       healthTimeoutMs: 50,
@@ -399,7 +400,7 @@ describe("startSidecar (real api-server)", () => {
       apiToken: "restart-secret",
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
       onEndpointChanged: (baseUrl) => resolveEndpoint(baseUrl),
@@ -450,7 +451,7 @@ describe("startSidecar (real api-server)", () => {
       dataRoot,
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
       // This test is about the exit report, not the restart loop: trip the
