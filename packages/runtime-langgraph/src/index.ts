@@ -28,7 +28,6 @@ import {
   BUILTIN_TOOL_REFS,
   DEFAULT_SETTINGS,
 } from "@pizza-bot/core";
-import type { ProtocolEvent } from "@langchain/langgraph";
 import {
   anthropicPromptCachingMiddleware,
   bedrockPromptCachingMiddleware,
@@ -48,7 +47,7 @@ import { taskDispatchMiddleware } from "./task-dispatch-middleware.js";
 import { OWNED_TODO_PROMPT, ownedTodoTools } from "./owned-todo-tools.js";
 import { todoTools } from "./todo-tools.js";
 import { AMBIENT_INTERRUPT_ON, AMBIENT_PROMPT, ambientTools } from "./ambient-tools.js";
-import { streamProtocolEvents, toLangGraphInput, withoutResentTurn } from "./stream-protocol.js";
+import { toLangGraphInput, withoutResentTurn } from "./stream-protocol.js";
 import { LangGraphThreadGraph, contentText, type CompiledGraph } from "./thread-graph.js";
 
 // The built-in Codex profile otherwise restores the opt-in planning middleware.
@@ -415,8 +414,9 @@ class LangGraphAgent extends LangGraphThreadGraph {
     super(compiled);
   }
 
-  /** Stream native protocol frames, reloading skills only on message turns. */
-  override async *streamProtocol(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent> {
+  /** Reloads skills only on message turns. */
+  protected override async runInput(input: RunInput, opts: RunOptions): Promise<object | null> {
+    if ("command" in input) return super.runInput(input, opts);
     let lgInput = toLangGraphInput(input);
     if ("messages" in lgInput) {
       // Without readable state there is no earlier turn to recognize; the run proceeds as sent.
@@ -426,7 +426,7 @@ class LangGraphAgent extends LangGraphThreadGraph {
       const messages = (snap?.values as ThreadStateValues | undefined)?.messages;
       lgInput = withoutResentTurn(lgInput, messages?.at(-1));
     }
-    yield* streamProtocolEvents(this.compiled, withSkillReload(lgInput, this.reloadsSkills), opts);
+    return withSkillReload(lgInput, this.reloadsSkills);
   }
 
   /**
@@ -560,4 +560,5 @@ export { buildBackend } from "./backend.js";
 
 // Export the production stream path for protocol conformance tests.
 export { streamProtocolEvents, type ProtocolCapableGraph } from "./stream-protocol.js";
+export { STREAM_RUN_MODES, type StreamRunChunk, type StreamRunMode } from "./stream-run.js";
 export { compileGraphSpec, type GraphNodeAgent, type GraphRuntimeDeps } from "./graph-compiler.js";

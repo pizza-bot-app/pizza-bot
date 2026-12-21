@@ -14,6 +14,7 @@ import type {
   ThreadTask,
 } from "@pizza-bot/core";
 import { streamProtocolEvents, toLangGraphInput, type ProtocolCapableGraph } from "./stream-protocol.js";
+import { streamRunChunks, type StreamRunChunk } from "./stream-run.js";
 
 export interface CompiledGraph extends ProtocolCapableGraph {
   invoke(input: unknown, config?: unknown): Promise<unknown>;
@@ -141,6 +142,15 @@ export class LangGraphThreadGraph implements AgentHandle {
   constructor(protected readonly compiled: CompiledGraph) {}
 
   async *streamProtocol(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent> {
+    yield* streamProtocolEvents(this.compiled, await this.runInput(input, opts), opts);
+  }
+
+  async *streamRun(input: RunInput, opts: RunOptions): AsyncIterable<StreamRunChunk> {
+    yield* streamRunChunks(this.compiled, await this.runInput(input, opts), opts);
+  }
+
+  /** Validates a resume against the paused checkpoint, then maps the input for LangGraph. */
+  protected async runInput(input: RunInput, opts: RunOptions): Promise<object | null> {
     const config = { configurable: { thread_id: opts.threadId } };
     if ("command" in input) {
       const snap = await this.compiled.getState(config);
@@ -162,11 +172,7 @@ export class LangGraphThreadGraph implements AgentHandle {
       "graphInput" in input &&
       input.continueFromCheckpoint === true &&
       Boolean((await this.compiled.getState(config)).config?.configurable?.checkpoint_id);
-    yield* streamProtocolEvents(
-      this.compiled,
-      continuing ? null : toLangGraphInput(input, { keyDecisions: true }),
-      opts,
-    );
+    return continuing ? null : toLangGraphInput(input, { keyDecisions: true });
   }
 
   async getState(threadId: string, checkpointId?: string): Promise<ThreadState> {

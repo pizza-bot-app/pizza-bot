@@ -55,9 +55,12 @@ frontend consumes them through the `@langchain/langgraph-sdk`
 - **Runtime → protocol stream** (LangGraph → `ProtocolEvent` frames):
   `runtime-langgraph/src/stream-protocol.ts` holds `streamProtocolEvents` +
   `toLangGraphInput`; `index.ts`'s `LangGraphAgent.streamProtocol()` is the thin
-  driver over it and the only streaming path. Native v3 correlation is
+  driver over it and the path the server serves. Native v3 correlation is
   reassembled client-side by the SDK `StreamController`. The offline conformance
   guard is `tests/langgraph-compat/protocol-stream-conformance.test.ts`.
+  `streamRun()` (`stream-run.ts`) streams the same run as `graph.stream()`
+  stream-mode chunks with `subgraphs: true`, for the standard runs wire; its guard
+  is `tests/langgraph-compat/stream-run-conformance.test.ts`.
 - **The protocol/wire types**: `packages/core/src/protocol-types.ts`
   (`NormalizedMessage`, `ThreadStateValues`, HITL vocab, `ErrorCode`, `RunStatus`,
   `PROTOCOL_VERSION`, and wire schemas).
