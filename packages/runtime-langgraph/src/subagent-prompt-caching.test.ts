@@ -71,7 +71,7 @@ describe("prompt caching", () => {
     async (name) => {
       const model = new (delegatingModel(name))({});
       const agent = await createPizzaBotAgent("Help the user.", { model, agents: workerAgent });
-      for await (const _ of agent.streamProtocol(
+      for await (const _ of agent.streamRun(
         { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Delegate." }] }] },
         { threadId: `caching_${Math.random().toString(36).slice(2)}` },
       )) {
@@ -89,7 +89,7 @@ describe("prompt caching", () => {
   it("leaves other providers' calls without cache_control", async () => {
     const model = new (delegatingModel("ChatOpenAI"))({});
     const agent = await createPizzaBotAgent("Help the user.", { model, agents: workerAgent });
-    for await (const _ of agent.streamProtocol(
+    for await (const _ of agent.streamRun(
       { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Delegate." }] }] },
       { threadId: `caching_${Math.random().toString(36).slice(2)}` },
     )) {

@@ -55,7 +55,7 @@ describe("Todo tools", () => {
       agents: worker,
       todos,
     });
-    for await (const _event of agent.streamProtocol(
+    for await (const _event of agent.streamRun(
       { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "delegate" }] }] },
       { threadId: "root-tools" },
     )) {

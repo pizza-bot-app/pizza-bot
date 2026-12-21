@@ -48,7 +48,7 @@ async function runTurn(agent: LangGraphAgent, threadId: string): Promise<void> {
     }],
   };
   const options: RunOptions = { threadId };
-  for await (const frame of agent.streamProtocol(input, options)) {
+  for await (const frame of agent.streamRun(input, options)) {
     void frame;
   }
 }

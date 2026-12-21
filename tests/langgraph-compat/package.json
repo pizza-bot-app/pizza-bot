@@ -3,7 +3,7 @@
   "version": "1.5.0",
   "private": true,
   "type": "module",
-  "description": "Conformance suite for native LangGraph protocol events and DeepAgents assumptions (§12).",
+  "description": "Conformance suite for LangGraph stream-run chunks and DeepAgents assumptions.",
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",

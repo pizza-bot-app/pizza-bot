@@ -148,7 +148,7 @@ describe("subagent files", () => {
     const model = new SkillFileReadingModel({});
     const agent = await createPizzaBotAgent("Delegate this request.", { model, agents, skills });
 
-    for await (const _ of agent.streamProtocol(
+    for await (const _ of agent.streamRun(
       {
         messages: [{
           id: "u1",

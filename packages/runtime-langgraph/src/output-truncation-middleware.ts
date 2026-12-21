@@ -36,7 +36,7 @@ const CONTENT_FILTER_REASONS = new Set([
   "refusal",
   "safety",
 ]);
-// A native v3 stream that sets only the normalized reason leaves `finish_reason` unset.
+// A message that carries only core's normalized reason leaves `finish_reason` unset.
 const REASON_KEYS = [
   "normalized_finish_reason",
   "finish_reason",
@@ -86,6 +86,54 @@ function cutOffToolCallNames(message: AIMessage): string[] {
   return named.map((call) => (typeof call.name === "string" && call.name ? call.name : "tool"));
 }
 
+/**
+ * Streamed chunks concatenate a cut-off call's partial JSON into a parsed, runnable
+ * `tool_calls` entry; at the output limit, a call whose raw argument chunks do not
+ * parse never finished, so it becomes an invalid call that does not run.
+ */
+export function withCutOffToolCallsInvalid(message: AIMessage): AIMessage {
+  if (!reachedOutputLimit(message) || !message.tool_calls?.length) return message;
+  const chunks = (message as { tool_call_chunks?: Array<{ id?: string; name?: string; args?: string; index?: number }> })
+    .tool_call_chunks;
+  if (!chunks?.length) return message;
+  const raw = new Map<string, string>();
+  for (const chunk of chunks) {
+    if (typeof chunk.id === "string") raw.set(chunk.id, (raw.get(chunk.id) ?? "") + (chunk.args ?? ""));
+  }
+  const cutOff = new Set(
+    [...raw].filter(([, args]) => args.trim().length > 0 && !parses(args)).map(([id]) => id),
+  );
+  if (cutOff.size === 0) return message;
+  return new AIMessage({
+    ...(message.id ? { id: message.id } : {}),
+    ...(message.name ? { name: message.name } : {}),
+    content: message.content,
+    additional_kwargs: message.additional_kwargs,
+    response_metadata: message.response_metadata,
+    ...(message.usage_metadata ? { usage_metadata: message.usage_metadata } : {}),
+    tool_calls: message.tool_calls.filter((call) => !call.id || !cutOff.has(call.id)),
+    invalid_tool_calls: [
+      ...(message.invalid_tool_calls ?? []),
+      ...[...cutOff].map((id) => ({
+        type: "invalid_tool_call" as const,
+        id,
+        name: message.tool_calls!.find((call) => call.id === id)?.name ?? "tool",
+        args: raw.get(id) ?? "",
+        error: "The reply reached the output-token limit before this call's arguments were complete.",
+      })),
+    ],
+  });
+}
+
+function parses(json: string): boolean {
+  try {
+    JSON.parse(json);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function hasCutOffToolCall(message: AIMessage): boolean {
   return reachedOutputLimit(message) && !message.tool_calls?.length && cutOffToolCallNames(message).length > 0;
 }
@@ -98,10 +146,11 @@ export function outputTruncationMiddleware() {
       // Under a response format the handler can also return a parsed
       // `{ structuredResponse, messages }` update, which has nothing to truncate.
       if (!AIMessage.isInstance(response)) return response as AIMessage;
-      if (!reachedOutputLimit(response) || response.tool_calls?.length) {
-        return response;
+      const message = withCutOffToolCallsInvalid(response);
+      if (!reachedOutputLimit(message) || message.tool_calls?.length) {
+        return message;
       }
-      return markTruncated(response);
+      return markTruncated(message);
     },
   });
 }
@@ -113,9 +162,8 @@ const blankTurnState = z.object({
 });
 
 /**
- * Graph state rather than a synthesized protocol frame: the next `values`
- * snapshot replaces the whole client state, erasing anything that is not
- * state. Reset at run start so a run that never completes a model call
+ * Graph state, because the next `values` snapshot replaces the whole client
+ * state, erasing anything that is not state. Reset at run start so a run that never completes a model call
  * (stopped, or the model-call ceiling already spent) cannot inherit the flag.
  * A cut-off tool call never ran, so the turn is removed and the model asked
  * again with a hidden instruction; the web shows a retry status meanwhile, and
@@ -126,13 +174,14 @@ export function blankTurnMiddleware() {
     name: "blankTurn",
     stateSchema: blankTurnState,
     beforeAgent: () => ({ [BLANK_TURN_CHANNEL]: null, cutOffRetries: 0, [CUT_OFF_TOOL_CALLS_CHANNEL]: [] }),
-    wrapModelCall: (request, handler) => {
+    wrapModelCall: async (request, handler) => {
       const names = request.state[CUT_OFF_TOOL_CALLS_CHANNEL];
-      if (!names?.length) return handler(request);
-      return handler({
-        ...request,
-        systemMessage: request.systemMessage.concat(toolCallCutOffInstruction(names)),
-      });
+      const response: unknown = await handler(
+        names?.length
+          ? { ...request, systemMessage: request.systemMessage.concat(toolCallCutOffInstruction(names)) }
+          : request,
+      );
+      return AIMessage.isInstance(response) ? withCutOffToolCallsInvalid(response) : (response as AIMessage);
     },
     afterModel: {
       canJumpTo: ["model"],

@@ -1,8 +1,8 @@
-/** Pins the v3 frames a compiled GraphSpec emits, including an agent node's nested approval pause. */
+/** Pins the stream-mode chunks a compiled GraphSpec emits, including an agent node's nested approval pause. */
 import { describe, expect, it } from "vitest";
-import { compileGraphSpec, createPizzaBotAgent } from "@pizza-bot/runtime-langgraph";
+import { compileGraphSpec, createPizzaBotAgent, type StreamRunChunk } from "@pizza-bot/runtime-langgraph";
 import { PIZZA_BOT_AGENT, parseGraphSpec, type AgentCatalog } from "@pizza-bot/core";
-import { MemorySaver, type ProtocolEvent } from "@langchain/langgraph";
+import { MemorySaver } from "@langchain/langgraph";
 import { AIMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { tool } from "@langchain/core/tools";
@@ -39,7 +39,13 @@ const agents: AgentCatalog = new Map([[
   },
 ]]);
 
-describe("compiled GraphSpec protocol stream (offline)", () => {
+const isRootInterrupt = ({ namespace, mode, data }: StreamRunChunk) =>
+  namespace.length === 0 && mode === "updates" && !!data && typeof data === "object" && "__interrupt__" in data;
+
+const rootInterrupts = (chunks: StreamRunChunk[]) =>
+  chunks.filter(isRootInterrupt).flatMap((c) => (c.data as { __interrupt__: Array<{ id: string; value: unknown }> }).__interrupt__);
+
+describe("compiled GraphSpec run stream (offline)", () => {
   it("nests an agent node under its task namespace and resumes its approval pause", async () => {
     const checkpointer = new MemorySaver();
     const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
@@ -73,21 +79,19 @@ describe("compiled GraphSpec protocol stream (offline)", () => {
     });
     const threadId = `graph_hitl_${Math.random().toString(36).slice(2)}`;
 
-    const paused: ProtocolEvent[] = [];
-    for await (const ev of graph.streamProtocol({ graphInput: { body: { what: "it" } } }, { threadId })) paused.push(ev);
+    const paused: StreamRunChunk[] = [];
+    for await (const chunk of graph.streamRun({ graphInput: { body: { what: "it" } } }, { threadId })) paused.push(chunk);
 
-    const started = paused.find(
-      (e) => e.method === "lifecycle" && e.params.namespace.length === 1 &&
-        (e.params.data as { event?: string }).event === "started",
-    );
-    expect(started?.params.namespace[0]).toMatch(/^assistant:/);
-    // The pause bubbles through three graph levels but is requested once.
-    const requested = paused.filter((e) => e.method === "input.requested");
+    const started = paused.find((c) => c.namespace.length === 0 && c.mode === "tasks" && !("result" in (c.data as object)));
+    expect((started?.data as { name?: string } | undefined)?.name).toBe("assistant");
+    expect(paused.some((c) => c.namespace.length === 1 && /^assistant:/.test(c.namespace[0]!))).toBe(true);
+    // The pause bubbles through three graph levels but reaches the root once.
+    const requested = rootInterrupts(paused);
     expect(requested).toHaveLength(1);
-    expect(paused.at(-1)?.params.data).toMatchObject({ event: "interrupted" });
+    expect(paused.filter((c) => c.namespace.length === 0 && c.mode === "updates").at(-1)).toSatisfy(isRootInterrupt);
 
-    const interruptId = (requested[0]!.params.data as { interrupt_id: string }).interrupt_id;
-    for await (const _ of graph.streamProtocol(
+    const interruptId = requested[0]!.id;
+    for await (const _ of graph.streamRun(
       { command: { interruptId, decisions: [{ decision: "approve" }] } },
       { threadId },
     )) {
@@ -138,7 +142,7 @@ describe("compiled GraphSpec protocol stream (offline)", () => {
       tool: () => undefined,
     });
     const threadId = `graph_parallel_${Math.random().toString(36).slice(2)}`;
-    for await (const _ of graph.streamProtocol({ graphInput: {} }, { threadId })) {
+    for await (const _ of graph.streamRun({ graphInput: {} }, { threadId })) {
       // drain
     }
     const interrupts = (await graph.getState(threadId)).tasks.flatMap((task) => task.interrupts ?? []);
@@ -146,7 +150,7 @@ describe("compiled GraphSpec protocol stream (offline)", () => {
     expect(interrupts).toHaveLength(2);
     expect(approval).toBeDefined();
 
-    for await (const _ of graph.streamProtocol(
+    for await (const _ of graph.streamRun(
       { command: { interruptId: approval!.id, decisions: [{ decision: "approve" }] } },
       { threadId },
     )) {
@@ -160,7 +164,7 @@ describe("compiled GraphSpec protocol stream (offline)", () => {
     const pending = state.tasks.flatMap((task) => task.interrupts ?? []);
     expect(pending.map((it) => (it.value as { type?: string }).type)).toEqual(["graph.human"]);
     await expect((async () => {
-      for await (const _ of graph.streamProtocol(
+      for await (const _ of graph.streamRun(
         { command: { interruptId: approval!.id, decisions: [{ decision: "approve" }] } },
         { threadId },
       )) {
@@ -199,7 +203,7 @@ describe("compiled GraphSpec protocol stream (offline)", () => {
       tool: () => undefined,
     });
     const threadId = `graph_busy_${Math.random().toString(36).slice(2)}`;
-    for await (const _ of graph.streamProtocol({ graphInput: {} }, { threadId })) {
+    for await (const _ of graph.streamRun({ graphInput: {} }, { threadId })) {
       // drain
     }
     const state = await graph.getState(threadId);

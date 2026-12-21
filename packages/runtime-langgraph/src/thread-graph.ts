@@ -1,5 +1,5 @@
-/** State reads and protocol streaming shared by every compiled graph a thread can run. */
-import type { ProtocolEvent, StateSnapshot } from "@langchain/langgraph";
+/** State reads and run streaming shared by every compiled graph a thread can run. */
+import type { StateSnapshot } from "@langchain/langgraph";
 import { END } from "@langchain/langgraph";
 import type {
   AgentHandle,
@@ -13,10 +13,10 @@ import type {
   ThreadStateValues,
   ThreadTask,
 } from "@pizza-bot/core";
-import { streamProtocolEvents, toLangGraphInput, type ProtocolCapableGraph } from "./stream-protocol.js";
+import { toLangGraphInput } from "./run-input.js";
 import { streamRunChunks, type StreamRunChunk } from "./stream-run.js";
 
-export interface CompiledGraph extends ProtocolCapableGraph {
+export interface CompiledGraph {
   invoke(input: unknown, config?: unknown): Promise<unknown>;
   stream(
     input: unknown,
@@ -159,10 +159,6 @@ export class UnknownInterruptError extends Error {
 
 export class LangGraphThreadGraph implements AgentHandle {
   constructor(protected readonly compiled: CompiledGraph) {}
-
-  async *streamProtocol(input: RunInput, opts: RunOptions): AsyncIterable<ProtocolEvent> {
-    yield* streamProtocolEvents(this.compiled, await this.runInput(input, opts), opts);
-  }
 
   async *streamRun(input: RunInput, opts: RunOptions): AsyncIterable<StreamRunChunk> {
     yield* streamRunChunks(this.compiled, await this.runInput(input, opts), opts);

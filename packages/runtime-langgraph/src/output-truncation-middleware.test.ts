@@ -17,7 +17,9 @@ import {
   MAX_CUT_OFF_RETRIES,
   outputTruncationMiddleware,
   toolCallCutOffInstruction,
+  withCutOffToolCallsInvalid,
 } from "./output-truncation-middleware.js";
+import { AIMessageChunk } from "@langchain/core/messages";
 
 interface TestRequest {
   messages: BaseMessage[];
@@ -178,6 +180,22 @@ describe("outputTruncationMiddleware", () => {
         async () => response,
       ),
     ).resolves.toBe(response);
+  });
+
+  it("marks a streamed turn whose only tool call was cut off, instead of running its partial arguments", async () => {
+    const response = new AIMessageChunk({ content: [], response_metadata: { finish_reason: "length" } }).concat(
+      new AIMessageChunk({
+        content: [],
+        tool_call_chunks: [{ type: "tool_call_chunk", id: "call-1", name: "write_file", args: '{"content":"half', index: 0 }],
+      }),
+    );
+    expect(response.tool_calls).toHaveLength(1);
+
+    const marked = await wrap()({ messages: [new HumanMessage("start")] }, async () => response);
+
+    expect(marked.tool_calls).toEqual([]);
+    expect(marked.invalid_tool_calls).toMatchObject([{ id: "call-1", name: "write_file", args: '{"content":"half' }]);
+    expect(JSON.stringify(marked.content)).toContain("OUTPUT_TRUNCATED");
   });
 
   it("marks reasoning-only output through the real DeepAgents worker stack", async () => {
@@ -436,5 +454,32 @@ describe("blankTurnMiddleware", () => {
       [BLANK_TURN_CHANNEL]: null,
       cutOffToolCalls: [],
     });
+  });
+});
+
+describe("withCutOffToolCallsInvalid", () => {
+  const streamed = (finishReason: string, args: string) =>
+    new AIMessageChunk({ content: "", response_metadata: { finish_reason: finishReason } }).concat(
+      new AIMessageChunk({
+        content: "",
+        tool_call_chunks: [{ type: "tool_call_chunk", id: "call-1", name: "edit_file", args, index: 0 }],
+      }),
+    );
+
+  it("turns a call whose streamed arguments stop mid-JSON at the limit into an invalid call", () => {
+    const repaired = withCutOffToolCallsInvalid(streamed("max_tokens", '{"old_string":"unfin'));
+    expect(repaired.tool_calls).toEqual([]);
+    expect(repaired.invalid_tool_calls).toMatchObject([{ type: "invalid_tool_call", id: "call-1", name: "edit_file" }]);
+    expect(blankTurnReason(repaired)).toBe("length");
+  });
+
+  it("keeps a call whose arguments completed before the limit", () => {
+    const message = streamed("length", '{"old_string":"done"}');
+    expect(withCutOffToolCallsInvalid(message)).toBe(message);
+  });
+
+  it("keeps a call that ended for any other reason", () => {
+    const message = streamed("stop", '{"old_string":"unfin');
+    expect(withCutOffToolCallsInvalid(message)).toBe(message);
   });
 });

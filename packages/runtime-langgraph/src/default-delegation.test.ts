@@ -118,7 +118,7 @@ async function captureModel(
   const options: RunOptions = { threadId: `delegation_${Math.random().toString(36).slice(2)}` };
   // Drain the turn: the model replies without tool calls, and stopping at the first
   // bound tool set would race the model call that records the system prompt.
-  for await (const _ of agent.streamProtocol(input, options)) {
+  for await (const _ of agent.streamRun(input, options)) {
     // The captured tools and prompts are the result.
   }
   return model;
@@ -166,7 +166,7 @@ describe("Pizza Bot delegation", () => {
       checkpointer: new MemorySaver(),
     });
 
-    for await (const _ of agent.streamProtocol(
+    for await (const _ of agent.streamRun(
       {
         messages: [{
           id: "u1",
@@ -176,7 +176,7 @@ describe("Pizza Bot delegation", () => {
       },
       { threadId },
     )) {
-      // Drain the protocol stream so the graph and its checkpoints finish.
+      // Drain the run stream so the graph and its checkpoints finish.
     }
 
     const state = await agent.getState(threadId);

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import { Command } from "@langchain/langgraph";
-import { toLangGraphInput, withoutResentTurn } from "./stream-protocol.js";
+import { toLangGraphInput, withoutResentTurn } from "./run-input.js";
 import { attachmentUrl, type ResumeCommand, type RunInput } from "@pizza-bot/core";
 
 describe("toLangGraphInput", () => {

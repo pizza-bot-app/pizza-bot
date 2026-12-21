@@ -65,7 +65,7 @@ async function firstTurn(agent: AgentCatalogEntry, agents: AgentCatalog = new Ma
     agents,
     todos: unusedTodos,
   }, options);
-  for await (const _event of root.streamProtocol(
+  for await (const _event of root.streamRun(
     { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }] },
     { threadId: `t-${agent.id}` },
   )) {
@@ -144,7 +144,7 @@ describe("createAgentRootAgent", () => {
       catalog: { mail: ["send"] },
       tools: { "mcp:mail:send": send },
     });
-    for await (const _event of root.streamProtocol(
+    for await (const _event of root.streamRun(
       { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "email ada" }] }] },
       { threadId: "t-mailer" },
     )) {

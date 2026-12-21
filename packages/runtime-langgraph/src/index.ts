@@ -47,7 +47,7 @@ import { taskDispatchMiddleware } from "./task-dispatch-middleware.js";
 import { OWNED_TODO_PROMPT, ownedTodoTools } from "./owned-todo-tools.js";
 import { todoTools } from "./todo-tools.js";
 import { AMBIENT_INTERRUPT_ON, AMBIENT_PROMPT, ambientTools } from "./ambient-tools.js";
-import { toLangGraphInput, withoutResentTurn } from "./stream-protocol.js";
+import { toLangGraphInput, withoutResentTurn } from "./run-input.js";
 import { LangGraphThreadGraph, contentText, type CompiledGraph } from "./thread-graph.js";
 
 // The built-in Codex profile otherwise restores the opt-in planning middleware.
@@ -559,7 +559,6 @@ export type { LangGraphAgent, LangGraphThreadGraph };
 export { buildBackend } from "./backend.js";
 export { UnknownInterruptError } from "./thread-graph.js";
 
-// Export the production stream path for protocol conformance tests.
-export { streamProtocolEvents, type ProtocolCapableGraph } from "./stream-protocol.js";
+// Export the production stream path for stream-run conformance tests.
 export { STREAM_RUN_MODES, type StreamRunChunk, type StreamRunMode } from "./stream-run.js";
 export { compileGraphSpec, type GraphNodeAgent, type GraphRuntimeDeps } from "./graph-compiler.js";
