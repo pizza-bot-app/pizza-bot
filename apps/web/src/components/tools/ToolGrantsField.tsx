@@ -5,6 +5,8 @@ import { Plus, X } from "lucide-react";
 import { coveringWildcard, describeGrantedTool, filterTools, patternSuggestions, toolGroups } from "./tool-catalog.js";
 import { ToolChip, ToolFilterInput, ToolRow } from "./ToolList.js";
 
+export const ASK_FIRST: InterruptOnPolicy[string] = { allowedDecisions: ["approve", "edit", "reject"] };
+
 /** Granted tool chips with per-tool "Ask first", plus the grouped picker that adds grants. */
 export function ToolGrantsField({
   tools,
@@ -58,7 +60,7 @@ export function ToolGrantsField({
                       setInterruptOn((previous) => {
                         const next = { ...previous };
                         if (event.target.checked) {
-                          next[ref] = { allowedDecisions: ["approve", "edit", "reject"] };
+                          next[ref] = ASK_FIRST;
                         } else {
                           delete next[ref];
                         }

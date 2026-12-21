@@ -1859,6 +1859,8 @@ button.sidebar-folder-row:hover,
 .skill-grant-notice p { margin: 0; }
 .skill-grant-notice .resource-chip-list { margin-top: 8px; }
 .skill-grant-asks { color: var(--dim); font-size: 11px; }
+.skill-grant-create { margin-top: 10px; }
+.skill-grant-badge { flex: 0 0 auto; color: var(--warn); }
 .mcp-secret-field { position: relative; display: flex; min-width: 0; }
 .mcp-secret-field .field-input { flex: 1; min-width: 0; padding-right: 36px; }
 .mcp-secret-toggle { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: transparent; }

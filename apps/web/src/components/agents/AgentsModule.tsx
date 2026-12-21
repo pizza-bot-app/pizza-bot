@@ -10,7 +10,7 @@ import type {
 import { useEffect, useState } from "react";
 import { Bot } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
-import { AgentEditor } from "./AgentEditor.js";
+import { AgentEditor, type NewAgentSeed } from "./AgentEditor.js";
 import { AgentView, type AgentTodo } from "./AgentView.js";
 import { ResourceModule, type ResourceDetailArgs } from "../ResourceModule.js";
 import { ResourceList } from "../ResourceList.js";
@@ -36,8 +36,8 @@ export interface AgentsModuleProps {
   onGetDefinition: (id: string) => Promise<AgentDefinition | undefined>;
   onGenerate: (prompt: string) => Promise<AgentDraft>;
   onOpenPlugin?: (pluginName: string) => void;
-  /** Opens on a new agent that starts with these tool refs. */
-  newAgentTools?: readonly string[];
+  /** Opens on a new agent prefilled from this seed. */
+  newAgentSeed?: NewAgentSeed;
   /** Starts a new conversation with the agent. */
   onMessage?: (id: string) => void;
   /** The Todos each agent owns. */
@@ -74,7 +74,7 @@ export function AgentsModule(props: AgentsModuleProps) {
     <ResourceModule
       items={catalog}
       getId={(a) => a.id}
-      startNew={props.newAgentTools !== undefined}
+      startNew={props.newAgentSeed !== undefined}
       icon={<Bot size={18} />}
       emptyIcon={<Bot size={40} strokeWidth={1} />}
       title={L.agentsSection}
@@ -132,7 +132,7 @@ function AgentDetail({
   onGetDefinition,
   onGenerate,
   onOpenPlugin,
-  newAgentTools,
+  newAgentSeed,
   onMessage,
   todosFor,
   onOpenTodo,
@@ -140,10 +140,10 @@ function AgentDetail({
   onSaveMemory,
 }: ResourceDetailArgs<AgentEntry> & AgentsModuleProps) {
   const [savedRevision, setSavedRevision] = useState(0);
-  const [seedTools, setSeedTools] = useState(newAgentTools);
+  const [seed, setSeed] = useState(newAgentSeed);
   // The seed fills only the first new-agent editor; a later New Agent starts empty.
   useEffect(() => {
-    if (selection?.mode !== "new") setSeedTools(undefined);
+    if (selection?.mode !== "new") setSeed(undefined);
   }, [selection]);
   const definition = useKeyedDoc(
     selected && selection?.mode !== "new" ? selected.id : null,
@@ -188,7 +188,7 @@ function AgentDetail({
     return <AgentEditor
         key="new"
         agent={null}
-        {...(seedTools ? { initialTools: seedTools } : {})}
+        {...(seed ? { seed } : {})}
         {...editorProps} onCancel={() => setSelection(null)} />;
   }
   if (!selected) return null;

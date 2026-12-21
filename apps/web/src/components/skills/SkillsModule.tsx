@@ -12,6 +12,7 @@ import { L } from "../../lexicon.js";
 import { skillRemovalPresentation, skillUnlinkAction } from "./skill-actions.js";
 import { useAppToast } from "../AppToast.js";
 import { useAgentName } from "../agent-names.js";
+import type { NewAgentSeed } from "../agents/AgentEditor.js";
 import {
   CapabilityEnablement,
   CapabilityStatusDot,
@@ -28,6 +29,8 @@ export interface SkillsModuleProps {
   onGetBundle: (id: string) => Promise<SkillBundle | undefined>;
   onGenerate: (prompt: string) => Promise<SkillDraft>;
   onOpenPlugin?: (pluginName: string) => void;
+  /** Opens a new agent prefilled with a skill's ignored tool grants. */
+  onCreateAgent?: (seed: NewAgentSeed) => void;
 }
 
 type SkillEntry = SkillCatalogInfo["skills"][number];
@@ -55,6 +58,7 @@ export function SkillsModule({
   onGetBundle,
   onGenerate,
   onOpenPlugin,
+  onCreateAgent,
 }: SkillsModuleProps) {
   const catalog = skills.skills;
   const agentName = useAgentName();
@@ -91,6 +95,7 @@ export function SkillsModule({
               <span className="resource-row-line1">
                 <span className="resource-row-name">{s.name}</span>
                 <span className="resource-row-badges">
+                  {s.ignoredToolGrants && <IgnoredGrantsBadge />}
                   <ProvenanceBadge provenance={s.source} overrides={s.overrides} />
                   <CapabilityStatusDot
                     state={skillVisualState(s)}
@@ -118,9 +123,19 @@ export function SkillsModule({
           onGetBundle={onGetBundle}
           onGenerate={onGenerate}
           onOpenPlugin={onOpenPlugin}
+          onCreateAgent={onCreateAgent}
         />
       )}
     />
+  );
+}
+
+export function IgnoredGrantsBadge() {
+  const label = "Declares tool grants that are ignored";
+  return (
+    <AlertTriangle size={13} className="skill-grant-badge" role="img" aria-label={label}>
+      <title>{label}</title>
+    </AlertTriangle>
   );
 }
 
@@ -192,10 +207,11 @@ function SkillDetail({
   onGetBundle,
   onGenerate,
   onOpenPlugin,
+  onCreateAgent,
 }: ResourceDetailArgs<SkillEntry> &
   Pick<
     SkillsModuleProps,
-    "onCreate" | "onUpdate" | "onSetEnabled" | "onDelete" | "onGetBundle" | "onGenerate" | "onOpenPlugin"
+    "onCreate" | "onUpdate" | "onSetEnabled" | "onDelete" | "onGetBundle" | "onGenerate" | "onOpenPlugin" | "onCreateAgent"
   >) {
   const agentName = useAgentName();
   const [savedRevision, setSavedRevision] = useState(0);
@@ -310,6 +326,7 @@ function SkillDetail({
       onEdit={() => setSelection({ mode: "edit", id: selected.id })}
       onUnlink={skillUnlinkAction(selected, confirmAction, onDelete)}
       onOpenPlugin={onOpenPlugin}
+      {...(onCreateAgent ? { onCreateAgent } : {})}
     />
   );
 }

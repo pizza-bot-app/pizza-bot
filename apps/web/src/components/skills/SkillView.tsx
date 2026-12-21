@@ -6,6 +6,23 @@ import { CapabilityStatusDot, type CapabilityVisualState } from "../CapabilityCo
 import { EditAction, PluginLink, ResourceSection, ResourceView } from "../ResourceView.js";
 import { SkeletonLines } from "../ResourceDetailSkeleton.js";
 import { useAgentName } from "../agent-names.js";
+import type { NewAgentSeed } from "../agents/AgentEditor.js";
+import { ASK_FIRST } from "../tools/ToolGrantsField.js";
+
+type IgnoredToolGrants = NonNullable<SkillCatalogEntryInfo["ignoredToolGrants"]>;
+
+const grantRefs = (grants: IgnoredToolGrants) => [...new Set([...grants.tools, ...grants.interruptOn])];
+
+/** An agent that mounts the skill and declares its inert grants; ask-first refs are declared so the editor can show their rule. */
+export function agentSeedFromSkill(skill: SkillCatalogEntryInfo, grants: IgnoredToolGrants): NewAgentSeed {
+  return {
+    name: skill.name,
+    description: skill.description,
+    declaredTools: grantRefs(grants),
+    interruptOn: Object.fromEntries(grants.interruptOn.map((ref) => [ref, ASK_FIRST])),
+    skills: [skill.id],
+  };
+}
 
 export function SkillView({
   skill,
@@ -16,6 +33,7 @@ export function SkillView({
   onEdit,
   onUnlink,
   onOpenPlugin,
+  onCreateAgent,
 }: {
   skill: SkillCatalogEntryInfo;
   bundle: SkillBundle | null | undefined;
@@ -25,6 +43,7 @@ export function SkillView({
   onEdit: () => void;
   onUnlink?: () => void;
   onOpenPlugin?: (pluginName: string) => void;
+  onCreateAgent?: (seed: NewAgentSeed) => void;
 }) {
   const shipped = skill.source !== "user";
   const shippedFrom = skill.overrides ?? (shipped ? skill.source : undefined);
@@ -66,7 +85,7 @@ export function SkillView({
     >
       <p className="resource-card-lede">{skill.description}</p>
       {skill.ignoredToolGrants && (
-        <IgnoredToolGrantsNotice skill={skill} grants={skill.ignoredToolGrants} />
+        <IgnoredToolGrantsNotice skill={skill} grants={skill.ignoredToolGrants} onCreateAgent={onCreateAgent} />
       )}
       {enablement}
       <ResourceSection title="Instructions" icon={<ScrollText size={14} />}>
@@ -115,14 +134,16 @@ function DeclaredKeys({ keys }: { keys: string[] }) {
   ));
 }
 
-function IgnoredToolGrantsNotice({
+export function IgnoredToolGrantsNotice({
   skill,
   grants,
+  onCreateAgent,
 }: {
   skill: SkillCatalogEntryInfo;
-  grants: NonNullable<SkillCatalogEntryInfo["ignoredToolGrants"]>;
+  grants: IgnoredToolGrants;
+  onCreateAgent?: ((seed: NewAgentSeed) => void) | undefined;
 }) {
-  const refs = [...new Set([...grants.tools, ...grants.interruptOn])];
+  const refs = grantRefs(grants);
   const where = skill.linked ? `the source SKILL.md${skill.linkTarget ? ` in ${skill.linkTarget}` : ""}` : "its SKILL.md";
   return (
     <div className="mcp-load-error skill-grant-notice" role="note">
@@ -152,6 +173,15 @@ function IgnoredToolGrantsNotice({
               </li>
             ))}
           </ul>
+        )}
+        {refs.length > 0 && onCreateAgent && (
+          <button
+            type="button"
+            className="btn-secondary skill-grant-create"
+            onClick={() => onCreateAgent(agentSeedFromSkill(skill, grants))}
+          >
+            <Bot size={14} /> Create agent with these grants
+          </button>
         )}
       </div>
     </div>

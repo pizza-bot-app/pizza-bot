@@ -174,7 +174,7 @@ describe("AgentEditor", () => {
       <AppToastProvider>
         <AgentEditor
           agent={null}
-          initialTools={["mcp:fs:*"]}
+          seed={{ declaredTools: ["mcp:fs:*"] }}
           tools={{
             builtins: [],
             servers: [
@@ -196,5 +196,37 @@ describe("AgentEditor", () => {
     );
 
     expect(html).toMatch(/<code>All tools<\/code><span class="tool-source">fs<\/span><span class="tool-chip-count">2 tools<\/span>/);
+  });
+
+  it("starts a new agent from a seed's name, description, grants, approval rules, and skills", () => {
+    const html = renderToStaticMarkup(
+      <HotkeyProvider>
+      <AppToastProvider>
+        <AgentEditor
+          agent={null}
+          seed={{
+            name: "Mail helper",
+            description: "Drafts replies.",
+            declaredTools: ["mcp:gmail:*", "mcp:gmail:send_email"],
+            interruptOn: { "mcp:gmail:send_email": { allowedDecisions: ["approve", "edit", "reject"] } },
+            skills: ["mail"],
+          }}
+          tools={{ builtins: [], servers: [] }}
+          models={{ models: [] }}
+          skills={{ skills: [{ id: "mail", name: "Mail", description: "", source: "user", enabled: true }] }}
+          onSave={vi.fn()}
+          onGenerate={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      </AppToastProvider>
+      </HotkeyProvider>,
+    );
+
+    expect(html).toContain('value="Mail helper"');
+    expect(html).toContain(">Drafts replies.</textarea>");
+    expect(html).toContain("<code>agents/mail-helper.md</code>");
+    expect(html).toMatch(/aria-label="Ask first before running mcp:gmail:send_email" checked=""/);
+    expect(html).toMatch(/aria-label="Ask first before running mcp:gmail:\*"\/>/);
+    expect(html).toContain('aria-label="Remove skill mail"');
   });
 });

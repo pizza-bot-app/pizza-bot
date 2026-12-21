@@ -1,8 +1,9 @@
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { SkillCatalogEntryInfo } from "@/api-client";
 import { AgentNamesContext } from "../agent-names.js";
-import { SkillView } from "./SkillView.js";
+import { IgnoredToolGrantsNotice, SkillView } from "./SkillView.js";
 import { skillUnlinkAction } from "./skill-actions.js";
 
 const skill: SkillCatalogEntryInfo = {
@@ -13,7 +14,20 @@ const skill: SkillCatalogEntryInfo = {
   enabled: true,
 };
 
-function render(entry: SkillCatalogEntryInfo): string {
+function findButton(node: ReactNode): ReactElement<{ onClick: () => void }> | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findButton(child);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isValidElement<{ children?: ReactNode; onClick?: () => void }>(node)) return undefined;
+  if (node.type === "button") return node as ReactElement<{ onClick: () => void }>;
+  return findButton(node.props.children);
+}
+
+function render(entry: SkillCatalogEntryInfo, onCreateAgent?: () => void): string {
   const onUnlink = skillUnlinkAction(entry, vi.fn(), vi.fn());
   return renderToStaticMarkup(
     <AgentNamesContext.Provider value={new Map([["google-workspace", "Google Workspace"]])}>
@@ -24,6 +38,7 @@ function render(entry: SkillCatalogEntryInfo): string {
         statusLabel="Enabled"
         onEdit={vi.fn()}
         onUnlink={onUnlink}
+        {...(onCreateAgent ? { onCreateAgent } : {})}
       />
     </AgentNamesContext.Provider>,
   );
@@ -67,6 +82,41 @@ describe("SkillView", () => {
     expect(html).toMatch(/<code>mcp:gmail:\*<\/code><\/span>/);
     expect(html).toMatch(/<code>mcp:gmail:list_labels<\/code><\/span>/);
     expect(html).toContain("<code>mcp:gmail:send_email</code><span class=\"skill-grant-asks\">asks first</span>");
+  });
+
+  it("offers to create an agent with the grants when the skill has refs to move", () => {
+    const grants = { keys: ["tools" as const], tools: ["mcp:gmail:*"], interruptOn: [] };
+    expect(render({ ...custom, ignoredToolGrants: grants }, vi.fn())).toContain("Create agent with these grants</button>");
+    expect(render({ ...custom, ignoredToolGrants: grants })).not.toContain("Create agent with these grants");
+    expect(
+      render({ ...custom, ignoredToolGrants: { keys: ["mcp"], tools: [], interruptOn: [] } }, vi.fn()),
+    ).not.toContain("Create agent with these grants");
+  });
+
+  it("seeds the new agent with the skill mounted, its grants declared, and its asking refs as approval rules", () => {
+    const onCreateAgent = vi.fn();
+    const button = findButton(
+      IgnoredToolGrantsNotice({
+        skill: { ...custom, description: "Shares files." },
+        grants: {
+          keys: ["tools", "interruptOn"],
+          tools: ["mcp:gmail:*", "mcp:gmail:send_email"],
+          interruptOn: ["mcp:gmail:send_email", "mcp:drive:delete"],
+        },
+        onCreateAgent,
+      }),
+    );
+    button!.props.onClick();
+    expect(onCreateAgent).toHaveBeenCalledWith({
+      name: "Shared",
+      description: "Shares files.",
+      declaredTools: ["mcp:gmail:*", "mcp:gmail:send_email", "mcp:drive:delete"],
+      interruptOn: {
+        "mcp:gmail:send_email": { allowedDecisions: ["approve", "edit", "reject"] },
+        "mcp:drive:delete": { allowedDecisions: ["approve", "edit", "reject"] },
+      },
+      skills: ["shared"],
+    });
   });
 
   it("tells the user to remove legacy keys that grant nothing", () => {

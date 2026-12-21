@@ -16,10 +16,18 @@ import { DetailHeader } from "../DetailHeader.js";
 import { ModelCombobox } from "../ModelCombobox.js";
 import { ToolGrantsField } from "../tools/ToolGrantsField.js";
 
+/** Fields a new agent starts with. */
+export interface NewAgentSeed {
+  name?: string;
+  description?: string;
+  declaredTools?: readonly string[];
+  interruptOn?: InterruptOnPolicy;
+  skills?: readonly string[];
+}
+
 export interface AgentEditorProps {
   agent: AgentDefinition | null;
-  /** Tool refs a new agent starts with. */
-  initialTools?: readonly string[];
+  seed?: NewAgentSeed;
   tools: ToolCatalogInfo;
   models: Pick<ModelsInfo, "models" | "providerLabels">;
   skills: SkillCatalogInfo;
@@ -37,7 +45,7 @@ export interface AgentEditorProps {
 
 export function AgentEditor({
   agent,
-  initialTools = [],
+  seed = {},
   tools,
   models,
   skills,
@@ -51,15 +59,17 @@ export function AgentEditor({
   const isNew = agent === null;
 
   // Parent keys the editor by agent id; local drafts intentionally seed only on mount.
-  const [name, setName] = useState(agent?.name ?? "");
-  const [description, setDescription] = useState(agent?.description ?? "");
+  const [name, setName] = useState(agent?.name ?? seed.name ?? "");
+  const [description, setDescription] = useState(agent?.description ?? seed.description ?? "");
   const [systemPrompt, setSystemPrompt] = useState(agent?.systemPrompt ?? "");
   const [model, setModel] = useState(agent?.model ?? "");
   const [declaredTools, setDeclaredTools] = useState<string[]>(
-    agent?.declaredTools ?? [...initialTools],
+    agent?.declaredTools ?? [...(seed.declaredTools ?? [])],
   );
-  const [interruptOn, setInterruptOn] = useState<InterruptOnPolicy>(agent?.interruptOn ?? {});
-  const [mountedSkills, setMountedSkills] = useState<string[]>(agent?.skills ?? []);
+  const [interruptOn, setInterruptOn] = useState<InterruptOnPolicy>(
+    agent?.interruptOn ?? { ...seed.interruptOn },
+  );
+  const [mountedSkills, setMountedSkills] = useState<string[]>(agent?.skills ?? [...(seed.skills ?? [])]);
 
   const [genPrompt, setGenPrompt] = useState("");
   const [generating, setGenerating] = useState(false);

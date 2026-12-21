@@ -22,6 +22,7 @@ import { useAgentsAdmin, useGraphs, useSkillsAdmin, useMcpServersAdmin, useMemor
 import { attentionCount, DEFAULT_TITLE, PIZZA_BOT_AGENT } from "@pizza-bot/core";
 import { SkillsModule } from "./components/skills/SkillsModule.js";
 import { AgentsModule } from "./components/agents/AgentsModule.js";
+import type { NewAgentSeed } from "./components/agents/AgentEditor.js";
 import { AgentNamesContext } from "./components/agent-names.js";
 import { McpServersModule } from "./components/mcp/McpServersModule.js";
 import { MemoriesModule } from "./components/memories/MemoriesModule.js";
@@ -187,11 +188,15 @@ export function App() {
     setTodoFocus((prev) => ({ id: todoId, token: (prev?.token ?? 0) + 1 }));
     setView("todos");
   }, []);
-  const [newAgentSeed, setNewAgentSeed] = useState<{ tools: string[]; token: number } | null>(null);
-  const createAgentForMcpServer = useCallback((serverId: string) => {
-    setNewAgentSeed((prev) => ({ tools: [`mcp:${serverId}:*`], token: (prev?.token ?? 0) + 1 }));
+  const [newAgentSeed, setNewAgentSeed] = useState<{ seed: NewAgentSeed; token: number } | null>(null);
+  const createAgent = useCallback((seed: NewAgentSeed) => {
+    setNewAgentSeed((prev) => ({ seed, token: (prev?.token ?? 0) + 1 }));
     setView("agents");
   }, []);
+  const createAgentForMcpServer = useCallback(
+    (serverId: string) => createAgent({ declaredTools: [`mcp:${serverId}:*`] }),
+    [createAgent],
+  );
   // The seed opens the editor once; returning to Agents later shows the list.
   useEffect(() => {
     if (view !== "agents") setNewAgentSeed(null);
@@ -892,7 +897,7 @@ export function App() {
             <div className="module-hub">
               <AgentsModule
                 key={newAgentSeed?.token ?? 0}
-                {...(newAgentSeed ? { newAgentTools: newAgentSeed.tools } : {})}
+                {...(newAgentSeed ? { newAgentSeed: newAgentSeed.seed } : {})}
                 agents={agentsAdmin.agents}
                 tools={agentsAdmin.tools}
                 models={selectableModels}
@@ -933,6 +938,7 @@ export function App() {
                 onGetBundle={skillsAdmin.getBundle}
                 onGenerate={skillsAdmin.generate}
                 onOpenPlugin={openPlugin}
+                onCreateAgent={createAgent}
               />
             </div>
           ) : view === "mcp" ? (
