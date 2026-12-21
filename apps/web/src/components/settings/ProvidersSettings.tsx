@@ -518,16 +518,18 @@ function ProviderModelsField({
   const normalized = query.trim().toLowerCase();
   const matches = (model: { id: string; displayName: string }) =>
     !normalized || `${model.displayName} ${model.id}`.toLowerCase().includes(normalized);
-  const listed = new Map(models.map((model) => [model.id, model]));
-  const favoriteModels = favorites.ids
-    .filter((id) => id.startsWith(`${providerId}:`))
-    .map((id) => {
-      const model = listed.get(id);
-      const name = id.slice(providerId.length + 1);
-      return { id, displayName: model?.displayName ?? `${name} ${L.modelCatalogSavedOnly}` };
-    })
-    .filter(matches);
   const favoriteIds = new Set(favorites.ids);
+  const listedIds = new Set(models.map((model) => model.id));
+  const unlistedFavorites = favorites.ids
+    .filter((id) => id.startsWith(`${providerId}:`) && !listedIds.has(id))
+    .map((id) => ({
+      id,
+      displayName: `${id.slice(providerId.length + 1)} ${L.modelCatalogSavedOnly}`,
+    }));
+  const favoriteModels = [
+    ...models.filter((model) => favoriteIds.has(model.id)),
+    ...unlistedFavorites,
+  ].filter(matches);
   const others = models.filter((model) => !favoriteIds.has(model.id) && matches(model));
   const hidden = Math.max(others.length - MAX_LISTED_MODELS, 0);
   const groups = [
@@ -588,7 +590,7 @@ function ProviderModelsField({
       <div className="provider-model-list">
         {groups.length === 0 && (
           <div className="provider-model-empty">
-            {normalized && models.length > 0 ? L.modelSearchEmpty : L.modelCatalogEmpty}
+            {normalized && models.length + unlistedFavorites.length > 0 ? L.modelSearchEmpty : L.modelCatalogEmpty}
           </div>
         )}
         {groups.map((group) => (

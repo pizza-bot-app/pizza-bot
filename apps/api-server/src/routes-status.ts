@@ -26,7 +26,7 @@ export function statusRoutes(host: AgentHost): Hono {
     const [rows, providerRows, catalog, decisionModels] = await Promise.all([
       host.listMcpServers(),
       host.listProviders(),
-      host.listModelCatalog(true),
+      host.listModelCatalog(),
       host.listDecisionModels(),
     ]);
     const health = host.mcpHealthSnapshot();

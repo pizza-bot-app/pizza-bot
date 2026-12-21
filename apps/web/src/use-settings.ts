@@ -229,12 +229,15 @@ export function useSettings(client: ApiClient): UseSettingsResult {
       favoriteQueueRef.current = favoriteQueueRef.current.then(async () => {
         try {
           const saved = await client.setFavoriteModel(modelId, favorite);
+          confirmedRef.current = { ...confirmedRef.current, favoriteModels: saved };
           if (isLatest()) apply(saved);
         } catch (err) {
           toast({ title: "Couldn't save favorite models", description: errorMessage(err), tone: "error" });
           const saved = await client.getSettings().catch(() => null);
-          if (saved && isLatest()) apply(saved.favoriteModels);
-          else if (!saved) apply(withModel(favoriteIdsRef.current, !favorite));
+          if (saved) {
+            confirmedRef.current = { ...confirmedRef.current, favoriteModels: saved.favoriteModels };
+          }
+          if (isLatest()) apply(confirmedRef.current.favoriteModels);
         }
       });
     },

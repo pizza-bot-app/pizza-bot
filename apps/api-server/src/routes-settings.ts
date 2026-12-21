@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import {
+  MAX_FAVORITE_MODELS,
   isMaxToolCalls,
   isPromptAddendum,
   isQualifiedModelId,
@@ -42,6 +43,10 @@ export function settingsRoutes(host: AgentHost): Hono {
     const raw = await readJsonObject(c);
     if (!isQualifiedModelId(raw.model) || typeof raw.favorite !== "boolean") {
       return c.json({ error: "Body must be { model: \"provider:model\", favorite: boolean }." }, 400);
+    }
+    const current = host.settings.get().favoriteModels;
+    if (raw.favorite && !current.includes(raw.model) && current.length >= MAX_FAVORITE_MODELS) {
+      return c.json({ error: `At most ${MAX_FAVORITE_MODELS} favorite models can be saved.` }, 400);
     }
     return c.json({ favoriteModels: host.settings.setFavoriteModel(raw.model, raw.favorite) });
   });

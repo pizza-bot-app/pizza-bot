@@ -44,9 +44,10 @@ export function isMaxToolCalls(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && (value === -1 || value > 0);
 }
 
+export const MAX_FAVORITE_MODELS = 5_000;
 const MAX_MODEL_ID_LENGTH = 1024;
 
 /** A `provider:model` id; the model part may itself contain colons. */
 export function isQualifiedModelId(value: unknown): value is string {
-  return typeof value === "string" && value.length <= MAX_MODEL_ID_LENGTH && /^[^:]+:./.test(value);
+  return typeof value === "string" && value.length <= MAX_MODEL_ID_LENGTH && /^[^:\s\p{Cc}]+:[^\s\p{Cc}]\P{Cc}*$/u.test(value);
 }

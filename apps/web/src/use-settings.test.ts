@@ -46,9 +46,13 @@ function deferred<T>() {
 
 function setup(initial: string[] = []) {
   let saved = initial;
+  let offline = false;
   const requests: Array<{ model: string; favorite: boolean; result: ReturnType<typeof deferred<string[]>> }> = [];
   const client = {
-    getSettings: async () => ({ ...DEFAULT_SETTINGS, favoriteModels: saved }),
+    getSettings: async () => {
+      if (offline) throw new Error("offline");
+      return { ...DEFAULT_SETTINGS, favoriteModels: saved };
+    },
     setFavoriteModel: (model: string, favorite: boolean) => {
       const result = deferred<string[]>();
       requests.push({ model, favorite, result });
@@ -71,7 +75,7 @@ function setup(initial: string[] = []) {
     // Flush the hook's continuation, including the reload after a failure.
     await new Promise((done) => setTimeout(done, 0));
   };
-  return { render: useFavorites, requests, settle };
+  return { render: useFavorites, requests, settle, goOffline: () => void (offline = true) };
 }
 
 describe("useSettings favorite models", () => {
@@ -114,5 +118,17 @@ describe("useSettings favorite models", () => {
     await settle(0, new Error("offline"));
     expect(render().ids).toEqual(["saved:1"]);
     expect(react.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: "error" }));
+  });
+
+  it("restores the last saved list when two toggles of one model fail offline", async () => {
+    const { render, settle, goOffline } = setup();
+    render().toggle("a:1");
+    await settle(0);
+    goOffline();
+    render().toggle("a:1");
+    render().toggle("a:1");
+    await settle(1, new Error("offline"));
+    await settle(2, new Error("offline"));
+    expect(render().ids).toEqual(["a:1"]);
   });
 });
