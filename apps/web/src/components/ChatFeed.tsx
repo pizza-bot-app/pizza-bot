@@ -89,8 +89,6 @@ export interface ChatFeedProps {
   foldCheckInPrompts?: boolean;
 }
 
-/** What an agent receives when the user declines a question instead of answering it. */
-
 export function ChatFeed({
   messages,
   client,
