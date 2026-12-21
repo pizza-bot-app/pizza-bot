@@ -617,7 +617,11 @@ subscriptions recover after sleep or a half-open remote connection.
   restart the host or unrelated MCP servers. The shell also owns the native
   directory picker and exposes it only while the embedded backend is active;
   remote folder paths belong to the backend host. The shared web UI falls back
-  to the backend's restricted directory browser when one is configured.
+  to the backend's restricted directory browser when one is configured. The
+  shell also picks the Node runtime for stdio MCP servers (system Node, else
+  Electron-as-Node) and tells the sidecar which one it chose
+  (`PIZZA_MCP_ELECTRON_RUN_AS_NODE`), since the sidecar cannot infer it from
+  its own executable: on macOS it runs from the Helper binary.
 - **cli** — a thin REPL driving the SDK `Client`/`ThreadStream` over HTTP against
   a running server (`PIZZA_REMOTE_URL`, default `http://localhost:8080`;
   `PIZZA_API_TOKEN` for bearer auth). It boots no runtime of its own — the same

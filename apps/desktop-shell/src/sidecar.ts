@@ -59,6 +59,7 @@ export interface SidecarOptions {
   nativeModulesPath?: string;
   /** Node binary for independent stdio MCP processes. */
   mcpNodePath?: string;
+  mcpNodeIsElectron?: boolean;
   dataRoot: string;
   apiToken?: string;
   /** CORS allowlist for the child; dev sets the Vite origin, packaged pages are origin "null". */
@@ -297,6 +298,8 @@ async function spawnOnce(
       // Constrain native resolution to the unpacked, matching-ABI modules.
       ...(opts.nativeModulesPath ? { NODE_PATH: opts.nativeModulesPath } : {}),
       ...(opts.mcpNodePath ? { PIZZA_MCP_NODE_PATH: opts.mcpNodePath } : {}),
+      PIZZA_MCP_ELECTRON_RUN_AS_NODE:
+        opts.mcpNodePath && opts.mcpNodeIsElectron ? "1" : "0",
       ...(opts.pluginsDir ? { PIZZA_PLUGINS_DIR: opts.pluginsDir } : {}),
       ...(opts.builtinSkillsDir
         ? { PIZZA_BUILTIN_SKILLS_DIR: opts.builtinSkillsDir }
