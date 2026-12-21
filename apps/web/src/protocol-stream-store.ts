@@ -29,7 +29,7 @@ import {
 import { Client } from "@langchain/langgraph-sdk";
 import { StreamOrchestrator } from "@langchain/langgraph-sdk/ui";
 import { ApiClient, errorMessage } from "./api-client.js";
-import { ownedFetch, resolveApiBase, resolveApiHeaders } from "./api-config.js";
+import { ownedClient, resolveApiBase, resolveApiHeaders } from "./api-config.js";
 
 // Controllers live outside React so background threads continue while only the
 // active pane is mounted.
@@ -78,7 +78,7 @@ interface ThreadEntry {
   threadId: string;
   client: Client;
   orchestrator: Orchestrator;
-  /** Aborts every request the entry's client made; see `ownedFetch`. */
+  /** Aborts every request the entry's client made; see `ownedClient`. */
   transport: AbortController;
   release: () => void;
   unsub: Array<() => void>;
@@ -276,11 +276,7 @@ export class ProtocolStreamStore {
       return e;
     }
     const transport = new AbortController();
-    const client = new Client({
-      apiUrl: this.apiBase,
-      defaultHeaders: this.apiHeaders,
-      callerOptions: { fetch: ownedFetch(transport.signal) },
-    });
+    const client = ownedClient(transport.signal, this.apiBase, this.apiHeaders);
     const orchestrator: Orchestrator = new StreamOrchestrator(
       {
         assistantId: ASSISTANT_ID,
@@ -539,6 +535,8 @@ export class ProtocolStreamStore {
           e.hydrationError = error;
           throw error;
         }
+        // A first read of a thread does not rebuild its delegations from the history it read.
+        e.orchestrator.reconstructSubagentsIfNeeded();
         e.hydrationStatus = "ready";
         e.hydrationError = undefined;
       } finally {

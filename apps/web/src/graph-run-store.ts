@@ -20,7 +20,7 @@ import {
   type UIMessageLike,
 } from "@/projection";
 import { ApiClient, errorMessage } from "./api-client.js";
-import { ownedFetch, resolveApiBase, resolveApiHeaders } from "./api-config.js";
+import { ownedClient, resolveApiBase, resolveApiHeaders } from "./api-config.js";
 
 export type GraphRunStatus = "loading" | "running" | "paused" | "idle" | "error";
 
@@ -154,11 +154,7 @@ export class GraphRunStore {
   private attach(threadId: string): void {
     if (this.entries.has(threadId)) return;
     const transport = new AbortController();
-    const client = new Client({
-      apiUrl: this.apiBase,
-      defaultHeaders: this.apiHeaders,
-      callerOptions: { fetch: ownedFetch(transport.signal) },
-    });
+    const client = ownedClient(transport.signal, this.apiBase, this.apiHeaders);
     const orchestrator = new StreamOrchestrator<Record<string, unknown>>(
       {
         assistantId: ASSISTANT_ID,

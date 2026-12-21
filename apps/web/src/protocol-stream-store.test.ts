@@ -28,6 +28,7 @@ interface FakeOrchestrator {
   resolveNamespaceCalls: string[];
   stopCalls: number;
   releaseCalls: number;
+  reconstructCalls: number;
   trackedModes: string[];
   client: FakeClient;
   fireCompleted: () => void;
@@ -182,6 +183,11 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
     async respond(value: unknown, opts?: { interruptId?: string }) {
       this.responds.push({ value, interruptId: opts?.interruptId });
       await this.respondPromise;
+    }
+    reconstructCalls = 0;
+    reconstructSubagentsIfNeeded() {
+      this.reconstructCalls++;
+      return null;
     }
     async resolveSubagentNamespace(delegationId: string) {
       this.resolveNamespaceCalls.push(delegationId);
@@ -891,6 +897,11 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     await flush();
 
     expect(last.client.historyReads).toEqual([]);
+  });
+
+  it("rebuilds a read thread's delegations from its history", async () => {
+    await store.attach(TID, true);
+    expect(last.reconstructCalls).toBe(1);
   });
 
   it("exposes unattached, loading, and ready hydration states", async () => {
