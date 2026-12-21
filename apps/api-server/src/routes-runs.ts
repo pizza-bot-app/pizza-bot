@@ -56,12 +56,12 @@ export function runsRoutes(host: AgentHost): Hono {
         ...(request.configurable ? { configurable: request.configurable } : {}),
         ...(request.assistantId ? { assistantId: request.assistantId } : {}),
         ...(request.metadata ? { metadata: request.metadata } : {}),
+        ...(resume ? { onResumeAccepted: () => host.clearThreadAwaitingAction(threadId, resume) } : {}),
       });
     } catch (error) {
       if (error instanceof RunBusyError) return c.json({ error: "busy", message: error.message }, 409);
       return c.json({ error: "thread_unavailable", message: error instanceof Error ? error.message : String(error) }, 409);
     }
-    if (resume) await host.clearThreadAwaitingAction(threadId, resume);
     c.header("Content-Location", runPath(threadId, run.run_id));
     return { run, cancelOnDisconnect: request.cancelOnDisconnect };
   };

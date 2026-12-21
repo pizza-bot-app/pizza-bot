@@ -41,6 +41,8 @@ export interface StartRunOptions extends Partial<Omit<RunOptions, "threadId" | "
   assistantId?: string;
   kwargs?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
+  /** Runs once the runtime accepts a resume, before its first chunk; a refused one never runs it. */
+  onResumeAccepted?: () => void | Promise<void>;
 }
 
 export interface RunEnd {
@@ -49,6 +51,8 @@ export interface RunEnd {
   status: RunStatus;
   inputType: "messages" | "resume";
   error?: string;
+  /** The resume named an interrupt that is no longer pending; nothing was answered or run. */
+  staleResume?: boolean;
 }
 
 /** `data` is already JSON. `event` is a stream mode, or `metadata`, `error` or `end`. */
@@ -108,6 +112,7 @@ interface ManagedRun {
   settled: Promise<void>;
   settle: () => void;
   evictTimer?: ReturnType<typeof setTimeout>;
+  staleResume?: boolean;
 }
 
 interface ThreadLog {
@@ -156,7 +161,7 @@ export class RunManager {
       for (const prior of unfinished) prior.abort.abort();
     }
 
-    const { multitaskStrategy: _s, assistantId, kwargs, metadata, ...runOpts } = opts;
+    const { multitaskStrategy: _s, assistantId, kwargs, metadata, onResumeAccepted, ...runOpts } = opts;
     const runId = runOpts.runId ?? newRunId();
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => {
@@ -209,7 +214,7 @@ export class RunManager {
         this.finish(run, "cancelled");
         return;
       }
-      await this.pump(run, input, { ...runOpts, threadId, runId, signal: run.abort.signal });
+      await this.pump(run, input, { ...runOpts, threadId, runId, signal: run.abort.signal }, onResumeAccepted);
     });
     return toRecord(run);
   }
@@ -367,29 +372,42 @@ export class RunManager {
     }
   }
 
-  private async pump(run: ManagedRun, input: RunInput, opts: RunOptions): Promise<void> {
+  private async pump(
+    run: ManagedRun,
+    input: RunInput,
+    opts: RunOptions,
+    onResumeAccepted?: () => void | Promise<void>,
+  ): Promise<void> {
     run.status = "running";
     run.updatedAt = new Date();
     run.started = startedEvent(run);
     run.nextOrdinal = 1;
     this.publish(run.threadId, "metadata", run.started.data);
-    if ("command" in input) {
-      this.publish(run.threadId, "interrupts", JSON.stringify({ run_id: run.runId, answered: [input.command.interruptId] }));
-    }
     this.log.info("Run started", { event: "run.started", threadId: run.threadId, runId: run.runId });
     this.wake(run);
 
+    // The runtime validates a resume before yielding, so an answer counts only once it does.
+    let accepted = !("command" in input);
+    const accept = async () => {
+      if (accepted || !("command" in input)) return;
+      accepted = true;
+      this.publish(run.threadId, "interrupts", JSON.stringify({ run_id: run.runId, answered: [input.command.interruptId] }));
+      await onResumeAccepted?.();
+    };
     let interrupted = false;
     let error: string | undefined;
     try {
       for await (const chunk of this.streamFn(input, opts)) {
         if (opts.signal?.aborted) break;
+        await accept();
         if (chunk.namespace.length === 0 && chunk.mode === "updates" && hasInterrupt(chunk.data)) interrupted = true;
         this.append(run, chunk.mode, chunk.namespace, serialiseAsDict(chunk.data, { keepChunkTypes: chunk.mode === "messages" }));
       }
+      if (!opts.signal?.aborted) await accept();
     } catch (err) {
       if (!opts.signal?.aborted) {
         error = err instanceof Error ? err.message : String(err);
+        if (!accepted && isStaleResume(err)) run.staleResume = true;
         this.log.error("Run failed", err, { event: "run.failed", threadId: run.threadId, runId: run.runId });
         this.append(run, "error", [], JSON.stringify(serializeError(err)));
       }
@@ -428,6 +446,7 @@ export class RunManager {
         status,
         inputType: run.inputType,
         ...(error !== undefined ? { error } : {}),
+        ...(run.staleResume ? { staleResume: true } : {}),
       });
       run.evictTimer = setTimeout(() => this.evict(run), this.evictAfterMs);
       (run.evictTimer as { unref?: () => void }).unref?.();
@@ -614,4 +633,8 @@ async function settlesWithin(settled: Promise<unknown>, timeoutMs: number): Prom
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+function isStaleResume(err: unknown): boolean {
+  return err instanceof Error && err.name === "UnknownInterruptError" && (err as { reason?: unknown }).reason === "not_pending";
 }

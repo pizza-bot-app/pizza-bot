@@ -150,6 +150,35 @@ describe("run handoff between the protocol and standard wires", () => {
     await host.runs.cancelAndWait("shared");
   });
 
+  it("leaves a thread untouched when the runtime refuses a stale answer", async () => {
+    (host as unknown as { runTarget(input: RunInput, opts: RunOptions): Promise<unknown> }).runTarget = async (
+      _input,
+      opts,
+    ) => ({
+      graph: {
+        // eslint-disable-next-line require-yield
+        async *streamRun() {
+          throw Object.assign(new Error("No pending step has interrupt id int-old."), {
+            name: "UnknownInterruptError",
+            reason: "not_pending",
+          });
+        },
+      },
+      opts,
+    });
+    host.threadStore.ensure({ threadId: "shared" });
+    host.threadStore.update("shared", { awaitingAction: true, unread: false });
+    const before = host.threadActivity.latestSeq();
+
+    const res = await postRun({ input: null, command: { resume: { "int-old": "yes" } } });
+    expect(res.status).toBe(200);
+    await host.runs.whenIdle();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(host.threadStore.get("shared")).toMatchObject({ awaitingAction: true, unread: false });
+    expect(host.threadActivity.listAfter(before)).toEqual([]);
+  });
+
   it("refuses to fork a thread while a standard run is active", async () => {
     scriptRunners(host);
     host.runs.start("shared", { messages: [] });

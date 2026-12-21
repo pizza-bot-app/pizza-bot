@@ -654,7 +654,9 @@ export class AgentHost {
       },
       log: (m) => console.log(m),
     });
-    const recordRunEnd = ({ threadId, runId, status, inputType, error }: RunEnd) => {
+    const recordRunEnd = ({ threadId, runId, status, inputType, error, staleResume }: RunEnd) => {
+      // A refused stale answer changed nothing; the client reloads the pause that is still pending.
+      if (staleResume) return;
       const outcome = terminalActivityOutcome(status);
       if (!outcome) return;
       this.endingRuns.set(threadId, (this.endingRuns.get(threadId) ?? 0) + 1);
