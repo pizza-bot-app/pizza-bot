@@ -944,6 +944,41 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     expect(store.getSlice(TID)).toMatchObject({ status: "idle", queued: [] });
   });
 
+  it.each([
+    ["direct", false, []],
+    ["queued", true, ["X"]],
+  ])("doesn't take a lost approval run for a %s message that failed to send", async (_label, behindRun, queued) => {
+    store.subscribe(TID, vi.fn());
+    await store.attach(TID, false);
+    if (behindRun) {
+      await store.send(TID, "first");
+      last.isLoading = true;
+      last.notify();
+    }
+    last.submitError = new Error("Failed to fetch");
+    const sending = store.send(TID, "X");
+    if (behindRun) {
+      last.isLoading = false;
+      last.fireCompleted();
+      await sending;
+    } else {
+      await expect(sending).rejects.toThrow("Failed to fetch");
+    }
+    await flush();
+
+    last.submitError = undefined;
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "send", args: {} }] } };
+    last.notify();
+    await store.decide(TID, "int-1", "approve");
+    last.startRun("r-resume");
+    // Still waiting on a second approval, so what is queued stays visible.
+    last.rootMessages = [reply("m2")];
+    last.hydrateData = [{ next: ["tools"] }];
+    last.loseRun();
+    await flush();
+    expect(store.getSlice(TID)).toMatchObject({ status: "interrupted", queued });
+  });
+
   it("offers Retry again when a retry is lost before its first checkpoint", async () => {
     await store.attach(TID, false);
     last.rootMessages = [human("m1", "hi")];

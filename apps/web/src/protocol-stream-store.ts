@@ -711,7 +711,10 @@ export class ProtocolStreamStore {
           ...(o.threadId !== e.threadId ? { threadId: e.threadId } : {}),
           streamSubgraphs: true,
           onError: (error, run) => {
-            if (run?.run_id === undefined) reject(error);
+            if (run?.run_id !== undefined) return;
+            // No run took the message; whoever sent it keeps it.
+            e.sent = undefined;
+            reject(error);
           },
         })
         .finally(() => {
@@ -939,6 +942,8 @@ export class ProtocolStreamStore {
       message,
       answers,
     );
+    // The answer's run carries no message.
+    e.sent = undefined;
     e.respondsInFlight++;
     try {
       await e.orchestrator.respond({ decisions }, { interruptId });
