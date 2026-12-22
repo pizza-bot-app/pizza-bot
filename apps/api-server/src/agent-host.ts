@@ -1162,7 +1162,7 @@ export class AgentHost {
   }
 
   /**
-   * An agent thread's graph, on the thread's model. Only an agent that is missing or
+   * An agent thread's graph, for its state; a model that is gone doesn't block it. Only an agent that is missing or
    * not ready reads through the assistant; any other failure surfaces, since the
    * assistant's graph cannot see the agent's pending approvals.
    */
@@ -1172,7 +1172,7 @@ export class AgentHost {
     modelId: string | undefined,
   ): Promise<LangGraphThreadGraph> {
     if (!this.graphs!.hasRootAgent(agentId)) return this.agent;
-    return (await this.graphs!.rootAgentFor(agentId, modelId, this.todoTools(background))).agent;
+    return this.graphs!.rootAgentForState(agentId, modelId, this.todoTools(background));
   }
 
   private todoTools(background: boolean): AgentRootOptions {

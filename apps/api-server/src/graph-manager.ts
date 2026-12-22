@@ -2,6 +2,7 @@ import {
   pizzaBotSystemPrompt,
   automaticModelCatalog,
   DEFAULT_SETTINGS,
+  ModelUnavailableError,
   type AutomaticModelCatalog,
   type DecisionModel,
   type ModelDescriptor,
@@ -358,6 +359,27 @@ export class GraphManager {
     });
     this.rootAgents.set(key, built);
     return built;
+  }
+
+  /**
+   * The agent's graph for reading and writing a thread's state, which calls no model.
+   * A `modelId` that cannot be resolved gets a stand-in, left out of the cache so that
+   * a run on that model still fails with the reason.
+   */
+  async rootAgentForState(
+    agentId: string,
+    modelId?: string,
+    options: AgentRootOptions = {},
+  ): Promise<LangGraphAgent> {
+    try {
+      return (await this.rootAgentFor(agentId, modelId, options)).agent;
+    } catch (error) {
+      const definition = this.dependencies.agents?.get(agentId);
+      if (!(error instanceof ModelUnavailableError) || !definition || !this.buildFallbackModel) throw error;
+      const model = this.buildFallbackModel(error.modelId, error);
+      const deps = await this.withAgentModels(this.dependencies);
+      return createAgentRootAgent(definition, this.depsForModel(deps, model), options);
+    }
   }
 
   /** Whether the agent is enabled and ready to run as a thread's top-level agent. */
