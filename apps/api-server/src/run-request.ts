@@ -129,14 +129,14 @@ function runConfigurable(config: Record<string, unknown> | undefined, threadId: 
 
 function chatInput(input: unknown): RunInput {
   // An unread input would still run, and a finished thread would gain a blank reply.
-  if (!isRecord(input) || (input.command == null && !isMessageList(input.messages))) {
+  if (isRecord(input) && input.command != null) return { command: resumeCommand(input.command, "input.command") };
+  if (!isRecord(input) || !isMessageList(input.messages)) {
     throw new RunRequestError(
       "invalid_argument",
       "input must be { messages: [{ role, content }] }, where content is a string or content blocks; an empty messages array re-runs an unanswered turn",
     );
   }
-  const parsed = toRunInput({ input });
-  return "command" in parsed ? { command: resumeCommand(parsed.command, "input.command") } : parsed;
+  return toRunInput({ input });
 }
 
 function isMessageList(value: unknown): boolean {

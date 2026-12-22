@@ -312,6 +312,8 @@ describe("standard runs routes", () => {
     ["a non-object body", "[]"],
     ["no input", "{}"],
     ["the prompt shorthand", '{"input":{"prompt":"hi"}}'],
+    ["a command that is not a resume", '{"input":{"command":"approve"}}'],
+    ["a falsy command beside messages", '{"input":{"command":false,"messages":[]}}'],
     ["message parts without content", '{"input":{"messages":[{"role":"user","parts":[{"type":"text","text":"hi"}]}]}}'],
   ])("refuses %s without starting a run", async (_label, body) => {
     const { app, started } = harness(chat);
