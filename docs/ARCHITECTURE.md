@@ -921,7 +921,9 @@ released: a paused thread's waiting state comes from the server's thread rows,
 and reopening rehydrates it. A run survives a reconnect by rejoining with
 `Last-Event-ID` (§6). When the server no longer holds the run (it restarted, or
 the ended run's buffer expired), the store reads the thread again and reports an
-error only if the checkpoint has work left. Stop cancels by run id with `wait=1` (listing the
+error if the checkpoint has work left or the last message is unanswered. A
+message the run never saved stays in the feed, and Retry (or the next message)
+sends it again. Stop cancels by run id with `wait=1` (listing the
 thread's running runs when the id isn't known yet), then drops the stream. The
 "running dot" in the sidebar is local-only: the threads this tab is streaming.
 

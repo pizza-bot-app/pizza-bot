@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Client } from "@langchain/langgraph-sdk";
 import { StreamOrchestrator } from "@langchain/langgraph-sdk/ui";
-import { readCutOff } from "./lost-run.js";
+import { messagesToUI } from "@/projection";
+import { isTurnSaved, readCutOff } from "./lost-run.js";
 
 function state(id: string, next: string[], interrupts: unknown[] = []) {
   return {
@@ -57,5 +58,22 @@ describe("readCutOff", () => {
     reads[1]!();
 
     expect(await cutOff).toBe(expected);
+  });
+});
+
+describe("isTurnSaved", () => {
+  const messages = messagesToUI([
+    { type: "human", id: "m1", content: "yes" },
+    { type: "ai", id: "m2", content: "ok" },
+    { type: "human", id: "m3", content: [{ type: "text", text: "go" }, { type: "file" }] },
+  ]);
+
+  it.each([
+    ["a new message with its text", "go", ["m1"], true],
+    ["only an earlier message with its text", "yes", ["m1"], false],
+    ["the unanswered message it repeats", "go", ["m1", "m3"], true],
+    ["no message with its text", "stop", ["m1"], false],
+  ])("finds %s", (_label, text, seen, expected) => {
+    expect(isTurnSaved(text, new Set(seen), messages)).toBe(expected);
   });
 });

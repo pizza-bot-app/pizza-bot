@@ -31,7 +31,16 @@ import { Client } from "@langchain/langgraph-sdk";
 import { StreamOrchestrator } from "@langchain/langgraph-sdk/ui";
 import { ApiClient, errorMessage } from "./api-client.js";
 import { ownedClient, resolveApiBase, resolveApiHeaders } from "./api-config.js";
-import { CUT_OFF_RUN_MESSAGE, isLostRun, isReadingLostRun, readCutOff, type LostRun } from "./lost-run.js";
+import {
+  CUT_OFF_RUN_MESSAGE,
+  isLostRun,
+  isReadingLostRun,
+  isTurnSaved,
+  readCutOff,
+  UNSAVED_MESSAGE,
+  userMessageIds,
+  type LostRun,
+} from "./lost-run.js";
 
 // Controllers live outside React so background threads continue while only the
 // active pane is mounted.
@@ -101,7 +110,9 @@ interface ThreadEntry {
   // HITL resumes require one decision per gated call in the current interrupt.
   pendingInterruptActions?: InterruptAction[];
   tasks: TaskDelegations;
-  lostRun?: LostRun;
+  /** The last turn submitted here, kept to send again if its run is lost before saving it. */
+  sent?: SentTurn;
+  lostRun?: LostRun & { sent?: SentTurn };
   lastAccessed: number;
 }
 
@@ -117,6 +128,14 @@ interface QueuedSteer {
   attachments?: AttachmentMeta[];
   /** Re-runs the unanswered turn instead of sending `text`, which only labels the chip. */
   retry?: true;
+  /** Its run was lost before saving it. Alone in the queue, it waits for the user's Retry. */
+  unsaved?: true;
+}
+
+interface SentTurn {
+  turn: QueuedSteer;
+  /** The thread's user messages when it was sent. */
+  seen: ReadonlySet<string>;
 }
 
 const QUEUED_RETRY_LABEL = "Retry";
@@ -321,7 +340,8 @@ export class ProtocolStreamStore {
         },
         onError: (error, run) => {
           const ent = this.entries.get(threadId);
-          if (ent && isLostRun(error, run)) ent.lostRun = { error };
+          if (!ent || !isLostRun(error, run)) return;
+          ent.lostRun = { error, ...(ent.sent && run?.run_id === ent.runId ? { sent: ent.sent } : {}) };
         },
         onRunEnd: ({ runId }) => this.runEnded(threadId, runId),
       },
@@ -371,14 +391,32 @@ export class ProtocolStreamStore {
     this.pumpRunQueue();
   }
 
-  private async reloadLostRun(threadId: string, e: ThreadEntry, lost: LostRun): Promise<void> {
-    lost.cutOff = await readCutOff(e.orchestrator, threadId);
+  private async reloadLostRun(threadId: string, e: ThreadEntry, lost: NonNullable<ThreadEntry["lostRun"]>): Promise<void> {
+    const cutOff = await readCutOff(e.orchestrator, threadId);
+    lost.cutOff = cutOff;
     if (this.entries.get(threadId) !== e) return;
+    // A thread that could not be read says nothing about what it saved.
+    if (e.orchestrator.historyData.error == null) this.recoverTurn(e, lost);
     e.orchestrator.reconstructSubagentsIfNeeded();
     this.recompute(threadId);
     this.drainQueued(threadId);
     // Its subscriber may have unmounted while the read held the controller.
     this.disposeIdleController(threadId);
+  }
+
+  /** Keeps what the user sent when the lost run left no trace of it in the thread. */
+  private recoverTurn(e: ThreadEntry, lost: NonNullable<ThreadEntry["lostRun"]>): void {
+    const messages = messagesToUI(e.orchestrator.messages as unknown as RawMessage[]);
+    const interrupted = pendingInterrupt(e.orchestrator.interrupts) !== undefined;
+    const { sent } = lost;
+    if (sent && !sent.turn.retry && !isTurnSaved(sent.turn.text, sent.seen, messages)) {
+      lost.cutOff = false;
+      // Behind an approval it is ordinary queued input.
+      e.queued.unshift(interrupted ? sent.turn : { ...sent.turn, unsaved: true });
+    } else if (!interrupted && messages.at(-1)?.role === "user") {
+      // Lost before its first checkpoint, a retry leaves its message unanswered with no work pending.
+      lost.cutOff = true;
+    }
   }
 
   disposeThread(threadId: string): void {
@@ -436,7 +474,8 @@ export class ProtocolStreamStore {
       entry.respondsInFlight === 0 &&
       !isReadingLostRun(entry.lostRun) &&
       // Input queued behind an approval cannot drain until the interrupt clears, so it can be parked.
-      (entry.queued.length === 0 || status === "interrupted") &&
+      // An unsaved message waits for Retry, which can come after the thread is reopened.
+      (entry.queued.length === 0 || status === "interrupted" || unsavedTurn(entry) !== undefined) &&
       (this.listeners.get(threadId)?.size ?? 0) === 0 &&
       status !== "streaming"
     );
@@ -468,7 +507,10 @@ export class ProtocolStreamStore {
 
     const isLoading = o.isLoading;
     const lost = e.lostRun !== undefined && e.lostRun.error === o.streamError ? e.lostRun : undefined;
-    const streamError = !lost ? o.streamError : lost.cutOff ? new Error(CUT_OFF_RUN_MESSAGE) : undefined;
+    const unsaved = interrupt || isLoading ? undefined : unsavedTurn(e);
+    const streamError =
+      (!lost ? o.streamError : lost.cutOff ? new Error(CUT_OFF_RUN_MESSAGE) : undefined) ??
+      (unsaved ? new Error(UNSAVED_MESSAGE) : undefined);
     const hydrationError = e.hydrationStatus === "error" ? e.hydrationError : undefined;
     const status: StreamStatus =
       hydrationError !== undefined || streamError !== undefined
@@ -492,6 +534,7 @@ export class ProtocolStreamStore {
     if (e.hydrationStatus === "ready" && !isLoading && !interrupt) {
       messages = sealOpenToolCalls(messages);
     }
+    if (unsaved) messages = [...messages, unsavedMessage(unsaved)];
 
     const next: ProtocolThreadSlice = {
       messages,
@@ -506,7 +549,7 @@ export class ProtocolStreamStore {
       hydrationStatus: e.hydrationStatus,
       hydrationError:
         e.hydrationStatus === "error" ? surfacedMessage(e.hydrationError) : undefined,
-      queued: e.queued.map((q) => q.text),
+      queued: unsaved ? [] : e.queued.map((q) => q.text),
       usage,
     };
     this.commit(threadId, next);
@@ -590,7 +633,7 @@ export class ProtocolStreamStore {
     const trimmed = text.trim();
     if (!trimmed && !attachments?.length) return;
     const e = this.entry(threadId);
-    const pending = {
+    const pending: QueuedSteer = {
       text: trimmed,
       ...(model ? { model } : {}),
       ...(attachments?.length ? { attachments } : {}),
@@ -615,7 +658,7 @@ export class ProtocolStreamStore {
     }
     this.activeRunThreads.add(threadId);
     try {
-      await this.submitTurn(e, trimmed, model, attachments);
+      await this.submitTurn(e, pending);
     } finally {
       if (!e.runId && this.activeRunThreads.delete(threadId)) {
         this.pumpRunQueue();
@@ -623,12 +666,13 @@ export class ProtocolStreamStore {
     }
   }
 
-  private async submitTurn(
-    e: ThreadEntry,
-    text: string,
-    model?: string,
-    attachments?: AttachmentMeta[],
-  ): Promise<void> {
+  private async submitTurn(e: ThreadEntry, turn: QueuedSteer): Promise<void> {
+    e.sent = { turn, seen: userMessageIds(messagesToUI(e.orchestrator.messages as unknown as RawMessage[])) };
+    if (turn.retry) {
+      await this.dispatch(e, { messages: [] }, turn.model);
+      return;
+    }
+    const { text, attachments } = turn;
     const content = attachments?.length
       ? [
           ...(text ? [{ type: "text", text }] : []),
@@ -641,11 +685,7 @@ export class ProtocolStreamStore {
           })),
         ]
       : text;
-    await this.dispatch(e, { messages: [{ role: "user", content }] }, model);
-  }
-
-  private async submitRetry(e: ThreadEntry, model?: string): Promise<void> {
-    await this.dispatch(e, { messages: [] }, model);
+    await this.dispatch(e, { messages: [{ role: "user", content }] }, turn.model);
   }
 
   /** Resolves once the run exists on the server; the orchestrator streams it on. */
@@ -677,7 +717,7 @@ export class ProtocolStreamStore {
   private drainQueued(threadId: string): void {
     const e = this.entries.get(threadId);
     if (!e || e.queued.length === 0) return;
-    if (e.cancelling !== undefined || isReadingLostRun(e.lostRun)) return;
+    if (e.cancelling !== undefined || isReadingLostRun(e.lostRun) || unsavedTurn(e)) return;
     const status = this.getSlice(threadId).status;
     if (status === "streaming" || status === "interrupted") return;
     if (this.activeRunThreads.has(threadId)) return;
@@ -702,6 +742,7 @@ export class ProtocolStreamStore {
       if (
         e.cancelling !== undefined ||
         isReadingLostRun(e.lostRun) ||
+        unsavedTurn(e) ||
         status === "streaming" ||
         status === "interrupted"
       ) {
@@ -722,16 +763,7 @@ export class ProtocolStreamStore {
   ): Promise<void> {
     let failed = false;
     try {
-      if (pending.retry) {
-        await this.submitRetry(e, pending.model);
-      } else {
-        await this.submitTurn(
-          e,
-          pending.text,
-          pending.model,
-          pending.attachments,
-        );
-      }
+      await this.submitTurn(e, pending);
     } catch (err) {
       failed = true;
       // Never discard input after a transient submit failure.
@@ -826,7 +858,7 @@ export class ProtocolStreamStore {
     this.pumpRunQueue();
   }
 
-  /** Re-runs the thread's unanswered turn from its checkpoint without adding a message. */
+  /** Sends an unsaved message again, or re-runs the thread's unanswered turn without adding a message. */
   async retry(threadId: string, model?: string): Promise<void> {
     const status = this.getSlice(threadId).status;
     if (
@@ -838,6 +870,14 @@ export class ProtocolStreamStore {
       return;
     }
     const e = this.entry(threadId);
+    const unsaved = unsavedTurn(e);
+    if (unsaved) {
+      const { unsaved: _held, ...turn } = unsaved;
+      e.queued = [{ ...turn, ...(model ? { model } : {}) }];
+      this.recompute(threadId);
+      this.drainQueued(threadId);
+      return;
+    }
     if (
       e.queued.length > 0 ||
       e.cancelling !== undefined ||
@@ -853,7 +893,7 @@ export class ProtocolStreamStore {
     }
     this.activeRunThreads.add(threadId);
     try {
-      await this.submitRetry(e, model);
+      await this.submitTurn(e, { text: QUEUED_RETRY_LABEL, retry: true, ...(model ? { model } : {}) });
     } finally {
       if (!e.runId && this.activeRunThreads.delete(threadId)) {
         this.pumpRunQueue();
@@ -963,6 +1003,23 @@ export class ProtocolStreamStore {
 function pendingInterrupt(interrupts: ReadonlyArray<{ id?: string; value?: unknown }>): { id: string; value: unknown } | undefined {
   const first = interrupts.find((it) => typeof it.id === "string");
   return first ? { id: first.id!, value: first.value } : undefined;
+}
+
+/** Later input sends an unsaved message ahead of itself, so only one alone in the queue is held. */
+function unsavedTurn(e: ThreadEntry): QueuedSteer | undefined {
+  const [first, ...rest] = e.queued;
+  return first?.unsaved && rest.length === 0 ? first : undefined;
+}
+
+function unsavedMessage(turn: QueuedSteer): UIMessageLike {
+  return {
+    id: "unsaved",
+    role: "user",
+    parts: [
+      ...(turn.text ? [{ type: "text" as const, text: turn.text }] : []),
+      ...(turn.attachments ?? []).map(({ url, mediaType, filename }) => ({ type: "file" as const, url, mediaType, filename })),
+    ],
+  };
 }
 
 function sliceEqual(a: ProtocolThreadSlice, b: ProtocolThreadSlice): boolean {

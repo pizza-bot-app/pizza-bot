@@ -227,9 +227,12 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
 });
 
 const { ProtocolStreamStore } = await import("./protocol-stream-store.js");
-const { CUT_OFF_RUN_MESSAGE } = await import("./lost-run.js");
+const { CUT_OFF_RUN_MESSAGE, UNSAVED_MESSAGE } = await import("./lost-run.js");
 
 const TID = "t1";
+
+const human = (id: string, content: string) => ({ type: "human", id, content });
+const reply = (id: string) => ({ type: "ai", id, content: "done" });
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -692,6 +695,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
   it("reports a run the server lost as cut off when its checkpoint has work left", async () => {
     await store.attach(TID, false);
     await store.send(TID, "hi");
+    last.rootMessages = [human("m1", "hi")];
     last.hydrateData = [{ next: ["model_request"] }];
     last.loseRun();
     await flush();
@@ -703,6 +707,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
   it("shows no error for a lost run whose reply was saved", async () => {
     await store.attach(TID, false);
     await store.send(TID, "hi");
+    last.rootMessages = [human("m1", "hi"), reply("m2")];
     last.hydrateData = [{ next: [] }];
     last.loseRun();
     await flush();
@@ -719,6 +724,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     last.notify();
     await store.send(TID, "queued");
     last.hydratePromise = new Promise<void>((resolve) => (read = resolve));
+    last.rootMessages = [human("m1", "first"), reply("m2")];
     last.hydrateData = [{ next: ["tools"] }];
     last.loseRun();
     await store.send(TID, "sent while reading");
@@ -739,6 +745,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     last.isLoading = true;
     last.notify();
     await store.send(TID, "queued");
+    last.rootMessages = [human("m1", "first"), reply("m2")];
     last.hydrateData = [{ next: [] }];
     last.loseRun();
     await flush();
@@ -759,6 +766,113 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     await flush();
 
     expect(store.getSlice(TID)).toMatchObject({ status: "interrupted", errorText: undefined });
+  });
+
+  describe("a message whose run was lost before saving it", () => {
+    const attachment = { id: "a1", url: "attachment://a1", mediaType: "text/plain", filename: "one.txt", sizeBytes: 3 };
+    const contents = () => last.submits.map((s) => (s.input as { messages: Array<{ content: unknown }> }).messages.map((m) => m.content));
+
+    /** An earlier turn has the same text, so only the ids tell the lost one apart. */
+    async function loseMessage() {
+      await store.attach(TID, false);
+      last.rootMessages = [human("m1", "continue"), reply("m2")];
+      last.notify();
+      await store.send(TID, "continue", "model-1", [attachment]);
+      last.hydrateData = [{ next: [] }];
+      last.loseRun();
+      await flush();
+    }
+
+    it("stays in the feed with an error, and Retry sends it again", async () => {
+      store.subscribe(TID, vi.fn());
+      await loseMessage();
+      const slice = store.getSlice(TID);
+      expect(slice).toMatchObject({ status: "error", errorText: UNSAVED_MESSAGE, queued: [] });
+      expect(slice.messages.at(-1)).toMatchObject({
+        role: "user",
+        parts: [{ type: "text", text: "continue" }, { type: "file", url: "attachment://a1", filename: "one.txt" }],
+      });
+      expect(last.submits).toHaveLength(1);
+
+      await store.retry(TID, "model-2");
+      await flush();
+      expect(last.submits).toHaveLength(2);
+      expect(last.submits[1]!.input).toEqual(last.submits[0]!.input);
+      expect(last.submits[1]!.opts).toEqual({ config: { configurable: { model: "model-2" } } });
+    });
+
+    it("goes ahead of the next message sent", async () => {
+      store.subscribe(TID, vi.fn());
+      await loseMessage();
+      await store.send(TID, "next");
+      await flush();
+      expect(contents()).toHaveLength(2);
+      last.fireCompleted();
+      await flush();
+      expect(contents()[1]).toEqual(contents()[0]);
+      expect(contents()[2]).toEqual(["next"]);
+    });
+
+    it("goes ahead of input queued before the run was lost", async () => {
+      await store.attach(TID, false);
+      await store.send(TID, "first");
+      last.isLoading = true;
+      last.notify();
+      await store.send(TID, "queued");
+      last.hydrateData = [{ next: [] }];
+      last.loseRun();
+      await flush();
+      last.fireCompleted();
+      await flush();
+      expect(contents()).toEqual([["first"], ["first"], ["queued"]]);
+    });
+
+    it("survives closing and reopening the thread", async () => {
+      const close = store.subscribe(TID, vi.fn());
+      await loseMessage();
+      const before = last;
+      close();
+      expect(before.releaseCalls).toBe(1);
+
+      store.subscribe(TID, vi.fn());
+      await store.attach(TID, true);
+      expect(last).not.toBe(before);
+      expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: UNSAVED_MESSAGE });
+      expect(last.submits).toHaveLength(0);
+      await store.retry(TID);
+      await flush();
+      expect(last.submits).toHaveLength(1);
+    });
+
+    it("queues behind an approval the thread is waiting on", async () => {
+      await store.attach(TID, false);
+      await store.send(TID, "hi");
+      last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "send", args: {} }] } };
+      last.hydrateData = [{ next: ["tools"] }];
+      last.loseRun();
+      await flush();
+      expect(store.getSlice(TID)).toMatchObject({ status: "interrupted", queued: ["hi"] });
+    });
+
+    it("isn't assumed when the thread can't be read", async () => {
+      await store.attach(TID, false);
+      await store.send(TID, "hi");
+      last.hydrateErrors = [new Error("offline")];
+      last.loseRun();
+      await flush();
+      expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: CUT_OFF_RUN_MESSAGE, messages: [] });
+    });
+  });
+
+  it("offers Retry again when a retry is lost before its first checkpoint", async () => {
+    await store.attach(TID, false);
+    last.rootMessages = [human("m1", "hi")];
+    await store.retry(TID);
+    last.hydrateData = [{ next: [] }];
+    last.loseRun();
+    await flush();
+    expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: CUT_OFF_RUN_MESSAGE });
+    expect(store.getSlice(TID).messages).toHaveLength(1);
   });
 
   it("retries a failed turn from its checkpoint without resending the message", async () => {
