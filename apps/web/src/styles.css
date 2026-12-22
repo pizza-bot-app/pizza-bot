@@ -453,16 +453,17 @@ button.sidebar-folder-row:hover,
 /* The active pane fills the chat track; inactive runs continue in the store. */
 .pane-slot { position: absolute; inset: 0; flex-direction: column; min-height: 0; }
 .chat-pane-inner { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.fork-btn {
+.message-action-btn {
   color: var(--dim);
   opacity: 0;
   transition: opacity .15s, color .15s, background .15s;
 }
-.group:hover .fork-btn,
-.fork-btn:focus-visible,
-.fork-btn[aria-expanded="true"] { opacity: 1; }
-.fork-btn:hover { color: var(--text); }
-@media (hover: none), (max-width: 720px) { .fork-btn { opacity: .45; } }
+.group:hover .message-action-btn,
+.message-action-btn[data-copied],
+.message-action-btn:focus-visible,
+.message-action-btn[aria-expanded="true"] { opacity: 1; }
+.message-action-btn:hover { color: var(--text); }
+@media (hover: none), (max-width: 720px) { .message-action-btn { opacity: .45; } }
 
 .message-author { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; }
 .message-author-name { font-size: 12px; font-weight: 600; color: var(--dim); }

@@ -158,6 +158,7 @@ export function ChatPane({
           onSearchTargetHandled={onSearchTargetHandled}
           onSurfacePointerDown={focusChatSurface}
           foldCheckInPrompts={workThread !== undefined}
+          streaming={status === "streaming"}
         />
       )}
       {status === "error" && errorText && (

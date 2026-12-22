@@ -22,7 +22,7 @@ export interface ForwardActionProps {
 export function ForwardAction({ options, currentAgentId, onForward }: ForwardActionProps) {
   const button = (
     <MessageAction
-      className="fork-btn"
+      className="message-action-btn"
       size="icon-xs"
       variant="ghost"
       tooltip={L.forwardConversation}

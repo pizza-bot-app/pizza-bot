@@ -52,3 +52,24 @@ export function isForkableTurn(m: UIMessageLike): boolean {
       part.state === "output-denied",
   );
 }
+
+function messageText(m: UIMessageLike): string[] {
+  return m.parts.flatMap((part) =>
+    part.type === "text" && part.text.trim() ? [part.text.trim()] : [],
+  );
+}
+
+/**
+ * Markdown to copy from the message at `index`, or null where no copy action belongs.
+ * A reply split by tool calls spans consecutive assistant messages, so only its last one offers the whole text.
+ */
+export function copyTextAt(messages: readonly UIMessageLike[], index: number): string | null {
+  const message = messages[index];
+  if (!message || message.role === "system") return null;
+  let start = index;
+  if (message.role === "assistant") {
+    if (messages[index + 1]?.role === "assistant") return null;
+    while (messages[start - 1]?.role === "assistant") start--;
+  }
+  return messages.slice(start, index + 1).flatMap(messageText).join("\n\n") || null;
+}

@@ -9,6 +9,7 @@ import {
 import { ExternalLink, FileText, MessageCircle } from "lucide-react";
 import {
   DISMISSED_ANSWER,
+  copyTextAt,
   isForkableTurn,
   isQuestionAction,
   questionText,
@@ -63,6 +64,7 @@ import {
 } from "@/components/ai-elements/confirmation";
 import { PartErrorBoundary } from "@/components/PartErrorBoundary";
 import { Avatar } from "./Avatar.js";
+import { CopyMessageAction } from "./CopyMessageAction.js";
 import { ForwardAction } from "./ForwardAction.js";
 import {
   ApprovalArgumentEditor,
@@ -110,6 +112,8 @@ export interface ChatFeedProps {
   onSurfacePointerDown?: PointerEventHandler<HTMLDivElement>;
   /** In a work thread every user turn is an internal check-in prompt; fold each so the work is what shows. */
   foldCheckInPrompts?: boolean;
+  /** Withholds the copy action from the reply still being written. */
+  streaming?: boolean;
 }
 
 export function ChatFeed({
@@ -124,6 +128,7 @@ export function ChatFeed({
   onSearchTargetHandled,
   onSurfacePointerDown,
   foldCheckInPrompts = false,
+  streaming = false,
 }: ChatFeedProps) {
   const assistantName = assistant?.name ?? "Pizza Bot";
   // An agent without an avatar shows its initials; only the default assistant is 🍕.
@@ -183,6 +188,8 @@ export function ChatFeed({
               </PartErrorBoundary>
             ));
             const folded = foldCheckInPrompts && m.role === "user";
+            const isStreamingReply = streaming && m.role === "assistant" && !next;
+            const copyText = folded || isStreamingReply ? null : copyTextAt(messages, index);
             return (
               <ConversationItem
                 key={m.id}
@@ -221,14 +228,17 @@ export function ChatFeed({
                       partViews
                     )}
                   </MessageContent>
-                  {showFork && (
+                  {(copyText || showFork) && (
                     <MessageFooter className="px-0 pt-0.5">
-                      <MessageActions className="fork-actions">
-                        <ForwardAction
-                          options={forwardTo}
-                          {...(currentAgentId ? { currentAgentId } : {})}
-                          onForward={(option) => onFork(rawIndex, option)}
-                        />
+                      <MessageActions>
+                        {copyText && <CopyMessageAction text={copyText} />}
+                        {showFork && (
+                          <ForwardAction
+                            options={forwardTo}
+                            {...(currentAgentId ? { currentAgentId } : {})}
+                            onForward={(option) => onFork(rawIndex, option)}
+                          />
+                        )}
                       </MessageActions>
                     </MessageFooter>
                   )}

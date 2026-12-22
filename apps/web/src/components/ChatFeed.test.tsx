@@ -1,8 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { UIPartLike } from "@/projection";
+import type { ApiClient } from "@/api-client";
+import type { UIMessageLike, UIPartLike } from "@/projection";
 import { questionText } from "@/projection";
-import { InterruptConfirmation } from "./ChatFeed.js";
+import { AppToastProvider } from "./AppToast.js";
+import { ChatFeed, InterruptConfirmation, type ChatFeedProps } from "./ChatFeed.js";
 
 type ApprovalPart = Extract<UIPartLike, { type: `tool-${string}` }>;
 
@@ -130,5 +132,31 @@ describe("InterruptConfirmation", () => {
     expect(html).toContain("calendar__create_event");
     expect(html).toContain("First");
     expect(html).toContain("Review");
+  });
+});
+
+describe("copy action", () => {
+  const messages: UIMessageLike[] = [
+    { id: "h_0", role: "user", parts: [{ type: "text", text: "Question" }] },
+    { id: "h_1", role: "assistant", parts: [{ type: "text", text: "Checking" }] },
+    { id: "h_2", role: "assistant", parts: [{ type: "text", text: "Answer" }] },
+  ];
+  const copyButtons = (props: Partial<ChatFeedProps> = {}) =>
+    renderToStaticMarkup(
+      <AppToastProvider>
+        <ChatFeed messages={messages} client={{} as ApiClient} {...props} />
+      </AppToastProvider>,
+    ).match(/>Copy message</g)?.length ?? 0;
+
+  it("appears once per user message and once per reply", () => {
+    expect(copyButtons()).toBe(2);
+  });
+
+  it("is withheld from the reply being streamed", () => {
+    expect(copyButtons({ streaming: true })).toBe(1);
+  });
+
+  it("is withheld from folded check-in prompts", () => {
+    expect(copyButtons({ foldCheckInPrompts: true })).toBe(1);
   });
 });
