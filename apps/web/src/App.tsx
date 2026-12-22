@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiClient, type SearchHit, type ThreadInfo } from "@/api-client";
+import { ApiClient, errorMessage, type SearchHit, type ThreadInfo } from "@/api-client";
 import {
   Activity,
   ChevronLeft,
@@ -749,7 +749,7 @@ export function App() {
       } catch (error) {
         notify({
           title: "Could not forward conversation",
-          description: error instanceof Error ? error.message : undefined,
+          description: errorMessage(error),
           tone: "error",
         });
       }

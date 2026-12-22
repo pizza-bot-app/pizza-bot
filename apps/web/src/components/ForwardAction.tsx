@@ -15,7 +15,7 @@ export interface ForwardActionProps {
   options: readonly RecipientOption[];
   /** The conversation's own agent; absent for Pizza Bot. */
   currentAgentId?: string;
-  /** Called without an option to keep the conversation's own agent. */
+  /** Called with the picked option, or without one when there was no menu to pick from. */
   onForward: (option?: RecipientOption) => void;
 }
 
@@ -39,21 +39,18 @@ export function ForwardAction({ options, currentAgentId, onForward }: ForwardAct
       <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
       <DropdownMenuContent className="w-auto max-w-72">
         <DropdownMenuLabel>{L.forwardTo}</DropdownMenuLabel>
-        {options.map((option) => {
-          const current = option.id === currentAgentId;
-          return (
-            <DropdownMenuCheckboxItem
-              key={option.id ?? ""}
-              checked={current}
-              disabled={option.disabledReason !== undefined}
-              onSelect={() => onForward(current ? undefined : option)}
-            >
-              <span className="truncate">
-                {option.disabledReason ? `${option.name} (${option.disabledReason})` : option.name}
-              </span>
-            </DropdownMenuCheckboxItem>
-          );
-        })}
+        {options.map((option) => (
+          <DropdownMenuCheckboxItem
+            key={option.id ?? ""}
+            checked={option.id === currentAgentId}
+            disabled={option.disabledReason !== undefined}
+            onSelect={() => onForward(option)}
+          >
+            <span className="truncate">
+              {option.disabledReason ? `${option.name} (${option.disabledReason})` : option.name}
+            </span>
+          </DropdownMenuCheckboxItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );

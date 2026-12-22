@@ -101,7 +101,7 @@ export interface ChatFeedProps {
   client: ApiClient;
   assistant?: Pick<AgentInfo, "name" | "avatar">;
   onDecision?: DecisionHandler;
-  /** `recipient` is absent when the copy keeps the conversation's own agent. */
+  /** Without a `recipient`, the copy keeps the conversation's own agent. */
   onFork?: (messageIndex: number, recipient?: RecipientOption) => void;
   forwardTo?: readonly RecipientOption[];
   currentAgentId?: string;
