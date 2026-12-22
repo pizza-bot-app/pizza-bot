@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import type { UIMessage } from "ai";
 import { DownloadIcon } from "lucide-react";
 import type { ComponentProps } from "react";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
 export type ConversationProps = ComponentProps<typeof MessageScroller> & {
   /** `"smooth"` (default) opens at the latest message; `false` skips initial auto-scroll (e.g. search jumps). */
@@ -30,20 +30,24 @@ export const Conversation = ({
   resize: _resize,
   children,
   ...props
-}: ConversationProps) => (
-  <MessageScrollerProvider
-    autoScroll
-    defaultScrollPosition={initial === false ? "start" : "end"}
-  >
-    <MessageScroller
-      className={cn("relative flex-1 overflow-y-hidden", className)}
-      role="log"
-      {...props}
-    >
-      {children}
-    </MessageScroller>
-  </MessageScrollerProvider>
-);
+}: ConversationProps) => {
+  // Freeze at mount so clearing a searchTarget never flips "start" -> "end" and overrides scrollIntoView.
+  const [defaultPosition] = useState<"start" | "end">(
+    initial === false ? "start" : "end"
+  );
+
+  return (
+    <MessageScrollerProvider autoScroll defaultScrollPosition={defaultPosition}>
+      <MessageScroller
+        className={cn("relative flex-1 overflow-y-hidden", className)}
+        role="log"
+        {...props}
+      >
+        {children}
+      </MessageScroller>
+    </MessageScrollerProvider>
+  );
+};
 
 export type ConversationContentProps = ComponentProps<
   typeof MessageScrollerContent

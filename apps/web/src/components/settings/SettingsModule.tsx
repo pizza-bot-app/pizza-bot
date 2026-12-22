@@ -103,21 +103,36 @@ function AccentPalettePicker({
   const isCustom = palette.startsWith("#");
   const [customHex, setCustomHex] = useState<string>(isCustom ? palette : DEFAULT_CUSTOM_HEX);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingCustomRef = useRef<`#${string}` | undefined>(undefined);
+  const onPaletteChangeRef = useRef(onPaletteChange);
+  onPaletteChangeRef.current = onPaletteChange;
 
   useEffect(() => {
     if (palette.startsWith("#")) setCustomHex(palette);
   }, [palette]);
 
-  useEffect(() => () => clearTimeout(saveTimerRef.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(saveTimerRef.current);
+      if (pendingCustomRef.current) {
+        const pending = pendingCustomRef.current;
+        pendingCustomRef.current = undefined;
+        onPaletteChangeRef.current(pending);
+      }
+    },
+    [],
+  );
 
   const handleCustomPick = (hex: string) => {
     const normalized = hex.toLowerCase() as `#${string}`;
     setCustomHex(normalized);
+    pendingCustomRef.current = normalized;
     // Live-preview at 60fps while dragging the color wheel; debounce persistence.
     applyPalette(normalized);
     clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      onPaletteChange(normalized);
+      pendingCustomRef.current = undefined;
+      onPaletteChangeRef.current(normalized);
     }, 180);
   };
 
@@ -133,6 +148,8 @@ function AccentPalettePicker({
             aria-pressed={active}
             onClick={() => {
               clearTimeout(saveTimerRef.current);
+              pendingCustomRef.current = undefined;
+              applyPalette(value);
               onPaletteChange(value);
             }}
           >

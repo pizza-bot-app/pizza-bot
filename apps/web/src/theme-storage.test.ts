@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyPalette,
   commitPalette,
   commitTheme,
   PALETTE_PENDING_STORAGE_KEY,
@@ -67,5 +68,9 @@ describe("palette storage", () => {
     commitPalette(storage, "neutral", "neutral");
     expect(storage.getItem(PALETTE_STORAGE_KEY)).toBe("neutral");
     expect(storage.getItem(PALETTE_PENDING_STORAGE_KEY)).toBeNull();
+  });
+
+  it("handles an undefined palette without throwing", () => {
+    expect(() => applyPalette(undefined)).not.toThrow();
   });
 });

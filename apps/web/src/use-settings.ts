@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type ApiClient } from "@/api-client";
 import type { AppSettings, ThemePalette, ThemePreference } from "@pizza-bot/core";
-import { DEFAULT_SETTINGS } from "@pizza-bot/core";
+import { DEFAULT_SETTINGS, isThemePalette } from "@pizza-bot/core";
 import type { ModelFavorites } from "./model-options.js";
 import { useAppToast } from "./components/AppToast.js";
 import {
@@ -84,7 +84,12 @@ export function useSettings(client: ApiClient): UseSettingsResult {
     const hydrate = (saved: AppSettings, skip: ReadonlySet<keyof AppSettings> = new Set()) => {
       const fresh = Object.fromEntries(
         (Object.keys(saved) as (keyof AppSettings)[])
-          .filter((key) => !skip.has(key) && !requestVersionsRef.current[key])
+          .filter((key) => {
+            if (skip.has(key) || requestVersionsRef.current[key]) return false;
+            // Older backends predate `palette` and omit it from the settings payload.
+            if (key === "palette" && !isThemePalette(saved.palette)) return false;
+            return true;
+          })
           .map((key) => [key, saved[key]]),
       ) as Partial<AppSettings>;
       confirmedRef.current = { ...confirmedRef.current, ...fresh };
@@ -104,7 +109,10 @@ export function useSettings(client: ApiClient): UseSettingsResult {
             ...(pendingPalette ? { palette: pendingPalette } : {}),
           });
           if (storage && pendingTheme) commitTheme(storage, pendingTheme, saved.theme);
-          if (storage && pendingPalette) commitPalette(storage, pendingPalette, saved.palette);
+          if (storage && pendingPalette) {
+            const effectivePalette = isThemePalette(saved.palette) ? saved.palette : pendingPalette;
+            commitPalette(storage, pendingPalette, effectivePalette);
+          }
           if (alive) hydrate(saved);
           return;
         } catch (err) {
@@ -122,7 +130,7 @@ export function useSettings(client: ApiClient): UseSettingsResult {
         }
         const paletteStaged = storage !== undefined && readPendingPalette(storage) !== undefined;
         if (paletteStaged) skip.add("palette");
-        else if (storage && !requestVersionsRef.current.palette) {
+        else if (storage && !requestVersionsRef.current.palette && isThemePalette(saved.palette)) {
           storage.setItem(PALETTE_STORAGE_KEY, saved.palette);
         }
         hydrate(saved, skip);
@@ -176,9 +184,12 @@ export function useSettings(client: ApiClient): UseSettingsResult {
         .updateSettings({ [key]: value })
         .then((saved) => {
           if (!isLatest()) return;
-          confirmedRef.current = { ...confirmedRef.current, [key]: saved[key] };
-          setSettings((s) => ({ ...s, [key]: saved[key] }));
-          handlers.onSaved?.(saved[key]);
+          // Older backends may omit newly added keys; keep the attempted value when absent.
+          const resolvedValue =
+            key === "palette" && !isThemePalette(saved[key]) ? value : saved[key];
+          confirmedRef.current = { ...confirmedRef.current, [key]: resolvedValue };
+          setSettings((s) => ({ ...s, [key]: resolvedValue }));
+          handlers.onSaved?.(resolvedValue);
         })
         .catch((err: unknown) => {
           if (!isLatest()) return;

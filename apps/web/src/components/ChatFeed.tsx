@@ -24,6 +24,7 @@ import {
   ConversationEmptyState,
   ConversationItem,
   ConversationScrollButton,
+  useMessageScroller,
 } from "@/components/ai-elements/conversation";
 import {
   Message,
@@ -125,31 +126,6 @@ export function ChatFeed({
     else searchTargetsRef.current.delete(messageId);
   }, []);
 
-  useEffect(() => {
-    if (!searchTarget) return;
-    const element = searchTargetsRef.current.get(searchTarget.messageId);
-    if (!element) return;
-    let scrollFrame = 0;
-    const layoutFrame = window.requestAnimationFrame(() => {
-      scrollFrame = window.requestAnimationFrame(() => {
-        element.scrollIntoView({ behavior: "smooth", block: "center" });
-        element.classList.remove("search-target-active");
-        void element.offsetWidth;
-        element.classList.add("search-target-active");
-        element.addEventListener(
-          "animationend",
-          () => element.classList.remove("search-target-active"),
-          { once: true },
-        );
-        onSearchTargetHandled?.(searchTarget.token);
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(layoutFrame);
-      window.cancelAnimationFrame(scrollFrame);
-    };
-  }, [messages, onSearchTargetHandled, searchTarget]);
-
   return (
     <Conversation
       className="h-full"
@@ -158,6 +134,12 @@ export function ChatFeed({
       onPointerDown={onSurfacePointerDown}
       tabIndex={-1}
     >
+      <SearchTargetScroller
+        messages={messages}
+        searchTarget={searchTarget}
+        searchTargetsRef={searchTargetsRef}
+        onSearchTargetHandled={onSearchTargetHandled}
+      />
       <ConversationContent>
         {messages.length === 0 ? (
           <ConversationEmptyState
@@ -197,9 +179,10 @@ export function ChatFeed({
               <ConversationItem
                 key={m.id}
                 messageId={m.sourceMessageId ?? m.id}
-                scrollAnchor={m.role === "user"}
                 className={
-                  m.role === "assistant" && prev?.role === "assistant" ? "-mt-3" : undefined
+                  m.role === "assistant" && prev?.role === "assistant"
+                    ? "[content-visibility:visible] -mt-3"
+                    : "[content-visibility:visible]"
                 }
               >
                 <Message
@@ -255,6 +238,71 @@ export function ChatFeed({
       <ConversationScrollButton />
     </Conversation>
   );
+}
+
+function findContainingItemId(
+  messages: UIMessageLike[],
+  targetMessageId: string,
+): string | undefined {
+  for (const m of messages) {
+    if (m.sourceMessageId === targetMessageId) return m.sourceMessageId;
+    if (
+      m.parts.some(
+        (p) => "resultMessageId" in p && p.resultMessageId === targetMessageId,
+      )
+    ) {
+      return m.sourceMessageId ?? m.id;
+    }
+  }
+  return undefined;
+}
+
+function SearchTargetScroller({
+  messages,
+  searchTarget,
+  searchTargetsRef,
+  onSearchTargetHandled,
+}: {
+  messages: UIMessageLike[];
+  searchTarget?: { messageId: string; token: number };
+  searchTargetsRef: React.RefObject<Map<string, HTMLElement>>;
+  onSearchTargetHandled?: (token: number) => void;
+}) {
+  const { scrollToMessage } = useMessageScroller();
+
+  useEffect(() => {
+    if (!searchTarget) return;
+    const element = searchTargetsRef.current.get(searchTarget.messageId);
+    if (!element) return;
+    const itemId = findContainingItemId(messages, searchTarget.messageId);
+    let scrollFrame = 0;
+    const layoutFrame = window.requestAnimationFrame(() => {
+      scrollFrame = window.requestAnimationFrame(() => {
+        // Scroll via MessageScroller so its auto-scroll disengages cleanly on same-thread jumps.
+        const scrolled =
+          itemId !== undefined &&
+          scrollToMessage(itemId, { align: "center", behavior: "auto" });
+        if (!scrolled || itemId !== searchTarget.messageId) {
+          element.scrollIntoView({ behavior: "auto", block: "center" });
+        }
+        element.classList.remove("search-target-active");
+        void element.offsetWidth;
+        element.classList.add("search-target-active");
+        element.addEventListener(
+          "animationend",
+          () => element.classList.remove("search-target-active"),
+          { once: true },
+        );
+        onSearchTargetHandled?.(searchTarget.token);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(layoutFrame);
+      window.cancelAnimationFrame(scrollFrame);
+    };
+  }, [messages, onSearchTargetHandled, scrollToMessage, searchTarget, searchTargetsRef]);
+
+  return null;
 }
 
 function PartView({

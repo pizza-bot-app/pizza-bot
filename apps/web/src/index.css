@@ -73,8 +73,8 @@
   --info: oklch(0.52 0.15 250);
   --tool: oklch(0.52 0.14 305);
 
-  --primary: oklch(0.61 0.165 62);
-  --primary-hover: oklch(0.55 0.165 60);
+  --primary: oklch(0.54 0.165 58);
+  --primary-hover: oklch(0.48 0.165 56);
   --primary-foreground: oklch(0.99 0.004 85);
   --ring: var(--primary);
 }

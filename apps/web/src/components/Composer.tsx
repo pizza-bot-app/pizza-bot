@@ -432,6 +432,7 @@ export function Composer({
                     favorites={favoriteModels}
                     onOpenModelSettings={onOpenModelSettings}
                     formatModelLabel={(option) => shortModelName(option.displayName)}
+                    formatTriggerLabel={(option) => compactTriggerModelName(option.displayName)}
                   />
                 )}
               </div>
@@ -478,13 +479,18 @@ export function Composer({
   );
 }
 
-const COMPACT_MODEL_PREFIX =
-  /^(?:(?:Global|US|EU|APAC)\s+)?(?:Anthropic|OpenAI|Google|Amazon|Meta|Mistral|Cohere|DeepSeek)\s+/i;
+// Strips the redundant vendor word from the compact trigger while keeping regional
+// prefixes (e.g. "US", "Global") so inference profiles stay distinguishable.
+const VENDOR_PREFIX = /\b(?:Anthropic|OpenAI|Google|Amazon|Meta|Mistral|Cohere|DeepSeek)\s+/i;
 
 function shortModelName(displayName: string): string {
   const paren = displayName.indexOf(" (");
-  const base = paren === -1 ? displayName : displayName.slice(0, paren);
-  const trimmed = base.replace(COMPACT_MODEL_PREFIX, "");
+  return paren === -1 ? displayName : displayName.slice(0, paren);
+}
+
+function compactTriggerModelName(displayName: string): string {
+  const base = shortModelName(displayName);
+  const trimmed = base.replace(VENDOR_PREFIX, "");
   return trimmed || base;
 }
 
@@ -522,6 +528,7 @@ function AttachmentChip({
       </AttachmentContent>
       <AttachmentActions>
         <AttachmentAction
+          type="button"
           aria-label={`Remove ${attachment.filename}`}
           title="Remove"
           onClick={onRemove}

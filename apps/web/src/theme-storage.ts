@@ -111,10 +111,10 @@ export function commitPalette(storage: ThemeStorage, attempted: ThemePalette, sa
   cachePaletteVars(storage, normalizedSaved);
 }
 
-export function applyPalette(palette: ThemePalette): void {
+export function applyPalette(palette: ThemePalette | undefined): void {
   if (!isBrowser) return;
   const el = document.documentElement;
-  const normalized = normalizeThemePalette(palette);
+  const normalized = isThemePalette(palette) ? normalizeThemePalette(palette) : "golden";
   if (normalized.startsWith("#")) {
     const vars = deriveCustomPaletteVars(normalized as `#${string}`);
     el.dataset.palette = "custom";

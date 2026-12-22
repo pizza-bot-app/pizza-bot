@@ -77,10 +77,11 @@ export function deriveCustomPaletteVars(hex: `#${string}`): CustomPaletteVars {
   const darkL = isWarmGold ? 0.81 : h >= 240 && h <= 305 ? 0.74 : 0.75;
   const darkHoverL = Math.min(0.88, darkL + 0.05);
 
-  // Light mode: pure yellows darken into muddy olive unless nudged slightly toward amber.
-  const lightH = isWarmGold ? h - (h - 60) * 0.45 : h;
-  const lightL = isWarmGold ? 0.59 : h >= 130 && h <= 205 ? 0.48 : 0.52;
-  const lightHoverL = Math.max(0.42, lightL - 0.05);
+  // Light mode: pure yellows darken into muddy olive unless nudged slightly toward amber,
+  // and need L <= 0.53 for WCAG AA (>= 4.5:1) contrast with white text.
+  const lightH = isWarmGold ? h - (h - 58) * 0.5 : h;
+  const lightL = isWarmGold ? 0.53 : h >= 130 && h <= 205 ? 0.47 : 0.51;
+  const lightHoverL = Math.max(0.41, lightL - 0.05);
 
   return {
     "--theme-h": fmt(h, 1),

@@ -18,6 +18,7 @@ export function ModelCombobox({
   disabled = false,
   className = "",
   formatModelLabel = (model) => model.displayName,
+  formatTriggerLabel = formatModelLabel,
   providerLabels,
   favorites,
   onOpenModelSettings,
@@ -30,6 +31,7 @@ export function ModelCombobox({
   disabled?: boolean;
   className?: string;
   formatModelLabel?: (model: ModelOption) => string;
+  formatTriggerLabel?: (model: ModelOption) => string;
   providerLabels?: ModelsInfo["providerLabels"];
   favorites?: ModelFavorites;
   onOpenModelSettings?: () => void;
@@ -55,7 +57,7 @@ export function ModelCombobox({
   const sections = sectionModels(filteredModels, orderedFavoriteIds, providerLabels);
   const selected = models.find((model) => model.id === value);
   const triggerLabel = selected
-    ? formatModelLabel(selected)
+    ? formatTriggerLabel(selected)
     : unavailableOption?.label ?? emptyOption?.label ?? (value || "Default model");
   const emptyValue = emptyOption?.value ?? "";
 

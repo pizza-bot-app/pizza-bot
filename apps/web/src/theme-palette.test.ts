@@ -18,13 +18,13 @@ describe("theme-palette OKLCH derivation", () => {
     expect(Number(vars["--theme-sc"])).toBeGreaterThan(0);
     expect(Number(vars["--theme-sc"])).toBeLessThanOrEqual(0.011);
     expect(vars["--custom-dark-primary"]).toMatch(/^oklch\(0\.74 /);
-    expect(vars["--custom-light-primary"]).toMatch(/^oklch\(0\.52 /);
+    expect(vars["--custom-light-primary"]).toMatch(/^oklch\(0\.51 /);
   });
 
   it("nudges pure yellow toward amber in light mode for readable contrast", () => {
     const vars = deriveCustomPaletteVars("#facc15");
     expect(vars["--custom-dark-primary"]).toMatch(/^oklch\(0\.81 /);
-    expect(vars["--custom-light-primary"]).toMatch(/^oklch\(0\.59 /);
+    expect(vars["--custom-light-primary"]).toMatch(/^oklch\(0\.53 /);
   });
 
   it("falls back to monochrome tokens for near-gray picks", () => {
