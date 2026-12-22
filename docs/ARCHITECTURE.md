@@ -167,7 +167,7 @@ in `core/src/protocol-types.ts`:
 
 - **Middleware stack** over LangChain's `createAgent`: DeepAgents supplies
   filesystem, subagents, summarization, and prompt caching. Pizza Bot adds tool
-  error recovery, attachment inlining, sandboxed evaluation, memory, a transient
+  error recovery (LangChain's `toolErrorMiddleware` with our wording), attachment inlining, sandboxed evaluation, memory, a transient
   host-local date/time prompt refreshed for every model call, and — when
   `interruptOn` is set — `HumanInTheLoopMiddleware`. The clock context is also
   attached to subagents and is never checkpointed. Task planning middleware
