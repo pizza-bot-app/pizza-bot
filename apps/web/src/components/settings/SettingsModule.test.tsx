@@ -8,6 +8,8 @@ function renderSettings(maxToolCalls: number, maxSubagentToolCalls: number): str
       client={{} as never}
       theme="dark"
       onThemeChange={vi.fn()}
+      palette="golden"
+      onPaletteChange={vi.fn()}
       persona=""
       personaStatus="idle"
       onPersonaChange={vi.fn()}
@@ -73,5 +75,19 @@ describe("SettingsModule tool-call limit", () => {
 
     expect(html).not.toContain("aria-invalid=\"true\"");
     expect(html).not.toContain("Enter a whole number");
+  });
+
+  it("renders the curated accent presets and custom color picker", () => {
+    const html = renderSettings(40, 80);
+
+    expect(html).toContain('aria-label="Accent color"');
+    expect(html).toContain("Golden");
+    expect(html).toContain("Parlor");
+    expect(html).toContain("Tomato");
+    expect(html).toContain("Sage");
+    expect(html).toContain("Cobalt");
+    expect(html).toContain("Neutral");
+    expect(html).toContain('type="color"');
+    expect(html).toMatch(/class="palette-pill active"[^>]*aria-pressed="true"/);
   });
 });

@@ -6,7 +6,7 @@ import {
   useState,
   type PointerEventHandler,
 } from "react";
-import { ExternalLink, Forward, MessageCircle } from "lucide-react";
+import { ExternalLink, FileText, Forward, MessageCircle } from "lucide-react";
 import {
   DISMISSED_ANSWER,
   isForkableTurn,
@@ -22,9 +22,25 @@ import {
   Conversation,
   ConversationContent,
   ConversationEmptyState,
+  ConversationItem,
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import {
+  Message,
+  MessageAction,
+  MessageActions,
+  MessageContent,
+  MessageFooter,
+  MessageHeader,
+  MessageResponse,
+} from "@/components/ai-elements/message";
+import {
+  Attachment,
+  AttachmentContent,
+  AttachmentMedia,
+  AttachmentTitle,
+  AttachmentTrigger,
+} from "@/components/ui/attachment";
 import {
   Reasoning,
   ReasoningContent,
@@ -150,8 +166,20 @@ export function ChatFeed({
             description="Type a message below to start the conversation"
           />
         ) : (
-          messages.map((m) => {
+          messages.map((m, index) => {
             const rawIndex = rawIndexOf(m.id);
+            const prev = messages[index - 1];
+            const next = messages[index + 1];
+            const showAuthor = m.role === "assistant" && prev?.role !== "assistant";
+            const isEndOfAssistantGroup = m.role !== "assistant" || next?.role !== "assistant";
+            const hasSubstantiveContent = m.parts.some(
+              (p) => (p.type === "text" && p.text.trim().length > 0) || p.type === "file",
+            );
+            const showFork =
+              onFork &&
+              rawIndex !== null &&
+              isForkableTurn(m) &&
+              (m.role === "user" || hasSubstantiveContent || isEndOfAssistantGroup);
             const partViews = m.parts.map((part, i) => (
               <PartErrorBoundary key={i}>
                 <PartView
@@ -166,43 +194,60 @@ export function ChatFeed({
             ));
             const folded = foldCheckInPrompts && m.role === "user";
             return (
-              <Message
-                from={m.role}
+              <ConversationItem
                 key={m.id}
-                ref={
-                  m.sourceMessageId
-                    ? (element) => registerSearchTarget(m.sourceMessageId!, element)
-                    : undefined
+                messageId={m.sourceMessageId ?? m.id}
+                scrollAnchor={m.role === "user"}
+                className={
+                  m.role === "assistant" && prev?.role === "assistant" ? "-mt-3" : undefined
                 }
               >
-                {m.role === "assistant" && (
-                  <div className="message-author">
-                    <Avatar label={assistantName} {...(assistantAvatar ? { avatar: assistantAvatar } : {})} size={22} />
-                    <span className="message-author-name">{assistantName}</span>
-                  </div>
-                )}
-                <MessageContent>
-                  {folded ? (
-                    <details className="work-prompt">
-                      <summary>Check-in prompt</summary>
-                      {partViews}
-                    </details>
-                  ) : (
-                    partViews
+                <Message
+                  from={m.role}
+                  ref={
+                    m.sourceMessageId
+                      ? (element) => registerSearchTarget(m.sourceMessageId!, element)
+                      : undefined
+                  }
+                >
+                  {showAuthor && (
+                    <MessageHeader className="gap-2 px-0">
+                      <Avatar
+                        label={assistantName}
+                        {...(assistantAvatar ? { avatar: assistantAvatar } : {})}
+                        size={20}
+                      />
+                      <span className="message-author-name">{assistantName}</span>
+                    </MessageHeader>
                   )}
-                  {onFork && rawIndex !== null && isForkableTurn(m) && (
-                    <button
-                      type="button"
-                      className="fork-btn"
-                      title="Forward conversation from here"
-                      aria-label="Forward conversation from here"
-                      onClick={() => onFork(rawIndex)}
-                    >
-                      <Forward size={14} />
-                    </button>
+                  <MessageContent>
+                    {folded ? (
+                      <details className="work-prompt">
+                        <summary>Check-in prompt</summary>
+                        {partViews}
+                      </details>
+                    ) : (
+                      partViews
+                    )}
+                  </MessageContent>
+                  {showFork && (
+                    <MessageFooter className="px-0 pt-0.5">
+                      <MessageActions className="fork-actions">
+                        <MessageAction
+                          className="fork-btn"
+                          size="icon-xs"
+                          variant="ghost"
+                          tooltip="Forward conversation from here"
+                          label="Forward conversation from here"
+                          onClick={() => onFork(rawIndex)}
+                        >
+                          <Forward className="size-3.5" />
+                        </MessageAction>
+                      </MessageActions>
+                    </MessageFooter>
                   )}
-                </MessageContent>
-              </Message>
+                </Message>
+              </ConversationItem>
             );
           })
         )}
@@ -333,7 +378,18 @@ function AttachmentPart({
 }) {
   const src = useAttachmentSrc(part.url, client);
   const label = part.filename ?? "attachment";
-  if (!src) return <span className="feed-attachment feed-attachment-file">{label}</span>;
+  if (!src) {
+    return (
+      <Attachment size="sm" state="idle" className="min-w-0 max-w-xs">
+        <AttachmentMedia variant="icon">
+          <FileText />
+        </AttachmentMedia>
+        <AttachmentContent>
+          <AttachmentTitle>{label}</AttachmentTitle>
+        </AttachmentContent>
+      </Attachment>
+    );
+  }
   if (part.mediaType.startsWith("image/")) {
     return (
       <a href={src} target="_blank" rel="noreferrer" className="feed-attachment feed-attachment-image">
@@ -342,15 +398,17 @@ function AttachmentPart({
     );
   }
   return (
-    <a
-      href={src}
-      download={label}
-      target="_blank"
-      rel="noreferrer"
-      className="feed-attachment feed-attachment-file"
-    >
-      {label}
-    </a>
+    <Attachment size="sm" state="done" className="min-w-0 max-w-xs">
+      <AttachmentMedia variant="icon">
+        <FileText />
+      </AttachmentMedia>
+      <AttachmentContent>
+        <AttachmentTitle>{label}</AttachmentTitle>
+      </AttachmentContent>
+      <AttachmentTrigger asChild>
+        <a href={src} download={label} target="_blank" rel="noreferrer" aria-label={`Download ${label}`} />
+      </AttachmentTrigger>
+    </Attachment>
   );
 }
 

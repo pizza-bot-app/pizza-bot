@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, Pencil } from "lucide-react";
+import { Avatar } from "./Avatar.js";
 
 export function ChatHeader({
   title,
+  recipient,
   onRename,
   onBack,
   actions,
 }: {
   title: string;
+  recipient?: { name: string; avatar?: string };
   onRename?: (title: string) => Promise<void>;
   onBack?: () => void;
   actions?: ReactNode;
@@ -65,8 +68,13 @@ export function ChatHeader({
   return (
     <header className="chat-header">
       {onBack && (
-        <button type="button" className="chat-header-back" onClick={onBack} aria-label="Back to conversations">
-          <ChevronLeft size={22} />
+        <button
+          type="button"
+          className="chat-header-back"
+          onClick={onBack}
+          aria-label="Back to conversations"
+        >
+          <ChevronLeft size={20} />
         </button>
       )}
       <div className="chat-header-text">
@@ -98,11 +106,21 @@ export function ChatHeader({
             onClick={startEditing}
           >
             <span className="chat-header-title-label">{title}</span>
-            <Pencil className="chat-header-title-edit" size={14} />
+            <Pencil className="chat-header-title-edit" size={13} />
           </button>
         ) : (
           <div className="chat-header-title">
             <span className="chat-header-title-label">{title}</span>
+          </div>
+        )}
+        {recipient && !editing && (
+          <div className="chat-header-recipient">
+            <Avatar
+              label={recipient.name}
+              {...(recipient.avatar ? { avatar: recipient.avatar } : {})}
+              size={15}
+            />
+            <span>{recipient.name}</span>
           </div>
         )}
       </div>

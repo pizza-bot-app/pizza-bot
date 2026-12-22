@@ -52,6 +52,19 @@ describe("settings routes: GET/PUT /settings", () => {
     expect(((await res.json()) as { theme: string }).theme).toBe("light");
   });
 
+  it("PUT persists a valid palette or custom hex and ignores an invalid one", async () => {
+    const put1 = await put({ palette: "parlor" });
+    expect(put1.status).toBe(200);
+    expect(((await put1.json()) as { palette: string }).palette).toBe("parlor");
+
+    const custom = await put({ palette: "#E8741E" });
+    expect(custom.status).toBe(200);
+    expect(((await custom.json()) as { palette: string }).palette).toBe("#e8741e");
+
+    const invalid = await put({ palette: "neon" });
+    expect(((await invalid.json()) as { palette: string }).palette).toBe("#e8741e");
+  });
+
   it("an empty body leaves settings untouched", async () => {
     await put({ theme: "system" });
     const res = await put({});

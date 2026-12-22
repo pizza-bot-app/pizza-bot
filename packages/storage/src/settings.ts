@@ -5,7 +5,9 @@ import {
   isMaxToolCalls,
   isPromptAddendum,
   isQualifiedModelId,
+  isThemePalette,
   isThemePreference,
+  normalizeThemePalette,
   type AppSettings,
   type AppSettingsPatch,
 } from "@pizza-bot/core";
@@ -45,6 +47,9 @@ export class SettingsStore {
     }
     return {
       theme: isThemePreference(stored.theme) ? stored.theme : DEFAULT_SETTINGS.theme,
+      palette: isThemePalette(stored.palette)
+        ? normalizeThemePalette(stored.palette)
+        : DEFAULT_SETTINGS.palette,
       customPromptAddendum: isPromptAddendum(stored.customPromptAddendum)
         ? stored.customPromptAddendum
         : DEFAULT_SETTINGS.customPromptAddendum,
@@ -93,6 +98,9 @@ export class SettingsStore {
 
     const entries: SettingRow[] = [];
     if (patch.theme !== undefined) entries.push({ key: "theme", value: JSON.stringify(patch.theme) });
+    if (patch.palette !== undefined) {
+      entries.push({ key: "palette", value: JSON.stringify(normalizeThemePalette(patch.palette)) });
+    }
     if (patch.customPromptAddendum !== undefined) {
       entries.push({ key: "customPromptAddendum", value: JSON.stringify(patch.customPromptAddendum) });
     }

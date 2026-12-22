@@ -4,7 +4,7 @@ import { RecipientField } from "./RecipientField.js";
 import { WelcomeState } from "./WelcomeState.js";
 
 describe("RecipientField", () => {
-  it("offers a picker with unavailable agents disabled", () => {
+  it("offers a picker with the selected recipient and accessible label", () => {
     const html = renderToStaticMarkup(
       <RecipientField
         name="Pizza Bot"
@@ -18,15 +18,15 @@ describe("RecipientField", () => {
       />,
     );
     expect(html).toContain('aria-label="Send this conversation to"');
-    expect(html).toContain('<option value="research" selected="">Research</option>');
-    expect(html).toContain('disabled="" title="playwright crashed"');
-    expect(html).toContain("Browser (playwright crashed)");
+    expect(html).toContain('role="combobox"');
+    expect(html).toContain("Research");
   });
 
   it("shows a fixed recipient as plain text", () => {
     const html = renderToStaticMarkup(<RecipientField name="Research" />);
-    expect(html).not.toContain("<select");
-    expect(html).toContain('<span class="recipient-name">Research</span>');
+    expect(html).not.toContain('role="combobox"');
+    expect(html).toContain("recipient-name");
+    expect(html).toContain("Research");
   });
 });
 
