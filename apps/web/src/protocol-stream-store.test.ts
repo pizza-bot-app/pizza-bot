@@ -156,7 +156,11 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
         this.releaseCalls++;
       };
     }
-    async hydrate(threadId: string) {
+    hydrationPromise: Promise<void> = Promise.resolve();
+    hydrate(threadId: string) {
+      return (this.hydrationPromise = this.load(threadId));
+    }
+    private async load(threadId: string) {
       this.threadId = threadId;
       this.hydrateCalls++;
       await this.hydratePromise;

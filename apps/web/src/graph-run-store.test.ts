@@ -62,7 +62,10 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
         this.releaseCalls++;
       };
     }
-    async hydrate() {}
+    hydrationPromise: Promise<void> = Promise.resolve();
+    hydrate() {
+      return this.hydrationPromise;
+    }
     async respond(value: unknown, opts?: { interruptId?: string }) {
       this.responds.push({ value, interruptId: opts?.interruptId });
       await this.respondPromise;

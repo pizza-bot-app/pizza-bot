@@ -21,15 +21,24 @@ export function isReadingLostRun(lost: LostRun | undefined): boolean {
 /** Reads the thread again and reports whether its checkpoint still has work left. */
 export async function readCutOff(
   orchestrator: {
-    hydrate(threadId: string): Promise<unknown> | void;
+    hydrate(threadId: string): Promise<unknown>;
+    readonly hydrationPromise: Promise<unknown>;
     readonly historyData: { data?: unknown; error?: unknown };
-    readonly interrupts: readonly unknown[];
+    readonly interrupts: ReadonlyArray<{ id?: string }>;
   },
   threadId: string,
 ): Promise<boolean> {
-  await orchestrator.hydrate(threadId);
+  let load = orchestrator.hydrate(threadId);
+  await load;
+  // The thread watcher can start another load over this one, and interrupts stay hidden until it settles.
+  while (load !== orchestrator.hydrationPromise) {
+    load = orchestrator.hydrationPromise;
+    await load;
+  }
   const { data, error } = orchestrator.historyData;
   if (error !== undefined && error !== null) return true;
   const head = (data as Array<{ next?: unknown[] }> | null | undefined)?.[0];
-  return (head?.next?.length ?? 0) > 0 && orchestrator.interrupts.length === 0;
+  // The SDK stands in an interrupt without an id for a graph that merely stopped partway.
+  const answerable = orchestrator.interrupts.some((interrupt) => interrupt.id !== undefined);
+  return (head?.next?.length ?? 0) > 0 && !answerable;
 }
