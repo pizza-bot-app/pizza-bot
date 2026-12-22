@@ -581,11 +581,12 @@ export class ApiClient {
 
   /**
    * Prefer the stable message ID. The raw-history index supports freshly streamed
-   * messages whose persistent ID is not yet available.
+   * messages whose persistent ID is not yet available. Omitting `agentId` keeps the
+   * source's agent; null forwards to the default assistant.
    */
   async forkThread(
     threadId: string,
-    target: { messageId?: string; messageIndex?: number; title?: string },
+    target: { messageId?: string; messageIndex?: number; title?: string; agentId?: string | null },
   ): Promise<ThreadInfo> {
     return this.json("fork thread", `/threads/${encodeURIComponent(threadId)}/fork`, { method: "POST", body: target });
   }

@@ -3,6 +3,7 @@ import { streamSSE } from "hono/streaming";
 import type { AgentHost } from "./agent-host.js";
 import { readJsonObject } from "./request-body.js";
 import { streamSignal } from "./stream-signal.js";
+import { recipientProblem } from "./thread-recipient.js";
 
 let forkCounter = 0;
 const newThreadId = () => `thread_${Date.now().toString(36)}_${forkCounter++}`;
@@ -281,9 +282,15 @@ export function threadRoutes(host: AgentHost): Hono {
       messageId?: string;
       messageIndex?: number;
       title?: string;
+      /** Absent keeps the source's agent; null forwards to the assistant. */
+      agentId?: unknown;
     };
     if (!body.messageId && typeof body.messageIndex !== "number") {
       return c.json({ error: "body.messageId or body.messageIndex is required" }, 400);
+    }
+    const requestedAgentId = body.agentId;
+    if (requestedAgentId != null && typeof requestedAgentId !== "string") {
+      return c.json({ error: "body.agentId must be a string or null" }, 400);
     }
     await host.whenReady();
     // Forking an active thread could capture a partially-written model cycle.
@@ -294,6 +301,11 @@ export function threadRoutes(host: AgentHost): Hono {
     const source = host.threadStore.get(sourceThreadId);
     if (source?.graphId) {
       return c.json({ error: "graph runs cannot be forked into a conversation" }, 409);
+    }
+    const agentId = requestedAgentId === undefined ? source?.agentId : (requestedAgentId ?? undefined);
+    if (agentId !== undefined && agentId !== source?.agentId) {
+      const problem = await recipientProblem(host, agentId);
+      if (problem) return c.json({ error: problem.error }, problem.status);
     }
     const graph = await host.threadGraph(sourceThreadId);
     const state = await graph.getState(sourceThreadId);
@@ -324,7 +336,8 @@ export function threadRoutes(host: AgentHost): Hono {
 
     const forkId = newThreadId();
     // The messages reducer is additive and the new checkpoint starts empty.
-    await graph.updateStateAsFinished(forkId, { messages: slice });
+    const forkGraph = await host.conversationGraph(agentId, source?.modelId);
+    await forkGraph.updateStateAsFinished(forkId, { messages: slice });
 
     const record = host.threadStore.create({
       threadId: forkId,
@@ -334,7 +347,7 @@ export function threadRoutes(host: AgentHost): Hono {
       parentCheckpointId: state.checkpointId,
       ...(source?.modelId ? { modelId: source.modelId } : {}),
       ...(source?.folderId ? { folderId: source.folderId } : {}),
-      ...(source?.agentId ? { agentId: source.agentId } : {}),
+      ...(agentId ? { agentId } : {}),
     });
     // Make the fork searchable before its first run triggers normal maintenance.
     host.search.reindexThread(forkId, slice as import("@pizza-bot/storage").IndexableMessage[]);

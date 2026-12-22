@@ -6,7 +6,7 @@ import {
   useState,
   type PointerEventHandler,
 } from "react";
-import { ExternalLink, FileText, Forward, MessageCircle } from "lucide-react";
+import { ExternalLink, FileText, MessageCircle } from "lucide-react";
 import {
   DISMISSED_ANSWER,
   isForkableTurn,
@@ -28,7 +28,6 @@ import {
 } from "@/components/ai-elements/conversation";
 import {
   Message,
-  MessageAction,
   MessageActions,
   MessageContent,
   MessageFooter,
@@ -64,6 +63,7 @@ import {
 } from "@/components/ai-elements/confirmation";
 import { PartErrorBoundary } from "@/components/PartErrorBoundary";
 import { Avatar } from "./Avatar.js";
+import { ForwardAction } from "./ForwardAction.js";
 import {
   ApprovalArgumentEditor,
   ApprovalArguments,
@@ -74,6 +74,9 @@ import { approvalEditState } from "./approval-edit.js";
 import { useAttachmentSrc } from "../attachment-src.js";
 import { useAgentName } from "./agent-names.js";
 import { L } from "../lexicon.js";
+import type { RecipientOption } from "../lib/thread-agent.js";
+
+const NO_RECIPIENTS: readonly RecipientOption[] = [];
 
 function subagentTypeOf(input: unknown): string | undefined {
   if (input && typeof input === "object" && "subagent_type" in input) {
@@ -98,7 +101,10 @@ export interface ChatFeedProps {
   client: ApiClient;
   assistant?: Pick<AgentInfo, "name" | "avatar">;
   onDecision?: DecisionHandler;
-  onFork?: (messageIndex: number) => void;
+  /** `recipient` is absent when the copy keeps the conversation's own agent. */
+  onFork?: (messageIndex: number, recipient?: RecipientOption) => void;
+  forwardTo?: readonly RecipientOption[];
+  currentAgentId?: string;
   searchTarget?: { messageId: string; token: number };
   onSearchTargetHandled?: (token: number) => void;
   onSurfacePointerDown?: PointerEventHandler<HTMLDivElement>;
@@ -112,6 +118,8 @@ export function ChatFeed({
   assistant,
   onDecision,
   onFork,
+  forwardTo = NO_RECIPIENTS,
+  currentAgentId,
   searchTarget,
   onSearchTargetHandled,
   onSurfacePointerDown,
@@ -216,16 +224,11 @@ export function ChatFeed({
                   {showFork && (
                     <MessageFooter className="px-0 pt-0.5">
                       <MessageActions className="fork-actions">
-                        <MessageAction
-                          className="fork-btn"
-                          size="icon-xs"
-                          variant="ghost"
-                          tooltip="Forward conversation from here"
-                          label="Forward conversation from here"
-                          onClick={() => onFork(rawIndex)}
-                        >
-                          <Forward className="size-3.5" />
-                        </MessageAction>
+                        <ForwardAction
+                          options={forwardTo}
+                          {...(currentAgentId ? { currentAgentId } : {})}
+                          onForward={(option) => onFork(rawIndex, option)}
+                        />
                       </MessageActions>
                     </MessageFooter>
                   )}

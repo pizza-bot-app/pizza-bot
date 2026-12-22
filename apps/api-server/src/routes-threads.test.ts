@@ -108,12 +108,19 @@ afterEach(() => {
   for (const d of tmpFiles.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
+const agents = [
+  { id: "researcher", enabled: true },
+  { id: "writer", enabled: true },
+  { id: "archived", enabled: false },
+];
+
 function fakeHost(history: ForkMessage[], runningThreads: Set<string> = new Set()) {
   const app = openAppDatabase(tmpDb());
   openApps.push(app);
   const { threadStore, search, threadActivity, folders: folderStore, todos: todoStore } = app;
   let updated: { threadId: string; values: unknown } | undefined;
   const purgedCheckpoints: string[] = [];
+  const conversationGraphs: Array<string | undefined> = [];
   const host = {
     whenReady: async () => {},
     threadStore,
@@ -150,6 +157,16 @@ function fakeHost(history: ForkMessage[], runningThreads: Set<string> = new Set(
     async threadGraph() {
       return host.agent;
     },
+    async conversationGraph(agentId?: string) {
+      conversationGraphs.push(agentId);
+      return host.agent;
+    },
+    async agentDefinition(id: string) {
+      return agents.find((agent) => agent.id === id);
+    },
+    async agentCatalog() {
+      return agents;
+    },
     async deleteThread(threadId: string) {
       runningThreads.delete(threadId);
       const deleted = threadStore.delete(threadId);
@@ -165,6 +182,7 @@ function fakeHost(history: ForkMessage[], runningThreads: Set<string> = new Set(
     threadActivity,
     getUpdated: () => updated,
     purgedCheckpoints,
+    conversationGraphs,
   };
 }
 
@@ -180,6 +198,54 @@ describe("threadRoutes: fork", () => {
     expect(res.status).toBe(201);
     const fork = (await res.json()) as { threadId: string };
     expect(host.threadStore.get(fork.threadId)?.agentId).toBe("researcher");
+  });
+
+  async function forkTo(agentId: unknown, sourceAgentId: string | undefined = "researcher") {
+    const fake = fakeHost([human("a", "find sources"), ai("b")]);
+    fake.threadStore.create({
+      threadId: "src",
+      title: "Sources",
+      ...(sourceAgentId ? { agentId: sourceAgentId } : {}),
+    });
+    const res = await threadRoutes(fake.host).request("/threads/src/fork", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messageId: "b", agentId }),
+    });
+    return { ...fake, res, body: (await res.json()) as { threadId: string; agentId?: string; error?: string } };
+  }
+
+  it("forwards to another agent, writing the copy through that agent's graph", async () => {
+    const { res, body, threadStore, conversationGraphs, getUpdated } = await forkTo("writer");
+    expect(res.status).toBe(201);
+    expect(threadStore.get(body.threadId)?.agentId).toBe("writer");
+    expect(threadStore.get("src")?.agentId).toBe("researcher");
+    expect(conversationGraphs).toEqual(["writer"]);
+    expect(getUpdated()?.threadId).toBe(body.threadId);
+  });
+
+  it("forwards an agent's thread to the assistant when agentId is null", async () => {
+    const { res, body, threadStore, conversationGraphs } = await forkTo(null);
+    expect(res.status).toBe(201);
+    expect(threadStore.get(body.threadId)?.agentId).toBeUndefined();
+    expect(conversationGraphs).toEqual([undefined]);
+  });
+
+  it.each([
+    ["gone", 404],
+    ["archived", 409],
+    [7, 400],
+  ])("refuses to forward to %s with %i and writes nothing", async (agentId, status) => {
+    const { res, threadStore, getUpdated } = await forkTo(agentId);
+    expect(res.status).toBe(status);
+    expect(getUpdated()).toBeUndefined();
+    expect(threadStore.list()).toHaveLength(1);
+  });
+
+  it("still forks a thread whose own agent is turned off", async () => {
+    const { res, body } = await forkTo(undefined, "archived");
+    expect(res.status).toBe(201);
+    expect(body.agentId).toBe("archived");
   });
 
   it("forks at a message, seeds the new thread, and records parent pointers", async () => {

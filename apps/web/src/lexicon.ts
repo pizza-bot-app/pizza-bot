@@ -156,6 +156,8 @@ export const L = {
 
   recipientLabel: "To",
   recipientPickerLabel: "Send this conversation to",
+  forwardConversation: "Forward conversation from here",
+  forwardTo: "Forward to",
   agentUnavailable: "unavailable",
   agentMissingDescription: "This agent is no longer in your catalog, so it can't reply.",
   messageAgent: "Message",

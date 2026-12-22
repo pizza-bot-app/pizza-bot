@@ -77,3 +77,18 @@ export function savedRecipient(catalog: readonly AgentCatalogEntryInfo[], agentI
     ? { id: agentId, name: entry.name, disabledReason: unavailableReason(entry) ?? "Disabled" }
     : { id: agentId, name: agentId, disabledReason: L.agentUnavailable };
 }
+
+/** `recipients` with the conversation's own agent first, even when that agent can no longer reply. */
+export function forwardOptions(
+  recipients: readonly RecipientOption[],
+  catalog: readonly AgentCatalogEntryInfo[],
+  currentAgentId: string | undefined,
+): RecipientOption[] {
+  const current =
+    recipients.find((option) => option.id === currentAgentId) ??
+    (currentAgentId ? savedRecipient(catalog, currentAgentId) : undefined);
+  return [
+    ...(current ? [current] : []),
+    ...recipients.filter((option) => option.id !== currentAgentId),
+  ];
+}
