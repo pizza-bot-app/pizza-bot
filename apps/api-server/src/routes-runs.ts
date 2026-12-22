@@ -4,7 +4,6 @@ import { streamSSE } from "hono/streaming";
 import type { AgentHost } from "./agent-host.js";
 import { RunBusyError, type RunEvent, type RunRecord } from "./run-manager.js";
 import { graphRunRefusal, parseRunRequest, RunRequestError } from "./run-request.js";
-import { readJsonObject } from "./request-body.js";
 import { streamSignal } from "./stream-signal.js";
 
 const STREAM_HEARTBEAT_MS = 10_000;
@@ -17,7 +16,7 @@ export function runsRoutes(host: AgentHost): Hono {
     const threadId = c.req.param("thread_id")!;
     let request;
     try {
-      request = parseRunRequest(await readJsonObject(c), threadId);
+      request = parseRunRequest(await c.req.json().catch(() => undefined), threadId);
     } catch (error) {
       if (error instanceof RunRequestError) return c.json({ error: error.code, message: error.message }, error.status);
       throw error;

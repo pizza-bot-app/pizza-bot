@@ -474,6 +474,8 @@ speak, served by `routes-runs.ts`:
   `{assistant_id, input, command, config, stream_mode, stream_subgraphs,
   multitask_strategy}`; input messages are LangChain content (a string or
   blocks, of which only text and `attachment://` file blocks pass, `input.ts`).
+  Any other body or input shape is `400 invalid_argument`; an explicit
+  `messages: []` re-runs an unanswered turn from its checkpoint.
 - `GET /threads/:id/runs[/:run_id]` — the thread's runs, newest first.
 - `GET /threads/:id/runs/:run_id/stream` — join a run, replaying from
   `Last-Event-ID`.
@@ -917,7 +919,9 @@ tied to an `AbortController` that is aborted when the entry is released, so
 releasing frees its sockets at once. Unobserved idle and paused threads are
 released: a paused thread's waiting state comes from the server's thread rows,
 and reopening rehydrates it. A run survives a reconnect by rejoining with
-`Last-Event-ID` (§6). Stop cancels by run id with `wait=1` (listing the
+`Last-Event-ID` (§6). When the server no longer holds the run (it restarted, or
+the ended run's buffer expired), the store reads the thread again and reports an
+error only if the checkpoint has work left. Stop cancels by run id with `wait=1` (listing the
 thread's running runs when the id isn't known yet), then drops the stream. The
 "running dot" in the sidebar is local-only: the threads this tab is streaming.
 

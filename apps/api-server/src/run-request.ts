@@ -56,7 +56,8 @@ export interface StandardRunRequest {
   kwargs: { input?: unknown; command?: unknown; config?: unknown; stream_mode?: string[]; subgraphs: boolean };
 }
 
-export function parseRunRequest(body: Record<string, unknown>, threadId: string): StandardRunRequest {
+export function parseRunRequest(body: unknown, threadId: string): StandardRunRequest {
+  if (!isRecord(body)) throw new RunRequestError("invalid_argument", "request body must be a JSON object");
   const streamMode = [body.stream_mode ?? []].flat();
   if (!streamMode.every((mode): mode is string => typeof mode === "string")) {
     throw new RunRequestError("invalid_argument", "stream_mode must be a string or string[]");
@@ -127,8 +128,22 @@ function runConfigurable(config: Record<string, unknown> | undefined, threadId: 
 }
 
 function chatInput(input: unknown): RunInput {
-  const parsed = toRunInput({ input: isRecord(input) ? input : {} });
+  // An unread input would still run, and a finished thread would gain a blank reply.
+  if (!isRecord(input) || (input.command == null && !isMessageList(input.messages))) {
+    throw new RunRequestError(
+      "invalid_argument",
+      "input must be { messages: [{ role, content }] }, where content is a string or content blocks; an empty messages array re-runs an unanswered turn",
+    );
+  }
+  const parsed = toRunInput({ input });
   return "command" in parsed ? { command: resumeCommand(parsed.command, "input.command") } : parsed;
+}
+
+function isMessageList(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every((message) => isRecord(message) && (typeof message.content === "string" || Array.isArray(message.content)))
+  );
 }
 
 /** `{ resume: { [interruptId]: answer } }`, as the SDK sends it, or our `{ resume: { interruptId, ... } }`. */
