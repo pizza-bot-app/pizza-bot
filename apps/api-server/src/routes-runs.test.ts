@@ -9,6 +9,8 @@ import { RunManager, type RunChunk, type StreamRunFn } from "./run-manager.js";
 import { runsRoutes } from "./routes-runs.js";
 import { standardRunLauncher } from "./run-launcher.js";
 
+const HI = { messages: [{ type: "human", content: "hi" }] };
+
 interface Started {
   input: RunInput;
   opts: RunOptions;
@@ -112,7 +114,7 @@ describe("standard runs routes", () => {
       };
     };
     const { client } = harness(reply);
-    const run = await client.runs.create("thread_replay", "pizza-bot", { streamMode: ["messages-tuple", "values"] });
+    const run = await client.runs.create("thread_replay", "pizza-bot", { input: HI, streamMode: ["messages-tuple", "values"] });
     await collect(client.runs.joinStream("thread_replay", run.run_id, { lastEventId: "-1" }));
 
     const shownDuring = async (initialValues: { messages: unknown[] } | undefined, isReplaying: boolean) => {
@@ -143,7 +145,7 @@ describe("standard runs routes", () => {
 
   it("drops subgraph output and unrequested modes unless the run asked for them", async () => {
     const { client } = harness(chat);
-    const events = await collect(client.runs.stream("thread_a", "pizza-bot", { streamMode: ["updates"] }));
+    const events = await collect(client.runs.stream("thread_a", "pizza-bot", { input: HI, streamMode: ["updates"] }));
     expect(events.map((e) => e.event)).toEqual(["metadata", "updates", "end"]);
   });
 
@@ -154,7 +156,7 @@ describe("standard runs routes", () => {
       await Promise.race([release.opened, untilAborted(opts.signal)]);
       yield { namespace: [], mode: "values", data: { step: 2 } };
     });
-    const run = await client.runs.create("thread_b", "pizza-bot", { streamMode: ["values"] });
+    const run = await client.runs.create("thread_b", "pizza-bot", { input: HI, streamMode: ["values"] });
     expect(run.kwargs).toMatchObject({ stream_mode: ["values"] });
     expect(run).toMatchObject({ thread_id: "thread_b", status: expect.stringMatching(/pending|running/) });
 
@@ -181,7 +183,7 @@ describe("standard runs routes", () => {
       {},
       { bufferCap: 2 },
     );
-    const run = await client.runs.create("thread_c", "pizza-bot", { streamMode: ["values"] });
+    const run = await client.runs.create("thread_c", "pizza-bot", { input: HI, streamMode: ["values"] });
     await collect(client.runs.joinStream("thread_c", run.run_id, { lastEventId: "-1" }));
 
     const replay = await collect(client.runs.joinStream("thread_c", run.run_id, { lastEventId: "1" }));
@@ -201,7 +203,7 @@ describe("standard runs routes", () => {
       await untilAborted(opts.signal);
       yield { namespace: [], mode: "values", data: { step: "after cancel" } };
     });
-    const run = await client.runs.create("thread_d", "pizza-bot", { streamMode: ["values"] });
+    const run = await client.runs.create("thread_d", "pizza-bot", { input: HI, streamMode: ["values"] });
     const joined = collect(client.runs.joinStream("thread_d", run.run_id, { lastEventId: "-1" }));
     await entered.opened;
 
@@ -225,7 +227,7 @@ describe("standard runs routes", () => {
     });
     runs.onEnd((end) => ends.push(end.status));
 
-    const paused = await collect(client.runs.stream("thread_e", "pizza-bot", { streamMode: ["updates"] }));
+    const paused = await collect(client.runs.stream("thread_e", "pizza-bot", { input: HI, streamMode: ["updates"] }));
     expect(paused.map((e) => e.event)).toEqual(["metadata", "updates", "end"]);
     expect(paused.at(-1)!.data).toMatchObject({ status: "success" });
 
@@ -267,7 +269,7 @@ describe("standard runs routes", () => {
       yield { namespace: [], mode: "updates", data: { __interrupt__: [{ id: "int-2", value: { action: "send" } }] } };
     });
     runs.onEnd((end) => ends.push({ status: end.status, ...(end.staleResume ? { staleResume: true } : {}) }));
-    await collect(client.runs.stream("thread_stale", "pizza-bot", { streamMode: ["updates"] }));
+    await collect(client.runs.stream("thread_stale", "pizza-bot", { input: HI, streamMode: ["updates"] }));
 
     const watcher = new AbortController();
     const lifecycle = client.threads.joinStream("thread_stale", { streamMode: "lifecycle", lastEventId: "-", signal: watcher.signal });
@@ -303,6 +305,34 @@ describe("standard runs routes", () => {
     });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: "invalid_argument" });
+  });
+
+  it.each([
+    ["malformed JSON", "{"],
+    ["a non-object body", "[]"],
+    ["no input", "{}"],
+    ["the prompt shorthand", '{"input":{"prompt":"hi"}}'],
+    ["a command that is not a resume", '{"input":{"command":"approve"}}'],
+    ["a falsy command beside messages", '{"input":{"command":false,"messages":[]}}'],
+    ["message parts without content", '{"input":{"messages":[{"role":"user","parts":[{"type":"text","text":"hi"}]}]}}'],
+  ])("refuses %s without starting a run", async (_label, body) => {
+    const { app, started } = harness(chat);
+    for (const path of ["runs", "runs/stream"]) {
+      const res = await app.request(`/threads/thread_v/${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      expect(res.status, path).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "invalid_argument" });
+    }
+    expect(started).toHaveLength(0);
+  });
+
+  it("re-runs an unanswered turn from an explicit empty message list", async () => {
+    const { client, started } = harness(chat);
+    await collect(client.runs.stream("thread_retry", "pizza-bot", { input: { messages: [] }, streamMode: ["values"] }));
+    expect(started.map((run) => run.input)).toEqual([{ messages: [] }]);
   });
 
   it("refuses chat input on a graph thread and a run for another graph, naming both graph run routes", async () => {
@@ -347,11 +377,11 @@ describe("standard runs routes", () => {
       await release.opened;
       yield* [];
     });
-    await client.runs.create("thread_r", "pizza-bot");
+    await client.runs.create("thread_r", "pizza-bot", { input: HI });
     const res = await app.request("/threads/thread_r/runs", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ multitask_strategy: "reject" }),
+      body: JSON.stringify({ input: HI, multitask_strategy: "reject" }),
     });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ error: "busy" });
@@ -377,10 +407,10 @@ describe("standard runs routes", () => {
       yield { namespace: [], mode: "values", data: {} };
       order.push(`end ${opts.runId}`);
     });
-    const first = await client.runs.create("thread_h", "pizza-bot");
+    const first = await client.runs.create("thread_h", "pizza-bot", { input: HI });
     // The SDK reads an empty stream_mode as a run without `values`.
     expect(first.kwargs).not.toHaveProperty("stream_mode");
-    const second = await client.runs.create("thread_h", "pizza-bot");
+    const second = await client.runs.create("thread_h", "pizza-bot", { input: HI });
     expect(await client.runs.get("thread_h", second.run_id)).toMatchObject({ status: "pending" });
     release.open();
     await collect(client.runs.joinStream("thread_h", second.run_id, { lastEventId: "-1" }));
@@ -425,8 +455,8 @@ describe("standard runs routes", () => {
       await release.opened;
       yield { namespace: [], mode: "values", data: {} };
     });
-    await client.runs.create("thread_q", "pizza-bot");
-    const queued = await client.runs.create("thread_q", "pizza-bot");
+    await client.runs.create("thread_q", "pizza-bot", { input: HI });
+    const queued = await client.runs.create("thread_q", "pizza-bot", { input: HI });
     await client.runs.cancel("thread_q", queued.run_id, true);
     const events = await collect(client.runs.joinStream("thread_q", queued.run_id, { lastEventId: "-1" }));
     expect(events.map((e) => e.event)).toEqual(["metadata", "end"]);

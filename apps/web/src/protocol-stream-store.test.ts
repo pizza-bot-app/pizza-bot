@@ -33,6 +33,9 @@ interface FakeOrchestrator {
   trackedModes: string[];
   client: FakeClient;
   fireCompleted: () => void;
+  loseRun: () => void;
+  historyData: { data?: unknown; error?: unknown };
+  hydrateData?: unknown;
   task: (data: unknown, namespace?: string[]) => void;
   notify: () => void;
 }
@@ -82,6 +85,7 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
   interface Options {
     onCreated?: (meta: { run_id: string; thread_id: string }) => void;
     onRunEnd?: (end: { runId?: string; reason: string }) => void;
+    onError?: (error: unknown, run?: { run_id: string }) => void;
     onTaskEvent?: (data: unknown, meta: { namespace?: string[] }) => void;
   }
   class StreamOrchestrator {
@@ -105,7 +109,8 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
     hydrateCalls = 0;
     hydrateErrors = nextHydrateErrors;
     hydratePromise = nextHydratePromise;
-    historyData: { error?: unknown } = {};
+    historyData: { data?: unknown; error?: unknown } = {};
+    hydrateData?: unknown;
     completeDuringStop = false;
     respondPromise?: Promise<void>;
     submitError?: Error;
@@ -151,11 +156,15 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
         this.releaseCalls++;
       };
     }
-    async hydrate(threadId: string) {
+    hydrationPromise: Promise<void> = Promise.resolve();
+    hydrate(threadId: string) {
+      return (this.hydrationPromise = this.load(threadId));
+    }
+    private async load(threadId: string) {
       this.threadId = threadId;
       this.hydrateCalls++;
       await this.hydratePromise;
-      this.historyData = { error: this.hydrateErrors.shift() };
+      this.historyData = { data: this.hydrateData, error: this.hydrateErrors.shift() };
     }
     async submit(
       input: unknown,
@@ -200,6 +209,12 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
     fireCompleted() {
       this.options.onRunEnd?.({ runId: this.runId, reason: "success" });
     }
+    loseRun() {
+      this.rootError = Object.assign(new Error('HTTP 404: {"error":"not_found"}'), { status: 404 });
+      this.isLoading = false;
+      this.options.onError?.(this.rootError, { run_id: this.runId! });
+      this.options.onRunEnd?.({ runId: this.runId, reason: "error" });
+    }
     task(data: unknown, namespace: string[] = []) {
       this.options.onTaskEvent?.(data, { namespace });
     }
@@ -212,6 +227,7 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
 });
 
 const { ProtocolStreamStore } = await import("./protocol-stream-store.js");
+const { CUT_OFF_RUN_MESSAGE } = await import("./lost-run.js");
 
 const TID = "t1";
 
@@ -671,6 +687,78 @@ describe("ProtocolStreamStore steering-enqueue", () => {
       errorText: "Could not load credentials from any providers",
       errorCode: "AUTH_EXPIRED",
     });
+  });
+
+  it("reports a run the server lost as cut off when its checkpoint has work left", async () => {
+    await store.attach(TID, false);
+    await store.send(TID, "hi");
+    last.hydrateData = [{ next: ["model_request"] }];
+    last.loseRun();
+    await flush();
+
+    expect(last.hydrateCalls).toBe(1);
+    expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: CUT_OFF_RUN_MESSAGE });
+  });
+
+  it("shows no error for a lost run whose reply was saved", async () => {
+    await store.attach(TID, false);
+    await store.send(TID, "hi");
+    last.hydrateData = [{ next: [] }];
+    last.loseRun();
+    await flush();
+
+    expect(last.hydrateCalls).toBe(1);
+    expect(store.getSlice(TID)).toMatchObject({ status: "idle", errorText: undefined });
+  });
+
+  it("holds input for a lost run until its thread is read, then behind the approval it finds", async () => {
+    let read!: () => void;
+    await store.attach(TID, false);
+    await store.send(TID, "first");
+    last.isLoading = true;
+    last.notify();
+    await store.send(TID, "queued");
+    last.hydratePromise = new Promise<void>((resolve) => (read = resolve));
+    last.hydrateData = [{ next: ["tools"] }];
+    last.loseRun();
+    await store.send(TID, "sent while reading");
+    await store.retry(TID);
+    await flush();
+    expect(last.submits).toHaveLength(1);
+
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "send", args: {} }] } };
+    read();
+    await flush();
+    expect(last.submits).toHaveLength(1);
+    expect(store.getSlice(TID)).toMatchObject({ status: "interrupted", queued: ["queued", "sent while reading", "Retry"] });
+  });
+
+  it("sends input queued behind a lost run once its thread is read", async () => {
+    await store.attach(TID, false);
+    await store.send(TID, "first");
+    last.isLoading = true;
+    last.notify();
+    await store.send(TID, "queued");
+    last.hydrateData = [{ next: [] }];
+    last.loseRun();
+    await flush();
+
+    expect(last.reconstructCalls).toBe(1);
+    expect(last.submits.map((submit) => submit.input)).toEqual([
+      { messages: [{ role: "user", content: "first" }] },
+      { messages: [{ role: "user", content: "queued" }] },
+    ]);
+  });
+
+  it("shows a lost run's saved approval instead of an error", async () => {
+    await store.attach(TID, false);
+    await store.send(TID, "hi");
+    last.hydrateData = [{ next: ["tools"] }];
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "send", args: {} }] } };
+    last.loseRun();
+    await flush();
+
+    expect(store.getSlice(TID)).toMatchObject({ status: "interrupted", errorText: undefined });
   });
 
   it("retries a failed turn from its checkpoint without resending the message", async () => {

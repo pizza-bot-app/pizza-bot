@@ -21,6 +21,7 @@ import {
 } from "@/projection";
 import { ApiClient, errorMessage } from "./api-client.js";
 import { ownedClient, resolveApiBase, resolveApiHeaders } from "./api-config.js";
+import { CUT_OFF_RUN_MESSAGE, isLostRun, isReadingLostRun, readCutOff, type LostRun } from "./lost-run.js";
 
 export type GraphRunStatus = "loading" | "running" | "paused" | "idle" | "error";
 
@@ -65,6 +66,7 @@ interface Entry {
   // Reads overlap when a run settles while the open's read is in flight; only the latest started applies.
   historyReads: number;
   hydrated: boolean;
+  lostRun?: LostRun;
   wasLoading: boolean;
 }
 
@@ -177,6 +179,14 @@ export class GraphRunStore {
           ent.liveFrames = [...ent.liveFrames, frame];
           this.recompute(threadId);
         },
+        onError: (error, run) => {
+          const ent = this.entries.get(threadId);
+          if (ent && isLostRun(error, run)) ent.lostRun = { error };
+        },
+        onRunEnd: () => {
+          const ent = this.entries.get(threadId);
+          if (ent?.lostRun && isReadingLostRun(ent.lostRun)) void this.reloadLostRun(threadId, ent, ent.lostRun);
+        },
       },
       { getClient: () => client, getAssistantId: () => ASSISTANT_ID, getMessagesKey: () => "messages" },
     );
@@ -223,6 +233,14 @@ export class GraphRunStore {
     if (this.entries.get(threadId) === e) this.recompute(threadId);
   }
 
+  private async reloadLostRun(threadId: string, e: Entry, lost: LostRun): Promise<void> {
+    lost.cutOff = await readCutOff(e.orchestrator, threadId);
+    if (this.entries.get(threadId) !== e) return;
+    this.recompute(threadId);
+    // A run lost as it was joined may never have reported loading, which is what rereads history.
+    await this.loadHistory(threadId, e);
+  }
+
   private recompute(threadId: string): void {
     const e = this.entries.get(threadId);
     if (!e) return;
@@ -236,7 +254,9 @@ export class GraphRunStore {
     const interrupts = o.interrupts.flatMap((it) =>
       typeof it.id === "string" ? [{ id: it.id, value: it.value }] : [],
     );
-    const error = o.streamError ?? o.historyData.error ?? e.historyError;
+    const lost = e.lostRun !== undefined && e.lostRun.error === o.streamError ? e.lostRun : undefined;
+    const streamError = !lost ? o.streamError : lost.cutOff ? new Error(CUT_OFF_RUN_MESSAGE) : undefined;
+    const error = streamError ?? o.historyData.error ?? e.historyError;
     const status: GraphRunStatus = !e.hydrated
       ? "loading"
       : error !== undefined && error !== null

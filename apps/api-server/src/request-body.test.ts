@@ -65,7 +65,7 @@ describe("JSON request bodies", () => {
     ["POST", "/threads/t/fork", 400],
     ["POST", "/threads/t/state", 200],
     ["POST", "/threads/t/history", 200],
-    ["POST", "/threads/t/runs", 200],
+    ["POST", "/threads/t/runs", 400],
     ["POST", "/agents/generate", 400],
     ["PUT", "/agents/a/enabled", 400],
     ["POST", "/graphs/generate", 400],
