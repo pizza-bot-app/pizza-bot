@@ -25,12 +25,13 @@ function scriptRunners(host: AgentHost): Runner {
   };
   const graph = {
     async *streamRun(_input: RunInput, opts: RunOptions) {
+      // Its first chunk is what marks a resume accepted.
+      yield { namespace: [], mode: "values", data: {} };
       runner.entered++;
       const hold = held;
       held = undefined;
       if (hold) await hold;
       else await new Promise<void>((resolve) => opts.signal?.addEventListener("abort", () => resolve(), { once: true }));
-      yield* [];
     },
   };
   (host as unknown as { runTarget(input: RunInput, opts: RunOptions): Promise<unknown> }).runTarget = async (
@@ -38,6 +39,24 @@ function scriptRunners(host: AgentHost): Runner {
     opts,
   ) => ({ graph, opts });
   return runner;
+}
+
+function refuseResumes(host: AgentHost): void {
+  (host as unknown as { runTarget(input: RunInput, opts: RunOptions): Promise<unknown> }).runTarget = async (
+    _input,
+    opts,
+  ) => ({
+    graph: {
+      // eslint-disable-next-line require-yield
+      async *streamRun() {
+        throw Object.assign(new Error("No pending step has interrupt id int-old."), {
+          name: "UnknownInterruptError",
+          reason: "not_pending",
+        });
+      },
+    },
+    opts,
+  });
 }
 
 describe("AgentHost runs", () => {
@@ -104,6 +123,23 @@ describe("AgentHost runs", () => {
       expect(await cutOff()).toBe(false);
     });
 
+    it("still reports the lost run after the runtime refuses a stale answer", async () => {
+      await startRun();
+      await restart();
+      refuseResumes(host);
+      await postRun({ input: null, command: { resume: { "int-old": "yes" } } });
+      await host.runs.whenIdle();
+      expect(await cutOff()).toBe(true);
+    });
+
+    it("reports a resumed run its server took down", async () => {
+      const runner = scriptRunners(host);
+      await postRun({ input: null, command: { resume: { "int-1": "yes" } } });
+      await vi.waitFor(() => expect(runner.entered).toBe(1));
+      await restart();
+      expect(await cutOff()).toBe(true);
+    });
+
     it("doesn't report a run the user stopped", async () => {
       await startRun();
       await host.runs.cancelAndWait("shared");
@@ -137,21 +173,7 @@ describe("AgentHost runs", () => {
   });
 
   it("leaves a thread untouched when the runtime refuses a stale answer", async () => {
-    (host as unknown as { runTarget(input: RunInput, opts: RunOptions): Promise<unknown> }).runTarget = async (
-      _input,
-      opts,
-    ) => ({
-      graph: {
-        // eslint-disable-next-line require-yield
-        async *streamRun() {
-          throw Object.assign(new Error("No pending step has interrupt id int-old."), {
-            name: "UnknownInterruptError",
-            reason: "not_pending",
-          });
-        },
-      },
-      opts,
-    });
+    refuseResumes(host);
     host.threadStore.ensure({ threadId: "shared" });
     host.threadStore.update("shared", { awaitingAction: true, unread: false });
     const before = host.threadActivity.latestSeq();

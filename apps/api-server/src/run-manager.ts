@@ -297,6 +297,7 @@ export class RunManager {
     };
   }
 
+  /** A resume starts once the runtime accepts it; a refused one never does. */
   onStart(listener: (start: RunStart) => void): Unsubscribe {
     return this.startListeners.subscribe(listener);
   }
@@ -395,15 +396,17 @@ export class RunManager {
     run.started = startedEvent(run);
     run.nextOrdinal = 1;
     this.publish(run.threadId, "metadata", run.started.data);
-    this.startListeners.emit({ threadId: run.threadId, runId: run.runId, input });
     this.log.info("Run started", { event: "run.started", threadId: run.threadId, runId: run.runId });
     this.wake(run);
 
     // The runtime validates a resume before yielding, so an answer counts only once it does.
     let accepted = !("command" in input);
+    const emitStart = () => this.startListeners.emit({ threadId: run.threadId, runId: run.runId, input });
+    if (accepted) emitStart();
     const accept = async () => {
       if (accepted || !("command" in input)) return;
       accepted = true;
+      emitStart();
       this.publish(run.threadId, "interrupts", JSON.stringify({ run_id: run.runId, answered: [input.command.interruptId] }));
       await onResumeAccepted?.();
     };
