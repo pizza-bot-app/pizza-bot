@@ -4,6 +4,7 @@ import type { StateHistoryOptions } from "@pizza-bot/core";
 import { GraphSpecMissingError, type AgentHost } from "./agent-host.js";
 import { toProtocolState } from "./thread-state-wire.js";
 import { readJsonObject } from "./request-body.js";
+import { recipientProblem } from "./thread-recipient.js";
 
 let threadCounter = 0;
 const newThreadId = () => `thread_${Date.now().toString(36)}_${threadCounter++}`;
@@ -44,12 +45,8 @@ export function langGraphRoutes(host: AgentHost): Hono {
       if (typeof agentId !== "string") {
         return c.json({ error: "metadata.agent_id must be a string" }, 400);
       }
-      if (!(await host.agentDefinition(agentId))) {
-        return c.json({ error: "agent not found" }, 404);
-      }
-      if ((await host.agentCatalog()).find((entry) => entry.id === agentId)?.enabled === false) {
-        return c.json({ error: "that agent is turned off; turn it on in Agents first" }, 409);
-      }
+      const problem = await recipientProblem(host, agentId);
+      if (problem) return c.json({ error: problem.error }, problem.status);
       const existing = host.threadStore.get(threadId);
       if (existing && existing.agentId !== agentId) {
         return c.json({ error: "the thread already exists with a different agent" }, 409);

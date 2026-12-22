@@ -1237,6 +1237,12 @@ export class AgentHost {
     return this.agent;
   }
 
+  /** The graph a new conversation with the agent, or with the assistant, runs on. */
+  async conversationGraph(agentId?: string, modelId?: string): Promise<LangGraphThreadGraph> {
+    await this.warmup;
+    return agentId ? this.agentThreadGraph(agentId, false, modelId) : this.agent;
+  }
+
   /** The spec a graph thread runs; undefined for other threads and for a spec that is gone. */
   async threadGraphSpec(threadId: string): Promise<GraphSpec | undefined> {
     const graphId = this.threadStore.get(threadId)?.graphId;

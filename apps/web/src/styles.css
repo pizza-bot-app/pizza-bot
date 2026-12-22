@@ -459,7 +459,8 @@ button.sidebar-folder-row:hover,
   transition: opacity .15s, color .15s, background .15s;
 }
 .group:hover .fork-btn,
-.fork-btn:focus-visible { opacity: 1; }
+.fork-btn:focus-visible,
+.fork-btn[aria-expanded="true"] { opacity: 1; }
 .fork-btn:hover { color: var(--text); }
 @media (hover: none), (max-width: 720px) { .fork-btn { opacity: .45; } }
 

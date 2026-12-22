@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentCatalogEntryInfo, AgentInfo } from "@/api-client";
-import { recipientOptions, savedRecipient, threadAgent } from "./thread-agent.js";
+import { forwardOptions, recipientOptions, savedRecipient, threadAgent } from "./thread-agent.js";
 import { L } from "../lexicon.js";
 
 const assistant: AgentInfo = {
@@ -98,6 +98,24 @@ describe("savedRecipient", () => {
       id: "gone",
       name: "gone",
       disabledReason: L.agentUnavailable,
+    });
+  });
+});
+
+describe("forwardOptions", () => {
+  const catalog = [entry("analyst"), entry("writer"), entry("archived", { enabled: false })];
+  const recipients = recipientOptions(catalog, "Pizza Bot");
+
+  it("puts the conversation's own agent first", () => {
+    expect(forwardOptions(recipients, catalog, "writer").map((o) => o.name)).toEqual(["Writer", "Pizza Bot", "Analyst"]);
+    expect(forwardOptions(recipients, catalog, undefined).map((o) => o.name)).toEqual(["Pizza Bot", "Analyst", "Writer"]);
+  });
+
+  it("lists a turned-off own agent as not choosable", () => {
+    expect(forwardOptions(recipients, catalog, "archived")[0]).toEqual({
+      id: "archived",
+      name: "Archived",
+      disabledReason: "Disabled",
     });
   });
 });

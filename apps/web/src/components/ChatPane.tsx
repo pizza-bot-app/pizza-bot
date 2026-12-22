@@ -23,7 +23,10 @@ const INTERACTIVE_CHAT_SELECTOR =
 export interface ChatPaneProps {
   threadId: string;
   hydrateOnMount?: boolean;
-  onFork?: (threadId: string, messageIndex: number) => void;
+  onFork?: (threadId: string, messageIndex: number, recipient?: RecipientOption) => void;
+  forwardTo?: readonly RecipientOption[];
+  /** The thread's own agent; absent for Pizza Bot. */
+  currentAgentId?: string;
   agent?: ThreadAgent;
   /** Shows the To: line; `options` with `onChange` make it a picker until the first message. */
   recipient?: {
@@ -56,6 +59,8 @@ export function ChatPane({
   threadId,
   hydrateOnMount,
   onFork,
+  forwardTo,
+  currentAgentId,
   agent,
   recipient,
   beforeFirstSend,
@@ -146,7 +151,9 @@ export function ChatPane({
           client={client}
           assistant={agent}
           onDecision={decide}
-          onFork={onFork && status !== "streaming" ? (index) => onFork(threadId, index) : undefined}
+          onFork={onFork && status !== "streaming" ? (index, to) => onFork(threadId, index, to) : undefined}
+          forwardTo={forwardTo}
+          currentAgentId={currentAgentId}
           searchTarget={searchTarget}
           onSearchTargetHandled={onSearchTargetHandled}
           onSurfacePointerDown={focusChatSurface}

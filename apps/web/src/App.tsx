@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiClient, type SearchHit, type ThreadInfo } from "@/api-client";
+import { ApiClient, errorMessage, type SearchHit, type ThreadInfo } from "@/api-client";
 import {
   Activity,
   ChevronLeft,
@@ -40,7 +40,7 @@ import { inboxTodoItems } from "./lib/todo-ownership.js";
 import { todoRowId } from "./lib/inbox-views.js";
 import { activeSnooze, knownWorkThreads, snoozePresets, workThreadOwned } from "./lib/todo-ownership.js";
 import { formatSnoozeTime, isWaiting } from "./lib/inbox-views.js";
-import { recipientOptions, threadAgent } from "./lib/thread-agent.js";
+import { forwardOptions, recipientOptions, threadAgent, type RecipientOption } from "./lib/thread-agent.js";
 import { subscribeSidebarRefresh } from "./sidebar-refresh.js";
 import {
   SettingsModule,
@@ -733,9 +733,13 @@ export function App() {
     [client],
   );
   const onFork = useCallback(
-    async (threadId: string, messageIndex: number) => {
+    async (threadId: string, messageIndex: number, recipient?: RecipientOption) => {
       try {
-        const fork = await client.forkThread(threadId, { messageIndex });
+        const fork = await client.forkThread(threadId, {
+          messageIndex,
+          ...(recipient ? { agentId: recipient.id ?? null } : {}),
+        });
+        noteAgentThreads([fork]);
         setThreadTitles((prev) => new Map(prev).set(fork.threadId, fork.title));
         const modelId = fork.modelId;
         if (modelId) {
@@ -743,10 +747,14 @@ export function App() {
         }
         openThread(fork.threadId, true);
       } catch (error) {
-        console.error("branch failed", error);
+        notify({
+          title: "Could not forward conversation",
+          description: errorMessage(error),
+          tone: "error",
+        });
       }
     },
-    [client, openThread],
+    [client, noteAgentThreads, notify, openThread],
   );
 
   const activeThreadTitle = activeThreadId
@@ -781,6 +789,10 @@ export function App() {
   const recipients = useMemo(
     () => recipientOptions(catalogAgents, agent.name),
     [agent.name, catalogAgents],
+  );
+  const forwardTo = useMemo(
+    () => forwardOptions(recipients, catalogAgents, activeAgentId),
+    [activeAgentId, catalogAgents, recipients],
   );
   const activePersisted =
     activeThreadId !== null &&
@@ -1114,6 +1126,8 @@ export function App() {
                           threadId={activeThreadId}
                           hydrateOnMount={openedThreads.has(activeThreadId)}
                           onFork={onFork}
+                          forwardTo={forwardTo}
+                          currentAgentId={activeAgentId}
                           agent={activeAgent}
                           {...(!activePersisted
                             ? {
