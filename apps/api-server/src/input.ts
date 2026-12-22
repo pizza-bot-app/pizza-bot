@@ -30,7 +30,7 @@ const LANGCHAIN_ROLES: Record<string, NormalizedMessage["role"]> = {
 function normalizeMessage(raw: unknown, i: number): NormalizedMessage {
   const m = (raw ?? {}) as Record<string, unknown>;
   const id = typeof m.id === "string" ? m.id : `m_${i}`;
-  const role = (m.role as NormalizedMessage["role"]) ?? LANGCHAIN_ROLES[String(m.type)] ?? "user";
+  const role = LANGCHAIN_ROLES[String(m.role ?? m.type)] ?? (m.role as NormalizedMessage["role"]) ?? "user";
   // LangChain message dicts carry string or block content; only text and stored
   // attachments pass, so a client cannot smuggle in synthetic tool events.
   if (Array.isArray(m.content)) {

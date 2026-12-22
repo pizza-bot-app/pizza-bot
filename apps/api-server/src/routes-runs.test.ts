@@ -315,6 +315,7 @@ describe("standard runs routes", () => {
     ["a command that is not a resume", '{"input":{"command":"approve"}}'],
     ["a falsy command beside messages", '{"input":{"command":false,"messages":[]}}'],
     ["content with no usable part", '{"input":{"messages":[{"role":"user","content":[{"type":"image_url"}]}]}}'],
+    ["an empty message under LangChain's role name", '{"input":{"messages":[{"role":"human","content":[]}]}}'],
     ["an empty content list", '{"input":{"messages":[{"role":"user","content":[]}]}}'],
     ["blank text", '{"input":{"messages":[{"role":"user","content":" "}]}}'],
     ["a blank message beside a usable one", '{"input":{"messages":[{"role":"user","content":"hi"},{"role":"user","content":[]}]}}'],
