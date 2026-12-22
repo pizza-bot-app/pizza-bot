@@ -167,8 +167,8 @@ in `core/src/protocol-types.ts`:
 
 - **Middleware stack** over LangChain's `createAgent`: DeepAgents supplies
   filesystem, subagents, summarization, and prompt caching. Pizza Bot adds tool
-  error recovery (LangChain's `toolErrorMiddleware` with our wording), attachment inlining, sandboxed evaluation, memory, a transient
-  host-local date/time prompt refreshed for every model call, and — when
+  error recovery (LangChain's `toolErrorMiddleware` with our wording), attachment
+  inlining, sandboxed evaluation, memory, a transient host-local date/time prompt refreshed for every model call, and — when
   `interruptOn` is set — `HumanInTheLoopMiddleware`. The clock context is also
   attached to subagents and is never checkpointed. Task planning middleware
   is intentionally excluded, including from model-specific harness profiles.
@@ -342,9 +342,9 @@ in `core/src/protocol-types.ts`:
   complete tool surface, its `model` (resolved through the provider registry so
   provider shims apply) is the model it runs on, and its `skills` mount on its own
   `SkillsMiddleware`. Because the roster bypasses `createDeepAgent`'s per-subagent
-  defaults, the runtime mounts filesystem and skills middleware on each subagent
-  itself. A readiness projection compiles the subagent only after every explicit
-  tool exists, every wildcard has completed discovery with a match, every
+  defaults, the runtime mounts DeepAgents' filesystem, summarization, tool-call
+  patching, and skills middleware on each subagent itself. A readiness projection
+  compiles the subagent only after every explicit tool exists, every wildcard has completed discovery with a match, every
   built-in dependency is available, every mounted skill is enabled, and a pinned
   model resolves; a pin that cannot resolve makes the agent unavailable instead of
   falling back. Loading or unavailable agents are omitted from the callable
