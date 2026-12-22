@@ -45,6 +45,7 @@ export interface StartRunOptions extends Partial<Omit<RunOptions, "threadId" | "
 export interface RunStart {
   threadId: string;
   runId: string;
+  input: RunInput;
 }
 
 export interface RunEnd {
@@ -55,6 +56,8 @@ export interface RunEnd {
   error?: string;
   /** The resume named an interrupt that is no longer pending; nothing was answered or run. */
   staleResume?: boolean;
+  /** The server's shutdown cancelled the run; nobody had stopped it before. */
+  shutdown?: boolean;
 }
 
 /** `data` is already JSON. `event` is a stream mode, or `metadata`, `error` or `end`. */
@@ -115,6 +118,7 @@ interface ManagedRun {
   settle: () => void;
   evictTimer?: ReturnType<typeof setTimeout>;
   staleResume?: boolean;
+  shutdown?: boolean;
 }
 
 interface ThreadLog {
@@ -261,7 +265,10 @@ export class RunManager {
   /** Refuse new runs, abort every active run, wait for them, then end every open stream. */
   async shutdown(): Promise<void> {
     this.closing = true;
-    for (const run of this.active) run.abort.abort();
+    for (const run of this.active) {
+      if (!run.abort.signal.aborted) run.shutdown = true;
+      run.abort.abort();
+    }
     await this.whenIdle();
     for (const log of this.threadLogs.values()) closeLog(log);
     this.threadLogs.clear();
@@ -388,7 +395,7 @@ export class RunManager {
     run.started = startedEvent(run);
     run.nextOrdinal = 1;
     this.publish(run.threadId, "metadata", run.started.data);
-    this.startListeners.emit({ threadId: run.threadId, runId: run.runId });
+    this.startListeners.emit({ threadId: run.threadId, runId: run.runId, input });
     this.log.info("Run started", { event: "run.started", threadId: run.threadId, runId: run.runId });
     this.wake(run);
 
@@ -453,6 +460,7 @@ export class RunManager {
         inputType: run.inputType,
         ...(error !== undefined ? { error } : {}),
         ...(run.staleResume ? { staleResume: true } : {}),
+        ...(run.shutdown ? { shutdown: true } : {}),
       });
       run.evictTimer = setTimeout(() => this.evict(run), this.evictAfterMs);
       (run.evictTimer as { unref?: () => void }).unref?.();

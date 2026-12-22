@@ -652,9 +652,9 @@ export class AgentHost {
       },
       log: (m) => console.log(m),
     });
-    const recordRunEnd = ({ threadId, runId, status, inputType, error, staleResume }: RunEnd) => {
-      // Shutdown cancels runs the user never stopped; those stay open, as a crash leaves them.
-      if (!(status === "cancelled" && this.closing)) this.threadActivity.closeRun(threadId, runId);
+    const recordRunEnd = ({ threadId, runId, status, inputType, error, staleResume, shutdown }: RunEnd) => {
+      // A run the shutdown cancelled stays open, as a crash leaves it.
+      if (!shutdown) this.threadActivity.closeRun(threadId, runId);
       // A refused stale answer changed nothing; the client reloads the pause that is still pending.
       if (staleResume) return;
       const outcome = terminalActivityOutcome(status);
@@ -737,7 +737,11 @@ export class AgentHost {
         }
       });
     };
-    this.runs.onStart(({ threadId, runId }) => this.threadActivity.openRun(threadId, runId));
+    this.runStartUnsub = this.runs.onStart(({ threadId, runId, input }) => {
+      // Only chat threads report a cut-off run.
+      if ("graphInput" in input || this.threadStore.get(threadId)?.graphId) return;
+      this.threadActivity.openRun(threadId, runId);
+    });
     this.runEndUnsub = this.runs.onEnd(recordRunEnd);
     this.warmup = warm(this).then(
       (graphs) => {
@@ -755,6 +759,7 @@ export class AgentHost {
     );
   }
 
+  private readonly runStartUnsub: () => void;
   private readonly runEndUnsub: () => void;
   /** Runs per thread whose end is still being recorded. */
   private readonly endingRuns = new Map<string, number>();
@@ -2486,6 +2491,7 @@ export class AgentHost {
     // Refuse new runs, abort in-flight ones, and drain them; run-end side effects
     // fire through the still-subscribed onEnd listener before we detach it.
     await this.runs.shutdown();
+    this.runStartUnsub();
     this.runEndUnsub();
     // Run-end and pending-delete maintenance write through the app stores, so let
     // them settle before any store closes.

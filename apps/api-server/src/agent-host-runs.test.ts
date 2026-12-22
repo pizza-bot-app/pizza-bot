@@ -110,6 +110,30 @@ describe("AgentHost runs", () => {
       await restart();
       expect(await cutOff()).toBe(false);
     });
+
+    it("doesn't report a run the user stopped just before the server shut down", async () => {
+      const runner = scriptRunners(host);
+      const release = runner.hold();
+      host.runs.start("shared", { messages: [] });
+      await vi.waitFor(() => expect(runner.entered).toBe(1));
+      host.runs.cancel("shared");
+      const closed = host.close();
+      setTimeout(release, 20);
+      await closed;
+      host = await AgentHost.create({ dataRoot, pluginsDir: false });
+      expect(await cutOff()).toBe(false);
+    });
+
+    it.each<[string, RunInput]>([
+      ["graph run", { graphInput: {} }],
+      ["resumed graph run", { command: { interruptId: "int-1", decisions: [] } }],
+    ])("records nothing for a %s", async (_label, input) => {
+      if (!("graphInput" in input)) host.threadStore.create({ threadId: "shared", graphId: "g", title: "g" });
+      const runner = scriptRunners(host);
+      host.runs.start("shared", input);
+      await vi.waitFor(() => expect(runner.entered).toBe(1));
+      expect(host.threadActivity.hasOpenRun("shared")).toBe(false);
+    });
   });
 
   it("leaves a thread untouched when the runtime refuses a stale answer", async () => {
