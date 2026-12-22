@@ -17,8 +17,10 @@ import {
   type RunOptions,
   type ThreadState,
 } from "@pizza-bot/core";
+import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import { pluginManifestSchema } from "@pizza-bot/plugin-api";
 import { AgentHost } from "./agent-host.js";
+import { buildApp } from "./index.js";
 import { toolsRoutes } from "./routes-tools.js";
 import type { ImportedPlugin } from "./plugin-import.js";
 import type { RunChunk } from "./run-manager.js";
@@ -633,6 +635,49 @@ describe("AgentHost agent threads", () => {
     const graph = await host.threadGraph("with-orphan");
     expect(graph).toBe(host.agent);
     await expect(graph.getState("with-orphan")).resolves.toBeDefined();
+  });
+
+  describe("when a thread's model can no longer be resolved", () => {
+    const REMOVED_MODEL = "ghost:nope";
+
+    it("opens an agent's thread through that agent's graph", async () => {
+      host.threadStore.create({ threadId: "old", agentId: "researcher", modelId: REMOVED_MODEL });
+      expect(await host.threadGraph("old")).not.toBe(host.agent);
+      expect((await buildApp(host).request("/threads/old/state")).status).toBe(200);
+    });
+
+    it.each([
+      ["the assistant's thread to an agent", undefined, "researcher"],
+      ["an agent's thread to the assistant", "researcher", null],
+      ["an agent's thread to the same agent", "researcher", undefined],
+    ])("forwards %s", async (_case, from, to) => {
+      host.threadStore.create({ threadId: "old", modelId: REMOVED_MODEL, ...(from ? { agentId: from } : {}) });
+      const source = await host.conversationGraph(from);
+      await source.updateStateAsFinished("old", {
+        messages: [new HumanMessage({ id: "m1", content: "hi" }), new AIMessage({ id: "m2", content: "hello" })],
+      });
+
+      const res = await buildApp(host).request("/threads/old/fork", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messageId: "m2", ...(to === undefined ? {} : { agentId: to }) }),
+      });
+      expect(res.status).toBe(201);
+      const { threadId } = (await res.json()) as { threadId: string };
+      const state = await (await host.threadGraph(threadId)).getState(threadId);
+      expect((state.values as { messages: unknown[] }).messages).toHaveLength(2);
+      expect(state.next).toEqual([]);
+    });
+
+    it("still fails a run on that model, even after the thread was opened", async () => {
+      host.threadStore.create({ threadId: "old", agentId: "researcher", modelId: REMOVED_MODEL });
+      await host.threadGraph("old");
+      const ended = new Promise<{ status: string; error?: string }>((resolve) => host.runs.onEnd(resolve));
+      host.runs.start("old", {
+        messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }],
+      });
+      expect(await ended).toMatchObject({ status: "error", error: expect.stringContaining('"ghost"') });
+    });
   });
 
   it("keeps a pending decision on a thread whose agent cannot load", async () => {
