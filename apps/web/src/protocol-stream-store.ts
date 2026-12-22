@@ -33,6 +33,7 @@ import { ApiClient, errorMessage } from "./api-client.js";
 import { ownedClient, resolveApiBase, resolveApiHeaders } from "./api-config.js";
 import {
   CUT_OFF_RUN_MESSAGE,
+  hasWorkLeft,
   isLostRun,
   isReadingLostRun,
   isSameTurn,
@@ -40,6 +41,7 @@ import {
   readCutOff,
   UNSAVED_MESSAGE,
   userMessageIds,
+  wasCutOff,
   type LostRun,
 } from "./lost-run.js";
 
@@ -114,6 +116,8 @@ interface ThreadEntry {
   /** The new message the current run was sent, kept to send again if the run is lost before saving it. */
   sent?: SentTurn;
   lostRun?: LostRun & { sent?: SentTurn };
+  /** The thread read a run or interrupt has moved past; its `cutOff` is out of date. */
+  supersededRead?: unknown;
   lastAccessed: number;
 }
 
@@ -400,6 +404,7 @@ export class ProtocolStreamStore {
     lost.reading = true;
     const cutOff = await readCutOff(e.orchestrator, threadId);
     lost.cutOff = cutOff;
+    lost.read = e.orchestrator.historyData.data;
     if (this.entries.get(threadId) !== e) return;
     // A thread that could not be read says nothing about what it saved.
     if (e.orchestrator.historyData.error == null) this.recoverTurn(e, lost);
@@ -513,11 +518,20 @@ export class ProtocolStreamStore {
     });
 
     const isLoading = o.isLoading;
+    const read = o.historyData.data;
+    if (isLoading || interrupt) e.supersededRead = read;
     const lost = e.lostRun !== undefined && e.lostRun.error === o.streamError ? e.lostRun : undefined;
     const unsaved = e.hydrationStatus === "ready" && !isLoading ? unsavedTurn(e) : undefined;
+    const cutOff =
+      lost && (isReadingLostRun(lost) || read === lost.read)
+        ? lost.cutOff === true
+        : e.hydrationStatus === "ready" &&
+          read !== e.supersededRead &&
+          wasCutOff(o) &&
+          (hasWorkLeft(o) || unansweredMessage(rawMessages) !== undefined);
     const streamError =
-      (!lost ? o.streamError : lost.cutOff ? new Error(CUT_OFF_RUN_MESSAGE) : undefined) ??
-      (unsaved ? new Error(UNSAVED_MESSAGE) : undefined);
+      (lost ? undefined : o.streamError) ??
+      (unsaved ? new Error(UNSAVED_MESSAGE) : cutOff ? new Error(CUT_OFF_RUN_MESSAGE) : undefined);
     const hydrationError = e.hydrationStatus === "error" ? e.hydrationError : undefined;
     const status: StreamStatus =
       hydrationError !== undefined || streamError !== undefined

@@ -134,6 +134,7 @@ function fakeHost(
       list: () => [],
     },
     isThreadRunning: () => false,
+    wasRunCutOff: () => false,
   } as unknown as AgentHost;
   return host;
 }

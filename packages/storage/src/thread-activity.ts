@@ -44,6 +44,10 @@ export class ThreadActivityStore {
       );
       CREATE INDEX IF NOT EXISTS idx_thread_activity_events_thread
         ON thread_activity_events (thread_id, seq);
+      CREATE TABLE IF NOT EXISTS thread_open_runs (
+        thread_id TEXT PRIMARY KEY,
+        run_id    TEXT NOT NULL
+      );
     `);
   }
 
@@ -77,6 +81,23 @@ export class ThreadActivityStore {
     return { event, created: result.changes === 1 };
   }
 
+  /** Held until `closeRun`, so one left behind marks a run its server never finished. */
+  openRun(threadId: string, runId: string): void {
+    this.db
+      .prepare<[string, string]>("INSERT OR REPLACE INTO thread_open_runs (thread_id, run_id) VALUES (?, ?)")
+      .run(threadId, runId);
+  }
+
+  closeRun(threadId: string, runId: string): void {
+    this.db
+      .prepare<[string, string]>("DELETE FROM thread_open_runs WHERE thread_id = ? AND run_id = ?")
+      .run(threadId, runId);
+  }
+
+  hasOpenRun(threadId: string): boolean {
+    return this.db.prepare<[string]>("SELECT 1 FROM thread_open_runs WHERE thread_id = ?").get(threadId) !== undefined;
+  }
+
   latestSeq(): number {
     const row = this.db
       .prepare<[], { seq: number | null }>(
@@ -104,6 +125,7 @@ export class ThreadActivityStore {
   }
 
   deleteByThread(threadId: string): number {
+    this.db.prepare<[string]>("DELETE FROM thread_open_runs WHERE thread_id = ?").run(threadId);
     return this.db
       .prepare<[string]>(
         "DELETE FROM thread_activity_events WHERE thread_id = ?",

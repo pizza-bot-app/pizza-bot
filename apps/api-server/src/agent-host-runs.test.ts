@@ -25,12 +25,13 @@ function scriptRunners(host: AgentHost): Runner {
   };
   const graph = {
     async *streamRun(_input: RunInput, opts: RunOptions) {
+      // Its first chunk is what marks a resume accepted.
+      yield { namespace: [], mode: "values", data: {} };
       runner.entered++;
       const hold = held;
       held = undefined;
       if (hold) await hold;
       else await new Promise<void>((resolve) => opts.signal?.addEventListener("abort", () => resolve(), { once: true }));
-      yield* [];
     },
   };
   (host as unknown as { runTarget(input: RunInput, opts: RunOptions): Promise<unknown> }).runTarget = async (
@@ -38,6 +39,24 @@ function scriptRunners(host: AgentHost): Runner {
     opts,
   ) => ({ graph, opts });
   return runner;
+}
+
+function refuseResumes(host: AgentHost): void {
+  (host as unknown as { runTarget(input: RunInput, opts: RunOptions): Promise<unknown> }).runTarget = async (
+    _input,
+    opts,
+  ) => ({
+    graph: {
+      // eslint-disable-next-line require-yield
+      async *streamRun() {
+        throw Object.assign(new Error("No pending step has interrupt id int-old."), {
+          name: "UnknownInterruptError",
+          reason: "not_pending",
+        });
+      },
+    },
+    opts,
+  });
 }
 
 describe("AgentHost runs", () => {
@@ -77,22 +96,84 @@ describe("AgentHost runs", () => {
     await host.runs.cancelAndWait("shared");
   });
 
-  it("leaves a thread untouched when the runtime refuses a stale answer", async () => {
-    (host as unknown as { runTarget(input: RunInput, opts: RunOptions): Promise<unknown> }).runTarget = async (
-      _input,
-      opts,
-    ) => ({
-      graph: {
-        // eslint-disable-next-line require-yield
-        async *streamRun() {
-          throw Object.assign(new Error("No pending step has interrupt id int-old."), {
-            name: "UnknownInterruptError",
-            reason: "not_pending",
-          });
-        },
-      },
-      opts,
+  describe("a thread reopened after a restart", () => {
+    const cutOff = async () => {
+      const state = await buildApp(host).request("/threads/shared/state");
+      return ((await state.json()) as { cutOff: boolean }).cutOff;
+    };
+    const startRun = async () => {
+      const runner = scriptRunners(host);
+      host.runs.start("shared", { messages: [] });
+      await vi.waitFor(() => expect(runner.entered).toBe(1));
+    };
+    const restart = async () => {
+      await host.close();
+      host = await AgentHost.create({ dataRoot, pluginsDir: false });
+    };
+
+    it("reports the run its server took down, until another run ends", async () => {
+      await startRun();
+      expect(await cutOff()).toBe(false);
+      await restart();
+      expect(await cutOff()).toBe(true);
+
+      await startRun();
+      expect(await cutOff()).toBe(false);
+      await host.runs.cancelAndWait("shared");
+      expect(await cutOff()).toBe(false);
     });
+
+    it("still reports the lost run after the runtime refuses a stale answer", async () => {
+      await startRun();
+      await restart();
+      refuseResumes(host);
+      await postRun({ input: null, command: { resume: { "int-old": "yes" } } });
+      await host.runs.whenIdle();
+      expect(await cutOff()).toBe(true);
+    });
+
+    it("reports a resumed run its server took down", async () => {
+      const runner = scriptRunners(host);
+      await postRun({ input: null, command: { resume: { "int-1": "yes" } } });
+      await vi.waitFor(() => expect(runner.entered).toBe(1));
+      await restart();
+      expect(await cutOff()).toBe(true);
+    });
+
+    it("doesn't report a run the user stopped", async () => {
+      await startRun();
+      await host.runs.cancelAndWait("shared");
+      await restart();
+      expect(await cutOff()).toBe(false);
+    });
+
+    it("doesn't report a run the user stopped just before the server shut down", async () => {
+      const runner = scriptRunners(host);
+      const release = runner.hold();
+      host.runs.start("shared", { messages: [] });
+      await vi.waitFor(() => expect(runner.entered).toBe(1));
+      host.runs.cancel("shared");
+      const closed = host.close();
+      setTimeout(release, 20);
+      await closed;
+      host = await AgentHost.create({ dataRoot, pluginsDir: false });
+      expect(await cutOff()).toBe(false);
+    });
+
+    it.each<[string, RunInput]>([
+      ["graph run", { graphInput: {} }],
+      ["resumed graph run", { command: { interruptId: "int-1", decisions: [] } }],
+    ])("records nothing for a %s", async (_label, input) => {
+      if (!("graphInput" in input)) host.threadStore.create({ threadId: "shared", graphId: "g", title: "g" });
+      const runner = scriptRunners(host);
+      host.runs.start("shared", input);
+      await vi.waitFor(() => expect(runner.entered).toBe(1));
+      expect(host.threadActivity.hasOpenRun("shared")).toBe(false);
+    });
+  });
+
+  it("leaves a thread untouched when the runtime refuses a stale answer", async () => {
+    refuseResumes(host);
     host.threadStore.ensure({ threadId: "shared" });
     host.threadStore.update("shared", { awaitingAction: true, unread: false });
     const before = host.threadActivity.latestSeq();

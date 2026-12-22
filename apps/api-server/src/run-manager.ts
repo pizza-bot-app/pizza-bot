@@ -42,6 +42,12 @@ export interface StartRunOptions extends Partial<Omit<RunOptions, "threadId" | "
   onResumeAccepted?: () => void | Promise<void>;
 }
 
+export interface RunStart {
+  threadId: string;
+  runId: string;
+  input: RunInput;
+}
+
 export interface RunEnd {
   threadId: string;
   runId: string;
@@ -50,6 +56,8 @@ export interface RunEnd {
   error?: string;
   /** The resume named an interrupt that is no longer pending; nothing was answered or run. */
   staleResume?: boolean;
+  /** The server's shutdown cancelled the run; nobody had stopped it before. */
+  shutdown?: boolean;
 }
 
 /** `data` is already JSON. `event` is a stream mode, or `metadata`, `error` or `end`. */
@@ -110,6 +118,7 @@ interface ManagedRun {
   settle: () => void;
   evictTimer?: ReturnType<typeof setTimeout>;
   staleResume?: boolean;
+  shutdown?: boolean;
 }
 
 interface ThreadLog {
@@ -131,6 +140,9 @@ export class RunManager {
   private readonly cap: number;
   private readonly evictAfterMs: number;
   private closing = false;
+  private readonly startListeners = new Emitter<RunStart>(
+    (err, v) => `[run-manager] start listener threw (thread=${v.threadId}): ${classifyError(err)}`,
+  );
   private readonly endListeners = new Emitter<RunEnd>(
     (err, v) => `[run-manager] end listener threw (thread=${v.threadId}): ${classifyError(err)}`,
   );
@@ -253,7 +265,10 @@ export class RunManager {
   /** Refuse new runs, abort every active run, wait for them, then end every open stream. */
   async shutdown(): Promise<void> {
     this.closing = true;
-    for (const run of this.active) run.abort.abort();
+    for (const run of this.active) {
+      if (!run.abort.signal.aborted) run.shutdown = true;
+      run.abort.abort();
+    }
     await this.whenIdle();
     for (const log of this.threadLogs.values()) closeLog(log);
     this.threadLogs.clear();
@@ -280,6 +295,11 @@ export class RunManager {
     return () => {
       this.threadsBeingDeleted.delete(threadId);
     };
+  }
+
+  /** A resume starts once the runtime accepts it; a refused one never does. */
+  onStart(listener: (start: RunStart) => void): Unsubscribe {
+    return this.startListeners.subscribe(listener);
   }
 
   onEnd(listener: (end: RunEnd) => void): Unsubscribe {
@@ -381,9 +401,12 @@ export class RunManager {
 
     // The runtime validates a resume before yielding, so an answer counts only once it does.
     let accepted = !("command" in input);
+    const emitStart = () => this.startListeners.emit({ threadId: run.threadId, runId: run.runId, input });
+    if (accepted) emitStart();
     const accept = async () => {
       if (accepted || !("command" in input)) return;
       accepted = true;
+      emitStart();
       this.publish(run.threadId, "interrupts", JSON.stringify({ run_id: run.runId, answered: [input.command.interruptId] }));
       await onResumeAccepted?.();
     };
@@ -440,6 +463,7 @@ export class RunManager {
         inputType: run.inputType,
         ...(error !== undefined ? { error } : {}),
         ...(run.staleResume ? { staleResume: true } : {}),
+        ...(run.shutdown ? { shutdown: true } : {}),
       });
       run.evictTimer = setTimeout(() => this.evict(run), this.evictAfterMs);
       (run.evictTimer as { unref?: () => void }).unref?.();

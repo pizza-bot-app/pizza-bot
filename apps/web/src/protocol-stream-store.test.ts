@@ -1419,6 +1419,91 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     expect(last.client.historyReads).toEqual([]);
   });
 
+  describe("opening a thread whose run was lost with an earlier server", () => {
+    const open = async (head: Record<string, unknown>, messages: unknown[], interrupt?: Interrupt) => {
+      nextHydratePromise = Promise.resolve();
+      store.subscribe(TID, vi.fn());
+      const attached = store.attach(TID, true);
+      last.rootMessages = messages;
+      last.hydrateData = [head];
+      last.interrupt = interrupt;
+      await attached;
+    };
+
+    it.each([
+      ["an unanswered message", { next: [], cutOff: true }, [human("m1", "go")]],
+      ["unfinished work", { next: ["tools"], cutOff: true }, [human("m1", "go"), reply("m2")]],
+    ])("reports %s, until the next run", async (_label, head, messages) => {
+      await open(head, messages);
+      expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: CUT_OFF_RUN_MESSAGE });
+
+      await store.retry(TID);
+      last.isLoading = true;
+      last.notify();
+      expect(store.getSlice(TID)).toMatchObject({ status: "streaming", errorText: undefined });
+      last.isLoading = false;
+      last.notify();
+      expect(store.getSlice(TID).errorText).toBeUndefined();
+    });
+
+    const reread = (head: Record<string, unknown>, messages: unknown[]) => {
+      last.rootMessages = messages;
+      last.historyData = { data: [head] };
+      last.notify();
+    };
+    const question = human("m1", "go");
+    const cutOffSlice = { status: "error", errorText: CUT_OFF_RUN_MESSAGE };
+
+    it.each([
+      ["answered", { next: [], cutOff: false }, [question, reply("m2")]],
+      ["stopped", { next: [], cutOff: false }, [question]],
+      ["answered just before another crash", { next: [], cutOff: true }, [question, reply("m2")]],
+    ])("clears the report once a background read finds the thread %s elsewhere", async (_label, head, messages) => {
+      await open({ next: [], cutOff: true }, [question]);
+      expect(store.getSlice(TID)).toMatchObject(cutOffSlice);
+      reread(head, messages);
+      expect(store.getSlice(TID)).toMatchObject({ status: "idle", errorText: undefined });
+    });
+
+    it("reports a run lost elsewhere once a background read finds it", async () => {
+      await open({ next: [], cutOff: false }, [question, reply("m2")]);
+      expect(store.getSlice(TID).status).toBe("idle");
+      reread({ next: [], cutOff: true }, [question, reply("m2"), human("m3", "more")]);
+      expect(store.getSlice(TID)).toMatchObject(cutOffSlice);
+    });
+
+    it("updates a run lost while this page streamed it from later reads", async () => {
+      await open({ next: [], cutOff: false }, []);
+      await store.send(TID, "go");
+      last.isLoading = true;
+      last.notify();
+      last.rootMessages = [question];
+      last.hydrateData = [{ next: ["model"], cutOff: true }];
+      last.loseRun();
+      await flush();
+      expect(store.getSlice(TID)).toMatchObject(cutOffSlice);
+      reread({ next: ["model"], cutOff: true }, [question]);
+      expect(store.getSlice(TID)).toMatchObject(cutOffSlice);
+      reread({ next: [], cutOff: false }, [question, reply("m2")]);
+      expect(store.getSlice(TID)).toMatchObject({ status: "idle", errorText: undefined });
+    });
+
+    it.each([
+      ["a stopped or failed reply", { next: [], cutOff: false }, [human("m1", "go")], undefined, "idle"],
+      ["a reply saved in full", { next: [], cutOff: true }, [human("m1", "go"), reply("m2")], undefined, "idle"],
+      [
+        "a pending approval",
+        { next: ["tools"], cutOff: true },
+        [human("m1", "go"), reply("m2")],
+        { id: "int-1", value: { actionRequests: [{ name: "send", args: {} }] } },
+        "interrupted",
+      ],
+    ])("doesn't report %s", async (_label, head, messages, interrupt, status) => {
+      await open(head, messages, interrupt);
+      expect(store.getSlice(TID)).toMatchObject({ status, errorText: undefined });
+    });
+  });
+
   it("rebuilds a read thread's delegations from its history", async () => {
     await store.attach(TID, true);
     expect(last.reconstructCalls).toBe(1);

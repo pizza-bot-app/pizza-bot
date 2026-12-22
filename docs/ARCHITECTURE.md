@@ -922,7 +922,11 @@ released: a paused thread's waiting state comes from the server's thread rows,
 and reopening rehydrates it. A run survives a reconnect by rejoining with
 `Last-Event-ID` (§6). When the server no longer holds the run (it restarted, or
 the ended run's buffer expired), the store reads the thread again and reports an
-error if the checkpoint has work left or the last message is unanswered. A
+error if the checkpoint has work left or the last message is unanswered. Every
+later read, from a page opened after the restart or one catching up in the
+background, reports or clears the same error: `thread_open_runs` in
+`app.sqlite` holds each chat run until it ends, so a thread still in it after
+its server stopped reads as `cutOff` in `GET /threads/:id/state`. A
 message the run never saved stays in the feed, and Retry (or the next message)
 sends it again. Stop cancels by run id with `wait=1` (listing the
 thread's running runs when the id isn't known yet), then drops the stream. The

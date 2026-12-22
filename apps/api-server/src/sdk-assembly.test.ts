@@ -111,6 +111,7 @@ async function runThroughOrchestrator(
     runs,
     threadStore: { get: () => undefined },
     isThreadRunning: (id: string) => runs.isRunning(id),
+    wasRunCutOff: () => false,
     todoService: { holdsWork: () => false },
     clearThreadAwaitingAction: async () => {},
   } as unknown as AgentHost;
