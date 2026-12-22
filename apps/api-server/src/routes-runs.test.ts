@@ -314,6 +314,10 @@ describe("standard runs routes", () => {
     ["the prompt shorthand", '{"input":{"prompt":"hi"}}'],
     ["a command that is not a resume", '{"input":{"command":"approve"}}'],
     ["a falsy command beside messages", '{"input":{"command":false,"messages":[]}}'],
+    ["content with no usable part", '{"input":{"messages":[{"role":"user","content":[{"type":"image_url"}]}]}}'],
+    ["an empty content list", '{"input":{"messages":[{"role":"user","content":[]}]}}'],
+    ["blank text", '{"input":{"messages":[{"role":"user","content":" "}]}}'],
+    ["a blank message beside a usable one", '{"input":{"messages":[{"role":"user","content":"hi"},{"role":"user","content":[]}]}}'],
     ["message parts without content", '{"input":{"messages":[{"role":"user","parts":[{"type":"text","text":"hi"}]}]}}'],
   ])("refuses %s without starting a run", async (_label, body) => {
     const { app, started } = harness(chat);
@@ -327,6 +331,20 @@ describe("standard runs routes", () => {
       expect(await res.json()).toMatchObject({ error: "invalid_argument" });
     }
     expect(started).toHaveLength(0);
+  });
+
+  it("accepts a message that is only an attachment", async () => {
+    const { client, started } = harness(chat);
+    const file = { type: "file", url: "attachment://a1", mediaType: "text/plain" };
+    await collect(client.runs.stream("thread_file", "pizza-bot", { input: { messages: [{ role: "user", content: [file] }] }, streamMode: ["values"] }));
+    expect(started).toHaveLength(1);
+  });
+
+  it("accepts history with an assistant message that has no text", async () => {
+    const { client, started } = harness(chat);
+    const messages = [{ role: "assistant", content: "" }, { role: "user", content: "go on" }];
+    await collect(client.runs.stream("thread_history", "pizza-bot", { input: { messages }, streamMode: ["values"] }));
+    expect(started).toHaveLength(1);
   });
 
   it("re-runs an unanswered turn from an explicit empty message list", async () => {

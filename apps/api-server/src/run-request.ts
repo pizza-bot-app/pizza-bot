@@ -1,5 +1,5 @@
 /** Reads a standard runs-wire payload (`POST /threads/:id/runs[/stream]`) into a `RunInput`. */
-import { HITL_DECISIONS, type RunInput } from "@pizza-bot/core";
+import { HITL_DECISIONS, type NormalizedMessage, type RunInput } from "@pizza-bot/core";
 import { toRunInput } from "./input.js";
 import type { MultitaskStrategy } from "./run-manager.js";
 
@@ -130,13 +130,19 @@ function runConfigurable(config: Record<string, unknown> | undefined, threadId: 
 function chatInput(input: unknown): RunInput {
   // An unread input would still run, and a finished thread would gain a blank reply.
   if (isRecord(input) && input.command != null) return { command: resumeCommand(input.command, "input.command") };
-  if (!isRecord(input) || !isMessageList(input.messages)) {
+  const parsed = isRecord(input) && isMessageList(input.messages) ? toRunInput({ input }) : undefined;
+  if (!parsed || !("messages" in parsed) || parsed.messages.some(isEmptyUserMessage)) {
     throw new RunRequestError(
       "invalid_argument",
-      "input must be { messages: [{ role, content }] }, where content is a string or content blocks; an empty messages array re-runs an unanswered turn",
+      "input must be { messages: [{ role, content }] }, where content is a string or content blocks, and a user message has text or a stored attachment; an empty messages array re-runs an unanswered turn",
     );
   }
-  return toRunInput({ input });
+  return parsed;
+}
+
+/** Normalizing drops the parts a run can't use, which can leave a message empty. */
+function isEmptyUserMessage({ role, parts }: NormalizedMessage): boolean {
+  return role === "user" && !parts.some((part) => part.type === "file" || (part.type === "text" && part.text.trim().length > 0));
 }
 
 function isMessageList(value: unknown): boolean {

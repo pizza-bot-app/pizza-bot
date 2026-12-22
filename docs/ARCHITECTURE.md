@@ -474,7 +474,8 @@ speak, served by `routes-runs.ts`:
   `{assistant_id, input, command, config, stream_mode, stream_subgraphs,
   multitask_strategy}`; input messages are LangChain content (a string or
   blocks, of which only text and `attachment://` file blocks pass, `input.ts`).
-  Any other body or input shape is `400 invalid_argument`; an explicit
+  Any other body or input shape, or a user message with no text or stored
+  attachment, is `400 invalid_argument`; an explicit
   `messages: []` re-runs an unanswered turn from its checkpoint.
 - `GET /threads/:id/runs[/:run_id]` — the thread's runs, newest first.
 - `GET /threads/:id/runs/:run_id/stream` — join a run, replaying from
