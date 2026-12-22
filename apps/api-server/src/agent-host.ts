@@ -1237,7 +1237,7 @@ export class AgentHost {
     return this.agent;
   }
 
-  /** The graph a new conversation with the agent, or with the assistant, runs on. */
+  /** The graph that writes a new conversation's state, for the agent or else the assistant. */
   async conversationGraph(agentId?: string, modelId?: string): Promise<LangGraphThreadGraph> {
     await this.warmup;
     return agentId ? this.agentThreadGraph(agentId, false, modelId) : this.agent;

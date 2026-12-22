@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ModelRegistry,
   type AgentCatalogEntry,
@@ -6,7 +6,7 @@ import {
   type SkillCatalog,
   type SkillCatalogEntry,
 } from "@pizza-bot/core";
-import { registerBuiltinProviders } from "@pizza-bot/inference-providers";
+import { UnavailableChatModel, registerBuiltinProviders } from "@pizza-bot/inference-providers";
 import { GraphManager } from "./graph-manager.js";
 
 const MODEL_ID = "bedrock:global.anthropic.claude-sonnet-5";
@@ -132,12 +132,15 @@ describe("GraphManager", () => {
       };
     }
 
+    const buildFallbackModel = vi.fn((modelId: string) => new UnavailableChatModel(modelId));
+
     async function withAgents(...agents: AgentCatalogEntry[]) {
       const models = new ModelRegistry();
       await registerBuiltinProviders(models);
       const registry = new GraphManager({
         modelId: MODEL_ID,
         models,
+        buildFallbackModel,
         dependencies: {
           agents: new Map(agents.map((entry) => [entry.id, entry])),
           agentAvailability: [
@@ -172,6 +175,21 @@ describe("GraphManager", () => {
       const plain = (await registry.rootAgentFor("researcher")).agent;
       const chat = (await registry.rootAgentFor("researcher", MODEL_ID, { ownedTodos: {} as OwnedTodoAccess })).agent;
       expect(chat).not.toBe(plain);
+    });
+
+    it("reuses one state-only graph for a missing model, which no run gets", async () => {
+      const registry = await withAgents(agent("researcher"));
+      buildFallbackModel.mockClear();
+      const [first, second] = await Promise.all([
+        registry.rootAgentForState("researcher", "ghost:nope"),
+        registry.rootAgentForState("researcher", "ghost:nope"),
+      ]);
+      expect(second).toBe(first);
+      expect(buildFallbackModel).toHaveBeenCalledTimes(1);
+      await expect(registry.rootAgentFor("researcher", "ghost:nope")).rejects.toThrow(/No model provider/);
+
+      await registry.replaceCapabilities({ skills: new Map() });
+      expect(await registry.rootAgentForState("researcher", "ghost:nope")).not.toBe(first);
     });
 
     it("offers only a ready agent as a thread's top-level agent", async () => {

@@ -25,7 +25,7 @@ export interface GraphManagerOptions {
   modelId: string;
   models: ModelRegistry;
   dependencies: RuntimeDeps;
-  /** Stands in for a default model that cannot be built, so a rebuild still succeeds. */
+  /** Stands in for a model that cannot be built, so a rebuild or reading a thread's state still succeeds. */
   buildFallbackModel?: (modelId: string, error: unknown) => BaseChatModel;
   /** Read at every graph build so a persona change takes effect on rebuild. */
   getPersonaAddendum?: () => string;
@@ -90,6 +90,8 @@ export class GraphManager {
   private compiledAvailability: readonly AgentAvailability[] | undefined;
   private readonly cache = new Map<string, Promise<LangGraphAgent>>();
   private readonly rootAgents = new Map<string, Promise<{ agent: LangGraphAgent; modelId: string }>>();
+  /** Kept apart from `rootAgents` so that no run gets a graph without a working model. */
+  private readonly stateOnlyAgents = new Map<string, Promise<LangGraphAgent>>();
   private updates: Promise<void> = Promise.resolve();
   private appliedRuntimeSettings?: RuntimeSettingsSnapshot;
 
@@ -363,8 +365,7 @@ export class GraphManager {
 
   /**
    * The agent's graph for reading and writing a thread's state, which calls no model.
-   * A `modelId` that cannot be resolved gets a stand-in, left out of the cache so that
-   * a run on that model still fails with the reason.
+   * A model that cannot be resolved gets a stand-in; a run on it still fails with the reason.
    */
   async rootAgentForState(
     agentId: string,
@@ -376,9 +377,19 @@ export class GraphManager {
     } catch (error) {
       const definition = this.dependencies.agents?.get(agentId);
       if (!(error instanceof ModelUnavailableError) || !definition || !this.buildFallbackModel) throw error;
+      const key = JSON.stringify([agentId, error.modelId, ...Object.keys(options)]);
+      const cached = this.stateOnlyAgents.get(key);
+      if (cached) return cached;
+
       const model = this.buildFallbackModel(error.modelId, error);
-      const deps = await this.withAgentModels(this.dependencies);
-      return createAgentRootAgent(definition, this.depsForModel(deps, model), options);
+      const built = this.withAgentModels(this.dependencies)
+        .then((deps) => createAgentRootAgent(definition, this.depsForModel(deps, model), options))
+        .catch((err) => {
+          if (this.stateOnlyAgents.get(key) === built) this.stateOnlyAgents.delete(key);
+          throw err;
+        });
+      this.stateOnlyAgents.set(key, built);
+      return built;
     }
   }
 
@@ -425,6 +436,7 @@ export class GraphManager {
     this.cache.clear();
     this.cache.set(this.modelId, Promise.resolve(agent));
     this.rootAgents.clear();
+    this.stateOnlyAgents.clear();
   }
 
   private readRuntimeSettings(dependencies: RuntimeDeps): RuntimeSettingsSnapshot {
