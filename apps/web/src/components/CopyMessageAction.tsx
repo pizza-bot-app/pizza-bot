@@ -5,18 +5,20 @@ import { useAppToast } from "./AppToast.js";
 
 export function CopyMessageAction({ text }: { text: string }) {
   const notify = useAppToast();
-  const [copied, setCopied] = useState(false);
+  // A timestamp, so copying again restarts the confirmation.
+  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  const copied = copiedAt !== null;
 
   useEffect(() => {
-    if (!copied) return;
-    const timeout = window.setTimeout(() => setCopied(false), 2000);
+    if (copiedAt === null) return;
+    const timeout = window.setTimeout(() => setCopiedAt(null), 2000);
     return () => window.clearTimeout(timeout);
-  }, [copied]);
+  }, [copiedAt]);
 
   const copy = () => {
     // navigator.clipboard is absent outside secure contexts.
     (navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("Clipboard access is unavailable.")))
-      .then(() => setCopied(true))
+      .then(() => setCopiedAt(Date.now()))
       .catch((error: unknown) =>
         notify({
           title: "Couldn’t copy to the clipboard",
