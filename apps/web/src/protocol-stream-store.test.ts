@@ -707,6 +707,45 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     expect(store.getSlice(TID)).toMatchObject({ status: "idle", errorText: undefined });
   });
 
+  it("holds input for a lost run until its thread is read, then behind the approval it finds", async () => {
+    let read!: () => void;
+    await store.attach(TID, false);
+    await store.send(TID, "first");
+    last.isLoading = true;
+    last.notify();
+    await store.send(TID, "queued");
+    last.hydratePromise = new Promise<void>((resolve) => (read = resolve));
+    last.hydrateData = [{ next: ["tools"] }];
+    last.loseRun();
+    await store.send(TID, "sent while reading");
+    await store.retry(TID);
+    await flush();
+    expect(last.submits).toHaveLength(1);
+
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "send", args: {} }] } };
+    read();
+    await flush();
+    expect(last.submits).toHaveLength(1);
+    expect(store.getSlice(TID)).toMatchObject({ status: "interrupted", queued: ["queued", "sent while reading", "Retry"] });
+  });
+
+  it("sends input queued behind a lost run once its thread is read", async () => {
+    await store.attach(TID, false);
+    await store.send(TID, "first");
+    last.isLoading = true;
+    last.notify();
+    await store.send(TID, "queued");
+    last.hydrateData = [{ next: [] }];
+    last.loseRun();
+    await flush();
+
+    expect(last.reconstructCalls).toBe(1);
+    expect(last.submits.map((submit) => submit.input)).toEqual([
+      { messages: [{ role: "user", content: "first" }] },
+      { messages: [{ role: "user", content: "queued" }] },
+    ]);
+  });
+
   it("shows a lost run's saved approval instead of an error", async () => {
     await store.attach(TID, false);
     await store.send(TID, "hi");

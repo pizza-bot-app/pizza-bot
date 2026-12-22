@@ -21,7 +21,7 @@ import {
 } from "@/projection";
 import { ApiClient, errorMessage } from "./api-client.js";
 import { ownedClient, resolveApiBase, resolveApiHeaders } from "./api-config.js";
-import { CUT_OFF_RUN_MESSAGE, isLostRun, readCutOff, type LostRun } from "./lost-run.js";
+import { CUT_OFF_RUN_MESSAGE, isLostRun, isReadingLostRun, readCutOff, type LostRun } from "./lost-run.js";
 
 export type GraphRunStatus = "loading" | "running" | "paused" | "idle" | "error";
 
@@ -185,7 +185,7 @@ export class GraphRunStore {
         },
         onRunEnd: () => {
           const ent = this.entries.get(threadId);
-          if (ent?.lostRun && ent.lostRun.cutOff === undefined) void this.reloadLostRun(threadId, ent, ent.lostRun);
+          if (ent?.lostRun && isReadingLostRun(ent.lostRun)) void this.reloadLostRun(threadId, ent, ent.lostRun);
         },
       },
       { getClient: () => client, getAssistantId: () => ASSISTANT_ID, getMessagesKey: () => "messages" },
@@ -235,7 +235,10 @@ export class GraphRunStore {
 
   private async reloadLostRun(threadId: string, e: Entry, lost: LostRun): Promise<void> {
     lost.cutOff = await readCutOff(e.orchestrator, threadId);
-    if (this.entries.get(threadId) === e) this.recompute(threadId);
+    if (this.entries.get(threadId) !== e) return;
+    this.recompute(threadId);
+    // A run lost as it was joined may never have reported loading, which is what rereads history.
+    await this.loadHistory(threadId, e);
   }
 
   private recompute(threadId: string): void {

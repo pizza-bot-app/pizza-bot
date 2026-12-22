@@ -13,6 +13,11 @@ export function isLostRun(error: unknown, run: { run_id?: string } | undefined):
   return run?.run_id !== undefined && (error as { status?: unknown } | null)?.status === 404;
 }
 
+/** The thread is being read again; what it holds, such as a pending approval, isn't known yet. */
+export function isReadingLostRun(lost: LostRun | undefined): boolean {
+  return lost !== undefined && lost.cutOff === undefined;
+}
+
 /** Reads the thread again and reports whether its checkpoint still has work left. */
 export async function readCutOff(
   orchestrator: {

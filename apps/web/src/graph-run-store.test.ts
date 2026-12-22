@@ -161,8 +161,10 @@ describe("GraphRunStore", () => {
     const run = controllers[0]!;
     run.interrupts = [];
     run.historyData = { data: [{ next }] };
+    heldReads = [];
     run.loseRun();
     await flush();
+    expect(heldReads).toHaveLength(1);
 
     expect(store.getSnapshot("run")).toMatchObject(expected);
   });
