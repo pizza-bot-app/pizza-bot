@@ -931,6 +931,50 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     expect(last.submits).toHaveLength(1);
   });
 
+  describe("after a blank reply, which the feed leaves out", () => {
+    const blank = { type: "ai", id: "m2", content: "" };
+
+    it("shows the blank-turn notice for a lost run that ended in it", async () => {
+      store.subscribe(TID, vi.fn());
+      await store.attach(TID, false);
+      await store.send(TID, "go");
+      last.rootMessages = [human("m1", "go"), blank];
+      last.rootValues = { [BLANK_TURN_CHANNEL]: "content_filter" };
+      last.hydrateData = [{ next: [] }];
+      last.loseRun();
+      await flush();
+      expect(store.getSlice(TID)).toMatchObject({ status: "idle", errorText: undefined, blankTurn: "content_filter" });
+    });
+
+    it("keeps the same message sent again when its run is lost before saving it", async () => {
+      store.subscribe(TID, vi.fn());
+      await store.attach(TID, false);
+      last.rootMessages = [human("m1", "go"), blank];
+      last.notify();
+      await store.send(TID, "go");
+      last.hydrateData = [{ next: [] }];
+      last.loseRun();
+      await flush();
+      expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: UNSAVED_MESSAGE });
+    });
+  });
+
+  it("recovers a lost run's message once when its end is reported again during the read", async () => {
+    let read!: () => void;
+    store.subscribe(TID, vi.fn());
+    await store.attach(TID, false);
+    await store.send(TID, "go");
+    last.hydratePromise = new Promise<void>((resolve) => (read = resolve));
+    last.hydrateData = [{ next: [] }];
+    last.loseRun();
+    last.fireCompleted();
+    read();
+    await flush();
+    expect(last.hydrateCalls).toBe(1);
+    expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: UNSAVED_MESSAGE, queued: [] });
+    expect(last.submits).toHaveLength(1);
+  });
+
   it("doesn't take a lost approval run for the message sent before it", async () => {
     store.subscribe(TID, vi.fn());
     await store.attach(TID, false);

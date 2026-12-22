@@ -396,6 +396,8 @@ export class ProtocolStreamStore {
   }
 
   private async reloadLostRun(threadId: string, e: ThreadEntry, lost: NonNullable<ThreadEntry["lostRun"]>): Promise<void> {
+    if (lost.reading) return;
+    lost.reading = true;
     const cutOff = await readCutOff(e.orchestrator, threadId);
     lost.cutOff = cutOff;
     if (this.entries.get(threadId) !== e) return;
@@ -410,12 +412,13 @@ export class ProtocolStreamStore {
 
   /** Keeps what the user sent when the lost run left no trace of it in the thread. */
   private recoverTurn(e: ThreadEntry, lost: NonNullable<ThreadEntry["lostRun"]>): void {
-    const messages = messagesToUI(e.orchestrator.messages as unknown as RawMessage[]);
+    const raw = e.orchestrator.messages as unknown as RawMessage[];
+    const messages = messagesToUI(raw);
     const { sent } = lost;
     if (sent && !isTurnSaved(sent.turn, sent.seen, messages)) {
       lost.cutOff = false;
       e.queued.unshift({ ...sent.turn, unsaved: "held" });
-    } else if (!pendingInterrupt(e.orchestrator.interrupts) && messages.at(-1)?.role === "user") {
+    } else if (!pendingInterrupt(e.orchestrator.interrupts) && unansweredMessage(raw)) {
       // Lost before its first checkpoint, a retry leaves its message unanswered with no work pending.
       lost.cutOff = true;
     }
@@ -671,10 +674,10 @@ export class ProtocolStreamStore {
   }
 
   private async submitTurn(e: ThreadEntry, turn: QueuedSteer): Promise<void> {
-    const messages = messagesToUI(e.orchestrator.messages as unknown as RawMessage[]);
+    const raw = e.orchestrator.messages as unknown as RawMessage[];
     // The server doesn't add an unanswered message again, so sending it again is a retry.
-    const saved = turn.retry || isSameTurn(turn, messages.at(-1));
-    e.sent = saved ? undefined : { turn, seen: userMessageIds(messages) };
+    const saved = turn.retry || isSameTurn(turn, unansweredMessage(raw));
+    e.sent = saved ? undefined : { turn, seen: userMessageIds(messagesToUI(raw)) };
     if (turn.retry) {
       await this.dispatch(e, { messages: [] }, turn.model);
       return;
@@ -1020,6 +1023,11 @@ function pendingInterrupt(interrupts: ReadonlyArray<{ id?: string; value?: unkno
 function unsavedTurn(e: ThreadEntry): QueuedSteer | undefined {
   const [first, ...rest] = e.queued;
   return first?.unsaved === "held" && rest.length === 0 ? first : undefined;
+}
+
+/** The user message a thread ends in. The feed leaves out a blank reply, so its last message can be an answered one. */
+function unansweredMessage(raw: RawMessage[]): UIMessageLike | undefined {
+  return messagesToUI(raw.slice(-1)).find((message) => message.role === "user");
 }
 
 function unsavedMessage(turn: QueuedSteer): UIMessageLike {
