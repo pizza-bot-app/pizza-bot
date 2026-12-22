@@ -20,17 +20,17 @@ export function toRunInput(body: unknown): RunInput {
   return { messages: [] };
 }
 
-const LANGCHAIN_ROLES: Record<string, NormalizedMessage["role"]> = {
-  human: "user",
-  ai: "assistant",
-  system: "system",
-  tool: "tool",
-};
+const LANGCHAIN_ROLES = new Map<string, NormalizedMessage["role"]>([
+  ["human", "user"],
+  ["ai", "assistant"],
+  ["system", "system"],
+  ["tool", "tool"],
+]);
 
 function normalizeMessage(raw: unknown, i: number): NormalizedMessage {
   const m = (raw ?? {}) as Record<string, unknown>;
   const id = typeof m.id === "string" ? m.id : `m_${i}`;
-  const role = LANGCHAIN_ROLES[String(m.role ?? m.type)] ?? (m.role as NormalizedMessage["role"]) ?? "user";
+  const role = LANGCHAIN_ROLES.get(String(m.role ?? m.type)) ?? (m.role as NormalizedMessage["role"]) ?? "user";
   // LangChain message dicts carry string or block content; only text and stored
   // attachments pass, so a client cannot smuggle in synthetic tool events.
   if (Array.isArray(m.content)) {
