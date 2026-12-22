@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Client } from "@langchain/langgraph-sdk";
 import { StreamOrchestrator } from "@langchain/langgraph-sdk/ui";
-import { readCutOff } from "./lost-run.js";
+import { messagesToUI, type RawMessage } from "@/projection";
+import { isTurnSaved, readCutOff } from "./lost-run.js";
 
 function state(id: string, next: string[], interrupts: unknown[] = []) {
   return {
@@ -57,5 +58,23 @@ describe("readCutOff", () => {
     reads[1]!();
 
     expect(await cutOff).toBe(expected);
+  });
+});
+
+describe("isTurnSaved", () => {
+  const file = (url: string) => ({ url });
+  const messages = messagesToUI([
+    { type: "human", id: "m1", content: "yes" },
+    { type: "ai", id: "m2", content: "ok" },
+    { type: "human", id: "m3", content: [{ type: "text", text: "go" }, { type: "file", url: "attachment://a" }] },
+  ] as RawMessage[]);
+
+  it.each([
+    ["a new message with its text and files", { text: "go", attachments: [file("attachment://a")] }, true],
+    ["a new message with other files", { text: "go", attachments: [file("attachment://b")] }, false],
+    ["an earlier message with its text", { text: "yes" }, false],
+    ["no message with its text", { text: "stop" }, false],
+  ])("given %s", (_label, turn, expected) => {
+    expect(isTurnSaved(turn, new Set(["m1"]), messages)).toBe(expected);
   });
 });

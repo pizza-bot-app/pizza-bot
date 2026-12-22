@@ -33,6 +33,7 @@ interface FakeOrchestrator {
   trackedModes: string[];
   client: FakeClient;
   fireCompleted: () => void;
+  startRun: (runId: string) => void;
   loseRun: () => void;
   historyData: { data?: unknown; error?: unknown };
   hydrateData?: unknown;
@@ -209,6 +210,10 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
     fireCompleted() {
       this.options.onRunEnd?.({ runId: this.runId, reason: "success" });
     }
+    startRun(runId: string) {
+      this.runId = runId;
+      this.options.onCreated?.({ run_id: runId, thread_id: this.threadId ?? "" });
+    }
     loseRun() {
       this.rootError = Object.assign(new Error('HTTP 404: {"error":"not_found"}'), { status: 404 });
       this.isLoading = false;
@@ -227,9 +232,12 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
 });
 
 const { ProtocolStreamStore } = await import("./protocol-stream-store.js");
-const { CUT_OFF_RUN_MESSAGE } = await import("./lost-run.js");
+const { CUT_OFF_RUN_MESSAGE, UNSAVED_MESSAGE } = await import("./lost-run.js");
 
 const TID = "t1";
+
+const human = (id: string, content: string) => ({ type: "human", id, content });
+const reply = (id: string) => ({ type: "ai", id, content: "done" });
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -692,6 +700,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
   it("reports a run the server lost as cut off when its checkpoint has work left", async () => {
     await store.attach(TID, false);
     await store.send(TID, "hi");
+    last.rootMessages = [human("m1", "hi")];
     last.hydrateData = [{ next: ["model_request"] }];
     last.loseRun();
     await flush();
@@ -703,6 +712,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
   it("shows no error for a lost run whose reply was saved", async () => {
     await store.attach(TID, false);
     await store.send(TID, "hi");
+    last.rootMessages = [human("m1", "hi"), reply("m2")];
     last.hydrateData = [{ next: [] }];
     last.loseRun();
     await flush();
@@ -719,6 +729,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     last.notify();
     await store.send(TID, "queued");
     last.hydratePromise = new Promise<void>((resolve) => (read = resolve));
+    last.rootMessages = [human("m1", "first"), reply("m2")];
     last.hydrateData = [{ next: ["tools"] }];
     last.loseRun();
     await store.send(TID, "sent while reading");
@@ -739,6 +750,7 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     last.isLoading = true;
     last.notify();
     await store.send(TID, "queued");
+    last.rootMessages = [human("m1", "first"), reply("m2")];
     last.hydrateData = [{ next: [] }];
     last.loseRun();
     await flush();
@@ -759,6 +771,223 @@ describe("ProtocolStreamStore steering-enqueue", () => {
     await flush();
 
     expect(store.getSlice(TID)).toMatchObject({ status: "interrupted", errorText: undefined });
+  });
+
+  describe("a message whose run was lost before saving it", () => {
+    const attachment = { id: "a1", url: "attachment://a1", mediaType: "text/plain", filename: "one.txt", sizeBytes: 3 };
+    const contents = () => last.submits.map((s) => (s.input as { messages: Array<{ content: unknown }> }).messages.map((m) => m.content));
+
+    /** An earlier turn has the same text, so only the ids tell the lost one apart. */
+    async function loseMessage() {
+      await store.attach(TID, false);
+      last.rootMessages = [human("m1", "continue"), reply("m2")];
+      last.notify();
+      await store.send(TID, "continue", "model-1", [attachment]);
+      last.hydrateData = [{ next: [] }];
+      last.loseRun();
+      await flush();
+    }
+
+    it("stays in the feed with an error, and Retry sends it again", async () => {
+      store.subscribe(TID, vi.fn());
+      await loseMessage();
+      const slice = store.getSlice(TID);
+      expect(slice).toMatchObject({ status: "error", errorText: UNSAVED_MESSAGE, queued: [] });
+      expect(slice.messages.at(-1)).toMatchObject({
+        role: "user",
+        parts: [{ type: "text", text: "continue" }, { type: "file", url: "attachment://a1", filename: "one.txt" }],
+      });
+      expect(last.submits).toHaveLength(1);
+
+      await store.retry(TID, "model-2");
+      await flush();
+      expect(last.submits).toHaveLength(2);
+      expect(last.submits[1]!.input).toEqual(last.submits[0]!.input);
+      expect(last.submits[1]!.opts).toEqual({ config: { configurable: { model: "model-2" } } });
+    });
+
+    it("goes ahead of the next message sent", async () => {
+      store.subscribe(TID, vi.fn());
+      await loseMessage();
+      await store.send(TID, "next");
+      await flush();
+      expect(contents()).toHaveLength(2);
+      last.fireCompleted();
+      await flush();
+      expect(contents()[1]).toEqual(contents()[0]);
+      expect(contents()[2]).toEqual(["next"]);
+    });
+
+    it("goes ahead of input queued before the run was lost", async () => {
+      await store.attach(TID, false);
+      await store.send(TID, "first");
+      last.isLoading = true;
+      last.notify();
+      await store.send(TID, "queued");
+      last.hydrateData = [{ next: [] }];
+      last.loseRun();
+      await flush();
+      last.fireCompleted();
+      await flush();
+      expect(contents()).toEqual([["first"], ["first"], ["queued"]]);
+    });
+
+    it("survives closing and reopening the thread", async () => {
+      const close = store.subscribe(TID, vi.fn());
+      await loseMessage();
+      const before = last;
+      close();
+      expect(before.releaseCalls).toBe(1);
+
+      store.subscribe(TID, vi.fn());
+      await store.attach(TID, true);
+      expect(last).not.toBe(before);
+      expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: UNSAVED_MESSAGE });
+      expect(last.submits).toHaveLength(0);
+      await store.retry(TID);
+      await flush();
+      expect(last.submits).toHaveLength(1);
+    });
+
+    it("queues behind an approval the thread is waiting on", async () => {
+      await store.attach(TID, false);
+      await store.send(TID, "hi");
+      last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "send", args: {} }] } };
+      last.hydrateData = [{ next: ["tools"] }];
+      last.loseRun();
+      await flush();
+      expect(store.getSlice(TID)).toMatchObject({ status: "interrupted", queued: ["hi"] });
+    });
+
+    it("stays with Retry when sending it again fails", async () => {
+      store.subscribe(TID, vi.fn());
+      await loseMessage();
+      last.submitError = new Error("Failed to fetch");
+      last.rootError = last.submitError;
+      await store.retry(TID);
+      await flush();
+      expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: "Failed to fetch", queued: [] });
+      expect(store.getSlice(TID).messages.at(-1)).toMatchObject({ role: "user" });
+
+      last.submitError = undefined;
+      last.rootError = undefined;
+      await store.retry(TID);
+      await flush();
+      expect(contents()).toHaveLength(3);
+      expect(contents()[2]).toEqual(contents()[0]);
+    });
+
+    it("sends itself after an approval the thread turns out to be waiting on", async () => {
+      store.subscribe(TID, vi.fn());
+      await loseMessage();
+      last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "send", args: {} }] } };
+      last.notify();
+      expect(store.getSlice(TID)).toMatchObject({ status: "interrupted", queued: ["continue"] });
+      last.interrupt = undefined;
+      last.fireCompleted();
+      await flush();
+      expect(last.submits).toHaveLength(2);
+    });
+
+    it("doesn't hide that a reopened thread failed to load", async () => {
+      const close = store.subscribe(TID, vi.fn());
+      await loseMessage();
+      close();
+      nextHydrateErrors = [new Error("offline")];
+      store.subscribe(TID, vi.fn());
+      await expect(store.attach(TID, true)).rejects.toThrow("offline");
+      expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: "offline", queued: ["continue"] });
+    });
+
+    it("isn't assumed when the thread can't be read", async () => {
+      await store.attach(TID, false);
+      await store.send(TID, "hi");
+      last.hydrateErrors = [new Error("offline")];
+      last.loseRun();
+      await flush();
+      expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: CUT_OFF_RUN_MESSAGE, messages: [] });
+    });
+  });
+
+  // The server adds no second copy of an unanswered message, so the only one has an id already seen.
+  it.each([
+    ["a reply", [reply("m2")], [], undefined, { status: "idle", queued: [] }],
+    ["unfinished work", [reply("m2")], ["tools"], undefined, { status: "error", errorText: CUT_OFF_RUN_MESSAGE, queued: [] }],
+    ["an approval", [reply("m2")], ["tools"], { id: "int-1", value: { actionRequests: [{ name: "send", args: {} }] } }, { status: "interrupted", queued: [] }],
+    ["nothing", [], [], undefined, { status: "error", errorText: CUT_OFF_RUN_MESSAGE, queued: [] }],
+  ])("doesn't repeat an unanswered message sent again when its lost run saved %s", async (_label, saved, next, interrupt, expected) => {
+    store.subscribe(TID, vi.fn());
+    await store.attach(TID, false);
+    last.rootMessages = [human("m1", "go")];
+    last.notify();
+    await store.send(TID, "go");
+    last.rootMessages = [human("m1", "go"), ...saved];
+    last.hydrateData = [{ next }];
+    if (interrupt) last.interrupt = interrupt;
+    last.loseRun();
+    await flush();
+    expect(store.getSlice(TID)).toMatchObject(expected);
+    expect(store.getSlice(TID).messages.filter((m) => m.role === "user")).toHaveLength(1);
+    expect(last.submits).toHaveLength(1);
+  });
+
+  it("doesn't take a lost approval run for the message sent before it", async () => {
+    store.subscribe(TID, vi.fn());
+    await store.attach(TID, false);
+    await store.send(TID, "go");
+    last.fireCompleted();
+    last.rootMessages = [reply("m2")];
+    last.hydrateData = [{ next: [] }];
+    last.startRun("r-resume");
+    last.loseRun();
+    await flush();
+    expect(store.getSlice(TID)).toMatchObject({ status: "idle", queued: [] });
+  });
+
+  it.each([
+    ["direct", false, []],
+    ["queued", true, ["X"]],
+  ])("doesn't take a lost approval run for a %s message that failed to send", async (_label, behindRun, queued) => {
+    store.subscribe(TID, vi.fn());
+    await store.attach(TID, false);
+    if (behindRun) {
+      await store.send(TID, "first");
+      last.isLoading = true;
+      last.notify();
+    }
+    last.submitError = new Error("Failed to fetch");
+    const sending = store.send(TID, "X");
+    if (behindRun) {
+      last.isLoading = false;
+      last.fireCompleted();
+      await sending;
+    } else {
+      await expect(sending).rejects.toThrow("Failed to fetch");
+    }
+    await flush();
+
+    last.submitError = undefined;
+    last.interrupt = { id: "int-1", value: { actionRequests: [{ name: "send", args: {} }] } };
+    last.notify();
+    await store.decide(TID, "int-1", "approve");
+    last.startRun("r-resume");
+    // Still waiting on a second approval, so what is queued stays visible.
+    last.rootMessages = [reply("m2")];
+    last.hydrateData = [{ next: ["tools"] }];
+    last.loseRun();
+    await flush();
+    expect(store.getSlice(TID)).toMatchObject({ status: "interrupted", queued });
+  });
+
+  it("offers Retry again when a retry is lost before its first checkpoint", async () => {
+    await store.attach(TID, false);
+    last.rootMessages = [human("m1", "hi")];
+    await store.retry(TID);
+    last.hydrateData = [{ next: [] }];
+    last.loseRun();
+    await flush();
+    expect(store.getSlice(TID)).toMatchObject({ status: "error", errorText: CUT_OFF_RUN_MESSAGE });
+    expect(store.getSlice(TID).messages).toHaveLength(1);
   });
 
   it("retries a failed turn from its checkpoint without resending the message", async () => {

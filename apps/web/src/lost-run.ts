@@ -1,4 +1,5 @@
 /** Recovery for a run the server no longer holds: it restarted, or dropped the ended run's buffer. */
+import type { UIMessageLike } from "@/projection";
 
 /** The orchestrator's pending error for a lost run; `cutOff` is unset until the thread is read again. */
 export interface LostRun {
@@ -7,6 +8,9 @@ export interface LostRun {
 }
 
 export const CUT_OFF_RUN_MESSAGE = "This run was cut off before it finished. The server may have restarted.";
+
+export const UNSAVED_MESSAGE =
+  "This message wasn't saved before its run was lost. The server may have restarted. Retry to send it again.";
 
 /** Only a run the server created can be lost; a 404 without one is a failed submit. */
 export function isLostRun(error: unknown, run: { run_id?: string } | undefined): boolean {
@@ -41,4 +45,27 @@ export async function readCutOff(
   // The SDK stands in an interrupt without an id for a graph that merely stopped partway.
   const answerable = orchestrator.interrupts.some((interrupt) => interrupt.id !== undefined);
   return (head?.next?.length ?? 0) > 0 && !answerable;
+}
+
+/** The saved user messages, which a turn sent next is told apart from. */
+export function userMessageIds(messages: readonly UIMessageLike[]): Set<string> {
+  return new Set(messages.flatMap((m) => (m.role === "user" && m.sourceMessageId ? [m.sourceMessageId] : [])));
+}
+
+interface TurnContent {
+  text: string;
+  attachments?: ReadonlyArray<{ url: string }>;
+}
+
+/** Whether the thread holds a sent turn. The server gives messages their ids, so only one not `seen` before counts. */
+export function isTurnSaved(turn: TurnContent, seen: ReadonlySet<string>, messages: readonly UIMessageLike[]): boolean {
+  return messages.some((message) => isSameTurn(turn, message) && !(message.sourceMessageId && seen.has(message.sourceMessageId)));
+}
+
+export function isSameTurn(turn: TurnContent, message: UIMessageLike | undefined): boolean {
+  if (message?.role !== "user") return false;
+  const text = message.parts.map((part) => (part.type === "text" ? part.text : "")).join("");
+  const files = message.parts.flatMap((part) => (part.type === "file" ? [part.url] : []));
+  const sent = turn.attachments ?? [];
+  return text === turn.text && files.length === sent.length && files.every((url, i) => url === sent[i]!.url);
 }
