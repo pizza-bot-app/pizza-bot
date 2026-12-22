@@ -48,7 +48,7 @@ import { OWNED_TODO_PROMPT, ownedTodoTools } from "./owned-todo-tools.js";
 import { todoTools } from "./todo-tools.js";
 import { AMBIENT_PROMPT, ambientTools } from "./ambient-tools.js";
 import { ASK_USER_INTERRUPT_ON, askUserGuardMiddleware, askUserTool, gatesApproval } from "./ask-user.js";
-import { toLangGraphInput, withoutResentTurn } from "./run-input.js";
+import { toLangGraphInput, withoutResentTurn, withUnansweredMessages } from "./run-input.js";
 import { LangGraphThreadGraph, contentText, type CompiledGraph } from "./thread-graph.js";
 
 // The built-in Codex profile otherwise restores the opt-in planning middleware.
@@ -437,8 +437,8 @@ class LangGraphAgent extends LangGraphThreadGraph {
       const snap = await this.compiled
         .getState({ configurable: { thread_id: opts.threadId } })
         .catch(() => undefined);
-      const messages = (snap?.values as ThreadStateValues | undefined)?.messages;
-      lgInput = withoutResentTurn(lgInput, messages?.at(-1));
+      const messages = (snap?.values as ThreadStateValues | undefined)?.messages ?? [];
+      lgInput = withUnansweredMessages(withoutResentTurn(lgInput, messages.at(-1)), messages);
     }
     return withSkillReload(lgInput, this.reloadsSkills);
   }

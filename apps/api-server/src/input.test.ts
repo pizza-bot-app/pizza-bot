@@ -104,4 +104,9 @@ describe("toRunInput: request-body normalization", () => {
       ],
     });
   });
+
+  it("doesn't read a role or type named like an object built-in as a LangChain role", () => {
+    const out = toRunInput({ messages: [{ role: "toString", content: "a" }, { type: "constructor", content: "b" }] });
+    expect("messages" in out && out.messages.map((m) => m.role)).toEqual(["toString", "user"]);
+  });
 });

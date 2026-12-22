@@ -37,6 +37,20 @@ export function withoutResentTurn(
     : input;
 }
 
+/**
+ * Repeats the thread's unanswered messages ahead of a turn. A run killed as it
+ * started leaves its message in input the graph never took in, which the next
+ * input replaces. Those the graph did take in keep their ids, so they stay single.
+ */
+export function withUnansweredMessages(
+  input: { messages: unknown[] } | Command,
+  checkpointed: readonly unknown[],
+): { messages: unknown[] } | Command {
+  if (!("messages" in input)) return input;
+  const answered = checkpointed.findLastIndex((message) => !isHumanMessage(message));
+  return { messages: [...checkpointed.slice(answered + 1), ...input.messages] };
+}
+
 function isHumanMessage(message: unknown): message is { content: unknown } {
   if (!message || typeof message !== "object") return false;
   const getType = (message as { getType?: unknown }).getType;

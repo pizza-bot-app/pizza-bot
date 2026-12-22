@@ -234,6 +234,8 @@ export class GraphRunStore {
   }
 
   private async reloadLostRun(threadId: string, e: Entry, lost: LostRun): Promise<void> {
+    if (lost.reading) return;
+    lost.reading = true;
     lost.cutOff = await readCutOff(e.orchestrator, threadId);
     if (this.entries.get(threadId) !== e) return;
     this.recompute(threadId);

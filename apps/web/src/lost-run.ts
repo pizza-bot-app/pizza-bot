@@ -5,6 +5,8 @@ import type { UIMessageLike } from "@/projection";
 export interface LostRun {
   error: unknown;
   cutOff?: boolean;
+  /** The read has started; the run's end can be reported again before it settles. */
+  reading?: true;
 }
 
 export const CUT_OFF_RUN_MESSAGE = "This run was cut off before it finished. The server may have restarted.";

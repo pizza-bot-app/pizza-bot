@@ -124,7 +124,7 @@ consumer starts a run, may drop the SSE connection, and rejoins with
 ## 3. The run stream
 
 `LangGraphAgent.streamRun()` (`streamRunChunks` in `stream-run.ts`) drives the
-prepared input (`toLangGraphInput` / `withoutResentTurn` in `run-input.ts`)
+prepared input (`toLangGraphInput` / `withoutResentTurn` / `withUnansweredMessages` in `run-input.ts`)
 through `graph.stream()` with `subgraphs: true` over the `values`, `updates`,
 `messages`, `tools`, `custom`, `tasks` and `checkpoints` modes, and yields
 `{ namespace, mode, data }` chunks. `namespace` is empty at the root and
@@ -474,7 +474,8 @@ speak, served by `routes-runs.ts`:
   `{assistant_id, input, command, config, stream_mode, stream_subgraphs,
   multitask_strategy}`; input messages are LangChain content (a string or
   blocks, of which only text and `attachment://` file blocks pass, `input.ts`).
-  Any other body or input shape is `400 invalid_argument`; an explicit
+  Any other body or input shape, or a user message with no text or stored
+  attachment, is `400 invalid_argument`; an explicit
   `messages: []` re-runs an unanswered turn from its checkpoint.
 - `GET /threads/:id/runs[/:run_id]` — the thread's runs, newest first.
 - `GET /threads/:id/runs/:run_id/stream` — join a run, replaying from
@@ -1096,7 +1097,10 @@ Express's us-central1 model-not-found error names the key's project number,
 and the adapter retries once there and keeps the provider on it until its
 settings change. A run that fails before the model answers leaves its user
 message unanswered in the checkpoint; the runtime treats resending that same
-message as a re-run of the turn rather than a new message.
+message as a re-run of the turn rather than a new message. Every message turn
+also repeats the thread's unanswered messages under their own ids: a run killed
+as it started leaves its message in input the graph never took in, which the
+next input replaces.
 The OpenAI adapter
 independently selects Automatic, Responses, or Chat Completions for custom
 compatible endpoints. The Anthropic adapter likewise owns custom Messages API
