@@ -35,6 +35,7 @@ import {
   CUT_OFF_RUN_MESSAGE,
   isLostRun,
   isReadingLostRun,
+  isSameTurn,
   isTurnSaved,
   readCutOff,
   UNSAVED_MESSAGE,
@@ -110,7 +111,7 @@ interface ThreadEntry {
   // HITL resumes require one decision per gated call in the current interrupt.
   pendingInterruptActions?: InterruptAction[];
   tasks: TaskDelegations;
-  /** The last turn submitted here, kept to send again if its run is lost before saving it. */
+  /** The new message the current run was sent, kept to send again if the run is lost before saving it. */
   sent?: SentTurn;
   lostRun?: LostRun & { sent?: SentTurn };
   lastAccessed: number;
@@ -128,8 +129,8 @@ interface QueuedSteer {
   attachments?: AttachmentMeta[];
   /** Re-runs the unanswered turn instead of sending `text`, which only labels the chip. */
   retry?: true;
-  /** Its run was lost before saving it. Alone in the queue, it waits for the user's Retry. */
-  unsaved?: true;
+  /** Its run was lost before saving it. Alone in the queue, a held one waits for the user's Retry. */
+  unsaved?: "held" | "retrying";
 }
 
 interface SentTurn {
@@ -180,7 +181,7 @@ export class ProtocolStreamStore {
   private readonly activeRunThreads = new Set<string>();
   private readonly pendingRunThreads: string[] = [];
   private readonly pendingRunThreadSet = new Set<string>();
-  /** Input queued behind a released paused thread's approval, restored when it reattaches. */
+  /** A released thread's held input (behind an approval, or unsaved), restored when it reattaches. */
   private readonly parkedQueues = new Map<string, QueuedSteer[]>();
   private knownSnapshot: string[] = [];
   private runningSnapshot: string[] = [];
@@ -377,7 +378,10 @@ export class ProtocolStreamStore {
     const ent = this.entries.get(threadId);
     if (!ent) return;
     const completedLocalRun = ent.runId !== undefined && (runId === undefined || runId === ent.runId);
-    if (completedLocalRun) ent.runId = undefined;
+    if (completedLocalRun) {
+      ent.runId = undefined;
+      ent.sent = undefined;
+    }
     if (runId === undefined || runId === ent.streamingRunId) ent.streamingRunId = undefined;
     this.activeRunThreads.delete(threadId);
     this.recompute(threadId);
@@ -407,13 +411,11 @@ export class ProtocolStreamStore {
   /** Keeps what the user sent when the lost run left no trace of it in the thread. */
   private recoverTurn(e: ThreadEntry, lost: NonNullable<ThreadEntry["lostRun"]>): void {
     const messages = messagesToUI(e.orchestrator.messages as unknown as RawMessage[]);
-    const interrupted = pendingInterrupt(e.orchestrator.interrupts) !== undefined;
     const { sent } = lost;
-    if (sent && !sent.turn.retry && !isTurnSaved(sent.turn.text, sent.seen, messages)) {
+    if (sent && !isTurnSaved(sent.turn, sent.seen, messages)) {
       lost.cutOff = false;
-      // Behind an approval it is ordinary queued input.
-      e.queued.unshift(interrupted ? sent.turn : { ...sent.turn, unsaved: true });
-    } else if (!interrupted && messages.at(-1)?.role === "user") {
+      e.queued.unshift({ ...sent.turn, unsaved: "held" });
+    } else if (!pendingInterrupt(e.orchestrator.interrupts) && messages.at(-1)?.role === "user") {
       // Lost before its first checkpoint, a retry leaves its message unanswered with no work pending.
       lost.cutOff = true;
     }
@@ -494,6 +496,8 @@ export class ProtocolStreamStore {
       const { actions, allowedDecisions } = parseInterruptActions(interrupt.value);
       messages = overlayInterrupt(messages, interrupt.id, actions, allowedDecisions);
       e.pendingInterruptActions = actions;
+      // Behind an approval an unsaved message is ordinary queued input, sent once the approval settles.
+      e.queued = e.queued.map(({ unsaved: _unsaved, ...turn }) => turn);
     } else {
       e.pendingInterruptActions = undefined;
     }
@@ -507,7 +511,7 @@ export class ProtocolStreamStore {
 
     const isLoading = o.isLoading;
     const lost = e.lostRun !== undefined && e.lostRun.error === o.streamError ? e.lostRun : undefined;
-    const unsaved = interrupt || isLoading ? undefined : unsavedTurn(e);
+    const unsaved = e.hydrationStatus === "ready" && !isLoading ? unsavedTurn(e) : undefined;
     const streamError =
       (!lost ? o.streamError : lost.cutOff ? new Error(CUT_OFF_RUN_MESSAGE) : undefined) ??
       (unsaved ? new Error(UNSAVED_MESSAGE) : undefined);
@@ -667,7 +671,10 @@ export class ProtocolStreamStore {
   }
 
   private async submitTurn(e: ThreadEntry, turn: QueuedSteer): Promise<void> {
-    e.sent = { turn, seen: userMessageIds(messagesToUI(e.orchestrator.messages as unknown as RawMessage[])) };
+    const messages = messagesToUI(e.orchestrator.messages as unknown as RawMessage[]);
+    // The server doesn't add an unanswered message again, so sending it again is a retry.
+    const saved = turn.retry || isSameTurn(turn, messages.at(-1));
+    e.sent = saved ? undefined : { turn, seen: userMessageIds(messages) };
     if (turn.retry) {
       await this.dispatch(e, { messages: [] }, turn.model);
       return;
@@ -767,7 +774,7 @@ export class ProtocolStreamStore {
     } catch (err) {
       failed = true;
       // Never discard input after a transient submit failure.
-      e.queued.unshift(pending);
+      e.queued.unshift(pending.unsaved ? { ...pending, unsaved: "held" } : pending);
       this.recompute(threadId);
       console.error(`[stream] failed to submit queued turn for ${threadId}:`, err);
     } finally {
@@ -872,8 +879,7 @@ export class ProtocolStreamStore {
     const e = this.entry(threadId);
     const unsaved = unsavedTurn(e);
     if (unsaved) {
-      const { unsaved: _held, ...turn } = unsaved;
-      e.queued = [{ ...turn, ...(model ? { model } : {}) }];
+      e.queued = [{ ...unsaved, unsaved: "retrying", ...(model ? { model } : {}) }];
       this.recompute(threadId);
       this.drainQueued(threadId);
       return;
@@ -1008,7 +1014,7 @@ function pendingInterrupt(interrupts: ReadonlyArray<{ id?: string; value?: unkno
 /** Later input sends an unsaved message ahead of itself, so only one alone in the queue is held. */
 function unsavedTurn(e: ThreadEntry): QueuedSteer | undefined {
   const [first, ...rest] = e.queued;
-  return first?.unsaved && rest.length === 0 ? first : undefined;
+  return first?.unsaved === "held" && rest.length === 0 ? first : undefined;
 }
 
 function unsavedMessage(turn: QueuedSteer): UIMessageLike {

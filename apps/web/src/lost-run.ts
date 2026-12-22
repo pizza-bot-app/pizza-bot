@@ -52,17 +52,20 @@ export function userMessageIds(messages: readonly UIMessageLike[]): Set<string> 
   return new Set(messages.flatMap((m) => (m.role === "user" && m.sourceMessageId ? [m.sourceMessageId] : [])));
 }
 
-/** Whether the thread holds a sent turn. The server gives messages their ids, so only new ones with its text count. */
-export function isTurnSaved(text: string, seen: ReadonlySet<string>, messages: readonly UIMessageLike[]): boolean {
-  return messages.some(
-    (message, i) =>
-      message.role === "user" &&
-      messageText(message) === text &&
-      // The server doesn't repeat an unanswered message that is sent again.
-      (i === messages.length - 1 || !message.sourceMessageId || !seen.has(message.sourceMessageId)),
-  );
+interface TurnContent {
+  text: string;
+  attachments?: ReadonlyArray<{ url: string }>;
 }
 
-function messageText(message: UIMessageLike): string {
-  return message.parts.map((part) => (part.type === "text" ? part.text : "")).join("");
+/** Whether the thread holds a sent turn. The server gives messages their ids, so only one not `seen` before counts. */
+export function isTurnSaved(turn: TurnContent, seen: ReadonlySet<string>, messages: readonly UIMessageLike[]): boolean {
+  return messages.some((message) => isSameTurn(turn, message) && !(message.sourceMessageId && seen.has(message.sourceMessageId)));
+}
+
+export function isSameTurn(turn: TurnContent, message: UIMessageLike | undefined): boolean {
+  if (message?.role !== "user") return false;
+  const text = message.parts.map((part) => (part.type === "text" ? part.text : "")).join("");
+  const files = message.parts.flatMap((part) => (part.type === "file" ? [part.url] : []));
+  const sent = turn.attachments ?? [];
+  return text === turn.text && files.length === sent.length && files.every((url, i) => url === sent[i]!.url);
 }
