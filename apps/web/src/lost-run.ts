@@ -41,12 +41,29 @@ export async function readCutOff(
     load = orchestrator.hydrationPromise;
     await load;
   }
-  const { data, error } = orchestrator.historyData;
+  const { error } = orchestrator.historyData;
   if (error !== undefined && error !== null) return true;
-  const head = (data as Array<{ next?: unknown[] }> | null | undefined)?.[0];
+  return hasWorkLeft(orchestrator);
+}
+
+interface HydratedThread {
+  readonly historyData: { data?: unknown };
+  readonly interrupts: ReadonlyArray<{ id?: string }>;
+}
+
+function threadHead(thread: HydratedThread): { next?: unknown[]; cutOff?: boolean } | undefined {
+  return (thread.historyData.data as Array<{ next?: unknown[]; cutOff?: boolean }> | null | undefined)?.[0];
+}
+
+/** Whether the server reports the thread's last run was lost with an earlier server process. */
+export function wasCutOff(thread: HydratedThread): boolean {
+  return threadHead(thread)?.cutOff === true;
+}
+
+export function hasWorkLeft(thread: HydratedThread): boolean {
   // The SDK stands in an interrupt without an id for a graph that merely stopped partway.
-  const answerable = orchestrator.interrupts.some((interrupt) => interrupt.id !== undefined);
-  return (head?.next?.length ?? 0) > 0 && !answerable;
+  const answerable = thread.interrupts.some((interrupt) => interrupt.id !== undefined);
+  return (threadHead(thread)?.next?.length ?? 0) > 0 && !answerable;
 }
 
 /** The saved user messages, which a turn sent next is told apart from. */

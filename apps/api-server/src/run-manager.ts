@@ -42,6 +42,11 @@ export interface StartRunOptions extends Partial<Omit<RunOptions, "threadId" | "
   onResumeAccepted?: () => void | Promise<void>;
 }
 
+export interface RunStart {
+  threadId: string;
+  runId: string;
+}
+
 export interface RunEnd {
   threadId: string;
   runId: string;
@@ -131,6 +136,9 @@ export class RunManager {
   private readonly cap: number;
   private readonly evictAfterMs: number;
   private closing = false;
+  private readonly startListeners = new Emitter<RunStart>(
+    (err, v) => `[run-manager] start listener threw (thread=${v.threadId}): ${classifyError(err)}`,
+  );
   private readonly endListeners = new Emitter<RunEnd>(
     (err, v) => `[run-manager] end listener threw (thread=${v.threadId}): ${classifyError(err)}`,
   );
@@ -282,6 +290,10 @@ export class RunManager {
     };
   }
 
+  onStart(listener: (start: RunStart) => void): Unsubscribe {
+    return this.startListeners.subscribe(listener);
+  }
+
   onEnd(listener: (end: RunEnd) => void): Unsubscribe {
     return this.endListeners.subscribe(listener);
   }
@@ -376,6 +388,7 @@ export class RunManager {
     run.started = startedEvent(run);
     run.nextOrdinal = 1;
     this.publish(run.threadId, "metadata", run.started.data);
+    this.startListeners.emit({ threadId: run.threadId, runId: run.runId });
     this.log.info("Run started", { event: "run.started", threadId: run.threadId, runId: run.runId });
     this.wake(run);
 

@@ -48,6 +48,24 @@ describe("ThreadActivityStore", () => {
     app.close();
   });
 
+  it("holds a thread's latest run open until that run ends or the thread is removed", () => {
+    const app = openAppDatabase(":memory:");
+    const activity = app.threadActivity;
+    activity.openRun("thread-1", "run-1");
+    activity.openRun("thread-1", "run-2");
+    activity.closeRun("thread-1", "run-1");
+    expect(activity.hasOpenRun("thread-1")).toBe(true);
+    activity.closeRun("thread-1", "run-2");
+    expect(activity.hasOpenRun("thread-1")).toBe(false);
+
+    activity.openRun("thread-1", "run-3");
+    activity.openRun("thread-2", "run-4");
+    activity.deleteByThread("thread-1");
+    expect(activity.hasOpenRun("thread-1")).toBe(false);
+    expect(activity.hasOpenRun("thread-2")).toBe(true);
+    app.close();
+  });
+
   it("deletes only the activity belonging to a removed thread", () => {
     const app = openAppDatabase(":memory:");
     for (const [eventId, threadId] of [

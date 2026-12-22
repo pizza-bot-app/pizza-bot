@@ -20,6 +20,7 @@ export function langGraphRoutes(host: AgentHost): Hono {
     return c.json({
       ...toProtocolState(state),
       running: host.isThreadRunning(threadId),
+      cutOff: host.wasRunCutOff(threadId),
     });
   });
 

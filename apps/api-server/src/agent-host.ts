@@ -653,6 +653,8 @@ export class AgentHost {
       log: (m) => console.log(m),
     });
     const recordRunEnd = ({ threadId, runId, status, inputType, error, staleResume }: RunEnd) => {
+      // Shutdown cancels runs the user never stopped; those stay open, as a crash leaves them.
+      if (!(status === "cancelled" && this.closing)) this.threadActivity.closeRun(threadId, runId);
       // A refused stale answer changed nothing; the client reloads the pause that is still pending.
       if (staleResume) return;
       const outcome = terminalActivityOutcome(status);
@@ -735,6 +737,7 @@ export class AgentHost {
         }
       });
     };
+    this.runs.onStart(({ threadId, runId }) => this.threadActivity.openRun(threadId, runId));
     this.runEndUnsub = this.runs.onEnd(recordRunEnd);
     this.warmup = warm(this).then(
       (graphs) => {
@@ -1121,6 +1124,11 @@ export class AgentHost {
   private async whenInitialMcpSettled(): Promise<void> {
     await this.warmup;
     await this.initialMcpStartup;
+  }
+
+  /** Whether the thread's last run was lost with the server that ran it. */
+  wasRunCutOff(threadId: string): boolean {
+    return !this.isThreadRunning(threadId) && this.threadActivity.hasOpenRun(threadId);
   }
 
   /** Whether the thread has a run pending or in progress. */

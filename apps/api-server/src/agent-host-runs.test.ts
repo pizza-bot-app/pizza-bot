@@ -77,6 +77,41 @@ describe("AgentHost runs", () => {
     await host.runs.cancelAndWait("shared");
   });
 
+  describe("a thread reopened after a restart", () => {
+    const cutOff = async () => {
+      const state = await buildApp(host).request("/threads/shared/state");
+      return ((await state.json()) as { cutOff: boolean }).cutOff;
+    };
+    const startRun = async () => {
+      const runner = scriptRunners(host);
+      host.runs.start("shared", { messages: [] });
+      await vi.waitFor(() => expect(runner.entered).toBe(1));
+    };
+    const restart = async () => {
+      await host.close();
+      host = await AgentHost.create({ dataRoot, pluginsDir: false });
+    };
+
+    it("reports the run its server took down, until another run ends", async () => {
+      await startRun();
+      expect(await cutOff()).toBe(false);
+      await restart();
+      expect(await cutOff()).toBe(true);
+
+      await startRun();
+      expect(await cutOff()).toBe(false);
+      await host.runs.cancelAndWait("shared");
+      expect(await cutOff()).toBe(false);
+    });
+
+    it("doesn't report a run the user stopped", async () => {
+      await startRun();
+      await host.runs.cancelAndWait("shared");
+      await restart();
+      expect(await cutOff()).toBe(false);
+    });
+  });
+
   it("leaves a thread untouched when the runtime refuses a stale answer", async () => {
     (host as unknown as { runTarget(input: RunInput, opts: RunOptions): Promise<unknown> }).runTarget = async (
       _input,
