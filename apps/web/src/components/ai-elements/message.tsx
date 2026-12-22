@@ -46,7 +46,8 @@ export const Message = forwardRef<HTMLDivElement, MessageProps>(
         ref={ref}
         align={from === "user" ? "end" : "start"}
         className={cn(
-          "group flex-col gap-1.5",
+          // The vendored Message lays end-aligned messages out as a row, which would put the footer beside the bubble.
+          "group flex-col gap-1.5 data-[align=end]:flex-col",
           from === "user" ? "is-user items-end" : "is-assistant items-start",
           className
         )}

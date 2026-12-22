@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isForkableTurn, type UIMessageLike } from "./adapter.js";
+import { copyTextAt, isForkableTurn, type UIMessageLike } from "./adapter.js";
 
 describe("isForkableTurn", () => {
   const message = (
@@ -27,5 +27,35 @@ describe("isForkableTurn", () => {
         ]),
       ),
     ).toBe(false);
+  });
+});
+
+describe("copyTextAt", () => {
+  const user: UIMessageLike = { id: "u", role: "user", parts: [{ type: "text", text: "Compare them" }] };
+  const reply: UIMessageLike[] = [
+    {
+      id: "a1",
+      role: "assistant",
+      parts: [
+        { type: "reasoning", text: "private" },
+        { type: "text", text: "Let me check.\n" },
+        { type: "tool-search", toolCallId: "t", state: "output-available", output: "raw" },
+      ],
+    },
+    { id: "a2", role: "assistant", parts: [{ type: "text", text: "**Done**\n\n- one" }] },
+  ];
+
+  it("copies a whole multi-step reply as Markdown from its last message only", () => {
+    const messages = [user, ...reply, user];
+    expect(copyTextAt(messages, 1)).toBeNull();
+    expect(copyTextAt(messages, 2)).toBe("Let me check.\n\n**Done**\n\n- one");
+  });
+
+  it("copies each user message on its own", () => {
+    expect(copyTextAt([user, { ...user, id: "u2" }], 1)).toBe("Compare them");
+  });
+
+  it("offers nothing when there is no text", () => {
+    expect(copyTextAt([{ ...user, parts: [{ type: "text", text: "  " }] }], 0)).toBeNull();
   });
 });
