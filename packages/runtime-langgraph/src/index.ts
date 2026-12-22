@@ -2,7 +2,9 @@
 import {
   createDeepAgent,
   createFilesystemMiddleware,
+  createPatchToolCallsMiddleware,
   createSkillsMiddleware,
+  createSummarizationMiddleware,
   registerHarnessProfile,
   type AnyBackendProtocol,
   type SubAgent,
@@ -263,11 +265,13 @@ export async function resolveAgentSubagents(
     try {
       const model = deps.agentModels?.get(agent.id) ?? deps.model;
       if (!model) throw new Error("no model resolved");
-      // Declarative subagents bypass createDeepAgent's per-subagent defaults, so
-      // filesystem and skills middleware are mounted here, on the shared backend.
+      // Subagents given to taskDispatchMiddleware bypass createDeepAgent's per-subagent
+      // defaults, so its stack is mounted here, in its order, on the shared backend.
       const middleware: unknown[] = [
         ...(deps.checkpointer ? [askUserGuardMiddleware()] : []),
         createFilesystemMiddleware({ backend }),
+        createSummarizationMiddleware({ backend }),
+        createPatchToolCallsMiddleware(),
       ];
       const skillSources = collectSkillPaths(agent.skills, deps.skills);
       if (skillSources.length > 0) {

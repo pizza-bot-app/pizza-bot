@@ -75,11 +75,13 @@ describe("resolveAgentSubagents", () => {
     expect(resolved![1]).toMatchObject({ name: "plain", tools: [] });
     expect(resolved![0]!.middleware?.map((middleware) => middleware.name)).toEqual([
       "FilesystemMiddleware",
+      "SummarizationMiddleware",
+      "patchToolCallsMiddleware",
       "ModelCallLimitMiddleware",
       "ToolCallLimitMiddleware",
       "subagentFinalization",
       "structuredResponse",
-      "toolErrorRecovery",
+      "toolErrorMiddleware",
       "outputTruncation",
       "currentDateTime",
       "PromptCachingMiddleware",
@@ -192,11 +194,13 @@ describe("resolveAgentSubagents", () => {
     expect(resolved![0]!.tools).toEqual([]);
     expect(resolved![0]!.middleware?.map((middleware) => middleware.name)).toEqual([
       "FilesystemMiddleware",
+      "SummarizationMiddleware",
+      "patchToolCallsMiddleware",
       "ModelCallLimitMiddleware",
       "ToolCallLimitMiddleware",
       "subagentFinalization",
       "structuredResponse",
-      "toolErrorRecovery",
+      "toolErrorMiddleware",
       "outputTruncation",
       "currentDateTime",
       "CodeInterpreterMiddleware",
@@ -250,9 +254,9 @@ describe("resolveAgentSubagents", () => {
       { skills: calendarSkills },
     );
     const names = (index: number) =>
-      resolved![index]!.middleware?.map((middleware) => middleware.name).slice(0, 2);
-    expect(names(0)).toEqual(["FilesystemMiddleware", "SkillsMiddleware"]);
-    expect(names(1)).toEqual(["FilesystemMiddleware", "ModelCallLimitMiddleware"]);
+      resolved![index]!.middleware?.map((middleware) => middleware.name);
+    expect(names(0)).toContain("SkillsMiddleware");
+    expect(names(1)).not.toContain("SkillsMiddleware");
   });
 
   it("falls back to the description when the agent has no prompt body", async () => {
