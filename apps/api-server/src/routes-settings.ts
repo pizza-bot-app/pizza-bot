@@ -4,7 +4,9 @@ import {
   isMaxToolCalls,
   isPromptAddendum,
   isQualifiedModelId,
+  isThemePalette,
   isThemePreference,
+  normalizeThemePalette,
   type AppSettingsPatch,
 } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
@@ -19,6 +21,7 @@ export function settingsRoutes(host: AgentHost): Hono {
     const raw = await readJsonObject(c);
     const patch: AppSettingsPatch = {};
     if (isThemePreference(raw.theme)) patch.theme = raw.theme;
+    if (isThemePalette(raw.palette)) patch.palette = normalizeThemePalette(raw.palette);
     if (isPromptAddendum(raw.customPromptAddendum)) patch.customPromptAddendum = raw.customPromptAddendum;
     if (typeof raw.enableMemories === "boolean") patch.enableMemories = raw.enableMemories;
     if (isMaxToolCalls(raw.maxToolCalls)) patch.maxToolCalls = raw.maxToolCalls;

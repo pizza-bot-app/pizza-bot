@@ -1,7 +1,20 @@
 export type ThemePreference = "light" | "dark" | "system";
+export const THEME_PALETTE_PRESETS = [
+  "golden",
+  "parlor",
+  "tomato",
+  "sage",
+  "cobalt",
+  "neutral",
+] as const;
+export type ThemePalettePreset = (typeof THEME_PALETTE_PRESETS)[number];
+/** A curated preset name or a 6-digit `#rrggbb` custom accent hex color. */
+export type ThemePalette = ThemePalettePreset | `#${string}`;
+export const THEME_PALETTES = THEME_PALETTE_PRESETS;
 
 export interface AppSettings {
   theme: ThemePreference;
+  palette: ThemePalette;
   /**
    * Free-text persona appended to the assistant's base system prompt. Additive
    * only — the base prompt is never editable or replaceable.
@@ -22,6 +35,7 @@ export type AppSettingsPatch = Partial<Omit<AppSettings, "favoriteModels">>;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
+  palette: "golden",
   customPromptAddendum: "",
   enableMemories: true,
   maxToolCalls: 100,
@@ -34,6 +48,20 @@ export const MAX_PROMPT_ADDENDUM_LENGTH = 8000;
 
 export function isThemePreference(value: unknown): value is ThemePreference {
   return value === "light" || value === "dark" || value === "system";
+}
+
+const HEX_PALETTE_RE = /^#[0-9a-f]{6}$/i;
+
+export function isThemePalette(value: unknown): value is ThemePalette {
+  if (typeof value !== "string") return false;
+  return (
+    (THEME_PALETTE_PRESETS as readonly string[]).includes(value) ||
+    HEX_PALETTE_RE.test(value)
+  );
+}
+
+export function normalizeThemePalette(value: ThemePalette): ThemePalette {
+  return value.startsWith("#") ? (value.toLowerCase() as `#${string}`) : value;
 }
 
 export function isPromptAddendum(value: unknown): value is string {

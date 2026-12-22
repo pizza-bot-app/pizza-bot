@@ -10,65 +10,155 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Palette parameters: every curated or custom palette sets `--theme-h` (surface hue),
+   `--theme-sc` (surface chroma), and its accessible light/dark primary accent.
+   Default palette: Golden (warm cheese-gold & crust amber from the Pizza Bot icon). */
 :root {
-  --radius: 0.5rem;
-  --background: oklch(0.17 0.012 260);
-  --foreground: oklch(0.96 0.006 260);
-  --card: oklch(0.205 0.014 260);
-  --card-foreground: oklch(0.96 0.006 260);
-  --popover: oklch(0.22 0.014 260);
-  --popover-foreground: oklch(0.96 0.006 260);
-  --primary: oklch(0.73 0.13 185);
-  --primary-foreground: oklch(0.16 0.018 260);
-  --secondary: oklch(0.25 0.014 260);
-  --secondary-foreground: oklch(0.96 0.006 260);
-  --muted: oklch(0.25 0.014 260);
-  --muted-foreground: oklch(0.67 0.018 260);
-  --accent: oklch(0.275 0.016 260);
-  --accent-foreground: oklch(0.96 0.006 260);
-  --destructive: oklch(0.65 0.2 25);
-  --destructive-foreground: oklch(0.98 0.004 260);
-  --border: oklch(0.32 0.016 260);
-  --input: oklch(0.245 0.014 260);
-  --ring: oklch(0.73 0.13 185);
+  --radius: 0.625rem;
+  --theme-h: 75;
+  --theme-sc: 0.009;
 
-  --navigation: oklch(0.145 0.012 260);
-  --primary-hover: oklch(0.78 0.13 185);
-  --code: oklch(0.13 0.012 260);
+  --background: oklch(0.165 var(--theme-sc) var(--theme-h));
+  --foreground: oklch(0.955 calc(var(--theme-sc) * 0.65) var(--theme-h));
+  --card: oklch(0.2 calc(var(--theme-sc) * 1.05) var(--theme-h));
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.215 calc(var(--theme-sc) * 1.1) var(--theme-h));
+  --popover-foreground: var(--foreground);
+  --secondary: oklch(0.242 calc(var(--theme-sc) * 1.15) var(--theme-h));
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: oklch(0.665 calc(var(--theme-sc) * 1.35) var(--theme-h));
+  --accent: oklch(0.27 calc(var(--theme-sc) * 1.3) var(--theme-h));
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.65 0.2 25);
+  --destructive-foreground: oklch(0.98 0.004 80);
+  --border: oklch(0.288 calc(var(--theme-sc) * 1.2) var(--theme-h));
+  --input: oklch(0.26 calc(var(--theme-sc) * 1.15) var(--theme-h));
+
+  --navigation: oklch(0.14 calc(var(--theme-sc) * 0.85) var(--theme-h));
+  --code: oklch(0.13 calc(var(--theme-sc) * 0.85) var(--theme-h));
   --success: oklch(0.72 0.15 155);
   --warning: oklch(0.8 0.15 80);
-  --info: oklch(0.7 0.13 245);
-  --tool: oklch(0.72 0.13 305);
+  --info: oklch(0.72 0.13 245);
+  --tool: oklch(0.74 0.13 305);
+
+  --primary: oklch(0.82 0.155 82);
+  --primary-hover: oklch(0.86 0.155 82);
+  --primary-foreground: oklch(0.17 0.02 65);
+  --ring: var(--primary);
 }
 
 .light {
-  --background: oklch(0.975 0.004 250);
-  --foreground: oklch(0.2 0.01 260);
+  --background: oklch(0.985 calc(var(--theme-sc) * 0.65) var(--theme-h));
+  --foreground: oklch(0.205 calc(var(--theme-sc) * 1.35) var(--theme-h));
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.01 260);
+  --card-foreground: var(--foreground);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.01 260);
-  --primary: oklch(0.46 0.105 185);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.93 0.007 250);
-  --secondary-foreground: oklch(0.2 0.01 260);
-  --muted: oklch(0.93 0.007 250);
-  --muted-foreground: oklch(0.47 0.018 260);
-  --accent: oklch(0.925 0.01 250);
-  --accent-foreground: oklch(0.2 0.01 260);
+  --popover-foreground: var(--foreground);
+  --secondary: oklch(0.94 calc(var(--theme-sc) * 1.05) var(--theme-h));
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: oklch(0.485 calc(var(--theme-sc) * 1.6) var(--theme-h));
+  --accent: oklch(0.93 calc(var(--theme-sc) * 1.4) var(--theme-h));
+  --accent-foreground: var(--foreground);
   --destructive: oklch(0.55 0.22 25);
   --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(0.87 0.009 250);
-  --input: oklch(0.89 0.009 250);
-  --ring: oklch(0.46 0.105 185);
+  --border: oklch(0.895 calc(var(--theme-sc) * 1.15) var(--theme-h));
+  --input: oklch(0.89 calc(var(--theme-sc) * 1.15) var(--theme-h));
 
-  --navigation: oklch(0.95 0.008 250);
-  --primary-hover: oklch(0.41 0.105 185);
-  --code: oklch(0.94 0.006 250);
+  --navigation: oklch(0.96 calc(var(--theme-sc) * 0.95) var(--theme-h));
+  --code: oklch(0.952 calc(var(--theme-sc) * 0.9) var(--theme-h));
   --success: oklch(0.49 0.14 155);
   --warning: oklch(0.55 0.14 70);
   --info: oklch(0.52 0.15 250);
   --tool: oklch(0.52 0.14 305);
+
+  --primary: oklch(0.54 0.165 58);
+  --primary-hover: oklch(0.48 0.165 56);
+  --primary-foreground: oklch(0.99 0.004 85);
+  --ring: var(--primary);
+}
+
+/* Parlor: classic 80s neon pizza parlor teal & cool slate. */
+:root[data-palette="parlor"] {
+  --theme-h: 255;
+  --theme-sc: 0.011;
+  --primary: oklch(0.74 0.13 185);
+  --primary-hover: oklch(0.79 0.13 185);
+  --primary-foreground: oklch(0.15 0.018 260);
+}
+:root[data-palette="parlor"].light {
+  --primary: oklch(0.47 0.11 185);
+  --primary-hover: oklch(0.42 0.11 185);
+  --primary-foreground: oklch(0.99 0 0);
+}
+
+/* Tomato: warm terracotta & pizza-sauce coral. */
+:root[data-palette="tomato"] {
+  --theme-h: 35;
+  --theme-sc: 0.009;
+  --primary: oklch(0.73 0.165 32);
+  --primary-hover: oklch(0.78 0.165 32);
+  --primary-foreground: oklch(0.16 0.02 30);
+}
+:root[data-palette="tomato"].light {
+  --primary: oklch(0.55 0.185 30);
+  --primary-hover: oklch(0.49 0.185 30);
+  --primary-foreground: oklch(0.99 0.004 30);
+}
+
+/* Sage: fresh basil botanical green. */
+:root[data-palette="sage"] {
+  --theme-h: 152;
+  --theme-sc: 0.009;
+  --primary: oklch(0.76 0.13 152);
+  --primary-hover: oklch(0.81 0.13 152);
+  --primary-foreground: oklch(0.15 0.02 152);
+}
+:root[data-palette="sage"].light {
+  --primary: oklch(0.49 0.13 152);
+  --primary-hover: oklch(0.43 0.13 152);
+  --primary-foreground: oklch(0.99 0.004 152);
+}
+
+/* Cobalt: crisp electric blue. */
+:root[data-palette="cobalt"] {
+  --theme-h: 255;
+  --theme-sc: 0.01;
+  --primary: oklch(0.74 0.145 255);
+  --primary-hover: oklch(0.79 0.145 255);
+  --primary-foreground: oklch(0.15 0.02 255);
+}
+:root[data-palette="cobalt"].light {
+  --primary: oklch(0.52 0.18 258);
+  --primary-hover: oklch(0.46 0.18 258);
+  --primary-foreground: oklch(0.99 0.004 255);
+}
+
+/* Neutral: minimal monochrome graphite. */
+:root[data-palette="neutral"] {
+  --theme-h: 0;
+  --theme-sc: 0;
+  --primary: oklch(0.92 0 0);
+  --primary-hover: oklch(0.98 0 0);
+  --primary-foreground: oklch(0.15 0 0);
+}
+:root[data-palette="neutral"].light {
+  --primary: oklch(0.22 0 0);
+  --primary-hover: oklch(0.14 0 0);
+  --primary-foreground: oklch(0.99 0 0);
+}
+
+/* Custom: inline `--theme-h`, `--theme-sc`, and `--custom-*` vars derived from a user hex color. */
+:root[data-palette="custom"] {
+  --primary: var(--custom-dark-primary, oklch(0.82 0.155 82));
+  --primary-hover: var(--custom-dark-primary-hover, oklch(0.86 0.155 82));
+  --primary-foreground: var(--custom-dark-primary-fg, oklch(0.17 0.02 65));
+}
+:root[data-palette="custom"].light {
+  --primary: var(--custom-light-primary, oklch(0.61 0.165 62));
+  --primary-hover: var(--custom-light-primary-hover, oklch(0.55 0.165 60));
+  --primary-foreground: var(--custom-light-primary-fg, oklch(0.99 0.004 85));
 }
 
 :root {
@@ -128,8 +218,10 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
-* {
-  border-color: var(--border);
+@layer base {
+  * {
+    border-color: var(--border);
+  }
 }
 html,
 body,
@@ -145,6 +237,48 @@ body {
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Keep Streamdown markdown headings proportional inside chat messages instead of full-page sizes. */
+.chat-markdown h1 {
+  font-size: 1.1875rem;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  margin-top: 1.1rem;
+  margin-bottom: 0.45rem;
+}
+.chat-markdown h2 {
+  font-size: 1.0625rem;
+  line-height: 1.35;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  margin-top: 0.95rem;
+  margin-bottom: 0.4rem;
+}
+.chat-markdown h3 {
+  font-size: 0.95rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-top: 0.8rem;
+  margin-bottom: 0.3rem;
+}
+.chat-markdown h4 {
+  font-size: 0.875rem;
+  line-height: 1.45;
+  font-weight: 600;
+  margin-top: 0.65rem;
+  margin-bottom: 0.25rem;
+}
+.chat-markdown p {
+  line-height: 1.62;
+}
+.chat-markdown hr {
+  border-color: color-mix(in oklch, var(--border) 75%, transparent);
+  margin: 1rem 0;
 }

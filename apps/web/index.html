@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark" data-palette="golden">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -7,10 +7,9 @@
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#121418" />
-    <!-- Apply the stored theme BEFORE first paint to avoid a flash of the wrong
-         theme. Mirrors use-theme.ts (key "pizza-theme"); <html> defaults to
-         `.dark`, so we only rewrite the class when the user picked light/system. -->
+    <meta name="theme-color" content="#141311" />
+    <!-- Apply the stored theme & palette BEFORE first paint to avoid a flash of the wrong
+         look. Mirrors theme-storage.ts; <html> defaults to `.dark` + `data-palette="golden"`. -->
     <script>
       (function () {
         try {
@@ -24,6 +23,28 @@
           var el = document.documentElement;
           el.classList.toggle("dark", resolved === "dark");
           el.classList.toggle("light", resolved === "light");
+          var palette = localStorage.getItem("pizza-palette");
+          if (
+            palette === "golden" ||
+            palette === "parlor" ||
+            palette === "tomato" ||
+            palette === "sage" ||
+            palette === "cobalt" ||
+            palette === "neutral"
+          ) {
+            el.dataset.palette = palette;
+          } else if (palette && /^#[0-9a-f]{6}$/i.test(palette)) {
+            el.dataset.palette = "custom";
+            var rawVars = localStorage.getItem("pizza-palette-vars");
+            if (rawVars) {
+              var vars = JSON.parse(rawVars);
+              for (var key in vars) {
+                if (Object.prototype.hasOwnProperty.call(vars, key) && key.indexOf("--") === 0) {
+                  el.style.setProperty(key, vars[key]);
+                }
+              }
+            }
+          }
         } catch (e) {}
       })();
     </script>

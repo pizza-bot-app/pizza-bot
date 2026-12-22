@@ -190,7 +190,7 @@ export function App() {
     setView("graphs");
   }, []);
 
-  const { theme, persona, features, agent: agentSettings, favoriteModels } = useSettings(client);
+  const { theme, palette, persona, features, agent: agentSettings, favoriteModels } = useSettings(client);
 
   const [threadTitles, setThreadTitles] = useState<Map<string, string>>(() => new Map());
   const [threadActivity, setThreadActivity] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -969,6 +969,8 @@ export function App() {
                 client={client}
                 theme={theme.preference}
                 onThemeChange={theme.setPreference}
+                palette={palette.value}
+                onPaletteChange={palette.setPalette}
                 persona={persona.value}
                 personaStatus={persona.status}
                 onPersonaChange={persona.setValue}

@@ -7,11 +7,32 @@ import {
   type DragEvent,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
-import { Plus, SendHorizontal, Square, X, FileText, Loader2 } from "lucide-react";
+import { ArrowUp, FileText, Loader2, Plus, Square, X } from "lucide-react";
 import type { ModelsInfo, ApiClient } from "@/api-client";
 import type { AttachmentMeta } from "@pizza-bot/core";
-import { ATTACHMENT_ACCEPT, isImageAttachmentType, resolveAttachmentMediaType } from "@pizza-bot/core";
+import {
+  ATTACHMENT_ACCEPT,
+  isImageAttachmentType,
+  resolveAttachmentMediaType,
+} from "@pizza-bot/core";
+import {
+  Attachment,
+  AttachmentAction,
+  AttachmentActions,
+  AttachmentContent,
+  AttachmentGroup,
+  AttachmentMedia,
+  AttachmentTitle,
+} from "@/components/ui/attachment";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupTextarea,
+} from "@/components/ui/input-group";
+import { cn } from "@/lib/utils";
 import type { PromptHistoryCycler } from "../use-prompt-history.js";
 import { reconcileSelectedModel, type ModelFavorites } from "../model-options.js";
 import { ModelCombobox } from "./ModelCombobox.js";
@@ -39,6 +60,7 @@ export function Composer({
   history,
   recipientName = "Pizza Bot",
   pinnedModel,
+  header,
 }: {
   threadId: string;
   streaming?: boolean;
@@ -61,6 +83,8 @@ export function Composer({
   recipientName?: string;
   /** Shown instead of the model picker when the recipient fixes its own model. */
   pinnedModel?: { id: string; setBy: string };
+  /** Optional header strip docked inside the top of the composer card (e.g. To: picker). */
+  header?: ReactNode;
 }) {
   const initialDraft = useRef(composerDraftStore.get(threadId)).current;
   const [text, setText] = useState(initialDraft.text);
@@ -106,7 +130,9 @@ export function Composer({
 
   const addFiles = useCallback(
     async (files: File[]) => {
-      const accepted = files.filter((f) => resolveAttachmentMediaType(f.type, f.name) !== undefined);
+      const accepted = files.filter(
+        (f) => resolveAttachmentMediaType(f.type, f.name) !== undefined,
+      );
       const rejected = files.length - accepted.length;
       if (rejected > 0) setAttachError(`${rejected} file(s) skipped — unsupported type`);
       if (accepted.length === 0) return;
@@ -120,8 +146,6 @@ export function Composer({
               // Thread deletion may race an eager upload finishing.
               await client.deleteAttachment(meta.id);
             }
-            // The draft-store subscription updates mounted panes; unmounted
-            // panes read the same attachment when they remount.
           } catch (err) {
             if (mounted.current) {
               setAttachError(err instanceof Error ? err.message : "upload failed");
@@ -259,162 +283,215 @@ export function Composer({
 
   return (
     <div className="composer-wrap" data-hotkey-zone="chat">
-      {queued && queued.length > 0 && (
-        <ul className="composer-queued" aria-label="Queued messages">
-          {queued.map((q, i) => (
-            <li key={i} className="composer-queued-chip" title={q}>
-              <span className="composer-queued-text">{q}</span>
-              {onCancelQueued && (
-                <button
-                  type="button"
-                  className="composer-queued-remove"
-                  aria-label="Remove queued message"
-                  title="Remove queued message"
-                  onClick={() => onCancelQueued(i)}
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      <form
-        className={`composer${dragOver ? " drag-over" : ""}`}
-        onSubmit={submit}
-        onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
-      >
-        {(attachments.length > 0 || uploading > 0 || attachError || submitError) && (
-          <div className="composer-attachments" aria-label="Attachments">
-            {attachments.map((a) => (
-              <AttachmentChip
-                key={a.id}
-                attachment={a}
-                client={client}
-                onRemove={() => removeAttachment(a.id)}
-              />
+      <div className="composer-inner">
+        {queued && queued.length > 0 && (
+          <ul className="composer-queued" aria-label="Queued messages">
+            {queued.map((q, i) => (
+              <li key={i} className="composer-queued-chip" title={q}>
+                <span className="composer-queued-text">{q}</span>
+                {onCancelQueued && (
+                  <button
+                    type="button"
+                    className="composer-queued-remove"
+                    aria-label="Remove queued message"
+                    title="Remove queued message"
+                    onClick={() => onCancelQueued(i)}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </li>
             ))}
-            {Array.from({ length: uploading }).map((_, i) => (
-              <span key={`up_${i}`} className="attachment-chip attachment-uploading" title="Uploading…">
-                <Loader2 size={14} className="spin" />
-                <span className="attachment-name">Uploading…</span>
-              </span>
-            ))}
-            {attachError && (
-              <span className="attachment-error" role="alert">
-                {attachError}
-              </span>
-            )}
-            {submitError && (
-              <span className="attachment-error" role="alert">
-                {submitError}
-              </span>
-            )}
-          </div>
+          </ul>
         )}
-        <textarea
-          ref={textareaRef}
-          value={text}
-          onChange={(e) => {
-            draftRevision.current += 1;
-            setText(e.target.value);
-            clearHistoryCursor();
-          }}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          onCompositionStart={() => (composing.current = true)}
-          onCompositionEnd={() => (composing.current = false)}
-          placeholder={
-            interrupted
-              ? "Queue until you respond above…"
-              : streaming
-              ? "Steer… Enter to queue, ⌘/Ctrl+Enter to send now"
-              : `Message ${recipientName}…`
-          }
-          rows={1}
-        />
-        <div className="composer-footer">
-          <div className="composer-tools">
-            <button
-              type="button"
-              className="composer-attach"
-              title="Attach files"
-              aria-label="Attach files"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Plus size={18} />
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept={ATTACHMENT_ACCEPT}
-              style={{ display: "none" }}
+        <form
+          onSubmit={submit}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+        >
+          <InputGroup
+            className={cn(
+              "composer-group flex-col items-stretch rounded-2xl border-border/80 bg-card shadow-xs dark:bg-card",
+              // Override InputGroup's has-disabled dim so a disabled Send button doesn't fade the card.
+              "has-disabled:[&:not(:has([popover]_:disabled))]:bg-card has-disabled:[&:not(:has([popover]_:disabled))]:opacity-100 dark:has-disabled:[&:not(:has([popover]_:disabled))]:bg-card",
+              dragOver && "border-primary bg-accent/30 ring-2 ring-primary/30",
+            )}
+          >
+            {header && (
+              <InputGroupAddon
+                align="block-start"
+                className="cursor-default border-b border-border/60 px-3.5 py-2"
+              >
+                {header}
+              </InputGroupAddon>
+            )}
+
+            {(attachments.length > 0 || uploading > 0 || attachError || submitError) && (
+              <div className="flex flex-col gap-1.5 px-3 pt-2.5" aria-label="Attachments">
+                {(attachments.length > 0 || uploading > 0) && (
+                  <AttachmentGroup className="gap-2 py-0">
+                    {attachments.map((a) => (
+                      <AttachmentChip
+                        key={a.id}
+                        attachment={a}
+                        client={client}
+                        onRemove={() => removeAttachment(a.id)}
+                      />
+                    ))}
+                    {Array.from({ length: uploading }).map((_, i) => (
+                      <Attachment key={`up_${i}`} size="xs" state="uploading" className="min-w-0">
+                        <AttachmentMedia variant="icon">
+                          <Loader2 className="size-3.5 animate-spin" />
+                        </AttachmentMedia>
+                        <AttachmentContent>
+                          <AttachmentTitle>Uploading…</AttachmentTitle>
+                        </AttachmentContent>
+                      </Attachment>
+                    ))}
+                  </AttachmentGroup>
+                )}
+                {attachError && (
+                  <span className="attachment-error" role="alert">
+                    {attachError}
+                  </span>
+                )}
+                {submitError && (
+                  <span className="attachment-error" role="alert">
+                    {submitError}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <InputGroupTextarea
+              ref={textareaRef}
+              value={text}
               onChange={(e) => {
-                const files = Array.from(e.target.files ?? []);
-                if (files.length > 0) void addFiles(files);
-                // Browsers suppress change when the same file remains selected.
-                e.target.value = "";
+                draftRevision.current += 1;
+                setText(e.target.value);
+                clearHistoryCursor();
               }}
+              onKeyDown={onKeyDown}
+              onPaste={onPaste}
+              onCompositionStart={() => (composing.current = true)}
+              onCompositionEnd={() => (composing.current = false)}
+              placeholder={
+                interrupted
+                  ? "Queue until you respond above…"
+                  : streaming
+                    ? "Steer… Enter to queue, ⌘/Ctrl+Enter to send now"
+                    : `Message ${recipientName}…`
+              }
+              rows={1}
+              className="min-h-10 max-h-44 px-3.5 pt-2.5 pb-1 text-base leading-relaxed md:text-sm"
             />
 
-            {pinnedModel ? (
-              <span className="composer-model-pinned" title={`Set by ${pinnedModel.setBy}`}>
-                {pinnedModelLabel(pinnedModel.id, models)}
-              </span>
-            ) : (
-              <ModelCombobox
-                models={models.models}
-                providerLabels={models.providerLabels}
-                value={model}
-                onChange={setModel}
-                favorites={favoriteModels}
-                onOpenModelSettings={onOpenModelSettings}
-                formatModelLabel={(option) => shortModelName(option.displayName)}
-              />
-            )}
-
-          </div>
-
-          <div className="composer-actions">
-            {streaming && onStop && (
-              <button
-                type="button"
-                className="composer-send composer-stop"
-                onClick={onStop}
-                aria-label="Stop generating"
-                title="Stop generating"
-              >
-                <Square size={16} />
-              </button>
-            )}
-            <button
-              type="submit"
-              className="composer-send"
-              disabled={sendDisabled}
-              aria-label={streaming || interrupted ? "Queue message" : "Send message"}
-              title={
-                interrupted
-                  ? "Queue until you respond above"
-                  : streaming
-                    ? "Queue for next turn (⌘/Ctrl+Enter to send now)"
-                    : "Send"
-              }
+            <InputGroupAddon
+              align="block-end"
+              className="cursor-default justify-between gap-2 px-2.5 pt-1 pb-2"
             >
-              <SendHorizontal size={18} />
-            </button>
-          </div>
-        </div>
-      </form>
+              <div className="composer-tools">
+                <InputGroupButton
+                  size="icon-sm"
+                  variant="ghost"
+                  className="rounded-lg text-muted-foreground hover:text-foreground"
+                  title="Attach files"
+                  aria-label="Attach files"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Plus className="size-4" />
+                </InputGroupButton>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept={ATTACHMENT_ACCEPT}
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    if (files.length > 0) void addFiles(files);
+                    // Browsers suppress change when the same file remains selected.
+                    e.target.value = "";
+                  }}
+                />
+
+                {pinnedModel ? (
+                  <span
+                    className="composer-model-pinned"
+                    title={`Set by ${pinnedModel.setBy}`}
+                  >
+                    {pinnedModelLabel(pinnedModel.id, models)}
+                  </span>
+                ) : (
+                  <ModelCombobox
+                    models={models.models}
+                    providerLabels={models.providerLabels}
+                    value={model}
+                    onChange={setModel}
+                    favorites={favoriteModels}
+                    onOpenModelSettings={onOpenModelSettings}
+                    formatModelLabel={(option) => shortModelName(option.displayName)}
+                    formatTriggerLabel={(option) => compactTriggerModelName(option.displayName)}
+                  />
+                )}
+              </div>
+
+              <div className="composer-actions">
+                {streaming && onStop && (
+                  <InputGroupButton
+                    size="icon-sm"
+                    variant="secondary"
+                    className="rounded-lg text-foreground"
+                    onClick={onStop}
+                    aria-label="Stop generating"
+                    title="Stop generating"
+                  >
+                    <Square className="size-3.5 fill-current" />
+                  </InputGroupButton>
+                )}
+                <InputGroupButton
+                  type="submit"
+                  size="icon-sm"
+                  variant={sendDisabled ? "secondary" : "default"}
+                  disabled={sendDisabled}
+                  className={cn(
+                    "rounded-lg transition-colors",
+                    sendDisabled && "text-muted-foreground opacity-70",
+                  )}
+                  aria-label={streaming || interrupted ? "Queue message" : "Send message"}
+                  title={
+                    interrupted
+                      ? "Queue until you respond above"
+                      : streaming
+                        ? "Queue for next turn (⌘/Ctrl+Enter to send now)"
+                        : "Send"
+                  }
+                >
+                  <ArrowUp className="size-4" />
+                </InputGroupButton>
+              </div>
+            </InputGroupAddon>
+          </InputGroup>
+        </form>
+      </div>
     </div>
   );
 }
 
+// Strips the redundant vendor word from the compact trigger while keeping regional
+// prefixes (e.g. "US", "Global") so inference profiles stay distinguishable.
+const VENDOR_PREFIX = /\b(?:Anthropic|OpenAI|Google|Amazon|Meta|Mistral|Cohere|DeepSeek)\s+/i;
+
 function shortModelName(displayName: string): string {
   const paren = displayName.indexOf(" (");
   return paren === -1 ? displayName : displayName.slice(0, paren);
+}
+
+function compactTriggerModelName(displayName: string): string {
+  const base = shortModelName(displayName);
+  const trimmed = base.replace(VENDOR_PREFIX, "");
+  return trimmed || base;
 }
 
 function sameAttachments(left: AttachmentMeta[], right: AttachmentMeta[]): boolean {
@@ -433,23 +510,33 @@ function AttachmentChip({
   const isImage = isImageAttachmentType(attachment.mediaType);
   const src = useAttachmentSrc(`attachment://${attachment.id}`, client);
   return (
-    <span className="attachment-chip" title={attachment.filename}>
-      {isImage && src ? (
-        <img className="attachment-thumb" src={src} alt={attachment.filename} />
-      ) : (
-        <FileText size={14} className="attachment-icon" />
-      )}
-      <span className="attachment-name">{attachment.filename}</span>
-      <button
-        type="button"
-        className="attachment-remove"
-        aria-label={`Remove ${attachment.filename}`}
-        title="Remove"
-        onClick={onRemove}
-      >
-        <X size={12} />
-      </button>
-    </span>
+    <Attachment
+      size="xs"
+      state="done"
+      className="min-w-0 max-w-52 bg-secondary/70"
+      title={attachment.filename}
+    >
+      <AttachmentMedia variant={isImage && src ? "image" : "icon"}>
+        {isImage && src ? (
+          <img src={src} alt={attachment.filename} />
+        ) : (
+          <FileText />
+        )}
+      </AttachmentMedia>
+      <AttachmentContent>
+        <AttachmentTitle>{attachment.filename}</AttachmentTitle>
+      </AttachmentContent>
+      <AttachmentActions>
+        <AttachmentAction
+          type="button"
+          aria-label={`Remove ${attachment.filename}`}
+          title="Remove"
+          onClick={onRemove}
+        >
+          <X />
+        </AttachmentAction>
+      </AttachmentActions>
+    </Attachment>
   );
 }
 
@@ -457,4 +544,3 @@ export function pinnedModelLabel(modelId: string, models: ModelsInfo): string {
   const known = models.models.find((option) => option.id === modelId);
   return known ? shortModelName(known.displayName) : modelId;
 }
-

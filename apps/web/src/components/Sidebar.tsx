@@ -592,21 +592,13 @@ export function Sidebar({
   return (
     <div className="sidebar">
       <div className="sidebar-header">
-        <button
-          type="button"
-          className="new-chat"
-          onClick={() =>
-            void onNewChat(filter.startsWith("folder:") ? filter.slice("folder:".length) : undefined)
-          }
-        >
-          <Plus size={16} /> New
-        </button>
         <div className="sidebar-search-wrap">
-          <Search size={16} className="sidebar-search-icon" />
+          <Search size={15} className="sidebar-search-icon" />
           <input
             ref={listNavigation.searchInputRef}
             className="sidebar-search"
-            placeholder="Search conversations..."
+            placeholder="Search…"
+            aria-label="Search conversations"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
           />
@@ -623,6 +615,16 @@ export function Sidebar({
             </button>
           ) : null}
         </div>
+        <button
+          type="button"
+          className="new-chat"
+          onClick={() =>
+            void onNewChat(filter.startsWith("folder:") ? filter.slice("folder:".length) : undefined)
+          }
+        >
+          <Plus size={15} />
+          <span>New</span>
+        </button>
       </div>
 
       <div className="sidebar-filter">

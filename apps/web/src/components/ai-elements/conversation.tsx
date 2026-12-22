@@ -1,41 +1,79 @@
-// Derived from Vercel AI Elements and modified for Pizza Bot OSS.
+// Derived from shadcn AI Elements (Chat / MessageScroller) and modified for Pizza Bot OSS.
 "use client";
 
 import { Button } from "@/components/ui/button";
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+  useMessageScroller,
+  useMessageScrollerScrollable,
+} from "@/components/ui/message-scroller";
 import { cn } from "@/lib/utils";
 import type { UIMessage } from "ai";
-import { ArrowDownIcon, DownloadIcon } from "lucide-react";
+import { DownloadIcon } from "lucide-react";
 import type { ComponentProps } from "react";
-import { useCallback } from "react";
-import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
+import { useCallback, useState } from "react";
 
-export type ConversationProps = ComponentProps<typeof StickToBottom>;
+export type ConversationProps = ComponentProps<typeof MessageScroller> & {
+  /** `"smooth"` (default) opens at the latest message; `false` skips initial auto-scroll (e.g. search jumps). */
+  initial?: "smooth" | "instant" | false;
+  resize?: "smooth" | "instant";
+};
 
-export const Conversation = ({ className, ...props }: ConversationProps) => (
-  <StickToBottom
-    className={cn("relative flex-1 overflow-y-hidden", className)}
-    initial="smooth"
-    resize="smooth"
-    role="log"
-    {...props}
-  />
-);
+export const Conversation = ({
+  className,
+  initial = "smooth",
+  resize: _resize,
+  children,
+  ...props
+}: ConversationProps) => {
+  // Freeze at mount so clearing a searchTarget never flips "start" -> "end" and overrides scrollIntoView.
+  const [defaultPosition] = useState<"start" | "end">(
+    initial === false ? "start" : "end"
+  );
+
+  return (
+    <MessageScrollerProvider autoScroll defaultScrollPosition={defaultPosition}>
+      <MessageScroller
+        className={cn("relative flex-1 overflow-y-hidden", className)}
+        role="log"
+        {...props}
+      >
+        {children}
+      </MessageScroller>
+    </MessageScrollerProvider>
+  );
+};
 
 export type ConversationContentProps = ComponentProps<
-  typeof StickToBottom.Content
->;
+  typeof MessageScrollerContent
+> & {
+  scrollClassName?: string;
+};
 
 export const ConversationContent = ({
   className,
   scrollClassName,
   ...props
 }: ConversationContentProps) => (
-  <StickToBottom.Content
-    scrollClassName={cn("conversation-scroll", scrollClassName)}
-    className={cn("flex flex-col gap-8 p-4", className)}
-    {...props}
-  />
+  <MessageScrollerViewport
+    className={cn("conversation-scroll", scrollClassName)}
+  >
+    <MessageScrollerContent
+      className={cn(
+        "mx-auto w-full max-w-3xl gap-5 px-4 pt-5 pb-8 sm:px-6",
+        className
+      )}
+      {...props}
+    />
+  </MessageScrollerViewport>
 );
+
+export const ConversationItem = MessageScrollerItem;
 
 export type ConversationEmptyStateProps = ComponentProps<"div"> & {
   title?: string;
@@ -72,37 +110,28 @@ export const ConversationEmptyState = ({
   </div>
 );
 
-export type ConversationScrollButtonProps = ComponentProps<typeof Button>;
+export type ConversationScrollButtonProps = ComponentProps<
+  typeof MessageScrollerButton
+>;
 
 export const ConversationScrollButton = ({
   className,
   ...props
-}: ConversationScrollButtonProps) => {
-  const { isAtBottom, scrollToBottom } = useStickToBottomContext();
+}: ConversationScrollButtonProps) => (
+  <MessageScrollerButton
+    aria-label="Scroll to latest message"
+    className={cn(
+      "rounded-full border bg-card/90 shadow-md backdrop-blur-sm hover:bg-muted",
+      className
+    )}
+    direction="end"
+    size="icon-sm"
+    variant="outline"
+    {...props}
+  />
+);
 
-  const handleScrollToBottom = useCallback(() => {
-    scrollToBottom();
-  }, [scrollToBottom]);
-
-  return (
-    !isAtBottom && (
-      <Button
-        className={cn(
-          "absolute bottom-4 left-[50%] translate-x-[-50%] rounded-full dark:bg-background dark:hover:bg-muted",
-          className
-        )}
-        aria-label="Scroll to latest message"
-        onClick={handleScrollToBottom}
-        size="icon"
-        type="button"
-        variant="outline"
-        {...props}
-      >
-        <ArrowDownIcon className="size-4" />
-      </Button>
-    )
-  );
-};
+export { useMessageScroller, useMessageScrollerScrollable };
 
 const getMessageText = (message: UIMessage): string =>
   message.parts
@@ -157,7 +186,7 @@ export const ConversationDownload = ({
   return (
     <Button
       className={cn(
-        "absolute top-4 right-4 rounded-full dark:bg-background dark:hover:bg-muted",
+        "absolute top-4 right-4 rounded-full bg-card/90 backdrop-blur-sm hover:bg-muted",
         className
       )}
       onClick={handleDownload}

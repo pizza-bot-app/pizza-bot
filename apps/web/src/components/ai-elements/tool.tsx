@@ -14,7 +14,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
-import { cn } from "@/lib/utils";
+import { cn, formatArgumentLabel } from "@/lib/utils";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import {
   CheckCircleIcon,
@@ -29,7 +29,7 @@ import { isValidElement } from "react";
 export type ToolProps = ComponentProps<typeof TraceCollapsible>;
 
 export const Tool = ({ className, ...props }: ToolProps) => (
-  <Trace className="not-prose mb-4">
+  <Trace className="not-prose">
     <TraceCollapsible className={className} {...props} />
   </Trace>
 );
@@ -88,6 +88,23 @@ export const getStatusBadge = (status: ToolPart["state"]) => (
   </Badge>
 );
 
+function formatToolDisplayName(rawName: string): string {
+  const segments = rawName
+    .split("__")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const effective =
+    segments.length >= 3 && segments[0]!.toLowerCase() === "mcp"
+      ? segments.slice(1)
+      : segments;
+  if (effective.length >= 2) {
+    const server = formatArgumentLabel(effective[0]!);
+    const action = formatArgumentLabel(effective.slice(1).join(" "));
+    return `${server} · ${action}`;
+  }
+  return formatArgumentLabel(rawName);
+}
+
 export const ToolHeader = ({
   className,
   title,
@@ -99,12 +116,13 @@ export const ToolHeader = ({
 }: ToolHeaderProps) => {
   const derivedName =
     type === "dynamic-tool" ? toolName : type.split("-").slice(1).join("-");
+  const displayName = title ?? formatToolDisplayName(derivedName);
 
   return (
     <TraceCollapsibleTrigger className={className} {...props}>
       <TraceLine status={traceStatus[state]}>
         <TraceIcon>{avatar ?? <WrenchIcon />}</TraceIcon>
-        <TraceTitle>{title ?? derivedName}</TraceTitle>
+        <TraceTitle title={derivedName}>{displayName}</TraceTitle>
         <TraceDescription>{statusLabels[state]}</TraceDescription>
       </TraceLine>
     </TraceCollapsibleTrigger>

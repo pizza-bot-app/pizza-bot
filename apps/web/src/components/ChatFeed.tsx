@@ -6,7 +6,7 @@ import {
   useState,
   type PointerEventHandler,
 } from "react";
-import { ExternalLink, Forward, MessageCircle } from "lucide-react";
+import { ExternalLink, FileText, Forward, MessageCircle } from "lucide-react";
 import {
   DISMISSED_ANSWER,
   isForkableTurn,
@@ -22,9 +22,26 @@ import {
   Conversation,
   ConversationContent,
   ConversationEmptyState,
+  ConversationItem,
   ConversationScrollButton,
+  useMessageScroller,
 } from "@/components/ai-elements/conversation";
-import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import {
+  Message,
+  MessageAction,
+  MessageActions,
+  MessageContent,
+  MessageFooter,
+  MessageHeader,
+  MessageResponse,
+} from "@/components/ai-elements/message";
+import {
+  Attachment,
+  AttachmentContent,
+  AttachmentMedia,
+  AttachmentTitle,
+  AttachmentTrigger,
+} from "@/components/ui/attachment";
 import {
   Reasoning,
   ReasoningContent,
@@ -109,14 +126,165 @@ export function ChatFeed({
     else searchTargetsRef.current.delete(messageId);
   }, []);
 
+  return (
+    <Conversation
+      className="h-full"
+      data-hotkey-zone="chat"
+      initial={searchTarget ? false : "smooth"}
+      onPointerDown={onSurfacePointerDown}
+      tabIndex={-1}
+    >
+      <SearchTargetScroller
+        messages={messages}
+        searchTarget={searchTarget}
+        searchTargetsRef={searchTargetsRef}
+        onSearchTargetHandled={onSearchTargetHandled}
+      />
+      <ConversationContent>
+        {messages.length === 0 ? (
+          <ConversationEmptyState
+            icon={<MessageCircle size={48} strokeWidth={1} />}
+            title="Ask Pizza Bot something"
+            description="Type a message below to start the conversation"
+          />
+        ) : (
+          messages.map((m, index) => {
+            const rawIndex = rawIndexOf(m.id);
+            const prev = messages[index - 1];
+            const next = messages[index + 1];
+            const showAuthor = m.role === "assistant" && prev?.role !== "assistant";
+            const isEndOfAssistantGroup = m.role !== "assistant" || next?.role !== "assistant";
+            const hasSubstantiveContent = m.parts.some(
+              (p) => (p.type === "text" && p.text.trim().length > 0) || p.type === "file",
+            );
+            const showFork =
+              onFork &&
+              rawIndex !== null &&
+              isForkableTurn(m) &&
+              (m.role === "user" || hasSubstantiveContent || isEndOfAssistantGroup);
+            const partViews = m.parts.map((part, i) => (
+              <PartErrorBoundary key={i}>
+                <PartView
+                  part={part}
+                  literalHtml={m.role === "user"}
+                  client={client}
+                  onDecision={onDecision}
+                  searchTargetMessageId={searchTarget?.messageId}
+                  registerSearchTarget={registerSearchTarget}
+                />
+              </PartErrorBoundary>
+            ));
+            const folded = foldCheckInPrompts && m.role === "user";
+            return (
+              <ConversationItem
+                key={m.id}
+                messageId={m.sourceMessageId ?? m.id}
+                className={
+                  m.role === "assistant" && prev?.role === "assistant"
+                    ? "[content-visibility:visible] -mt-3"
+                    : "[content-visibility:visible]"
+                }
+              >
+                <Message
+                  from={m.role}
+                  ref={
+                    m.sourceMessageId
+                      ? (element) => registerSearchTarget(m.sourceMessageId!, element)
+                      : undefined
+                  }
+                >
+                  {showAuthor && (
+                    <MessageHeader className="gap-2 px-0">
+                      <Avatar
+                        label={assistantName}
+                        {...(assistantAvatar ? { avatar: assistantAvatar } : {})}
+                        size={20}
+                      />
+                      <span className="message-author-name">{assistantName}</span>
+                    </MessageHeader>
+                  )}
+                  <MessageContent>
+                    {folded ? (
+                      <details className="work-prompt">
+                        <summary>Check-in prompt</summary>
+                        {partViews}
+                      </details>
+                    ) : (
+                      partViews
+                    )}
+                  </MessageContent>
+                  {showFork && (
+                    <MessageFooter className="px-0 pt-0.5">
+                      <MessageActions className="fork-actions">
+                        <MessageAction
+                          className="fork-btn"
+                          size="icon-xs"
+                          variant="ghost"
+                          tooltip="Forward conversation from here"
+                          label="Forward conversation from here"
+                          onClick={() => onFork(rawIndex)}
+                        >
+                          <Forward className="size-3.5" />
+                        </MessageAction>
+                      </MessageActions>
+                    </MessageFooter>
+                  )}
+                </Message>
+              </ConversationItem>
+            );
+          })
+        )}
+      </ConversationContent>
+      <ConversationScrollButton />
+    </Conversation>
+  );
+}
+
+function findContainingItemId(
+  messages: UIMessageLike[],
+  targetMessageId: string,
+): string | undefined {
+  for (const m of messages) {
+    if (m.sourceMessageId === targetMessageId) return m.sourceMessageId;
+    if (
+      m.parts.some(
+        (p) => "resultMessageId" in p && p.resultMessageId === targetMessageId,
+      )
+    ) {
+      return m.sourceMessageId ?? m.id;
+    }
+  }
+  return undefined;
+}
+
+function SearchTargetScroller({
+  messages,
+  searchTarget,
+  searchTargetsRef,
+  onSearchTargetHandled,
+}: {
+  messages: UIMessageLike[];
+  searchTarget?: { messageId: string; token: number };
+  searchTargetsRef: React.RefObject<Map<string, HTMLElement>>;
+  onSearchTargetHandled?: (token: number) => void;
+}) {
+  const { scrollToMessage } = useMessageScroller();
+
   useEffect(() => {
     if (!searchTarget) return;
     const element = searchTargetsRef.current.get(searchTarget.messageId);
     if (!element) return;
+    const itemId = findContainingItemId(messages, searchTarget.messageId);
     let scrollFrame = 0;
     const layoutFrame = window.requestAnimationFrame(() => {
       scrollFrame = window.requestAnimationFrame(() => {
-        element.scrollIntoView({ behavior: "smooth", block: "center" });
+        // Scroll via MessageScroller so its auto-scroll disengages cleanly on same-thread jumps.
+        const scrolled =
+          itemId !== undefined &&
+          scrollToMessage(itemId, { align: "center", behavior: "auto" });
+        if (!scrolled || itemId !== searchTarget.messageId) {
+          element.scrollIntoView({ behavior: "auto", block: "center" });
+        }
         element.classList.remove("search-target-active");
         void element.offsetWidth;
         element.classList.add("search-target-active");
@@ -132,84 +300,9 @@ export function ChatFeed({
       window.cancelAnimationFrame(layoutFrame);
       window.cancelAnimationFrame(scrollFrame);
     };
-  }, [messages, onSearchTargetHandled, searchTarget]);
+  }, [messages, onSearchTargetHandled, scrollToMessage, searchTarget, searchTargetsRef]);
 
-  return (
-    <Conversation
-      className="h-full"
-      data-hotkey-zone="chat"
-      initial={searchTarget ? false : "smooth"}
-      onPointerDown={onSurfacePointerDown}
-      tabIndex={-1}
-    >
-      <ConversationContent>
-        {messages.length === 0 ? (
-          <ConversationEmptyState
-            icon={<MessageCircle size={48} strokeWidth={1} />}
-            title="Ask Pizza Bot something"
-            description="Type a message below to start the conversation"
-          />
-        ) : (
-          messages.map((m) => {
-            const rawIndex = rawIndexOf(m.id);
-            const partViews = m.parts.map((part, i) => (
-              <PartErrorBoundary key={i}>
-                <PartView
-                  part={part}
-                  literalHtml={m.role === "user"}
-                  client={client}
-                  onDecision={onDecision}
-                  searchTargetMessageId={searchTarget?.messageId}
-                  registerSearchTarget={registerSearchTarget}
-                />
-              </PartErrorBoundary>
-            ));
-            const folded = foldCheckInPrompts && m.role === "user";
-            return (
-              <Message
-                from={m.role}
-                key={m.id}
-                ref={
-                  m.sourceMessageId
-                    ? (element) => registerSearchTarget(m.sourceMessageId!, element)
-                    : undefined
-                }
-              >
-                {m.role === "assistant" && (
-                  <div className="message-author">
-                    <Avatar label={assistantName} {...(assistantAvatar ? { avatar: assistantAvatar } : {})} size={22} />
-                    <span className="message-author-name">{assistantName}</span>
-                  </div>
-                )}
-                <MessageContent>
-                  {folded ? (
-                    <details className="work-prompt">
-                      <summary>Check-in prompt</summary>
-                      {partViews}
-                    </details>
-                  ) : (
-                    partViews
-                  )}
-                  {onFork && rawIndex !== null && isForkableTurn(m) && (
-                    <button
-                      type="button"
-                      className="fork-btn"
-                      title="Forward conversation from here"
-                      aria-label="Forward conversation from here"
-                      onClick={() => onFork(rawIndex)}
-                    >
-                      <Forward size={14} />
-                    </button>
-                  )}
-                </MessageContent>
-              </Message>
-            );
-          })
-        )}
-      </ConversationContent>
-      <ConversationScrollButton />
-    </Conversation>
-  );
+  return null;
 }
 
 function PartView({
@@ -333,7 +426,18 @@ function AttachmentPart({
 }) {
   const src = useAttachmentSrc(part.url, client);
   const label = part.filename ?? "attachment";
-  if (!src) return <span className="feed-attachment feed-attachment-file">{label}</span>;
+  if (!src) {
+    return (
+      <Attachment size="sm" state="idle" className="min-w-0 max-w-xs">
+        <AttachmentMedia variant="icon">
+          <FileText />
+        </AttachmentMedia>
+        <AttachmentContent>
+          <AttachmentTitle>{label}</AttachmentTitle>
+        </AttachmentContent>
+      </Attachment>
+    );
+  }
   if (part.mediaType.startsWith("image/")) {
     return (
       <a href={src} target="_blank" rel="noreferrer" className="feed-attachment feed-attachment-image">
@@ -342,15 +446,17 @@ function AttachmentPart({
     );
   }
   return (
-    <a
-      href={src}
-      download={label}
-      target="_blank"
-      rel="noreferrer"
-      className="feed-attachment feed-attachment-file"
-    >
-      {label}
-    </a>
+    <Attachment size="sm" state="done" className="min-w-0 max-w-xs">
+      <AttachmentMedia variant="icon">
+        <FileText />
+      </AttachmentMedia>
+      <AttachmentContent>
+        <AttachmentTitle>{label}</AttachmentTitle>
+      </AttachmentContent>
+      <AttachmentTrigger asChild>
+        <a href={src} download={label} target="_blank" rel="noreferrer" aria-label={`Download ${label}`} />
+      </AttachmentTrigger>
+    </Attachment>
   );
 }
 

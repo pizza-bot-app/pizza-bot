@@ -4,6 +4,7 @@ import {
   isMaxToolCalls,
   MAX_PROMPT_ADDENDUM_LENGTH,
   isPromptAddendum,
+  isThemePalette,
   isThemePreference,
 } from "./settings.js";
 
@@ -17,6 +18,23 @@ describe("isThemePreference", () => {
   it("rejects anything else", () => {
     expect(isThemePreference("neon")).toBe(false);
     expect(isThemePreference(undefined)).toBe(false);
+  });
+});
+
+describe("isThemePalette", () => {
+  it("accepts the curated palettes and 6-digit hex colors", () => {
+    for (const preset of ["golden", "parlor", "tomato", "sage", "cobalt", "neutral"]) {
+      expect(isThemePalette(preset)).toBe(true);
+    }
+    expect(isThemePalette("#e8741e")).toBe(true);
+    expect(isThemePalette("#A1B2C3")).toBe(true);
+  });
+
+  it("rejects anything else", () => {
+    expect(isThemePalette("neon")).toBe(false);
+    expect(isThemePalette("#fff")).toBe(false);
+    expect(isThemePalette("#gggggg")).toBe(false);
+    expect(isThemePalette(undefined)).toBe(false);
   });
 });
 
@@ -56,6 +74,10 @@ describe("DEFAULT_SETTINGS", () => {
 
   it("defaults memories on", () => {
     expect(DEFAULT_SETTINGS.enableMemories).toBe(true);
+  });
+
+  it("defaults the palette to golden", () => {
+    expect(DEFAULT_SETTINGS.palette).toBe("golden");
   });
 
   it("defaults the orchestrator and subagent tool-call limits", () => {

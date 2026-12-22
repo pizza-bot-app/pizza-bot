@@ -1,8 +1,8 @@
-// Derived from Vercel AI Elements and modified for Pizza Bot OSS.
+// Derived from shadcn AI Elements (Confirmation on Item) and modified for Pizza Bot OSS.
 "use client";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Item, ItemActions, ItemTitle } from "@/components/ui/item";
 import { cn } from "@/lib/utils";
 import type { ToolUIPart } from "ai";
 import type { ComponentProps, ReactNode } from "react";
@@ -17,11 +17,6 @@ type ToolUIPartApproval =
   | {
       id: string;
       approved: boolean;
-      reason?: string;
-    }
-  | {
-      id: string;
-      approved: true;
       reason?: string;
     }
   | {
@@ -55,7 +50,7 @@ const useConfirmation = () => {
   return context;
 };
 
-export type ConfirmationProps = ComponentProps<typeof Alert> & {
+export type ConfirmationProps = ComponentProps<typeof Item> & {
   approval?: ToolUIPartApproval;
   state: ToolUIPart["state"];
 };
@@ -74,18 +69,28 @@ export const Confirmation = ({
 
   return (
     <ConfirmationContext.Provider value={contextValue}>
-      <Alert className={cn("flex flex-col gap-2", className)} {...props} />
+      <Item
+        variant="outline"
+        className={cn(
+          "flex-col items-stretch gap-3 rounded-xl bg-card p-4 shadow-xs",
+          className
+        )}
+        {...props}
+      />
     </ConfirmationContext.Provider>
   );
 };
 
-export type ConfirmationTitleProps = ComponentProps<typeof AlertDescription>;
+export type ConfirmationTitleProps = ComponentProps<typeof ItemTitle>;
 
 export const ConfirmationTitle = ({
   className,
   ...props
 }: ConfirmationTitleProps) => (
-  <AlertDescription className={cn("inline", className)} {...props} />
+  <ItemTitle
+    className={cn("line-clamp-none text-sm font-medium", className)}
+    {...props}
+  />
 );
 
 export interface ConfirmationRequestProps {
@@ -144,7 +149,7 @@ export const ConfirmationRejected = ({
   return children;
 };
 
-export type ConfirmationActionsProps = ComponentProps<"div">;
+export type ConfirmationActionsProps = ComponentProps<typeof ItemActions>;
 
 export const ConfirmationActions = ({
   className,
@@ -157,15 +162,12 @@ export const ConfirmationActions = ({
   }
 
   return (
-    <div
-      className={cn("flex items-center justify-end gap-2 self-end", className)}
-      {...props}
-    />
+    <ItemActions className={cn("justify-end self-end", className)} {...props} />
   );
 };
 
 export type ConfirmationActionProps = ComponentProps<typeof Button>;
 
 export const ConfirmationAction = (props: ConfirmationActionProps) => (
-  <Button className="h-8 px-3 text-sm" type="button" {...props} />
+  <Button size="sm" type="button" {...props} />
 );

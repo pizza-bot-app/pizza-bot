@@ -116,12 +116,17 @@ export function ChatPane({
     [beforeFirstSend, messages.length, send],
   );
   const recipientEditable = messages.length === 0 && recipient?.onChange !== undefined;
+  const headerRecipient =
+    recipient && !recipientEditable && agent
+      ? { name: agent.name, ...(agent.avatar ? { avatar: agent.avatar } : {}) }
+      : undefined;
 
   const headerTitle = title ?? agent?.name ?? "New Pizza Bot Conversation";
   return (
     <div className="chat-pane-inner" data-testid={`pane-${threadId}`}>
       <ChatHeader
         title={headerTitle}
+        {...(headerRecipient ? { recipient: headerRecipient } : {})}
         onRename={onRename}
         onBack={onBack}
         actions={headerActions}
@@ -166,14 +171,6 @@ export function ChatPane({
         />
       ) : (
         <>
-      {recipient && (
-        <RecipientField
-          name={agent?.name ?? "Pizza Bot"}
-          {...(recipientEditable && recipient.options
-            ? { options: recipient.options, value: recipient.value, onChange: recipient.onChange }
-            : {})}
-        />
-      )}
       <Composer
         threadId={threadId}
         streaming={status === "streaming"}
@@ -193,6 +190,19 @@ export function ChatPane({
         prefillToken={prefillToken}
         composerRef={composerRef}
         history={history}
+        {...(recipient && recipientEditable && recipient.options
+          ? {
+              header: (
+                <RecipientField
+                  name={agent?.name ?? "Pizza Bot"}
+                  {...(agent?.avatar ? { avatar: agent.avatar } : {})}
+                  options={recipient.options}
+                  value={recipient.value}
+                  onChange={recipient.onChange}
+                />
+              ),
+            }
+          : {})}
         {...(agent ? { recipientName: agent.name } : {})}
         {...(agent?.model ? { pinnedModel: { id: agent.model, setBy: agent.name } } : {})}
       />
