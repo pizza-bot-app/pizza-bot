@@ -31,6 +31,7 @@ import { Client } from "@langchain/langgraph-sdk";
 import { StreamOrchestrator } from "@langchain/langgraph-sdk/ui";
 import { ApiClient, errorMessage } from "./api-client.js";
 import { ownedClient, resolveApiBase, resolveApiHeaders } from "./api-config.js";
+import { CUT_OFF_RUN_MESSAGE, isLostRun, readCutOff, type LostRun } from "./lost-run.js";
 
 // Controllers live outside React so background threads continue while only the
 // active pane is mounted.
@@ -100,6 +101,7 @@ interface ThreadEntry {
   // HITL resumes require one decision per gated call in the current interrupt.
   pendingInterruptActions?: InterruptAction[];
   tasks: TaskDelegations;
+  lostRun?: LostRun;
   lastAccessed: number;
 }
 
@@ -317,6 +319,10 @@ export class ProtocolStreamStore {
           ent.tasks = next;
           this.recompute(threadId);
         },
+        onError: (error, run) => {
+          const ent = this.entries.get(threadId);
+          if (ent && isLostRun(error, run)) ent.lostRun = { error };
+        },
         onRunEnd: ({ runId }) => this.runEnded(threadId, runId),
       },
       {
@@ -355,6 +361,7 @@ export class ProtocolStreamStore {
     if (runId === undefined || runId === ent.streamingRunId) ent.streamingRunId = undefined;
     this.activeRunThreads.delete(threadId);
     this.recompute(threadId);
+    if (ent.lostRun && ent.lostRun.cutOff === undefined) void this.reloadLostRun(threadId, ent, ent.lostRun);
     if (completedLocalRun) {
       for (const listener of this.runCompletionListeners) listener(threadId);
     }
@@ -362,6 +369,14 @@ export class ProtocolStreamStore {
     this.disposeIdleController(threadId);
     this.evictInactiveControllers();
     this.pumpRunQueue();
+  }
+
+  private async reloadLostRun(threadId: string, e: ThreadEntry, lost: LostRun): Promise<void> {
+    lost.cutOff = await readCutOff(e.orchestrator, threadId);
+    if (this.entries.get(threadId) !== e) return;
+    this.recompute(threadId);
+    // Its subscriber may have unmounted while the read held the controller.
+    this.disposeIdleController(threadId);
   }
 
   disposeThread(threadId: string): void {
@@ -417,6 +432,7 @@ export class ProtocolStreamStore {
       !entry.hydrationPromise &&
       !entry.cancelling &&
       entry.respondsInFlight === 0 &&
+      !(entry.lostRun && entry.lostRun.cutOff === undefined) &&
       // Input queued behind an approval cannot drain until the interrupt clears, so it can be parked.
       (entry.queued.length === 0 || status === "interrupted") &&
       (this.listeners.get(threadId)?.size ?? 0) === 0 &&
@@ -449,7 +465,8 @@ export class ProtocolStreamStore {
     });
 
     const isLoading = o.isLoading;
-    const streamError = o.streamError;
+    const lost = e.lostRun !== undefined && e.lostRun.error === o.streamError ? e.lostRun : undefined;
+    const streamError = !lost ? o.streamError : lost.cutOff ? new Error(CUT_OFF_RUN_MESSAGE) : undefined;
     const hydrationError = e.hydrationStatus === "error" ? e.hydrationError : undefined;
     const status: StreamStatus =
       hydrationError !== undefined || streamError !== undefined

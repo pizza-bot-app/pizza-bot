@@ -1,0 +1,30 @@
+/** Recovery for a run the server no longer holds: it restarted, or dropped the ended run's buffer. */
+
+/** The orchestrator's pending error for a lost run; `cutOff` is unset until the thread is read again. */
+export interface LostRun {
+  error: unknown;
+  cutOff?: boolean;
+}
+
+export const CUT_OFF_RUN_MESSAGE = "This run was cut off before it finished. The server may have restarted.";
+
+/** Only a run the server created can be lost; a 404 without one is a failed submit. */
+export function isLostRun(error: unknown, run: { run_id?: string } | undefined): boolean {
+  return run?.run_id !== undefined && (error as { status?: unknown } | null)?.status === 404;
+}
+
+/** Reads the thread again and reports whether its checkpoint still has work left. */
+export async function readCutOff(
+  orchestrator: {
+    hydrate(threadId: string): Promise<unknown> | void;
+    readonly historyData: { data?: unknown; error?: unknown };
+    readonly interrupts: readonly unknown[];
+  },
+  threadId: string,
+): Promise<boolean> {
+  await orchestrator.hydrate(threadId);
+  const { data, error } = orchestrator.historyData;
+  if (error !== undefined && error !== null) return true;
+  const head = (data as Array<{ next?: unknown[] }> | null | undefined)?.[0];
+  return (head?.next?.length ?? 0) > 0 && orchestrator.interrupts.length === 0;
+}

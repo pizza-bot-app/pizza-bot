@@ -6,6 +6,9 @@ interface FakeOrchestrator {
   respondPromise?: Promise<void>;
   responds: Array<{ value: unknown; interruptId?: string }>;
   isLoading: boolean;
+  interrupts: unknown[];
+  historyData: { data?: unknown };
+  loseRun: () => void;
   task: (data: unknown, namespace?: string[]) => void;
   notify: () => void;
 }
@@ -37,12 +40,14 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
     isLoading = false;
     interrupts = [{ id: "int-1", value: { type: "graph.human" } }];
     values = {};
-    streamError = undefined;
+    streamError: unknown = undefined;
     historyData = {};
     constructor(
       readonly options: {
         scopedSubagents?: boolean;
         onTaskEvent?: (data: unknown, meta: { namespace?: string[] }) => void;
+        onError?: (error: unknown, run?: { run_id: string }) => void;
+        onRunEnd?: () => void;
       },
     ) {
       controllers.push(this as unknown as FakeOrchestrator);
@@ -62,6 +67,12 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
       this.responds.push({ value, interruptId: opts?.interruptId });
       await this.respondPromise;
     }
+    loseRun() {
+      this.streamError = Object.assign(new Error('HTTP 404: {"error":"not_found"}'), { status: 404 });
+      this.options.onError?.(this.streamError, { run_id: "r1" });
+      this.options.onRunEnd?.();
+      this.notify();
+    }
     task(data: unknown, namespace: string[] = []) {
       this.options.onTaskEvent?.(data, { namespace });
     }
@@ -73,6 +84,7 @@ vi.mock("@langchain/langgraph-sdk/ui", () => {
 });
 
 const { GraphRunStore } = await import("./graph-run-store.js");
+const { CUT_OFF_RUN_MESSAGE } = await import("./lost-run.js");
 const { taskFramesFromHistory } = await import("@/projection");
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -138,6 +150,21 @@ describe("GraphRunStore", () => {
     send();
     await answer;
     expect(watches[0]!.aborted).toBe(false);
+  });
+
+  it.each([
+    ["cut off when its checkpoint has work left", ["draft"], { status: "error", errorText: CUT_OFF_RUN_MESSAGE }],
+    ["finished when its checkpoint has none", [], { status: "idle", errorText: undefined }],
+  ])("reports a run the server lost as %s", async (_label, next, expected) => {
+    store.subscribe("run", vi.fn());
+    await flush();
+    const run = controllers[0]!;
+    run.interrupts = [];
+    run.historyData = { data: [{ next }] };
+    run.loseRun();
+    await flush();
+
+    expect(store.getSnapshot("run")).toMatchObject(expected);
   });
 
   it("folds root tasks chunks into node runs and ignores subgraph tasks", async () => {
