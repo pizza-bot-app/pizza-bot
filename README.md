@@ -121,6 +121,7 @@ configuration persists only environment-variable references.
 | Infer | `infer` | Model ids end in a route: `:low-cost`, `:balanced`, `:stable` or `:official`. |
 | LiteLLM | `litellm` | Proxy URL (default `http://localhost:4000/v1`); a key only if the proxy has a master key. |
 | LLMTR | `llmtr` | — |
+| MartLLM (formerly UberLLM) | `uberllm` | Key in `UBERLLM_API_KEY`; the id is kept from the old name so saved settings keep working. |
 | Morse | `morse` | — |
 | Ollama | `ollama` | No key; optional host. |
 | OpenAI | `openai` | Optional base URL; Responses or Chat Completions. |
@@ -129,7 +130,6 @@ configuration persists only environment-variable references.
 | Requesty | `requesty` | Optional base URL, such as `https://router.eu.requesty.ai/v1` for the EU. |
 | Scrokroad | `scrokroad` | — |
 | TrustedRouter | `trustedrouter` | Privacy presets such as `trustedrouter/zdr`, or `{"min_privacy": 2}` in **Advanced request JSON**. |
-| UberLLM | `uberllm` | — |
 
 OpenAI, OpenRouter, and the OpenAI-compatible gateways accept **Advanced request
 JSON** merged into every request, such as `{"service_tier": "flex"}`.
