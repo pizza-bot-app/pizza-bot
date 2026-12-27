@@ -203,6 +203,7 @@ configuration persists only environment-variable references.
 | Amazon Bedrock | `bedrock` | AWS profile, AWS access keys, or a Bedrock API key. Region: the override, then `AWS_REGION`, then `us-west-2`. |
 | Anthropic | `anthropic` | Optional base URL; `x-api-key` or bearer authentication. |
 | Atlara | `atlara` | — |
+| bf16.ai | `bf16` | Direct `vendor/model` ids or smart-router aliases such as `bf16:bf16/auto` and `bf16:bf16/auto:coding`. |
 | Cheaper Inference | `cheaperinference` | — |
 | GMI Cloud | `gmicloud` | — |
 | Google Gemini | `google` | Auto-detects AI Studio vs Vertex AI Express from the key. Optional Vertex AI project ID and location (or `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION`); leave the project blank for an AI Studio key. An AI Studio key also serves decision models (`gemini-decision-2`); Vertex AI's Decisions API takes no API keys. |
