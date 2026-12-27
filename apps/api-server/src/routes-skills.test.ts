@@ -38,6 +38,7 @@ async function fixture(
   roots.push(skillsDir);
   const host = {
     skillsDirectory: async () => skillsDir,
+    agentsDirectory: async () => undefined,
     skillFor,
     reloadSkills: async () => {},
     adoptSkillToolGrants: async () => {},
@@ -61,6 +62,7 @@ async function realPluginFixture() {
 
   const host = {
     skillsDirectory: async () => skillsDir,
+    agentsDirectory: async () => undefined,
     skillFor: async (id: string) => catalog.get(id),
     reloadSkills: async () => {
       catalog = mergeSkillCatalogs(
@@ -256,6 +258,7 @@ describe("skill routes", () => {
     let catalog = new Map();
     const host = {
       skillsDirectory: async () => skillsDir,
+      agentsDirectory: async () => undefined,
       skillFor: async (id: string) => catalog.get(id),
       reloadSkills: async () => {
         catalog = await loadUserSkills(skillsDir);
@@ -292,6 +295,43 @@ describe("skill routes", () => {
       skills: ["mailer"],
       interruptOn: { "mcp:mail:send": true },
     });
+  });
+
+  it.each([
+    { existing: undefined, left: [] },
+    { existing: "---\ndescription: Mine.\n---\nKeep me.\n", left: ["mailer.md"] },
+  ])("undoes only the agent a failed import created", async ({ existing, left }) => {
+    const skillsDir = await mkdtemp(join(tmpdir(), "pizza-skill-routes-"));
+    const agentsDir = await mkdtemp(join(tmpdir(), "pizza-agent-routes-"));
+    roots.push(skillsDir, agentsDir);
+    if (existing) await writeFile(join(agentsDir, "mailer.md"), existing);
+    let agentReloads = 0;
+    const host = {
+      skillsDirectory: async () => skillsDir,
+      agentsDirectory: async () => agentsDir,
+      skillFor: async () => undefined,
+      reloadSkills: async () => {
+        throw new Error("rebuild failed");
+      },
+      reloadAgents: async () => {
+        agentReloads += 1;
+      },
+      adoptSkillToolGrants: async () => {
+        await migrateSkillToolGrants(skillsDir, agentsDir);
+      },
+    } as unknown as AgentHost;
+    const form = new FormData();
+    form.set("file", new File([
+      "---\nname: mailer\ndescription: Sends mail.\ntools:\n  - mcp:mail:send\n---\n# Mailer\n",
+    ], "SKILL.md"));
+
+    const response = await skillRoutes(host).request("/skills/import", { method: "POST", body: form });
+
+    expect(response.status).toBe(500);
+    expect(await readdir(skillsDir)).toEqual([]);
+    expect(await readdir(agentsDir)).toEqual(left);
+    expect(agentReloads).toBe(existing ? 0 : 1);
+    if (existing) expect(await readFile(join(agentsDir, "mailer.md"), "utf8")).toBe(existing);
   });
 
   it("returns Markdown validation details", async () => {
@@ -689,6 +729,7 @@ describe("skill routes", () => {
     roots.push(skillsDir);
     const host = {
       skillsDirectory: async () => skillsDir,
+      agentsDirectory: async () => undefined,
       generateSkillDraft: async () => {
         throw new Error("upstream failed with Authorization: Bearer sk-secret-123");
       },

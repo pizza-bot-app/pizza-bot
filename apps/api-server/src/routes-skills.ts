@@ -12,6 +12,7 @@ import {
   type SkillCatalogEntry,
 } from "@pizza-bot/core";
 import { redactDiagnosticText } from "@pizza-bot/logging";
+import { AGENT_FILE_EXT } from "@pizza-bot/plugin-sdk";
 import type { AgentHost } from "./agent-host.js";
 import { fileResourceRoutes, type ParseResult } from "./resource-crud.js";
 import {
@@ -209,6 +210,10 @@ async function writeImportedSkill(skillsDir: string, skill: ImportedSkill): Prom
   }
 }
 
+async function exists(path: string): Promise<boolean> {
+  return lstat(path).then(() => true, () => false);
+}
+
 function importedToWire(skill: ImportedSkill): SkillBundleWire {
   const files: SiblingFile[] = skill.files
     .filter((file) => file.path !== SKILL_MD)
@@ -370,12 +375,21 @@ export function skillRoutes(host: AgentHost): Hono {
         409,
       );
     }
+    const agentsDir = await host.agentsDirectory();
+    const agentPath = agentsDir ? join(agentsDir, `${skill.id}${AGENT_FILE_EXT}`) : undefined;
+    const hadAgent = agentPath !== undefined && (await exists(agentPath));
     try {
       // An exported Pizza Bot skill can still carry tool grants; they become an agent.
       await host.adoptSkillToolGrants();
       await host.reloadSkills();
     } catch (error) {
       await rm(join(skillsDir, skill.id), { recursive: true, force: true });
+      if (agentPath && !hadAgent && (await exists(agentPath))) {
+        await rm(agentPath, { force: true });
+        await host.reloadAgents().catch((reloadError: unknown) => {
+          console.error("[skills] agent reload after a failed import:", reloadError);
+        });
+      }
       throw error;
     }
     const entry = await host.skillFor(skill.id);
