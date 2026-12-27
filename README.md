@@ -144,7 +144,9 @@ a complete backup. Delete old backups whenever you like.
   2. The 1.x desktop app refuses a 2.0 backend, and a 1.x web client or CLI gets
   `404` responses when it tries to run anything. From 2.0 on, the web app and the
   CLI also say when the server is a different version, and Pizza Bot refuses to
-  open data that a newer version has upgraded.
+  open data that a newer version has upgraded. If a remote backend sets
+  `PIZZA_ALLOWED_ORIGINS`, replace `null` with `app://pizza-bot` for the packaged
+  desktop app.
 - **The run API changed.** `POST /threads/:id/commands` and
   `POST /threads/:id/stream/events` are gone, replaced by the LangGraph runs
   routes such as `POST /threads/:id/runs/stream`. Run input takes LangChain
