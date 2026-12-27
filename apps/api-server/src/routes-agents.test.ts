@@ -214,4 +214,22 @@ describe("agent routes", () => {
     });
     expect(host.agent).toBeDefined();
   }, 30_000);
+
+  it("redacts credentials from a failed generation in the response and the log", async () => {
+    vi.spyOn(host, "generateAgentDraft").mockRejectedValue(
+      new Error("upstream failed with Authorization: Bearer sk-secret-123"),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const response = await app.request("/agents/generate", json("POST", { prompt: "plan weeks" }));
+      expect(response.status).toBe(500);
+      const payload = (await response.json()) as { error: string; detail: string };
+      expect(payload.error).toBe("generate_failed");
+      expect(payload.detail).toContain("upstream failed");
+      expect(payload.detail).not.toContain("sk-secret-123");
+      expect(JSON.stringify(logged.mock.calls)).not.toContain("sk-secret-123");
+    } finally {
+      logged.mockRestore();
+    }
+  });
 });

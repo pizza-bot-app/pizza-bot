@@ -11,6 +11,7 @@ import {
   type AgentInfo,
   type InterruptOnPolicy,
 } from "@pizza-bot/core";
+import { redactDiagnosticText } from "@pizza-bot/logging";
 import { AGENT_FILE_EXT, composeAgentMd } from "@pizza-bot/plugin-sdk";
 import { CapabilityDependencyError, type AgentHost } from "./agent-host.js";
 import { RESOURCE_ID_RE, fileResourceRoutes, type ParseResult } from "./resource-crud.js";
@@ -186,7 +187,7 @@ export function agentRoutes(host: AgentHost): Hono {
     try {
       return c.json(await host.generateAgentDraft(prompt));
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
+      const detail = redactDiagnosticText(err instanceof Error ? err.message : String(err));
       console.error("[agents] generate failed:", detail);
       return c.json({ error: "generate_failed", detail }, 500);
     }
