@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile, rm, stat } from "node:fs/promises"
 import { join } from "node:path";
 import type { AgentHost } from "./agent-host.js";
 import { RESOURCE_ID_RE as ID_RE } from "./resource-crud.js";
+import { readJsonObject } from "./request-body.js";
 
 const fileFor = (id: string): string => `${id}.md`;
 
@@ -65,7 +66,7 @@ export function memoryRoutes(host: AgentHost): Hono {
   app.post("/memories", async (c) => {
     const dir = await host.memoriesDirectory();
     if (!dir) return c.json({ error: "memories_disabled" }, 409);
-    const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const raw = await readJsonObject(c);
     const id = typeof raw.id === "string" ? raw.id.trim() : "";
     if (!ID_RE.test(id)) return c.json({ error: "invalid_id" }, 400);
     const content = typeof raw.content === "string" ? raw.content : "";
@@ -83,8 +84,11 @@ export function memoryRoutes(host: AgentHost): Hono {
     if (!dir) return c.json({ error: "memories_disabled" }, 409);
     const id = c.req.param("id");
     if (!ID_RE.test(id)) return c.json({ error: "invalid_id" }, 400);
-    const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-    const content = typeof raw.content === "string" ? raw.content : "";
+    const { content } = await readJsonObject(c);
+    // An unreadable body must not blank the memory it was meant to replace.
+    if (typeof content !== "string") {
+      return c.json({ error: "invalid", detail: "content must be a string" }, 400);
+    }
 
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, fileFor(id)), content, "utf8");

@@ -5,18 +5,48 @@ import {
   type ReactNode,
 } from "react";
 import { Trash2 } from "lucide-react";
+import { releaseVelocity, type SwipeSample } from "../lib/swipe-gesture.js";
 
 const ACTION_WIDTH = 76;
 const OPEN_THRESHOLD = 32;
-const DELETE_THRESHOLD = 96;
-const DIRECTION_THRESHOLD = 8;
-const MAX_DRAG = 120;
+// Full-swipe delete needs most of the row, so revealing the button and deleting stay far apart.
+const DELETE_FRACTION = 0.6;
+const MIN_DELETE_DISTANCE = 160;
+const FALLBACK_ROW_WIDTH = 320;
+const DIRECTION_THRESHOLD = 10;
+// A drag must be this much more sideways than vertical, so a slightly diagonal scroll stays a scroll.
+const HORIZONTAL_RATIO = 1.5;
+/** px/ms: a release at least this fast counts as a flick regardless of distance. */
+const FLICK_VELOCITY = 0.3;
 
 export type SwipeDeleteOutcome = "closed" | "open" | "delete";
 
-export function swipeDeleteOutcome(offset: number): SwipeDeleteOutcome {
-  if (offset <= -DELETE_THRESHOLD) return "delete";
-  if (offset <= -OPEN_THRESHOLD) return "open";
+export function swipeDirection(
+  deltaX: number,
+  deltaY: number,
+  rowOpen: boolean,
+): "pending" | "horizontal" | "vertical" {
+  if (Math.abs(deltaX) < DIRECTION_THRESHOLD && Math.abs(deltaY) < DIRECTION_THRESHOLD) {
+    return "pending";
+  }
+  // A closed row has nothing to reveal on its left, so a rightward drag (or iOS edge-back) stays a scroll.
+  if (!rowOpen && deltaX > 0) return "vertical";
+  return Math.abs(deltaX) > HORIZONTAL_RATIO * Math.abs(deltaY) ? "horizontal" : "vertical";
+}
+
+export function deleteDistance(rowWidth: number): number {
+  return Math.max(MIN_DELETE_DISTANCE, rowWidth * DELETE_FRACTION);
+}
+
+/** A flick only ever opens or closes the row; deleting takes a deliberate long drag. */
+export function swipeDeleteOutcome(
+  offset: number,
+  velocity: number,
+  rowWidth: number,
+): SwipeDeleteOutcome {
+  if (velocity >= FLICK_VELOCITY) return "closed";
+  if (offset <= -deleteDistance(rowWidth)) return "delete";
+  if (velocity <= -FLICK_VELOCITY || offset <= -OPEN_THRESHOLD) return "open";
   return "closed";
 }
 
@@ -25,6 +55,8 @@ interface SwipeState {
   startX: number;
   startY: number;
   startOffset: number;
+  rowWidth: number;
+  samples: SwipeSample[];
   direction: "pending" | "horizontal" | "vertical";
 }
 
@@ -42,6 +74,8 @@ export function SwipeToDelete({
   onDelete: () => void;
 }) {
   const [dragOffset, setDragOffset] = useState<number | null>(null);
+  const [armed, setArmed] = useState(false);
+  const armedRef = useRef(false);
   const dragOffsetRef = useRef<number | null>(null);
   const swipe = useRef<SwipeState | null>(null);
   const suppressClick = useRef(false);
@@ -52,18 +86,24 @@ export function SwipeToDelete({
     swipe.current = null;
     dragOffsetRef.current = null;
     setDragOffset(null);
+    armedRef.current = false;
+    setArmed(false);
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== "touch" || event.button !== 0) return;
+    // Auxiliary row buttons (checkbox, star, action menu) must get their tap, not start a swipe.
+    const interactive = (event.target as Element).closest("button, a, [role='menuitem']");
+    if (interactive && !interactive.hasAttribute("data-swipe-row-select")) return;
     swipe.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       startOffset: restingOffset,
+      rowWidth: event.currentTarget.getBoundingClientRect().width || FALLBACK_ROW_WIDTH,
+      samples: [{ x: event.clientX, t: event.timeStamp }],
       direction: "pending",
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -73,19 +113,22 @@ export function SwipeToDelete({
     const deltaX = event.clientX - current.startX;
     const deltaY = event.clientY - current.startY;
     if (current.direction === "pending") {
-      if (
-        Math.abs(deltaX) < DIRECTION_THRESHOLD &&
-        Math.abs(deltaY) < DIRECTION_THRESHOLD
-      ) {
-        return;
+      current.direction = swipeDirection(deltaX, deltaY, current.startOffset !== 0);
+      if (current.direction === "pending") return;
+      // Capturing only once the drag is sideways keeps taps on the row's buttons reaching them.
+      if (current.direction === "horizontal") {
+        event.currentTarget.setPointerCapture(event.pointerId);
       }
-      current.direction =
-        Math.abs(deltaX) > Math.abs(deltaY) ? "horizontal" : "vertical";
     }
     if (current.direction === "vertical") return;
 
-    event.preventDefault();
-    const nextOffset = Math.max(-MAX_DRAG, Math.min(0, current.startOffset + deltaX));
+    current.samples.push({ x: event.clientX, t: event.timeStamp });
+    if (current.samples.length > 8) current.samples.shift();
+    const nextOffset = Math.max(-current.rowWidth, Math.min(0, current.startOffset + deltaX));
+    const nextArmed = nextOffset <= -deleteDistance(current.rowWidth);
+    if (nextArmed && !armedRef.current) navigator.vibrate?.(10);
+    armedRef.current = nextArmed;
+    setArmed(nextArmed);
     dragOffsetRef.current = nextOffset;
     setDragOffset(nextOffset);
   };
@@ -95,6 +138,8 @@ export function SwipeToDelete({
     if (!current || current.pointerId !== event.pointerId) return;
 
     const finalOffset = dragOffsetRef.current ?? current.startOffset;
+    const velocity = releaseVelocity([...current.samples, { x: event.clientX, t: event.timeStamp }]);
+    const { rowWidth } = current;
     const wasHorizontal = current.direction === "horizontal";
     resetSwipe();
     if (!wasHorizontal) return;
@@ -104,7 +149,7 @@ export function SwipeToDelete({
       suppressClick.current = false;
     }, 0);
 
-    const outcome = swipeDeleteOutcome(finalOffset);
+    const outcome = swipeDeleteOutcome(finalOffset, velocity, rowWidth);
     if (outcome === "delete") {
       onOpenChange(false);
       onDelete();
@@ -115,19 +160,32 @@ export function SwipeToDelete({
 
   return (
     <div
-      className={`thread-swipe${open ? " open" : ""}${
+      className={`swipe-row${open ? " open" : ""}${
         dragOffset !== null ? " dragging" : ""
-      }`}
+      }${armed ? " armed" : ""}`}
       onClickCapture={(event) => {
-        if (!suppressClick.current) return;
+        if (suppressClick.current) {
+          event.preventDefault();
+          event.stopPropagation();
+          suppressClick.current = false;
+          return;
+        }
+        // React bubbles clicks from portaled menus through this row; only real taps on the row close it.
+        const target = event.target as Node;
+        const tapClosesOpenRow =
+          open &&
+          event.currentTarget.contains(target) &&
+          !(target instanceof Element && target.closest(".swipe-row-delete"));
+        if (!tapClosesOpenRow) return;
         event.preventDefault();
         event.stopPropagation();
-        suppressClick.current = false;
+        onOpenChange(false);
       }}
     >
       <button
         type="button"
-        className="thread-swipe-delete"
+        className="swipe-row-delete"
+        style={{ width: Math.max(ACTION_WIDTH, -offset) }}
         aria-label={`Delete ${label}`}
         aria-hidden={!open}
         tabIndex={open ? 0 : -1}
@@ -141,7 +199,7 @@ export function SwipeToDelete({
         <span>Delete</span>
       </button>
       <div
-        className="thread-swipe-content"
+        className="swipe-row-content"
         style={{ transform: `translate3d(${offset}px, 0, 0)` }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

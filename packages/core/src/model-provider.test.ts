@@ -9,6 +9,7 @@ import {
   type ModelDescriptor,
   type ModelProvider,
 } from "./model-provider.js";
+import type { DecisionCapability, DecisionModel } from "./decision-model.js";
 
 function stubProvider(opts: {
   id?: string;
@@ -116,6 +117,128 @@ describe("ModelRegistry.resolveModel (requested selection)", () => {
     expect(err.code).toBe("AUTH_EXPIRED");
     expect(err.message).toContain("unavailable");
   });
+
+  it("keeps MODEL_UNAVAILABLE when the build failure carries a non-taxonomy code", async () => {
+    const registry = new ModelRegistry();
+    registry.register(
+      stubProvider({
+        build: async () => {
+          throw Object.assign(new Error("connect failed"), { code: "ECONNREFUSED" });
+        },
+      }),
+    );
+    const err = await registry.resolveModel("stub:model-a").catch((e) => e);
+    expect(err.code).toBe("MODEL_UNAVAILABLE");
+  });
+});
+
+function decisionsFor(
+  provider: string,
+  opts: { build?: (modelId: string) => Promise<DecisionModel>; listModels?: () => Promise<ModelDescriptor[]> } = {},
+): DecisionCapability {
+  return {
+    listModels: opts.listModels ?? (async () => [{ id: "judge", provider, displayName: "Judge" }]),
+    buildModel:
+      opts.build ??
+      (async (modelId) => ({
+        model: modelId,
+        decide: async () => ({ model: modelId, answers: {} }),
+      })),
+  };
+}
+
+describe("ModelRegistry decision catalog", () => {
+  it("lists decision models apart from chat models", async () => {
+    const registry = new ModelRegistry();
+    registry.register({ ...stubProvider({ id: "both" }), decisions: decisionsFor("both") });
+    registry.register(stubProvider({ id: "chat-only" }));
+
+    const chat = await registry.listCatalog();
+    expect(chat.models.map((m) => `${m.provider}:${m.id}`)).toEqual(["both:model-a", "chat-only:model-a"]);
+
+    const decisions = await registry.listDecisionCatalog();
+    expect(decisions.models.map((m) => `${m.provider}:${m.id}`)).toEqual(["both:judge"]);
+    expect(decisions.providers).toEqual([
+      { provider: "both", status: "ready", modelCount: 1, stale: false },
+    ]);
+  });
+
+  it("serves the last good decision listing when discovery fails", async () => {
+    let fail = false;
+    const registry = new ModelRegistry();
+    registry.register({
+      ...stubProvider({ id: "local" }),
+      decisions: decisionsFor("local", {
+        listModels: async () => {
+          if (fail) throw new ModelCatalogError("network", "Server is unreachable.", true);
+          return [{ id: "judge", provider: "local", displayName: "Judge" }];
+        },
+      }),
+    });
+
+    await registry.listDecisionCatalog();
+    fail = true;
+    const stale = await registry.listDecisionCatalog({ refresh: true });
+    expect(stale.models).toHaveLength(1);
+    expect(stale.providers[0]).toMatchObject({ status: "error", code: "network", stale: true });
+  });
+
+  it("re-lists decision models after the provider is configured", async () => {
+    let calls = 0;
+    const provider: ModelProvider = {
+      ...stubProvider({ id: "local" }),
+      configure: () => {},
+      decisions: decisionsFor("local", {
+        listModels: async () => {
+          calls += 1;
+          return [];
+        },
+      }),
+    };
+    const registry = new ModelRegistry();
+    registry.register(provider);
+
+    await registry.listDecisionCatalog();
+    await registry.listDecisionCatalog();
+    expect(calls).toBe(1);
+    registry.configureProvider("local", { method: "local", values: {} });
+    await registry.listDecisionCatalog();
+    expect(calls).toBe(2);
+  });
+
+  it("resolves a decision model by its qualified id", async () => {
+    const registry = new ModelRegistry();
+    registry.register({ ...stubProvider({ id: "both" }), decisions: decisionsFor("both") });
+    await expect(registry.resolveDecisionModel("both:judge")).resolves.toMatchObject({ model: "judge" });
+  });
+
+  it.each([
+    ["nope", "malformed-id"],
+    ["missing:judge", "unregistered-provider"],
+    ["chat-only:judge", "no-decisions"],
+  ])("refuses %s as %s", async (qualified, reason) => {
+    const registry = new ModelRegistry();
+    registry.register(stubProvider({ id: "chat-only" }));
+    await expect(registry.resolveDecisionModel(qualified)).rejects.toMatchObject({
+      name: "ModelUnavailableError",
+      reason,
+    });
+  });
+
+  it("keeps a build failure's taxonomy code", async () => {
+    const registry = new ModelRegistry();
+    registry.register({
+      ...stubProvider({ id: "both" }),
+      decisions: decisionsFor("both", {
+        build: async () => {
+          throw Object.assign(new Error("key rejected"), { code: "AUTH_EXPIRED" });
+        },
+      }),
+    });
+    const err = await registry.resolveDecisionModel("both:judge").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ModelUnavailableError);
+    expect(err).toMatchObject({ reason: "build-failed", code: "AUTH_EXPIRED" });
+  });
 });
 
 describe("ModelRegistry.listAll", () => {
@@ -137,25 +260,6 @@ describe("ModelRegistry.listAll", () => {
     registry.configureProvider("stub", { method: "test", values: {} });
     await registry.listAll();
     expect(calls).toBe(2);
-  });
-
-  it("filters selected models while retaining an unfiltered catalog view", async () => {
-    const registry = new ModelRegistry();
-    registry.register(stubProvider({
-      models: [
-        { id: "model-a", provider: "stub", displayName: "Model A" },
-        { id: "model-b", provider: "stub", displayName: "Model B" },
-      ],
-    }));
-
-    registry.setEnabledModels("stub", ["model-b"]);
-    await expect(registry.listAll()).resolves.toEqual([
-      expect.objectContaining({ id: "model-b" }),
-    ]);
-    await expect(registry.listAll({ includeDisabled: true })).resolves.toHaveLength(2);
-
-    registry.setEnabledModels("stub", undefined);
-    await expect(registry.listAll()).resolves.toHaveLength(2);
   });
 
   it("reports provider failures without hiding successful catalogs", async () => {
@@ -219,6 +323,28 @@ describe("ModelRegistry.listAll", () => {
     expect(stale.models).toEqual([expect.objectContaining({ id: "model-a" })]);
     expect(stale.providers).toEqual([
       expect.objectContaining({ status: "error", stale: true, modelCount: 1 }),
+    ]);
+  });
+
+  it("drops the last good catalog when the provider is reconfigured", async () => {
+    let fail = false;
+    const provider = stubProvider({});
+    provider.listModels = async () => {
+      if (fail) throw new ModelCatalogError("authentication", "Rejected.", false);
+      return [{ id: "model-a", provider: "stub", displayName: "Model A" }];
+    };
+    provider.configure = () => {};
+    const registry = new ModelRegistry();
+    registry.register(provider);
+
+    await registry.listCatalog();
+    fail = true;
+    registry.configureProvider("stub", { method: "api-key", values: {} });
+
+    const snapshot = await registry.listCatalog();
+    expect(snapshot.models).toEqual([]);
+    expect(snapshot.providers).toEqual([
+      expect.objectContaining({ status: "error", stale: false, modelCount: 0 }),
     ]);
   });
 
@@ -500,30 +626,6 @@ describe("automaticModelCatalog", () => {
     ).resolves.toEqual({
       ids: ["anthropic:claude-sonnet-5"],
       complete: true,
-    });
-  });
-
-  it("does not resurrect a remembered model the user has since disabled", async () => {
-    const registry = new ModelRegistry();
-    const provider = stubProvider({
-      id: "stub",
-      models: [
-        { id: "claude-sonnet-5", provider: "stub", displayName: "Claude Sonnet 5" },
-        { id: "claude-opus-5", provider: "stub", displayName: "Claude Opus 5" },
-      ],
-    });
-    provider.catalogDegradation = () => ({
-      code: "network",
-      message: "One source timed out.",
-      retryable: true,
-      stale: false,
-    });
-    registry.register(provider);
-    registry.setEnabledModels("stub", ["claude-sonnet-5"]);
-
-    await expect(automaticModelCatalog(registry, "stub:claude-opus-5")).resolves.toEqual({
-      ids: ["stub:claude-sonnet-5"],
-      complete: false,
     });
   });
 });

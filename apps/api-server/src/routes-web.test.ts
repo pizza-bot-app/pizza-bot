@@ -76,6 +76,8 @@ describe("api-server: browser app", () => {
     const app = buildApp(fakeHost(), {}, {}, { dir: webDir });
     const res = await app.request("/pizza-config.js");
     expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     const body = await res.text();
     expect(body).toContain('"apiBase":"/"');
     expect(body).not.toContain("apiToken");

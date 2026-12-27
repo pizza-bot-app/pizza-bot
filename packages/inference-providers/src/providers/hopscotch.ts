@@ -1,11 +1,11 @@
 /** Hopscotch: `/models` lists `provider/model` ids; limits, endpoints and capabilities are under each entry's `uniblock` object. */
 import {
   OpenAiCompatibleProvider,
-  positiveInteger,
   readCommonModelFields,
   type OpenAiCompatibleProviderOptions,
   type OpenAiCompatibleSpec,
 } from "./openai-compatible.js";
+import { positiveInteger } from "../provider-helpers.js";
 
 /** `"yes"` and `"no"` are known; `"unknown"` (or anything else) leaves the fact unset. */
 function capability(value: unknown): boolean | undefined {

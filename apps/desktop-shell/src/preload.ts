@@ -137,6 +137,7 @@ declare global {
     __PIZZA_API_TOKEN__?: string;
     __PIZZA_SECRETS__?: PizzaSecretsBridge;
     __PIZZA_CONNECTION__?: PizzaConnectionBridge;
+    __PIZZA_LOCAL_FOLDERS__?: PizzaLocalFoldersBridge;
     __PIZZA_LOGS__?: PizzaLogsBridge;
     __PIZZA_NOTIFICATIONS__?: PizzaNotificationsBridge;
   }

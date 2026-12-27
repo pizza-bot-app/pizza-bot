@@ -5,7 +5,7 @@ import { EditAction, PluginLink, ResourceView } from "./ResourceView.js";
 describe("ResourceView", () => {
   it("puts the header action inside the header and renders no footer by default", () => {
     const html = renderToStaticMarkup(
-      <ResourceView glyph={null} name="outlook" backLabel="MCP" headerAction={<a id="action" />}>
+      <ResourceView glyph={null} name="outlook" headerAction={<a id="action" />}>
         <div id="body" />
       </ResourceView>,
     );

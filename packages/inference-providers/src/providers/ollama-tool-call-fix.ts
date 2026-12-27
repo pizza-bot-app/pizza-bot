@@ -5,8 +5,6 @@ import {
   ToolMessage,
   type BaseMessage,
 } from "@langchain/core/messages";
-import type { ChatModelStreamEvent } from "@langchain/core/language_models/event";
-import { randomUUID } from "node:crypto";
 
 export type ToolArgNames = ReadonlyMap<string, readonly string[]>;
 
@@ -86,12 +84,12 @@ export function buildToolArgNames(tools: unknown): ToolArgNames {
 }
 
 /**
- * Adapt checkpointed v3 content blocks to ChatOllama's narrower replay format
+ * Adapt checkpointed content blocks to ChatOllama's narrower replay format
  * without mutating graph state.
  *
  * ChatOllama only serializes `AIMessage.tool_calls` when assistant content is a
- * string. LangGraph v3 checkpoints the same turn as `tool_call` content blocks,
- * so passing it through unchanged silently drops the assistant tool-call turn
+ * string. A checkpoint can hold the same turn as `tool_call` content blocks, so
+ * passing it through unchanged silently drops the assistant tool-call turn
  * and leaves the following tool result orphaned. ChatOllama also accepts images
  * only in user messages, so tool-returned images are projected into that role.
  */
@@ -242,111 +240,4 @@ export function coerceStringifiedToolArgs<T extends AIMessage | AIMessageChunk>(
   }
 
   return message;
-}
-
-/**
- * `streamEvents(v3)` drives the model through `_streamChatModelEvents`, which
- * never touches the message-level coercion above — the tool args arrive as
- * `ChatModelStreamEvent`s. `content-block-finish` carries the finalized parsed
- * `tool_call` that folds into `message.tool_calls`; the running
- * `content-block-delta` snapshots carry the raw JSON string. Coerce both so the
- * repair holds on the path production actually uses.
- */
-export function coerceStringifiedToolArgsEvent(
-  event: ChatModelStreamEvent,
-  toolArgNames: ToolArgNames = new Map(),
-): ChatModelStreamEvent {
-  if (event.event === "content-block-finish" && event.content.type === "tool_call") {
-    const args = event.content.args;
-    if (isPlainObject(args)) {
-      const coerced = coerceArgsObject(
-        args,
-        typeof event.content.name === "string"
-          ? toolArgNames.get(event.content.name)
-          : undefined,
-      );
-      if (coerced !== args) return { ...event, content: { ...event.content, args: coerced } };
-    }
-    return event;
-  }
-
-  if (event.event === "content-block-delta" && event.delta.type === "block-delta") {
-    const fields = event.delta.fields;
-    if (fields.type === "tool_call_chunk" && typeof fields.args === "string" && fields.args !== "") {
-      const parsed = tryParseJson(fields.args);
-      if (!isPlainObject(parsed)) return event;
-      const coerced = coerceArgsObject(
-        parsed,
-        typeof fields.name === "string"
-          ? toolArgNames.get(fields.name)
-          : undefined,
-      );
-      if (coerced === parsed) return event;
-      return {
-        ...event,
-        delta: { ...event.delta, fields: { ...fields, args: JSON.stringify(coerced) } },
-      };
-    }
-  }
-
-  return event;
-}
-
-/**
- * Ollama's v3 stream adapter omits tool-call IDs. Assign one per content block
- * so the resulting ToolMessage retains its required tool_call_id after
- * checkpoint serialization.
- */
-export function ensureToolCallId(
-  event: ChatModelStreamEvent,
-  idsByBlock: Map<number, string>,
-  createId: () => string = randomUUID,
-): ChatModelStreamEvent {
-  if (event.event === "content-block-start" && event.content.type === "tool_call_chunk") {
-    const id = toolCallId(event.index, event.content.id, idsByBlock, createId);
-    return event.content.id === id
-      ? event
-      : { ...event, content: { ...event.content, id } };
-  }
-
-  if (
-    event.event === "content-block-delta" &&
-    event.delta.type === "block-delta" &&
-    event.delta.fields.type === "tool_call_chunk"
-  ) {
-    const existing = event.delta.fields.id;
-    const id = toolCallId(event.index, existing, idsByBlock, createId);
-    return existing === id
-      ? event
-      : {
-          ...event,
-          delta: { ...event.delta, fields: { ...event.delta.fields, id } },
-        };
-  }
-
-  if (event.event === "content-block-finish" && event.content.type === "tool_call") {
-    const id = toolCallId(event.index, event.content.id, idsByBlock, createId);
-    return event.content.id === id
-      ? event
-      : { ...event, content: { ...event.content, id } };
-  }
-
-  return event;
-}
-
-function toolCallId(
-  blockIndex: number,
-  candidate: unknown,
-  idsByBlock: Map<number, string>,
-  createId: () => string,
-): string {
-  if (typeof candidate === "string" && candidate !== "") {
-    idsByBlock.set(blockIndex, candidate);
-    return candidate;
-  }
-  const existing = idsByBlock.get(blockIndex);
-  if (existing) return existing;
-  const created = createId();
-  idsByBlock.set(blockIndex, created);
-  return created;
 }

@@ -10,11 +10,13 @@ import { loadDotEnv, resolveDataRoot } from "./load-env.js";
 import { AgentHost } from "./agent-host.js";
 import { langGraphRoutes } from "./routes-langgraph.js";
 import { triggerRoutes } from "./routes-triggers.js";
+import { graphRoutes } from "./routes-graphs.js";
 import {
   MAX_SKILL_JSON_BODY_BYTES,
   skillRoutes,
 } from "./routes-skills.js";
 import { mcpRoutes } from "./routes-mcp.js";
+import { agentRoutes } from "./routes-agents.js";
 import { memoryRoutes } from "./routes-memories.js";
 import { settingsRoutes } from "./routes-settings.js";
 import { lifecycleRoutes } from "./routes-lifecycle.js";
@@ -23,12 +25,14 @@ import { threadRoutes } from "./routes-threads.js";
 import { pluginRoutes } from "./routes-plugins.js";
 import { statusRoutes } from "./routes-status.js";
 import { toolsRoutes } from "./routes-tools.js";
-import { protocolRoutes } from "./routes-protocol.js";
+import { runsRoutes } from "./routes-runs.js";
 import { attachmentRoutes } from "./routes-attachments.js";
 import { folderRoutes } from "./routes-folders.js";
+import { todoRoutes } from "./routes-todos.js";
 import { logRoutes } from "./routes-logs.js";
 import { localFolderRoutes } from "./routes-local-folders.js";
 import { mountWebApp } from "./routes-web.js";
+import { pushRoutes } from "./routes-push.js";
 import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from "./request-limits.js";
 import {
   configureLogging,
@@ -41,6 +45,7 @@ import {
   applySidecarSecretUpdate,
   isSidecarSecretUpdate,
   type SidecarSecretUpdateResult,
+  type SidecarStartupFailure,
 } from "./sidecar-ipc.js";
 
 export const API_VERSION = String(PROTOCOL_VERSION);
@@ -140,7 +145,9 @@ export function buildApp(
     "*",
     cors({
       origin: allowedOrigins,
-      allowHeaders: ["Authorization", "Content-Type", "X-Trigger-Secret"],
+      // The SDK sends Last-Event-ID to rejoin streams and reads where a created run lives.
+      allowHeaders: ["Authorization", "Content-Type", "X-Trigger-Secret", "Last-Event-ID"],
+      exposeHeaders: ["Content-Location", "Location"],
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     }),
   );
@@ -227,17 +234,33 @@ export function buildApp(
   app.route("/", pluginRoutes(host));
   app.route("/", statusRoutes(host));
   app.route("/", toolsRoutes(host));
-  // Literal thread routes and protocol endpoints must precede parameterized
+  // Literal thread and run routes must precede parameterized
   // LangGraph routes that could otherwise capture the same paths.
   app.route("/", threadRoutes(host));
   app.route("/", folderRoutes(host));
-  app.route("/", protocolRoutes(host));
+  app.route("/", todoRoutes(host));
+  app.route("/", runsRoutes(host));
   app.route("/", langGraphRoutes(host));
-  app.route("/", triggerRoutes(host.triggers, host.triggerService));
+  app.route("/", graphRoutes(host));
+  app.route(
+    "/",
+    triggerRoutes(
+      host.triggers,
+      host.triggerService,
+      async (id) => (await host.graphCatalog.get(id)) !== undefined,
+      async (id) => {
+        if (!(await host.agentDefinition(id))) return `agent ${id} does not exist`;
+        const entry = (await host.agentCatalog()).find((agent) => agent.id === id);
+        return entry?.enabled === false ? `agent ${id} is turned off; turn it on in Agents first` : undefined;
+      },
+    ),
+  );
   app.route("/", skillRoutes(host));
+  app.route("/", agentRoutes(host));
   app.route("/", mcpRoutes(host));
   app.route("/", memoryRoutes(host));
   app.route("/", settingsRoutes(host));
+  app.route("/", pushRoutes(host));
   app.route(
     "/",
     localFolderRoutes(host, {
@@ -271,10 +294,24 @@ export async function main(): Promise<void> {
       webDir,
     });
   }
+  if (network.allowedOrigins?.includes("null")) {
+    logger.warn(
+      'PIZZA_ALLOWED_ORIGINS includes "null", which arbitrary web content can send from a sandboxed iframe; allow app://pizza-bot for the packaged desktop app',
+      { event: "api.cors.null_origin_allowed" },
+    );
+  }
 
   // Listen while initialization continues; interactive runs await the model and
   // automations await the bounded initial MCP connection pass.
-  const host = AgentHost.createPhased({ dataRoot });
+  let host: AgentHost;
+  try {
+    host = AgentHost.createPhased({ dataRoot });
+  } catch (error) {
+    console.error("[api-server] could not start:", error);
+    await reportStartupFailure(error);
+    process.exitCode = 1;
+    return;
+  }
   const app = buildApp(host, network, { dataRoot }, { ...(webDir ? { dir: webDir } : {}) });
   void host
     .startAutomations()
@@ -341,6 +378,16 @@ export async function main(): Promise<void> {
     }, 1_000);
     watch.unref();
   }
+}
+
+/** Resolves once the parent has the message, because the process ends right after. */
+async function reportStartupFailure(error: unknown): Promise<void> {
+  if (!process.send || !process.connected) return;
+  const failure: SidecarStartupFailure = {
+    type: "startup.failed",
+    message: error instanceof Error ? error.message : String(error),
+  };
+  await new Promise<void>((resolve) => process.send!(failure, () => resolve()));
 }
 
 function isQuietRoute(method: string, path: string): boolean {

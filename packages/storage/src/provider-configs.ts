@@ -1,10 +1,6 @@
 /** Persists provider settings as environment-variable references, never secrets. */
 import Database from "better-sqlite3";
-import type {
-  ProviderConfigPort,
-  ProviderModelPreferences,
-  SavedProviderConfig,
-} from "@pizza-bot/core";
+import type { ProviderConfigPort, SavedProviderConfig } from "@pizza-bot/core";
 
 interface ConfigRow {
   provider_id: string;
@@ -29,11 +25,6 @@ export class ProviderConfigStore implements ProviderConfigPort {
         key        TEXT PRIMARY KEY,
         value      TEXT NOT NULL,
         updated_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS provider_model_preferences (
-        provider_id TEXT PRIMARY KEY,
-        preferences TEXT NOT NULL,
-        updated_at  TEXT NOT NULL
       );
     `);
   }
@@ -122,36 +113,6 @@ export class ProviderConfigStore implements ProviderConfigPort {
       .run({ key, value: JSON.stringify(value), updated_at: new Date().toISOString() });
   }
 
-  getModelPreferences(providerId: string): ProviderModelPreferences | undefined {
-    const row = this.db
-      .prepare<[string], { preferences: string }>(
-        "SELECT preferences FROM provider_model_preferences WHERE provider_id = ?",
-      )
-      .get(providerId);
-    return row ? parseModelPreferences(row.preferences) : undefined;
-  }
-
-  setModelPreferences(providerId: string, preferences: ProviderModelPreferences): void {
-    this.db
-      .prepare(
-        `INSERT INTO provider_model_preferences (provider_id, preferences, updated_at)
-         VALUES (@provider_id, @preferences, @updated_at)
-         ON CONFLICT(provider_id) DO UPDATE SET
-           preferences = @preferences,
-           updated_at = @updated_at`,
-      )
-      .run({
-        provider_id: providerId,
-        preferences: JSON.stringify(preferences),
-        updated_at: new Date().toISOString(),
-      });
-  }
-
-  removeModelPreferences(providerId: string): void {
-    this.db
-      .prepare("DELETE FROM provider_model_preferences WHERE provider_id = ?")
-      .run(providerId);
-  }
 }
 
 function parseConfig(json: string): SavedProviderConfig | undefined {
@@ -165,22 +126,6 @@ function parseConfig(json: string): SavedProviderConfig | undefined {
       typeof parsed.values === "object"
     ) {
       return { method: parsed.method, values: parsed.values as Record<string, string> };
-    }
-  } catch {
-    // Ignore corrupt records.
-  }
-  return undefined;
-}
-
-function parseModelPreferences(json: string): ProviderModelPreferences | undefined {
-  try {
-    const parsed = JSON.parse(json) as Partial<ProviderModelPreferences>;
-    if (
-      (parsed.mode === "all" || parsed.mode === "selected") &&
-      Array.isArray(parsed.selected) &&
-      parsed.selected.every((id) => typeof id === "string")
-    ) {
-      return { mode: parsed.mode, selected: [...new Set(parsed.selected)] };
     }
   } catch {
     // Ignore corrupt records.

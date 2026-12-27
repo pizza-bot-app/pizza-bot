@@ -312,6 +312,46 @@ writeFileSync(join(output, "skills", "broken", "SKILL.md"), "# Missing frontmatt
     ).toContain("description: from source");
   });
 
+  it.each([
+    ["agent", 'mkdirSync(join(output, "agents"), { recursive: true });\nwriteFileSync(join(output, "agents", "broken.md"), "---\\nname: broken\\n---\\nNo description.\\n");', "agents: \"./agents\""],
+    ["graph", 'mkdirSync(join(output, "graphs"), { recursive: true });\nwriteFileSync(join(output, "graphs", "broken.json"), JSON.stringify({ name: "Broken", nodes: [], edges: [] }));', "graphs: \"./graphs\""],
+  ])("keeps the last good snapshot when a refresh emits an invalid %s", async (kind, write, field) => {
+    const fixture = await createPlugin();
+    const first = await materializePlugin({
+      pluginRoot: fixture.pluginRoot,
+      manifest: fixture.manifest,
+      cacheRoot: fixture.cacheRoot,
+      reason: "install",
+    });
+    expect(first.status.state).toBe("synced");
+    await writeFile(
+      join(fixture.pluginRoot, "materialize.mjs"),
+      `
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const output = process.env.PIZZA_MATERIALIZER_OUTPUT_DIR;
+mkdirSync(join(output, ".claude-plugin"), { recursive: true });
+writeFileSync(join(output, ".claude-plugin", "plugin.json"), JSON.stringify({
+  name: process.env.PIZZA_MATERIALIZER_PLUGIN_NAME, ${field}
+}));
+${write}
+`,
+    );
+
+    const second = await materializePlugin({
+      pluginRoot: fixture.pluginRoot,
+      manifest: fixture.manifest,
+      cacheRoot: fixture.cacheRoot,
+      reason: "manual",
+    });
+
+    expect(second.root).toBe(first.root);
+    expect(second.status).toMatchObject({
+      state: "stale",
+      detail: expect.stringContaining(`skipping ${kind} `),
+    });
+  });
+
   it("ignores corrupt state.json snapshot traversal segments like '..'", async () => {
     const fixture = await createPlugin();
     const cacheDir = join(fixture.cacheRoot, fixture.manifest.name);

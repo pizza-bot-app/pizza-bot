@@ -332,113 +332,102 @@ describe("TriggerService: runNow (manual)", () => {
   });
 });
 
-describe("TriggerService: automations gate and recovery", () => {
-  it("does not relaunch live occurrences when automations are toggled off and on", () => {
+describe("TriggerService: recovery", () => {
+  it("does not relaunch live occurrences when schedules are reloaded", () => {
     const app = openAppDatabase(":memory:");
     apps.push(app);
     app.triggers.create({ id: "t", kind: "webhook", enabled: true, webhookSecret: "k", prompt: "triage" });
-    app.settings.patch({ enableAutomations: true });
     const m = mockLauncher();
-    const svc = new TriggerService(m.launcher, app.triggers, {
-      isEnabled: () => app.settings.get().enableAutomations,
-      log: () => {},
-    });
+    const svc = new TriggerService(m.launcher, app.triggers, { log: () => {} });
     svc.start();
     svc.invokeWebhook("t", { a: 1 });
     const occurrenceId = app.triggers.occurrences("t")[0]!.id;
 
-    app.settings.patch({ enableAutomations: false });
     svc.reload();
-    app.settings.patch({ enableAutomations: true });
-    svc.reload();
+    svc.stop();
+    svc.start();
 
     expect(m.starts).toHaveLength(1);
     expect(app.triggers.getOccurrence(occurrenceId)).toMatchObject({ status: "running", attempt: 1 });
     svc.stop();
   });
 
-  it("recovers orphans once automations are first enabled after starting disabled", () => {
-    const app = openAppDatabase(":memory:");
-    apps.push(app);
+  function orphanedCron(app: AppDatabase): void {
     const at = new Date().toISOString();
-    app.triggers.create({ id: "t", kind: "cron", prompt: "p", enabled: true, cron: "0 0 1 1 *", lastRunAt: at });
-    app.triggers.createOccurrence({ id: "orphan", triggerId: "t", scheduledAt: at, reason: "manual", now: at });
+    app.triggers.create({ id: "c", kind: "cron", prompt: "p", enabled: true, cron: "0 0 1 1 *", lastRunAt: at });
+    app.triggers.createOccurrence({ id: "orphan", triggerId: "c", scheduledAt: at, reason: "manual", now: at });
     app.triggers.beginOccurrence("orphan", at, 3);
     app.triggers.attachRun("orphan", "thread_prev", "run_prev", "running", at);
+  }
+
+  it("arms and recovers nothing on a reload before start", () => {
+    const app = openAppDatabase(":memory:");
+    apps.push(app);
+    orphanedCron(app);
     const m = mockLauncher();
-    const svc = new TriggerService(m.launcher, app.triggers, {
-      isEnabled: () => app.settings.get().enableAutomations,
-      log: () => {},
-    });
-    svc.start();
+    const svc = new TriggerService(m.launcher, app.triggers, { log: () => {} });
+
+    expect(svc.reload()).toBe(false);
+    expect(svc.activeCronJobs()).toEqual([]);
     expect(m.starts).toHaveLength(0);
 
-    app.settings.patch({ enableAutomations: true });
-    svc.reload();
+    svc.start();
+    expect(svc.activeCronJobs()).toEqual(["c"]);
     expect(m.starts).toHaveLength(1);
     expect(app.triggers.getOccurrence("orphan")).toMatchObject({ attempt: 2 });
     svc.stop();
   });
 
-  it("does not run persisted schedules while disabled and restores them when enabled", async () => {
+  it("keeps a run launched before start live and records its end", () => {
     const app = openAppDatabase(":memory:");
     apps.push(app);
-    app.triggers.create({
-      id: "t",
-      kind: "cron",
-      enabled: true,
-      cron: "0 * * * *",
-      lastRunAt: "2026-07-05T12:00:00.000Z",
-    });
-    app.settings.patch({ enableAutomations: true });
+    app.triggers.create({ id: "t", kind: "webhook", enabled: true, webhookSecret: "k", prompt: "triage" });
     const m = mockLauncher();
-    const svc = new TriggerService(m.launcher, app.triggers, {
-      now: () => Date.parse("2026-07-05T12:10:00.000Z"),
-      isEnabled: () => app.settings.get().enableAutomations,
-      log: () => {},
-    });
+    const svc = new TriggerService(m.launcher, app.triggers, { log: () => {} });
+
+    const early = svc.invokeWebhook("t", { a: 1 })!;
+    m.emitRunEnd(early.handle, "success");
+    const late = svc.runNow("t")!;
     svc.start();
-    const staleJob = svc.cronJob("t")!;
 
-    app.settings.patch({ enableAutomations: false });
-    await staleJob.fireOnTick();
-    expect(m.starts).toHaveLength(0);
-
-    expect(svc.reload()).toBe(false);
-    expect(svc.isActive()).toBe(false);
-    expect(svc.activeCronJobs()).toEqual([]);
-    expect(app.triggers.get("t")).toMatchObject({ enabled: true });
-
-    app.settings.patch({ enableAutomations: true });
-    expect(svc.reload()).toBe(true);
-    expect(svc.isActive()).toBe(true);
-    expect(svc.activeCronJobs()).toEqual(["t"]);
-    await svc.cronJob("t")!.fireOnTick();
-    expect(m.starts).toHaveLength(1);
+    expect(m.starts).toHaveLength(2);
+    const byRun = new Map(app.triggers.occurrences("t").map((o) => [o.runId, o]));
+    expect(byRun.get(early.handle.runId)).toMatchObject({ status: "succeeded" });
+    expect(byRun.get(late.handle.runId)).toMatchObject({ status: "running", attempt: 1 });
     svc.stop();
   });
 
-  it("does not recover due schedules when it starts while automations are disabled", () => {
+  it("stays disarmed through a reload while asleep and re-arms on wake", () => {
     const app = openAppDatabase(":memory:");
     apps.push(app);
-    app.triggers.create({
-      id: "t",
-      kind: "cron",
-      enabled: true,
-      cron: "0 * * * *",
-    });
-    const m = mockLauncher();
-    const svc = new TriggerService(m.launcher, app.triggers, {
-      isEnabled: () => app.settings.get().enableAutomations,
-      log: () => {},
-    });
-
+    app.triggers.create({ id: "c", kind: "cron", prompt: "p", enabled: true, cron: "0 * * * *" });
+    const svc = new TriggerService(mockLauncher().launcher, app.triggers, { log: () => {} });
     svc.start();
 
-    expect(m.starts).toHaveLength(0);
-    expect(app.triggers.occurrences("t")).toHaveLength(0);
-    expect(svc.isActive()).toBe(false);
+    svc.pauseForSystemSleep();
+    expect(svc.reload()).toBe(false);
     expect(svc.activeCronJobs()).toEqual([]);
+
+    expect(svc.recoverAfterSystemSleep()).toBe(true);
+    expect(svc.activeCronJobs()).toEqual(["c"]);
+    svc.stop();
+  });
+
+  it("runs startup recovery on wake when it slept through start", () => {
+    const app = openAppDatabase(":memory:");
+    apps.push(app);
+    orphanedCron(app);
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, app.triggers, { log: () => {} });
+
+    svc.pauseForSystemSleep();
+    svc.start();
+    expect(svc.activeCronJobs()).toEqual([]);
+    expect(m.starts).toHaveLength(0);
+
+    expect(svc.recoverAfterSystemSleep()).toBe(true);
+    expect(svc.activeCronJobs()).toEqual(["c"]);
+    expect(app.triggers.getOccurrence("orphan")).toMatchObject({ attempt: 2 });
     svc.stop();
   });
 
@@ -491,5 +480,320 @@ describe("TriggerService: automations gate and recovery", () => {
     expect(svc.isActive()).toBe(true);
     expect(svc.cronJob("t")).toBe(original);
     svc.stop();
+  });
+
+  it("recovers the remaining work when one launch fails", () => {
+    const store = memStore();
+    const now = Date.parse("2026-07-05T12:30:00.000Z");
+    for (const id of ["a", "b"]) {
+      store.create({ id, kind: "webhook", enabled: true, prompt: id });
+      store.createOccurrence({
+        id: `occ_${id}`,
+        triggerId: id,
+        scheduledAt: "2026-07-05T10:00:00.000Z",
+        reason: "webhook",
+        now: "2026-07-05T10:00:00.000Z",
+      });
+      store.create({
+        id: `cron_${id}`,
+        kind: "cron",
+        enabled: true,
+        cron: "0 * * * *",
+        createdAt: "2026-07-05T09:15:00.000Z",
+      });
+    }
+    const m = mockLauncher();
+    const failed = new Set<string>();
+    const launcher: RunLauncher = {
+      ...m.launcher,
+      start(threadId, input, opts) {
+        const kind = String(opts?.configurable?.trigger_id).startsWith("cron_") ? "cron" : "webhook";
+        if (!failed.has(kind)) {
+          failed.add(kind);
+          throw new Error("launcher offline");
+        }
+        return m.launcher.start(threadId, input, opts);
+      },
+    };
+    const log: string[] = [];
+    const svc = new TriggerService(launcher, store, {
+      now: () => now,
+      log: (message) => log.push(message),
+    });
+
+    expect(() => svc.start()).not.toThrow();
+
+    expect(m.starts).toHaveLength(2);
+    expect(log.filter((line) => line.includes("launcher offline"))).toHaveLength(2);
+    svc.stop();
+  });
+});
+
+describe("TriggerService: graph targets", () => {
+  it("delivers a webhook body as graph input and selects the graph", () => {
+    const store = memStore();
+    store.create({ id: "hook", kind: "webhook", name: "Inbound", graphId: "triage", enabled: true, webhookSecret: "k" });
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, store, { log: () => {} });
+
+    const result = svc.invokeWebhook("hook", { prompt: "not a prompt here", user: "ada" });
+
+    expect(result).toBeDefined();
+    expect(m.starts).toHaveLength(1);
+    const { input, opts } = m.starts[0]!;
+    expect(input).toEqual({
+      graphInput: {
+        trigger: expect.objectContaining({ id: "hook", name: "Inbound", reason: "webhook" }),
+        body: { prompt: "not a prompt here", user: "ada" },
+      },
+    });
+    expect(opts?.configurable).toMatchObject({ graph_id: "triage", source: "trigger" });
+  });
+
+  it("continues a crash-orphaned graph occurrence on its own thread", () => {
+    const store = memStore();
+    store.create({ id: "t", kind: "cron", graphId: "digest", enabled: true, cron: "0 * * * *" });
+    const now = Date.parse("2026-07-05T12:10:00.000Z");
+    store.createOccurrence({
+      id: "orphan",
+      triggerId: "t",
+      scheduledAt: new Date(now).toISOString(),
+      reason: "manual",
+      now: new Date(now).toISOString(),
+    });
+    store.beginOccurrence("orphan", new Date(now).toISOString(), 3);
+    store.attachRun("orphan", "thread_prev", "run_prev", "running", new Date(now).toISOString());
+
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, store, { now: () => now, log: () => {} });
+    svc.start();
+
+    expect(m.starts).toHaveLength(1);
+    expect(m.starts[0]).toMatchObject({
+      threadId: "thread_prev",
+      input: { graphInput: { trigger: { id: "t" } }, continueFromCheckpoint: true },
+    });
+    expect(store.getOccurrence("orphan")).toMatchObject({ threadId: "thread_prev", attempt: 2 });
+    svc.stop();
+  });
+
+  it("keeps a paused occurrence waiting when a resume fails without leaving the pause", async () => {
+    const store = memStore();
+    store.create({ id: "t", kind: "webhook", graphId: "g", enabled: true, webhookSecret: "k" });
+    const m = mockLauncher();
+    let paused = true;
+    const svc = new TriggerService(m.launcher, store, { log: () => {}, awaitsInput: async () => paused });
+    svc.start();
+    const { handle } = svc.invokeWebhook("t", { a: 1 })!;
+    const occurrenceId = store.occurrences("t")[0]!.id;
+
+    m.emitRunEnd(handle, "interrupted");
+    expect(store.getOccurrence(occurrenceId)?.status).toBe("waiting");
+
+    const refused = { ...handle, runId: "run_refused" };
+    m.emitRunEnd(refused, "error");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.getOccurrence(occurrenceId)?.status).toBe("waiting");
+
+    paused = false;
+    m.emitRunEnd({ ...handle, runId: "run_resumed" }, "success");
+    expect(store.getOccurrence(occurrenceId)?.status).toBe("succeeded");
+    svc.stop();
+  });
+
+  function waitingOccurrence(store: TriggerStore, trigger: { graphId?: string; prompt?: string }) {
+    store.create({ id: "t", kind: "webhook", enabled: true, webhookSecret: "k", ...trigger });
+    const at = "2026-07-05T12:00:00.000Z";
+    store.createOccurrence({ id: "occ", triggerId: "t", scheduledAt: at, reason: "webhook", now: at });
+    store.beginOccurrence("occ", at, 3);
+    store.attachRun("occ", "thread_paused", "run_first", "running", at);
+    store.completeOccurrenceRun("run_first", "thread_paused", "interrupted", at);
+    expect(store.getOccurrence("occ")?.status).toBe("waiting");
+  }
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("continues a graph occurrence whose resumed run a crash interrupted", async () => {
+    const store = memStore();
+    waitingOccurrence(store, { graphId: "g" });
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, store, { log: () => {}, awaitsInput: async () => false });
+    svc.start();
+    await settle();
+
+    expect(m.starts).toHaveLength(1);
+    expect(m.starts[0]).toMatchObject({ threadId: "thread_paused", input: { continueFromCheckpoint: true } });
+    expect(store.getOccurrence("occ")).toMatchObject({ status: "running", attempt: 2 });
+    m.emitRunEnd({ runId: m.starts[0]!.opts!.runId!, threadId: "thread_paused", status: "success", startedAt: 0 });
+    expect(store.getOccurrence("occ")?.status).toBe("succeeded");
+    svc.stop();
+  });
+
+  it("leaves a waiting occurrence to the resume this process is already running", async () => {
+    const store = memStore();
+    waitingOccurrence(store, { graphId: "g" });
+    const m = mockLauncher();
+    const launcher: RunLauncher = { ...m.launcher, isRunning: (threadId) => threadId === "thread_paused" };
+    const svc = new TriggerService(launcher, store, { log: () => {}, awaitsInput: async () => false });
+    svc.start();
+    await settle();
+
+    expect(m.starts).toHaveLength(0);
+    expect(store.getOccurrence("occ")?.status).toBe("waiting");
+    svc.stop();
+  });
+
+  it("leaves an occurrence waiting while its thread still awaits an answer", async () => {
+    const store = memStore();
+    waitingOccurrence(store, { graphId: "g" });
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, store, { log: () => {}, awaitsInput: async () => true });
+    svc.start();
+    await settle();
+
+    expect(m.starts).toHaveLength(0);
+    expect(store.getOccurrence("occ")?.status).toBe("waiting");
+    svc.stop();
+  });
+
+  it("fails a conversation occurrence whose resumed run a crash interrupted instead of re-running its prompt", async () => {
+    const store = memStore();
+    waitingOccurrence(store, { prompt: "triage" });
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, store, { log: () => {}, awaitsInput: async () => false });
+    svc.start();
+    await settle();
+
+    expect(m.starts).toHaveLength(0);
+    expect(store.getOccurrence("occ")).toMatchObject({ status: "failed" });
+    svc.stop();
+  });
+});
+
+describe("TriggerService: Todo check-ins", () => {
+  it("runs a check-in on the Todo's thread with its prompt, by reason", () => {
+    const store = memStore();
+    store.create({ id: "todo_t1", kind: "cron", enabled: true, todoId: "t1" });
+    const m = mockLauncher();
+    const seen: string[] = [];
+    const svc = new TriggerService(m.launcher, store, {
+      log: () => {},
+      todoCheckIn: (trigger, occurrence) => {
+        seen.push(`${trigger.todoId}:${occurrence.reason}`);
+        return { threadId: "bg-1", prompt: "Check in on t1." };
+      },
+    });
+    svc.start();
+    expect(m.starts).toHaveLength(0);
+
+    expect(svc.runNow("todo_t1", "comment")?.handle.threadId).toBe("bg-1");
+    expect(seen).toEqual(["t1:comment"]);
+    const start = m.starts[0]!;
+    expect(start.threadId).toBe("bg-1");
+    expect(JSON.stringify(start.input)).toContain("Check in on t1.");
+    expect(start.opts?.configurable).toMatchObject({ todo_id: "t1", source: "trigger" });
+    expect(store.occurrences("todo_t1")[0]).toMatchObject({ reason: "comment", threadId: "bg-1" });
+    svc.stop();
+  });
+
+  it("drops a skipped check-in without a trace and launches nothing", () => {
+    const store = memStore();
+    store.create({ id: "todo_t1", kind: "cron", enabled: true, todoId: "t1" });
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, store, {
+      log: () => {},
+      todoCheckIn: () => ({ skip: "the Todo is complete" }),
+    });
+    expect(svc.runNow("todo_t1")).toBeUndefined();
+    expect(m.starts).toHaveLength(0);
+    expect(store.occurrences("todo_t1")).toHaveLength(0);
+  });
+
+  it("arms ordinary schedules beside a Todo checked in on only when asked", () => {
+    const store = memStore();
+    store.create({ id: "todo_t1", kind: "cron", enabled: true, todoId: "t1" });
+    store.create({ id: "hourly", kind: "cron", enabled: true, cron: "0 * * * *", lastRunAt: new Date().toISOString() });
+    const svc = new TriggerService(mockLauncher().launcher, store, { log: () => {} });
+    svc.start();
+    expect(svc.activeCronJobs()).toEqual(["hourly"]);
+    expect(svc.nextRunAt("hourly")).toEqual(expect.any(String));
+    expect(svc.nextRunAt("todo_t1")).toBeUndefined();
+    svc.stop();
+  });
+});
+
+describe("TriggerService: Todo check-ins", () => {
+  it("closes a check-in a restart interrupted instead of replaying it", () => {
+    const store = memStore();
+    store.create({ id: "todo_t1", kind: "cron", enabled: true, todoId: "t1" });
+    const at = new Date().toISOString();
+    store.createOccurrence({ id: "occ", triggerId: "todo_t1", scheduledAt: at, reason: "manual", now: at });
+    store.beginOccurrence("occ", at, 3);
+    let resolved = 0;
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, store, {
+      log: () => {},
+      todoCheckIn: () => {
+        resolved++;
+        return { threadId: "bg", prompt: "x" };
+      },
+    });
+    svc.start();
+    expect(resolved).toBe(0);
+    expect(m.starts).toHaveLength(0);
+    expect(store.getOccurrence("occ")).toMatchObject({ status: "dead", lastError: "interrupted by a restart" });
+    svc.stop();
+  });
+});
+
+describe("TriggerService: agent targets", () => {
+  it("binds the fresh conversation thread to the trigger's agent before launching", () => {
+    const store = memStore();
+    store.create({ id: "t", kind: "cron", cron: "0 9 * * *", prompt: "digest", agentId: "researcher", enabled: true });
+    const m = mockLauncher();
+    const order: string[] = [];
+    const bound: Array<[string, string]> = [];
+    const launcher: RunLauncher = {
+      ...m.launcher,
+      start(threadId, input, opts) {
+        order.push("start");
+        return m.launcher.start(threadId, input, opts);
+      },
+    };
+    const svc = new TriggerService(launcher, store, {
+      log: () => {},
+      bindAgent: (threadId, agentId) => {
+        order.push("bind");
+        bound.push([threadId, agentId]);
+      },
+    });
+
+    svc.runNow("t");
+
+    expect(order).toEqual(["bind", "start"]);
+    expect(bound).toEqual([[m.starts[0]!.threadId, "researcher"]]);
+  });
+
+  it("leaves a Pizza Bot conversation unbound", () => {
+    const store = memStore();
+    store.create({ id: "t", kind: "cron", cron: "0 9 * * *", prompt: "digest", enabled: true });
+    const m = mockLauncher();
+    const bound: string[] = [];
+    const svc = new TriggerService(m.launcher, store, { log: () => {}, bindAgent: (_t, a) => bound.push(a) });
+
+    svc.runNow("t");
+
+    expect(m.starts).toHaveLength(1);
+    expect(bound).toEqual([]);
+  });
+
+  it("fails the occurrence rather than running Pizza Bot when it cannot bind the agent", () => {
+    const store = memStore();
+    store.create({ id: "t", kind: "cron", cron: "0 9 * * *", prompt: "digest", agentId: "researcher", enabled: true });
+    const m = mockLauncher();
+    const svc = new TriggerService(m.launcher, store, { log: () => {} });
+
+    expect(() => svc.runNow("t")).toThrow(/researcher/);
+    expect(m.starts).toHaveLength(0);
   });
 });

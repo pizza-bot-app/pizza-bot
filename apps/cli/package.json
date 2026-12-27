@@ -1,6 +1,6 @@
 {
   "name": "@pizza-bot/cli",
-  "version": "1.5.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Interactive terminal shell — a thin client that streams agent turns from a running Pizza Bot server.",
@@ -22,8 +22,7 @@
     "clean": "rimraf dist .turbo"
   },
   "dependencies": {
-    "@langchain/langgraph-sdk": "~1.17.0",
-    "@langchain/protocol": "^0.0.21",
+    "@langchain/langgraph-sdk": "~1.18.3",
     "@pizza-bot/core": "*",
     "@pizza-bot/logging": "*"
   },

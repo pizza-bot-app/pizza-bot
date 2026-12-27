@@ -1,11 +1,16 @@
 /** OpenRouter provider backed by the native LangChain `ChatOpenRouter` integration. */
+import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import type { BaseMessage } from "@langchain/core/messages";
+import type { ChatGenerationChunk } from "@langchain/core/outputs";
 import type {
+  DecisionCapability,
   ModelDescriptor,
   ModelProvider,
   ProviderAuthMethod,
   ResolvedProviderConfig,
 } from "@pizza-bot/core";
+import { positiveInteger, ProviderBuildError } from "../provider-helpers.js";
 import {
   enrichModelDescriptors,
   resolveModelsDevCatalog,
@@ -17,11 +22,13 @@ import {
   REQUEST_OVERRIDES_FIELD,
   type RequestOverrides,
 } from "../request-overrides.js";
+import { withFinishReasonOnMessage } from "../stream-finish-reason.js";
 import {
   catalogConnectionError,
   catalogHttpError,
   missingCatalogCredentials,
 } from "../catalog-error.js";
+import { SystemOneDecisionModel } from "./system-one.js";
 
 const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 const DEFAULT_MAX_TOKENS = 8_192;
@@ -56,13 +63,6 @@ export interface OpenRouterProviderOptions {
   fetch?: typeof fetch;
   modelsDev?: ModelsDevCatalogLoader;
   modelsDevFetch?: typeof fetch;
-}
-
-class OpenRouterBuildError extends Error {
-  constructor(message: string, readonly code: "AUTH_EXPIRED") {
-    super(message);
-    this.name = "OpenRouterBuildError";
-  }
 }
 
 const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
@@ -100,6 +100,20 @@ export class OpenRouterLangChainModelProvider implements ModelProvider {
   readonly id = "openrouter";
   readonly label = "OpenRouter";
   readonly authSchema = AUTH_SCHEMA;
+  readonly decisions: DecisionCapability = {
+    listModels: () => this.listDecisionModels(),
+    buildModel: async (modelId) => {
+      const apiKey = this.requireApiKey();
+      return new SystemOneDecisionModel({
+        model: modelId,
+        provider: "openrouter",
+        endpoint: `${this.baseUrl}/systemone`,
+        apiKey,
+        headers: this.attributionHeaders(),
+        fetch: this.fetchFn,
+      });
+    },
+  };
   private readonly baseUrl: string;
   private readonly models: ModelDescriptor[] | undefined;
   private readonly fetchFn: typeof fetch;
@@ -182,13 +196,7 @@ export class OpenRouterLangChainModelProvider implements ModelProvider {
 
   async buildModel(modelId: string): Promise<BaseChatModel> {
     const { ChatOpenRouter } = await import("@langchain/openrouter");
-    const apiKey = this.resolveApiKey();
-    if (!apiKey) {
-      throw new OpenRouterBuildError(
-        "No OpenRouter API key configured (set OPENROUTER_API_KEY).",
-        "AUTH_EXPIRED",
-      );
-    }
+    const apiKey = this.requireApiKey();
     if (!this.descriptors.has(modelId)) {
       await this.listModels().catch(() => []);
     }
@@ -203,6 +211,16 @@ export class OpenRouterLangChainModelProvider implements ModelProvider {
       override get profile() {
         return withContextWindow(super.profile, descriptor?.contextWindow);
       }
+
+      override async *_streamResponseChunks(
+        messages: BaseMessage[],
+        options: this["ParsedCallOptions"],
+        runManager?: CallbackManagerForLLMRun,
+      ): AsyncGenerator<ChatGenerationChunk> {
+        for await (const chunk of super._streamResponseChunks(messages, options, runManager)) {
+          yield withFinishReasonOnMessage(chunk);
+        }
+      }
     }
 
     return new ContextAwareChatOpenRouter({
@@ -216,13 +234,54 @@ export class OpenRouterLangChainModelProvider implements ModelProvider {
     });
   }
 
+  // Decision models are left out of the default listing and must be asked for by output modality.
+  private async listDecisionModels(): Promise<ModelDescriptor[]> {
+    const apiKey = this.resolveApiKey();
+    if (!apiKey) throw missingCatalogCredentials("OpenRouter");
+    try {
+      const response = await this.fetchFn(`${this.baseUrl}/models?output_modalities=decisions`, {
+        headers: this.headers(apiKey),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if (!response.ok) throw catalogHttpError("OpenRouter", response.status);
+      const body = (await response.json()) as OpenRouterModelsResponse;
+      return (body.data ?? []).flatMap((model): ModelDescriptor[] => {
+        if (!model.id || !model.architecture?.output_modalities?.includes("decisions")) return [];
+        const contextWindow = positiveInteger(model.context_length);
+        return [{
+          id: model.id,
+          provider: "openrouter",
+          displayName: `${model.name?.trim() || model.id} (OpenRouter)`,
+          ...(contextWindow ? { contextWindow } : {}),
+        }];
+      });
+    } catch (cause) {
+      throw catalogConnectionError("OpenRouter", cause);
+    }
+  }
+
+  private requireApiKey(): string {
+    const apiKey = this.resolveApiKey();
+    if (!apiKey) {
+      throw new ProviderBuildError(
+        "OpenRouterBuildError",
+        "No OpenRouter API key configured (set OPENROUTER_API_KEY).",
+        "AUTH_EXPIRED",
+      );
+    }
+    return apiKey;
+  }
+
   private resolveApiKey(): string | undefined {
     return this.apiKey ?? process.env.OPENROUTER_API_KEY;
   }
 
   private headers(apiKey: string): Record<string, string> {
+    return { authorization: `Bearer ${apiKey}`, ...this.attributionHeaders() };
+  }
+
+  private attributionHeaders(): Record<string, string> {
     return {
-      authorization: `Bearer ${apiKey}`,
       "x-title": this.siteName,
       ...(this.siteUrl ? { "http-referer": this.siteUrl } : {}),
     };
@@ -235,7 +294,3 @@ function supportsChat(model: OpenRouterModel): boolean {
   return (!inputs || inputs.includes("text")) && (!outputs || outputs.includes("text"));
 }
 
-function positiveInteger(value: unknown): number | undefined {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}

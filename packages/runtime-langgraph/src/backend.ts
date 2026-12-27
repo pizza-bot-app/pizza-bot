@@ -1,4 +1,5 @@
-/** Routes durable memories and approved local folders outside checkpoint state. */
+/** Routes skills, durable memories, and approved local folders outside checkpoint state. */
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -21,21 +22,31 @@ import {
 } from "deepagents";
 import {
   LOCAL_FOLDER_VIRTUAL_ROOT,
+  SKILLS_ROOT,
+  collectSkillFiles,
   type LocalFolder,
+  type SkillCatalog,
 } from "@pizza-bot/core";
 
 export interface BuildBackendOptions {
   /** Global memory root; when set, `/memories/` is confined to this directory. */
   memoriesDir?: string;
+  /** One agent's private memory directory, mounted at `/agent-memory/`. */
+  agentMemoryDir?: string;
   /** Live settings gate. Defaults to enabled for backwards-compatible callers. */
   memoryEnabled?: () => boolean;
   /** Live grants mounted beneath `/local/<id>/`. */
   localFolders?: () => readonly LocalFolder[];
+  /** Enabled skills, mounted read-only beneath `/skills/`. */
+  skills?: SkillCatalog;
 }
 
 const MEMORY_DISABLED_ERROR = "Durable memory is disabled in Settings.";
+const SKILLS_READ_ONLY_ERROR = "Skills are read-only.";
 const LOCAL_FOLDER_READ_ONLY_ERROR = "Local folders are read-only.";
 const LOCAL_FOLDER_DENIED_ERROR = "Local folder access is not allowed.";
+const LOCAL_FOLDER_GRANT_HINT =
+  "Tell the user it is not granted and that they can add the folder under Settings > Files.";
 
 function encodeVirtualSegment(segment: string): string {
   return [...new TextEncoder().encode(segment)]
@@ -137,6 +148,31 @@ function gatedMemoryBackend(
   }) as AnyBackendProtocol;
 }
 
+/**
+ * Serves the catalog's in-memory files through a StateBackend bound to a fixed
+ * state, so skill bytes never enter thread checkpoints and reads match `/` exactly.
+ */
+function readOnlySkillsBackend(skills: SkillCatalog): AnyBackendProtocol {
+  const now = new Date().toISOString();
+  const files: Record<string, unknown> = {};
+  for (const [path, file] of Object.entries(collectSkillFiles([...skills.keys()], skills))) {
+    files[path.slice(SKILLS_ROOT.length)] = { ...file, created_at: now, modified_at: now };
+  }
+  const backend = new StateBackend({ state: { files } } as never);
+  const mutating = new Set(["write", "edit", "delete", "uploadFiles"]);
+  return new Proxy(backend, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver);
+      if (typeof property !== "string" || !mutating.has(property)) return value;
+      if (property === "uploadFiles") {
+        return (uploads: Array<[string, Uint8Array]>) =>
+          uploads.map(([path]) => ({ path, error: "permission_denied" }));
+      }
+      return () => ({ error: SKILLS_READ_ONLY_ERROR });
+    },
+  }) as AnyBackendProtocol;
+}
+
 function pathIsWithin(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return (
@@ -145,6 +181,105 @@ function pathIsWithin(root: string, candidate: string): boolean {
       relative !== ".." &&
       !path.isAbsolute(relative))
   );
+}
+
+/** Mounts a missing path under which says nothing about the user's own files. */
+const RESERVED_ROOTS = new Set([
+  SKILLS_ROOT,
+  LOCAL_FOLDER_VIRTUAL_ROOT,
+  "/memories",
+  "/agent-memory",
+  "/large_tool_results",
+  "/conversation_history",
+]);
+
+/** The `/local/...` path for a host path some grant already covers. */
+function grantedVirtualPath(
+  folders: readonly LocalFolder[],
+  hostPath: string,
+): string | undefined {
+  // Tools only accept paths with a leading slash, so `C:/x` arrives as `/C:/x`.
+  const absolute = hostPath.replace(/^\/(?=[A-Za-z]:)/, "");
+  // Resolving a relative path would place it under the server's working directory.
+  if (!path.isAbsolute(absolute)) return undefined;
+  const candidate = path.resolve(absolute);
+  const [folder] = folders
+    .filter((grant) => pathIsWithin(grant.path, candidate))
+    .sort((left, right) => right.path.length - left.path.length);
+  if (!folder) return undefined;
+  const segments = path.relative(folder.path, candidate).split(path.sep).filter(Boolean);
+  return [folder.virtualPath, ...segments.map(encodeVirtualSegment)].join("/");
+}
+
+/**
+ * Host paths outside `/local/` land here, where a miss would otherwise read as
+ * "no such file" and lead the agent to tell the user their file does not exist.
+ */
+class ThreadFilesBackend extends StateBackend {
+  constructor(private readonly folders: () => readonly LocalFolder[]) {
+    super();
+  }
+
+  private miss(filePath: string): string | undefined {
+    const root = `/${filePath.split("/").find(Boolean) ?? ""}`;
+    if (root === "/" || RESERVED_ROOTS.has(root)) return undefined;
+    if (!super.readRaw(filePath).error || super.ls(filePath).files?.length) return undefined;
+    const folders = this.folders();
+    const granted = grantedVirtualPath(folders, filePath);
+    const missing = `'${filePath}' not found in this conversation's files.`;
+    if (granted) {
+      return `${missing} It is in a granted local folder; use '${granted}' instead.`;
+    }
+    return (
+      `${missing} If it is a path on the user's computer, it may exist but is not in a granted local folder ` +
+      `(${folders.length > 0 ? `list them with ls ${LOCAL_FOLDER_VIRTUAL_ROOT}/` : "none are granted"}). ` +
+      LOCAL_FOLDER_GRANT_HINT
+    );
+  }
+
+  private explain<T extends { error?: string }>(filePath: string, result: T): T {
+    const error = result.error ? this.miss(filePath) : undefined;
+    return error ? { ...result, error } : result;
+  }
+
+  override read(filePath: string, offset?: number, limit?: number): ReadResult {
+    return this.explain(filePath, super.read(filePath, offset, limit));
+  }
+
+  override readRaw(filePath: string): ReadRawResult {
+    return this.explain(filePath, super.readRaw(filePath));
+  }
+
+  override edit(
+    filePath: string,
+    oldString: string,
+    newString: string,
+    replaceAll?: boolean,
+  ): EditResult {
+    return this.explain(filePath, super.edit(filePath, oldString, newString, replaceAll));
+  }
+
+  override delete(filePath: string): DeleteResult {
+    return this.explain(filePath, super.delete(filePath));
+  }
+
+  override ls(dirPath: string): LsResult {
+    const result = super.ls(dirPath);
+    const error = result.files?.length ? undefined : this.miss(dirPath);
+    return error ? { error } : result;
+  }
+
+  override glob(pattern: string, dirPath = "/"): GlobResult {
+    const result = super.glob(pattern, dirPath);
+    const error = result.files?.length ? undefined : this.miss(dirPath);
+    return error ? { error } : result;
+  }
+
+  override grep(...args: Parameters<StateBackend["grep"]>): GrepResult {
+    const result = super.grep(...args);
+    const error = result.matches?.length ? undefined : this.miss(args[1] ?? "/");
+    return error ? { error } : result;
+  }
 }
 
 interface ResolvedLocalFolder {
@@ -216,9 +351,10 @@ class LocalFoldersBackend implements BackendProtocolV2 {
     folder: LocalFolder,
     folderPath: string,
     allowMissing = false,
+    root?: string,
   ): Promise<boolean> {
     try {
-      const canonicalRoot = await this.canonicalRoot(folder);
+      const canonicalRoot = root ?? (await this.canonicalRoot(folder));
       if (!canonicalRoot) return false;
       const candidate = path.resolve(
         canonicalRoot,
@@ -369,7 +505,7 @@ class LocalFoldersBackend implements BackendProtocolV2 {
     | { ok: false; error: string }
   > {
     const { folder, folderPath } = this.split(virtualPath);
-    if (!folder) return { ok: false, error: LOCAL_FOLDER_DENIED_ERROR };
+    if (!folder) return { ok: false, error: await this.denial(virtualPath) };
     if (folder.readOnly) {
       return { ok: false, error: LOCAL_FOLDER_READ_ONLY_ERROR };
     }
@@ -380,6 +516,20 @@ class LocalFoldersBackend implements BackendProtocolV2 {
       ok: true,
       value: { folder, folderPath, backend: this.backend(folder) },
     };
+  }
+
+  /** Says which of "not granted", "missing", and "blocked" applies. */
+  private async denial(virtualPath: string): Promise<string> {
+    const { folder, folderPath } = this.split(virtualPath);
+    const id = virtualPath.split("/").find(Boolean);
+    if (!folder) {
+      return id && id !== "." && id !== ".." && !this.folder(id)
+        ? `${LOCAL_FOLDER_DENIED_ERROR} '${LOCAL_FOLDER_VIRTUAL_ROOT}/${id}' is not a granted folder. ${LOCAL_FOLDER_GRANT_HINT}`
+        : LOCAL_FOLDER_DENIED_ERROR;
+    }
+    return (await this.contained(folder, folderPath, true))
+      ? `'${this.mountedPath(folder, folderPath)}' not found.`
+      : LOCAL_FOLDER_DENIED_ERROR;
   }
 
   async ls(virtualPath: string): Promise<LsResult> {
@@ -394,12 +544,13 @@ class LocalFoldersBackend implements BackendProtocolV2 {
       };
     }
     const resolved = await this.readable(virtualPath);
-    if (!resolved) return { error: LOCAL_FOLDER_DENIED_ERROR };
+    if (!resolved) return { error: await this.denial(virtualPath) };
     const result = await resolved.backend.ls(resolved.folderPath);
     if (result.error) return result;
     const files: FileInfo[] = [];
+    const root = await this.canonicalRoot(resolved.folder).catch(() => undefined);
     for (const file of result.files ?? []) {
-      if (await this.contained(resolved.folder, file.path)) {
+      if (await this.contained(resolved.folder, file.path, false, root)) {
         files.push(this.prefix(resolved.folder, file));
       }
     }
@@ -412,13 +563,13 @@ class LocalFoldersBackend implements BackendProtocolV2 {
     limit?: number,
   ): Promise<ReadResult> {
     const resolved = await this.readable(virtualPath, true);
-    if (!resolved) return { error: LOCAL_FOLDER_DENIED_ERROR };
+    if (!resolved) return { error: await this.denial(virtualPath) };
     return resolved.backend.read(resolved.folderPath, offset, limit);
   }
 
   async readRaw(virtualPath: string): Promise<ReadRawResult> {
     const resolved = await this.readable(virtualPath);
-    if (!resolved) return { error: LOCAL_FOLDER_DENIED_ERROR };
+    if (!resolved) return { error: await this.denial(virtualPath) };
     return resolved.backend.readRaw(resolved.folderPath);
   }
 
@@ -430,7 +581,7 @@ class LocalFoldersBackend implements BackendProtocolV2 {
   ): Promise<GrepResult> {
     if (virtualPath !== "/") {
       const resolved = await this.readable(virtualPath);
-      if (!resolved) return { error: LOCAL_FOLDER_DENIED_ERROR };
+      if (!resolved) return { error: await this.denial(virtualPath) };
       const result = await resolved.backend.grep(
         pattern,
         resolved.folderPath,
@@ -439,8 +590,9 @@ class LocalFoldersBackend implements BackendProtocolV2 {
       );
       if (result.error) return result;
       const matches: NonNullable<GrepResult["matches"]> = [];
+      const root = await this.canonicalRoot(resolved.folder).catch(() => undefined);
       for (const match of result.matches ?? []) {
-        if (await this.contained(resolved.folder, match.path)) {
+        if (await this.contained(resolved.folder, match.path, false, root)) {
           matches.push(this.prefix(resolved.folder, match));
         }
       }
@@ -464,8 +616,9 @@ class LocalFoldersBackend implements BackendProtocolV2 {
       if (!(await this.contained(folder, "/"))) continue;
       const result = await this.backend(folder).grep(pattern, "/", glob, remaining);
       if (result.error) continue;
+      const root = await this.canonicalRoot(folder).catch(() => undefined);
       for (const match of result.matches ?? []) {
-        if (await this.contained(folder, match.path)) {
+        if (await this.contained(folder, match.path, false, root)) {
           matches.push(this.prefix(folder, match));
         }
       }
@@ -477,12 +630,13 @@ class LocalFoldersBackend implements BackendProtocolV2 {
   async glob(pattern: string, virtualPath = "/"): Promise<GlobResult> {
     if (virtualPath !== "/") {
       const resolved = await this.readable(virtualPath);
-      if (!resolved) return { error: LOCAL_FOLDER_DENIED_ERROR };
+      if (!resolved) return { error: await this.denial(virtualPath) };
       const result = await resolved.backend.glob(pattern, resolved.folderPath);
       if (result.error) return result;
       const files: FileInfo[] = [];
+      const root = await this.canonicalRoot(resolved.folder).catch(() => undefined);
       for (const file of result.files ?? []) {
-        if (await this.contained(resolved.folder, file.path)) {
+        if (await this.contained(resolved.folder, file.path, false, root)) {
           files.push(this.prefix(resolved.folder, file));
         }
       }
@@ -500,8 +654,9 @@ class LocalFoldersBackend implements BackendProtocolV2 {
       if (!(await this.contained(folder, "/"))) continue;
       const result = await this.backend(folder).glob(pattern, "/");
       if (result.error) continue;
+      const root = await this.canonicalRoot(folder).catch(() => undefined);
       for (const file of result.files ?? []) {
-        if (await this.contained(folder, file.path)) {
+        if (await this.contained(folder, file.path, false, root)) {
           files.push(this.prefix(folder, file));
         }
       }
@@ -620,8 +775,11 @@ class LocalFoldersBackend implements BackendProtocolV2 {
 }
 
 export function buildBackend(opts: BuildBackendOptions): AnyBackendProtocol {
-  const base = new StateBackend();
+  const base = opts.localFolders ? new ThreadFilesBackend(opts.localFolders) : new StateBackend();
   const routes: Record<string, AnyBackendProtocol> = {};
+  if (opts.skills?.size) {
+    routes[`${SKILLS_ROOT}/`] = readOnlySkillsBackend(opts.skills);
+  }
   if (opts.memoriesDir) {
     const durable = new FilesystemBackend({
       rootDir: opts.memoriesDir,
@@ -632,10 +790,37 @@ export function buildBackend(opts: BuildBackendOptions): AnyBackendProtocol {
       opts.memoryEnabled ?? (() => true),
     );
   }
+  if (opts.agentMemoryDir) {
+    routes["/agent-memory/"] = gatedMemoryBackend(
+      new FilesystemBackend({ rootDir: opts.agentMemoryDir, virtualMode: true }),
+      opts.memoryEnabled ?? (() => true),
+    );
+  }
   if (opts.localFolders) {
     routes["/local/"] = new LocalFoldersBackend(opts.localFolders);
   }
   return Object.keys(routes).length > 0
     ? new CompositeBackend(base, routes)
     : base;
+}
+
+export const AGENT_MEMORY_FILE = "/agent-memory/AGENTS.md";
+/** Same shape as the API's resource ids, so the runtime and the notes editor agree on which agents have notes. */
+const SAFE_AGENT_DIR = /^[a-z0-9][a-z0-9_-]*$/i;
+
+/** An agent's private memory directory, or undefined when the id could escape the root. */
+export function agentMemoryPath(root: string, agentId: string): string | undefined {
+  return SAFE_AGENT_DIR.test(agentId) ? path.join(root, agentId) : undefined;
+}
+
+/** DeepAgents' memory tool edits an existing file, so the agent's notes file must exist before its first turn. */
+export function seedAgentMemory(dir: string, agentName: string): void {
+  const file = path.join(dir, "AGENTS.md");
+  if (existsSync(file)) return;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    file,
+    `# ${agentName} notes\n\nWhat I know about the user, my ongoing work, and lessons from past conversations.\n`,
+    { flag: "wx" },
+  );
 }

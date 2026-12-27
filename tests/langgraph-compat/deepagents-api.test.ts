@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-/** API surface pins for deepagents@1.17.0 and @langchain/langgraph@1.7.5. */
+/** API surface pins for deepagents and @langchain/langgraph. */
 describe("DeepAgents API surface pins", () => {
   it("deepagents exports createDeepAgent + the four backends", async () => {
     const m = await import("deepagents");
@@ -19,10 +19,7 @@ describe("DeepAgents API surface pins", () => {
     } as never)).toEqual({
       trigger: { type: "fraction", value: 0.85 },
       keep: { type: "fraction", value: 0.1 },
-      truncateArgsSettings: {
-        trigger: { type: "fraction", value: 0.85 },
-        keep: { type: "fraction", value: 0.1 },
-      },
+      truncateArgsSettings: {},
     });
   });
 

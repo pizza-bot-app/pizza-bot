@@ -13,6 +13,7 @@ import { isCommand } from "@langchain/langgraph";
 import { SUBAGENT_RESPONSE_FORMAT_CONFIG_KEY } from "deepagents";
 import type { EvalWorkerData, HostToWorker, WorkerToHost } from "./eval-worker-protocol.js";
 import { asResponseFormat } from "./structured-response-middleware.js";
+import { NO_ASK_USER_CONFIG_KEY } from "./ask-user.js";
 import { Watchdog } from "./sandbox-watchdog.js";
 
 export interface SandboxOptions {
@@ -21,7 +22,7 @@ export interface SandboxOptions {
   executionTimeoutMs: number;
   subagents: boolean;
   maxSubagentConcurrency: number;
-  /** Subagents whose tools pause for approval; task() refuses them, since a pause can't suspend guest code. */
+  /** Subagents whose tools pause for approval; task() refuses them, since a pause can't suspend guest code. `ask_user` is withheld instead. */
   approvalGatedSubagents?: readonly string[];
 }
 
@@ -200,8 +201,13 @@ export async function createWorkerCodeInterpreterMiddleware(
       if (--session.hostCallsInFlight === 0) session.watchdog?.resume();
       try {
         session.worker.postMessage(payload);
-      } catch {
-        // The worker is already gone; its pending guest calls die with it.
+      } catch (error) {
+        // Structured clone rejected the value; the guest still needs an answer.
+        session.worker.postMessage({
+          kind: "settle",
+          id: message.id,
+          error: error instanceof Error ? error.message : String(error),
+        } satisfies HostToWorker);
       }
     };
     try {
@@ -246,12 +252,14 @@ export async function createWorkerCodeInterpreterMiddleware(
             args,
           },
         }),
-        ...(responseSchema !== undefined && {
-          configurable: {
-            ...session.config.configurable,
+        // A pause can't suspend guest code, so the subagent gets no `ask_user`.
+        configurable: {
+          ...session.config.configurable,
+          [NO_ASK_USER_CONFIG_KEY]: true,
+          ...(responseSchema !== undefined && {
             [SUBAGENT_RESPONSE_FORMAT_CONFIG_KEY]: asResponseFormat(responseSchema),
-          },
-        }),
+          }),
+        },
       };
       const content = unwrapToolEnvelope(await taskTool.invoke(args, config));
       const value =
@@ -424,9 +432,12 @@ export async function createWorkerCodeInterpreterMiddleware(
         agentTools.filter((candidate) => candidate.name !== template.name)
           .map((candidate) => [candidate.name, candidate]),
       );
-      ptcTools = options.ptc
-        .map((name) => byName.get(name))
-        .filter((candidate): candidate is ToolLike => candidate !== undefined);
+      // Concurrent invocations share this binding, and one's final call carries no tools.
+      if (agentTools.length > 0) {
+        ptcTools = options.ptc
+          .map((name) => byName.get(name))
+          .filter((candidate): candidate is ToolLike => candidate !== undefined);
+      }
       taskTool = agentTools.find((candidate) => candidate.name === "task") ?? taskTool;
       // Upstream still builds the system prompt, including the generated `tools.*`
       // type declarations, off the same tool list.

@@ -1,11 +1,11 @@
 /** Opper gateway: pools are listed first, and capabilities live under `opper`. */
 import {
   OpenAiCompatibleProvider,
-  positiveInteger,
   type OpenAiCompatibleProviderOptions,
   type OpenAiCompatibleSpec,
   type RawModelEntry,
 } from "./openai-compatible.js";
+import { positiveInteger } from "../provider-helpers.js";
 
 interface OpperExtension {
   kind?: string;

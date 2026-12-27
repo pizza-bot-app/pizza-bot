@@ -5,10 +5,10 @@ import { z } from "zod";
  * Increment for breaking wire changes. Additive changes retain the current
  * version so clients can detect incompatibility before decoding responses.
  */
-export const PROTOCOL_VERSION = 1 as const;
+export const PROTOCOL_VERSION = 2 as const;
 
 /**
- * The SDK `ThreadStream`/`StreamController` require a non-empty assistant
+ * The SDK `Client` and `StreamOrchestrator` require a non-empty assistant
  * identifier. Pizza Bot serves one graph, so this is a fixed protocol constant,
  * not selectable state.
  */
@@ -78,15 +78,8 @@ export interface ThreadStateValues {
   [channel: string]: unknown;
 }
 
-export type HitlDecision = "approve" | "edit" | "reject" | "respond";
-
-export interface InterruptPayload {
-  interruptId: string;
-  toolName: string;
-  args: unknown;
-  allowedDecisions: HitlDecision[];
-  context?: Record<string, unknown>;
-}
+export const HITL_DECISIONS = ["approve", "edit", "reject", "respond"] as const;
+export type HitlDecision = (typeof HITL_DECISIONS)[number];
 
 export interface ResumeCommand {
   interruptId: string;
@@ -97,6 +90,28 @@ export interface ResumeCommand {
     editedName?: string;
     message?: string;
   }>;
+}
+
+/** Answers a graph `human` node's pause with a free-form value. */
+export interface InputResponseCommand {
+  interruptId: string;
+  response: unknown;
+}
+
+/** Payload a graph `human` node interrupts with. */
+export interface GraphHumanRequest {
+  type: "graph.human";
+  nodeId: string;
+  prompt: string;
+  /** Labels of the items the answer picks from; absent for a free-text answer. */
+  choices?: string[];
+  multiple?: boolean;
+}
+
+/** The response to a human step with choices: indexes into its `choices`, and an optional note. */
+export interface GraphChoiceResponse {
+  picked: number[];
+  note?: string;
 }
 
 /**
@@ -143,6 +158,11 @@ export const threadStateWireSchema = z.object({
   created_at: z.string(),
   /** Optional for compatibility with servers that predate durable HITL state. */
   awaiting_input: z.boolean().optional(),
+  /** Whether the server has a run in flight; a run cut short by a restart leaves `next` set without one. */
+  running: z.boolean().optional(),
+  tasks: z
+    .array(z.object({ interrupts: z.array(z.object({ id: z.string(), value: z.unknown() })).optional() }))
+    .optional(),
 });
 export type ThreadStateWire = z.infer<typeof threadStateWireSchema>;
 
