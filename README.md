@@ -209,6 +209,7 @@ configuration persists only environment-variable references.
 | llama.app | `llama-app` | No key; optional base URL (default `http://127.0.0.1:9931/v1`). Also serves decision models. |
 | llama.cpp | `llamacpp` | `llama-server` base URL (default `http://localhost:8080/v1`); a key only if started with `--api-key`. Also serves decision models. |
 | LLMTR | `llmtr` | — |
+| MartLLM (formerly UberLLM) | `uberllm` | Key in `UBERLLM_API_KEY`; the id is kept from the old name so saved settings keep working. |
 | Morse | `morse` | — |
 | Ollama | `ollama` | No key; optional host. Also serves decision models when the Ollama server supports them. |
 | OpenAI | `openai` | Optional base URL; Responses or Chat Completions. Also serves decision models (`gpt-6-luna`). |
@@ -217,7 +218,6 @@ configuration persists only environment-variable references.
 | Requesty | `requesty` | Optional base URL, such as `https://router.eu.requesty.ai/v1` for the EU. |
 | Scrokroad | `scrokroad` | — |
 | TrustedRouter | `trustedrouter` | Privacy presets such as `trustedrouter/zdr`, or `{"min_privacy": 2}` in **Advanced request JSON**. |
-| UberLLM | `uberllm` | — |
 
 OpenAI, OpenRouter, and the OpenAI-compatible gateways accept **Advanced request
 JSON** merged into every request, such as `{"service_tier": "flex"}`.

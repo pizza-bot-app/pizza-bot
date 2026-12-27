@@ -1,4 +1,4 @@
-/** UberLLM gateway: the listing also carries image/video/audio models and marks offline ones `available: false`. */
+/** MartLLM gateway (formerly UberLLM; id, env prefix and class name kept so saved configs keep working): the listing also carries image/video/audio models and marks offline ones `available: false`. */
 import {
   OpenAiCompatibleProvider,
   readCommonModelFields,
@@ -8,8 +8,8 @@ import {
 
 export const UBERLLM_SPEC: OpenAiCompatibleSpec = {
   id: "uberllm",
-  label: "UberLLM",
-  defaultBaseUrl: "https://api.uberllm.dev/v1",
+  label: "MartLLM",
+  defaultBaseUrl: "https://api.martllm.com/v1",
   envPrefix: "UBERLLM",
   readModel(entry) {
     if ((entry.type && entry.type !== "chat") || entry.available === false) return undefined;
