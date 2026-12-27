@@ -62,4 +62,27 @@ describe("ownedClient", () => {
     expect(await first).toBeInstanceOf(Error);
     expect(fetches).toHaveLength(2);
   });
+
+  it.each(["request", "owner"] as const)("ends a request when its %s aborts, without AbortSignal.any", async (aborted) => {
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, "any")!;
+    Object.defineProperty(AbortSignal, "any", { ...any, value: undefined });
+    try {
+      let sent: AbortSignal | undefined;
+      vi.stubGlobal("fetch", (_input: unknown, init: RequestInit) => {
+        sent = init.signal!;
+        return new Promise((_resolve, reject) => sent!.addEventListener("abort", () => reject(sent!.reason)));
+      });
+      const controllers = { request: new AbortController(), owner: new AbortController() };
+      const read = ownedClient(controllers.owner.signal, "http://x", {})
+        .threads.getState("t", undefined, { signal: controllers.request.signal })
+        .catch((error: unknown) => error);
+      await vi.waitFor(() => expect(sent).toBeDefined());
+      expect(sent!.aborted).toBe(false);
+      controllers[aborted].abort();
+      expect(sent!.aborted).toBe(true);
+      expect(await read).toMatchObject({ name: "AbortError" });
+    } finally {
+      Object.defineProperty(AbortSignal, "any", any);
+    }
+  });
 });
