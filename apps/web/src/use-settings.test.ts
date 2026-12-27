@@ -132,3 +132,57 @@ describe("useSettings favorite models", () => {
     expect(render().ids).toEqual(["a:1"]);
   });
 });
+
+describe("useSettings overlapping writes", () => {
+  beforeEach(() => {
+    react.slots = [];
+    react.index = 0;
+    react.toast.mockClear();
+  });
+
+  function setup() {
+    const requests: Array<ReturnType<typeof deferred<typeof DEFAULT_SETTINGS>>> = [];
+    const client = {
+      updateSettings: () => {
+        const result = deferred<typeof DEFAULT_SETTINGS>();
+        requests.push(result);
+        return result.promise;
+      },
+    } as unknown as ApiClient;
+    const useAgentSettings = () => {
+      react.index = 0;
+      return useSettings(client).agent;
+    };
+    const flush = () => new Promise((done) => setTimeout(done, 0));
+    const save = async (index: number, maxToolCalls: number) => {
+      requests[index]!.resolve({ ...DEFAULT_SETTINGS, maxToolCalls });
+      await flush();
+    };
+    const fail = async (index: number) => {
+      requests[index]!.reject(new Error("offline"));
+      await flush();
+    };
+    return { render: useAgentSettings, save, fail };
+  }
+
+  it("rolls a failed write back to the superseded one the server saved", async () => {
+    const { render, save, fail } = setup();
+    render().setToolCallLimit("maxToolCalls", 11);
+    render().setToolCallLimit("maxToolCalls", 22);
+    await save(0, 11);
+    expect(render().maxToolCalls).toBe(22);
+    await fail(1);
+    expect(render().maxToolCalls).toBe(11);
+  });
+
+  it("ignores an older save that answers after a newer one", async () => {
+    const { render, save, fail } = setup();
+    render().setToolCallLimit("maxToolCalls", 11);
+    render().setToolCallLimit("maxToolCalls", 22);
+    await save(1, 22);
+    await save(0, 11);
+    render().setToolCallLimit("maxToolCalls", 33);
+    await fail(2);
+    expect(render().maxToolCalls).toBe(22);
+  });
+});

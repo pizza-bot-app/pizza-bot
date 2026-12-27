@@ -74,6 +74,7 @@ export function useSettings(client: ApiClient): UseSettingsResult {
   const [personaDraft, setPersonaDraft] = useState("");
   const [personaStatus, setPersonaStatus] = useState<PersonaSaveStatus>("idle");
   const confirmedRef = useRef(settings);
+  const confirmedVersionsRef = useRef<Partial<Record<keyof AppSettings, number>>>({});
   const requestVersionsRef = useRef<Partial<Record<keyof AppSettings, number>>>({});
   const personaEditedRef = useRef(false);
 
@@ -165,8 +166,9 @@ export function useSettings(client: ApiClient): UseSettingsResult {
     applyPalette(settings.palette);
   }, [settings.palette]);
 
-  // Writes overlap, so each response applies only its own key, only while it is
-  // that key's newest request; failures roll back to the last confirmed value.
+  // Writes overlap, so each response shows only its own key, only while it is
+  // that key's newest request. A superseded save still counts as confirmed,
+  // because a failure of the newer write rolls back to what the server holds.
   const writeSetting = useCallback(
     <K extends keyof AppSettings>(
       key: K,
@@ -183,11 +185,13 @@ export function useSettings(client: ApiClient): UseSettingsResult {
       void client
         .updateSettings({ [key]: value })
         .then((saved) => {
-          if (!isLatest()) return;
+          if (version < (confirmedVersionsRef.current[key] ?? 0)) return;
+          confirmedVersionsRef.current[key] = version;
           // Older backends may omit newly added keys; keep the attempted value when absent.
           const resolvedValue =
             key === "palette" && !isThemePalette(saved[key]) ? value : saved[key];
           confirmedRef.current = { ...confirmedRef.current, [key]: resolvedValue };
+          if (!isLatest()) return;
           setSettings((s) => ({ ...s, [key]: resolvedValue }));
           handlers.onSaved?.(resolvedValue);
         })
