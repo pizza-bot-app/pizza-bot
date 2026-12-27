@@ -14,7 +14,7 @@ import { AgentEditor } from "./AgentEditor.js";
 import { AgentView, type AgentTodo } from "./AgentView.js";
 import { ResourceModule, type ResourceDetailArgs } from "../ResourceModule.js";
 import { ResourceList } from "../ResourceList.js";
-import { ResourceEditorSkeleton } from "../ResourceDetailSkeleton.js";
+import { EditorLoadError, ResourceEditorSkeleton } from "../ResourceDetailSkeleton.js";
 import { useKeyedDoc } from "../../use-keyed-doc.js";
 import { L } from "../../lexicon.js";
 import type { ModelFavorites } from "../../model-options.js";
@@ -148,10 +148,11 @@ function AgentDetail({
   useEffect(() => {
     if (selection?.mode !== "new") setSeedTools(undefined);
   }, [selection]);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const definition = useKeyedDoc(
     selected && selection?.mode !== "new" ? selected.id : null,
     onGetDefinition,
-    selected ? `${selected.source}:${selected.overrides ?? ""}:${savedRevision}` : "",
+    selected ? `${selected.source}:${selected.overrides ?? ""}:${savedRevision}:${loadAttempt}` : "",
   );
   const backToView = () => setSelection(selected ? { mode: "view", id: selected.id } : null);
 
@@ -204,6 +205,11 @@ function AgentDetail({
           sectionLabel={L.agentsSection}
           title={`${customizing ? "Customize" : "Edit"} ${selected.name}`}
           onCancel={backToView}
+          loadError={
+            definition === null && (
+              <EditorLoadError noun="agent" onRetry={() => setLoadAttempt((n) => n + 1)} />
+            )
+          }
         />
       );
     }

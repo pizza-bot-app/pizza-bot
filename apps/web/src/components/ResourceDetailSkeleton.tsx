@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import { DetailHeader } from "./DetailHeader.js";
 
 /** Placeholder for prose whose length is unknown until it loads. */
@@ -54,6 +55,19 @@ export function ResourceEditorSkeleton({
           <SkeletonField height="tall" />
         </div>
       )}
+    </div>
+  );
+}
+
+/** Shown in place of an editor's fields when the resource could not be loaded. */
+export function EditorLoadError({ noun, onRetry }: { noun: string; onRetry: () => void }) {
+  return (
+    <div className="mcp-load-error" role="alert">
+      <AlertTriangle size={16} />
+      <span className="mcp-load-error-copy">Couldn’t load this {noun} for editing.</span>
+      <button type="button" className="btn-secondary" onClick={onRetry}>
+        <RefreshCw size={14} /> Retry
+      </button>
     </div>
   );
 }

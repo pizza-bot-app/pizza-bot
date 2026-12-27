@@ -1,12 +1,12 @@
 import type { SkillCatalogInfo, SkillBundle, SkillDraft } from "@/api-client";
 import { useRef, useState, type ChangeEvent } from "react";
-import { AlertTriangle, BookOpen, LoaderCircle, RefreshCw, Upload } from "lucide-react";
+import { BookOpen, LoaderCircle, Upload } from "lucide-react";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
 import { SkillEditor } from "./SkillEditor.js";
 import { ResourceModule, type ResourceDetailArgs } from "../ResourceModule.js";
 import { SkillView } from "./SkillView.js";
 import { ResourceList } from "../ResourceList.js";
-import { ResourceEditorSkeleton } from "../ResourceDetailSkeleton.js";
+import { EditorLoadError, ResourceEditorSkeleton } from "../ResourceDetailSkeleton.js";
 import { useKeyedDoc } from "../../use-keyed-doc.js";
 import { L } from "../../lexicon.js";
 import { skillRemovalPresentation, skillUnlinkAction } from "./skill-actions.js";
@@ -241,13 +241,7 @@ function SkillDetail({
           onCancel={backToView}
           loadError={
             bundle === null && (
-              <div className="mcp-load-error" role="alert">
-                <AlertTriangle size={16} />
-                <span className="mcp-load-error-copy">Couldn’t load this skill for editing.</span>
-                <button type="button" className="btn-secondary" onClick={() => setLoadAttempt((n) => n + 1)}>
-                  <RefreshCw size={14} /> Retry
-                </button>
-              </div>
+              <EditorLoadError noun="skill" onRetry={() => setLoadAttempt((n) => n + 1)} />
             )
           }
         />
