@@ -370,7 +370,7 @@ before.
 
 A release publishes `ghcr.io/pizza-bot-app/pizza-bot`, tagged `latest`, the release
 version, `<major>.<minor>`, and `sha-<commit>`. `latest` only moves on a
-release, never on a push to `main` or `next`:
+release, never on a push to `main`:
 
 ```bash
 docker pull ghcr.io/pizza-bot-app/pizza-bot:2.0.0
@@ -378,14 +378,6 @@ docker pull ghcr.io/pizza-bot-app/pizza-bot:2.0.0
 
 Pin a version for a deployment. `latest` moves under you on the next release, and
 nothing coordinates that with a restart.
-
-Pushes to the `next` integration branch also publish multi-architecture
-pre-release images once CI passes, tagged `next` (moving) and `next-<commit>`
-(pinned):
-
-```bash
-docker pull ghcr.io/pizza-bot-app/pizza-bot:next
-```
 
 Images from 1.3.0 on cover `linux/amd64` and `linux/arm64`, so Docker pulls
 the host's architecture. 1.0.0 through 1.2.0 are `linux/amd64` only; an arm64
