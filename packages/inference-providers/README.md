@@ -17,6 +17,6 @@ A provider pull request touches four files:
    settings page, model picker, and status bar show.
 2. `src/providers/<id>.test.ts` covering model listing and anything the provider
    reads differently from the shared defaults.
-3. `src/loader.ts`: register it in `registerBuiltinProviders`.
+3. `src/loader.ts`: add it to `FACTORIES`.
 4. The root [README](../../README.md#model-providers): add a row to the
    provider table.
