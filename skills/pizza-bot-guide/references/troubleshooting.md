@@ -19,8 +19,8 @@
 ## Something changed after upgrading from 1.x
 
 - **Schedules or webhooks started firing.** Routines have no global switch, so
-  ones left enabled in 1.x run even if automations were turned off. Disable them
-  individually under **Routines**.
+  ones left enabled in 1.x run even if automations were off, which was the 1.x
+  default. Disable them individually under **Routines**.
 - **A skill lost its tools, or a plugin is incompatible.** See those sections
   below.
 - **The desktop app refuses a remote backend, or a web client or CLI gets 404

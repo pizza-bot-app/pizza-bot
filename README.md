@@ -124,10 +124,10 @@ a complete backup. Delete old backups whenever you like.
 
 ### Breaking changes in 2.0
 
-- **Routines have no global switch.** Automations are now called Routines. If you
-  had automations turned off in 1.x, every schedule and webhook that is still
-  enabled starts firing after the upgrade. To keep one paused, disable it under
-  **Routines**.
+- **Routines have no global switch.** Automations are now called Routines.
+  They were off by default in 1.x: unless you had turned them on, every schedule
+  and webhook that is still enabled starts firing after the upgrade. To keep one
+  paused, disable it under **Routines**.
 - **Skills no longer grant tools; agents do.** A skill of yours that lists `tools`,
   `mcp`, or `interruptOn` is converted into an agent with the same id, tools, and
   approvals. Two kinds of skill are not converted, and their grants are ignored:

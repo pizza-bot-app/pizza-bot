@@ -728,7 +728,7 @@ deterministic.
   its resumed run to the crash, so it is continued the same way; a
   conversation occurrence in that state is marked failed instead, because
   re-running its prompt would repeat its side effects.
-- **Tool nodes do not apply a skill's `interruptOn` approval.** Gate a tool node
+- **Tool nodes do not apply an agent's `interruptOn` approval.** Gate a tool node
   that has side effects with a `human` node in front of it.
 - **The live view** reads the run's root `tasks` chunks, which mark node start
   and result. `tests/langgraph-compat/graph-run-conformance.test.ts` pins the
