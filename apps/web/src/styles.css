@@ -1062,6 +1062,14 @@ button.sidebar-folder-row:hover,
 .text-bad { color: var(--bad); }
 .text-warn { color: var(--warn); }
 .text-info { color: var(--info); }
+/* The stock tooltip is a one-line flex row in inverted colors; these hold a heading and lists. */
+.statusbar-tip {
+  display: block; max-width: min(480px, calc(100vw - 16px));
+  max-height: var(--radix-tooltip-content-available-height); overflow-y: auto;
+  background: var(--popover); color: var(--popover-foreground);
+  border: 1px solid var(--border); box-shadow: 0 8px 24px rgb(0 0 0 / .25);
+}
+.statusbar-tip > span:has(> svg) { display: none; }
 .statusbar-tip-title { font-size: 12px; font-weight: 600; margin: 0; }
 .statusbar-tip-detail { font-size: 11px; color: var(--dim); margin: 2px 0 0; }
 .statusbar-tip-servers { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }

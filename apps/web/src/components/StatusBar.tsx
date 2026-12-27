@@ -93,7 +93,7 @@ function TokenGauge({ used, windowSize }: { used: number; windowSize?: number })
           <span className="statusbar-gauge-label">{formatTokens(used)}</span>
         </button>
       </TooltipTrigger>
-      <TooltipContent>
+      <TooltipContent className="statusbar-tip" collisionPadding={8}>
         <p className="statusbar-tip-title">Context window</p>
         <p className="statusbar-tip-detail">{detail}</p>
       </TooltipContent>
@@ -130,7 +130,7 @@ function StatusIcon({
           {icon}
         </button>
       </TooltipTrigger>
-      <TooltipContent>
+      <TooltipContent className="statusbar-tip" collisionPadding={8}>
         <p className="statusbar-tip-title">{title}</p>
         <p className="statusbar-tip-detail">{detail}</p>
         {servers && servers.length > 0 && (
