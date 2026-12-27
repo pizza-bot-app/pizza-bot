@@ -18,6 +18,7 @@ import { InferLangChainModelProvider } from "./providers/infer.js";
 import { ScrokroadLangChainModelProvider } from "./providers/scrokroad.js";
 import { HopscotchLangChainModelProvider } from "./providers/hopscotch.js";
 import { GmiCloudLangChainModelProvider } from "./providers/gmicloud.js";
+import { HaryAiLangChainModelProvider } from "./providers/haryai.js";
 import { LiteLLMLangChainModelProvider } from "./providers/litellm.js";
 import { OllamaLangChainModelProvider } from "./providers/ollama.js";
 import { LlamaAppLangChainModelProvider, LlamaCppLangChainModelProvider } from "./providers/llamacpp.js";
@@ -42,6 +43,7 @@ const FACTORIES: readonly ProviderFactory[] = [
   () => new ScrokroadLangChainModelProvider(),
   () => new HopscotchLangChainModelProvider(),
   () => new GmiCloudLangChainModelProvider(),
+  () => new HaryAiLangChainModelProvider(),
   () => new LiteLLMLangChainModelProvider(),
   () => new OllamaLangChainModelProvider(),
   () => new LlamaCppLangChainModelProvider(),
