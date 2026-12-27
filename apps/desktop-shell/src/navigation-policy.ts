@@ -5,7 +5,7 @@ export function isAllowedRendererNavigation(target: string, rendererEntry: strin
     const entryUrl = new URL(rendererEntry);
     return (
       targetUrl.protocol === entryUrl.protocol &&
-      targetUrl.host === entryUrl.host &&
+      targetUrl.host.toLowerCase() === entryUrl.host.toLowerCase() &&
       targetUrl.pathname === entryUrl.pathname
     );
   } catch {

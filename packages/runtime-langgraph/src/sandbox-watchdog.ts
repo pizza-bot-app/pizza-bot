@@ -15,6 +15,7 @@ export class Watchdog {
     if (this.timer !== undefined) return;
     this.startedAt = Date.now();
     this.timer = setTimeout(this.onExpire, this.remainingMs);
+    this.timer.unref();
   }
 
   pause(): void {

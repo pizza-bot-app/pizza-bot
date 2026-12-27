@@ -3,11 +3,8 @@ import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import {
   basename,
   extname,
-  isAbsolute,
   join,
-  relative,
   resolve,
-  sep,
 } from "node:path";
 import { z } from "zod";
 import {
@@ -20,9 +17,11 @@ import {
   type McpServerEntry,
 } from "@pizza-bot/plugin-api";
 import { expandMcpEnvVars } from "./mcp-servers-config.js";
+import { isWithinRoot } from "./path-containment.js";
 import { ContributionRegistry, type PluginLoader } from "./registry.js";
 
 const MANIFEST_REL = ".claude-plugin/plugin.json";
+const GRAPH_FILE_EXT = ".json";
 const VCS_METADATA = new Set([".git", ".hg", ".svn"]);
 
 /** Version-control metadata (a directory, or a `.git` file in worktrees/submodules) is never skill content. */
@@ -139,6 +138,15 @@ export class FsPluginLoader implements PluginLoader {
       staged.registerSkill(name, canonicalRoot, idFor(path), path);
     }
 
+    for (const path of await this.collectPaths(canonicalRoot, manifest.agents)) {
+      if (extname(path) !== ".md") continue;
+      staged.registerAgent(name, canonicalRoot, idFor(path), path);
+    }
+
+    for (const [localId, path] of await this.collectGraphPaths(canonicalRoot, manifest.graphs)) {
+      staged.registerGraph(name, canonicalRoot, localId, path);
+    }
+
     for (const [server, entry] of await this.collectMcpServers(
       canonicalRoot,
       manifest.mcpServers,
@@ -185,6 +193,32 @@ export class FsPluginLoader implements PluginLoader {
         out.push(abs);
       } else {
         throw new PluginPathError(root, s, "expected a file or directory");
+      }
+    }
+    return out;
+  }
+
+  /** A directory contributes its immediate `.json` files; the file name is the local id. */
+  private async collectGraphPaths(
+    root: string,
+    spec: string | string[] | undefined,
+  ): Promise<Array<[string, string]>> {
+    if (!spec) return [];
+    const out: Array<[string, string]> = [];
+    for (const s of Array.isArray(spec) ? spec : [spec]) {
+      const abs = await resolveContributionPath(root, s);
+      const st = await stat(abs);
+      if (st.isDirectory()) {
+        for (const child of await readdir(abs, { withFileTypes: true })) {
+          if (extname(child.name) !== GRAPH_FILE_EXT) continue;
+          const childAbs = await resolveContributionPath(root, join(abs, child.name));
+          if (!(await stat(childAbs)).isFile()) continue;
+          out.push([idFor(child.name), childAbs]);
+        }
+      } else if (st.isFile() && extname(abs) === GRAPH_FILE_EXT) {
+        out.push([idFor(s), abs]);
+      } else {
+        throw new PluginPathError(root, s, "expected a .json file or a directory");
       }
     }
     return out;
@@ -259,8 +293,7 @@ async function resolveContributionPath(root: string, declaredPath: string): Prom
 }
 
 function assertWithinRoot(root: string, path: string, declaredPath: string): void {
-  const rel = relative(root, path);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  if (!isWithinRoot(root, path)) {
     throw new PluginPathError(root, declaredPath, "path escapes the plugin root");
   }
 }

@@ -15,15 +15,16 @@ knowledge. Read every reference relevant to the question, but do not load
 unrelated files:
 
 - `/skills/pizza-bot-guide/references/workflows.md` for inbox behavior,
-  delegation, approvals, schedules, memory, and attachments.
+  delegation, Todos, approvals, agent questions, routines, graphs, memory, and
+  attachments.
 - `/skills/pizza-bot-guide/references/configuration.md` for ways to run Pizza
   Bot, model providers, and local or remote setup.
-- `/skills/pizza-bot-guide/references/extensions.md` for Built-in skills,
-  Plugin skills, custom skills, MCP servers, and plugins.
+- `/skills/pizza-bot-guide/references/extensions.md` for agents, Built-in
+  skills, Plugin skills, custom skills, MCP servers, plugins, and plugin graphs.
 - `/skills/pizza-bot-guide/references/security-and-data.md` for data locations,
   credentials, network access, and trust boundaries.
 - `/skills/pizza-bot-guide/references/troubleshooting.md` for common setup and
-  runtime problems.
+  runtime problems, and for upgrading from 1.x.
 - `/skills/pizza-bot-guide/references/project.md` for GitHub, documentation,
   contributing, security reports, and the roadmap.
 

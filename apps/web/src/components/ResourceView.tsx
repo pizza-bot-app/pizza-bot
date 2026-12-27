@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronLeft, Pencil, Puzzle, SquarePen } from "lucide-react";
+import { Pencil, Puzzle, SquarePen } from "lucide-react";
 
 /**
  * Read-only detail screen shared by every resource. The header action slot holds
@@ -12,8 +12,6 @@ export function ResourceView({
   status,
   provenance,
   headerAction,
-  backLabel,
-  onBack,
   children,
   footer,
 }: {
@@ -23,18 +21,11 @@ export function ResourceView({
   status?: ReactNode;
   provenance?: ReactNode;
   headerAction?: ReactNode;
-  backLabel: string;
-  onBack?: () => void;
   children?: ReactNode;
   footer?: ReactNode;
 }) {
   return (
     <div className="resource-card">
-      {onBack && (
-        <button className="module-detail-back" onClick={onBack}>
-          <ChevronLeft size={18} /> {backLabel}
-        </button>
-      )}
       <header className="resource-card-head">
         <div className="skill-card-glyph">{glyph}</div>
         <div className="resource-card-titles">

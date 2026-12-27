@@ -1,5 +1,6 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
+  Check,
   KeyRound,
   FolderOpen,
   LayoutGrid,
@@ -14,18 +15,26 @@ import type { ProviderView, ModelsInfo, StatusInfo } from "@/api-client";
 import { ModuleHeader } from "../ModuleHeader.js";
 import { getProviderStatus, ProvidersSettings, type LoadFieldOptions } from "./ProvidersSettings.js";
 import { L } from "../../lexicon.js";
-import type { ThemePreference } from "../../theme-storage.js";
+import type { ModelFavorites } from "../../model-options.js";
+import { applyPalette, type ThemePalette, type ThemePreference } from "../../theme-storage.js";
+import type { ThemePalettePreset } from "@pizza-bot/core";
 import type { DesktopConnection } from "../../use-desktop-connection.js";
+import { useIsMobile } from "../../use-is-mobile.js";
+import { useTabReselect } from "../../use-tab-reselect.js";
 import type { ToolCallLimitKey } from "../../use-settings.js";
 import { ConnectionSettings } from "./ConnectionSettings.js";
 import { LocalFoldersSettings } from "./LocalFoldersSettings.js";
+import { PushNotificationSettings } from "./PushNotificationSettings.js";
 import { resolveToolCallLimitEdit, toolCallLimitDraft } from "./tool-call-limit.js";
 import type { ApiClient } from "@/api-client";
+import type { PushNotifications } from "@/push-notifications";
 
 export interface SettingsModuleProps {
   client: ApiClient;
   theme: ThemePreference;
   onThemeChange: (next: ThemePreference) => void;
+  palette: ThemePalette;
+  onPaletteChange: (next: ThemePalette) => void;
   persona: string;
   personaStatus: "idle" | "saving" | "saved" | "error";
   onPersonaChange: (next: string) => void;
@@ -38,15 +47,14 @@ export interface SettingsModuleProps {
   onProviderSave: (
     id: string,
     config: { method: string; values: Record<string, string> },
-    preferences: import("@/api-client").ProviderModelPreferences,
   ) => Promise<unknown>;
   onProviderRemove: (id: string) => Promise<unknown>;
   onLoadProviderFieldOptions: LoadFieldOptions;
   onRetryModels: () => Promise<unknown>;
   onSetDefaultModel: (model: string | null) => Promise<unknown>;
+  favoriteModels: ModelFavorites;
   enableMemories: boolean;
-  enableAutomations: boolean;
-  onFeatureToggle: (key: "enableMemories" | "enableAutomations", value: boolean) => void;
+  onFeatureToggle: (key: "enableMemories", value: boolean) => void;
   maxToolCalls: number;
   maxSubagentToolCalls: number;
   onToolCallLimitChange: (key: ToolCallLimitKey, value: number) => void;
@@ -57,6 +65,7 @@ export interface SettingsModuleProps {
     key: "notifyOnRunCompletion" | "notifyOnActionRequired",
     value: boolean,
   ) => void;
+  pushNotifications?: PushNotifications;
   category: SettingsCategory;
   onCategoryChange: (category: SettingsCategory) => void;
   connection?: DesktopConnection;
@@ -68,6 +77,109 @@ const THEME_OPTIONS: { value: ThemePreference; label: string; icon: typeof Sun }
   { value: "dark", label: L.themeDark, icon: Moon },
   { value: "system", label: L.themeSystem, icon: Monitor },
 ];
+
+const PALETTE_PRESETS: {
+  value: ThemePalettePreset;
+  label: string;
+  swatch: string;
+}[] = [
+  { value: "golden", label: L.paletteGolden, swatch: "oklch(0.76 0.16 74)" },
+  { value: "parlor", label: L.paletteParlor, swatch: "oklch(0.66 0.13 185)" },
+  { value: "tomato", label: L.paletteTomato, swatch: "oklch(0.65 0.18 32)" },
+  { value: "sage", label: L.paletteSage, swatch: "oklch(0.65 0.13 152)" },
+  { value: "cobalt", label: L.paletteCobalt, swatch: "oklch(0.64 0.16 256)" },
+  { value: "neutral", label: L.paletteNeutral, swatch: "oklch(0.52 0 0)" },
+];
+
+const DEFAULT_CUSTOM_HEX = "#e8741e";
+
+function AccentPalettePicker({
+  palette,
+  onPaletteChange,
+}: {
+  palette: ThemePalette;
+  onPaletteChange: (next: ThemePalette) => void;
+}) {
+  const isCustom = palette.startsWith("#");
+  const [customHex, setCustomHex] = useState<string>(isCustom ? palette : DEFAULT_CUSTOM_HEX);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingCustomRef = useRef<`#${string}` | undefined>(undefined);
+  const onPaletteChangeRef = useRef(onPaletteChange);
+  onPaletteChangeRef.current = onPaletteChange;
+
+  useEffect(() => {
+    if (palette.startsWith("#")) setCustomHex(palette);
+  }, [palette]);
+
+  useEffect(
+    () => () => {
+      clearTimeout(saveTimerRef.current);
+      if (pendingCustomRef.current) {
+        const pending = pendingCustomRef.current;
+        pendingCustomRef.current = undefined;
+        onPaletteChangeRef.current(pending);
+      }
+    },
+    [],
+  );
+
+  const handleCustomPick = (hex: string) => {
+    const normalized = hex.toLowerCase() as `#${string}`;
+    setCustomHex(normalized);
+    pendingCustomRef.current = normalized;
+    // Live-preview at 60fps while dragging the color wheel; debounce persistence.
+    applyPalette(normalized);
+    clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      pendingCustomRef.current = undefined;
+      onPaletteChangeRef.current(normalized);
+    }, 180);
+  };
+
+  return (
+    <div className="settings-palettes" role="group" aria-label={L.paletteLabel}>
+      {PALETTE_PRESETS.map(({ value, label, swatch }) => {
+        const active = palette === value;
+        return (
+          <button
+            type="button"
+            key={value}
+            className={`palette-pill${active ? " active" : ""}`}
+            aria-pressed={active}
+            onClick={() => {
+              clearTimeout(saveTimerRef.current);
+              pendingCustomRef.current = undefined;
+              applyPalette(value);
+              onPaletteChange(value);
+            }}
+          >
+            <span className="palette-dot" style={{ background: swatch }} aria-hidden="true">
+              {active && <Check size={11} strokeWidth={3} />}
+            </span>
+            <span className="palette-pill-label">{label}</span>
+          </button>
+        );
+      })}
+      <label className={`palette-pill palette-pill-custom${isCustom ? " active" : ""}`}>
+        <input
+          type="color"
+          className="palette-color-input"
+          value={customHex}
+          aria-label={L.paletteCustom}
+          onChange={(event) => handleCustomPick(event.target.value)}
+        />
+        <span
+          className={`palette-dot${isCustom ? "" : " palette-dot-rainbow"}`}
+          style={isCustom ? { background: customHex } : undefined}
+          aria-hidden="true"
+        >
+          {isCustom && <Check size={11} strokeWidth={3} />}
+        </span>
+        <span className="palette-pill-label">{isCustom ? customHex.toUpperCase() : L.paletteCustom}</span>
+      </label>
+    </div>
+  );
+}
 
 export type SettingsCategory = "general" | "providers" | "files" | "connection";
 
@@ -147,6 +259,8 @@ export function SettingsModule({
   client,
   theme,
   onThemeChange,
+  palette,
+  onPaletteChange,
   persona,
   personaStatus,
   onPersonaChange,
@@ -161,8 +275,8 @@ export function SettingsModule({
   onLoadProviderFieldOptions,
   onRetryModels,
   onSetDefaultModel,
+  favoriteModels,
   enableMemories,
-  enableAutomations,
   onFeatureToggle,
   maxToolCalls,
   maxSubagentToolCalls,
@@ -171,15 +285,23 @@ export function SettingsModule({
   notifyOnRunCompletion,
   notifyOnActionRequired,
   onNotificationToggle,
+  pushNotifications,
   category,
   onCategoryChange,
   connection,
   runningCount,
 }: SettingsModuleProps) {
+  const isMobile = useIsMobile();
   const [providerId, setProviderId] = useState<string | null>(null);
   const selectedProviderId = providers.some((provider) => provider.id === providerId)
     ? providerId
     : null;
+
+  useTabReselect(() => {
+    if (isMobile && category === "providers" && selectedProviderId !== null) {
+      setProviderId(null);
+    }
+  });
 
   const showProviders = (nextProviderId: string | null) => {
     onCategoryChange("providers");
@@ -193,12 +315,19 @@ export function SettingsModule({
     : SETTINGS_CATEGORIES;
 
   return (
-    <div className="module">
+    <div
+      className={`module settings-module${
+        isMobile && category === "providers" && selectedProviderId !== null
+          ? " mobile-provider-detail"
+          : ""
+      }`}
+    >
       <ModuleHeader icon={<SlidersHorizontal size={18} />} title={L.settingsSection} />
       <div className="module-body settings-module-body">
         <nav className="settings-nav" aria-label={L.settingsCategoriesLabel}>
           {categories.map(({ id, label, icon: Icon }) => (
             <button
+              type="button"
               key={id}
               className={`settings-nav-item${category === id ? " active" : ""}`}
               aria-current={
@@ -263,7 +392,7 @@ export function SettingsModule({
         <div className="settings-body">
           {category === "general" ? (
             <>
-              <section className="settings-group">
+              <section className="settings-group settings-stack">
                 <h2 className="settings-group-title">{L.appearanceTitle}</h2>
                 <div className="settings-row settings-row-adaptive">
                   <div className="settings-row-text">
@@ -273,6 +402,7 @@ export function SettingsModule({
                   <div className="segmented settings-theme-toggle" role="group" aria-label={L.themeLabel}>
                     {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
                       <button
+                        type="button"
                         key={value}
                         className={`segmented-btn${theme === value ? " active" : ""}`}
                         aria-pressed={theme === value}
@@ -282,6 +412,14 @@ export function SettingsModule({
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="settings-row settings-row-stacked">
+                  <div className="settings-row-text">
+                    <div className="settings-row-label">{L.paletteLabel}</div>
+                    <div className="settings-row-hint">{L.paletteHint}</div>
+                  </div>
+                  <AccentPalettePicker palette={palette} onPaletteChange={onPaletteChange} />
                 </div>
               </section>
 
@@ -312,7 +450,6 @@ export function SettingsModule({
                 {(
                   [
                     { key: "enableMemories", label: L.enableMemoriesLabel, hint: L.enableMemoriesHint, value: enableMemories },
-                    { key: "enableAutomations", label: L.enableAutomationsLabel, hint: L.enableAutomationsHint, value: enableAutomations },
                   ] as const
                 ).map(({ key, label, hint, value }) => (
                   <div className="settings-row" key={key}>
@@ -347,6 +484,12 @@ export function SettingsModule({
                   onChange={(value) => onToolCallLimitChange("maxSubagentToolCalls", value)}
                 />
               </section>
+
+              {!notificationsAvailable &&
+                pushNotifications &&
+                pushNotifications.status !== "unsupported" && (
+                  <PushNotificationSettings push={pushNotifications} />
+                )}
 
               {notificationsAvailable && (
                 <section className="settings-group settings-stack">
@@ -397,6 +540,7 @@ export function SettingsModule({
               onLoadFieldOptions={onLoadProviderFieldOptions}
               onRetryModels={onRetryModels}
               onSetDefault={onSetDefaultModel}
+              favoriteModels={favoriteModels}
               selectedProviderId={selectedProviderId}
               onSelectProvider={setProviderId}
             />

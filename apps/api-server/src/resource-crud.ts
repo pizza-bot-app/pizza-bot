@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { readJsonObject } from "./request-body.js";
 
 // File-backed resource ids become single path segments; reject separators and traversal.
 export const RESOURCE_ID_RE = /^[a-z0-9][a-z0-9_-]*$/i;
@@ -44,7 +45,7 @@ export function fileResourceRoutes<C, P extends object>(cfg: FileResourceConfig<
     const container = await cfg.container();
     if (!container) return c.json({ error: cfg.disabledError }, 409);
 
-    const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const raw = await readJsonObject(c);
     const id = typeof raw.id === "string" ? raw.id.trim() : "";
     if (!RESOURCE_ID_RE.test(id)) return c.json({ error: "invalid_id" }, 400);
     const parsed = cfg.parse(raw);
@@ -58,7 +59,12 @@ export function fileResourceRoutes<C, P extends object>(cfg: FileResourceConfig<
     if (conflict) return c.json(conflict, 409);
 
     await cfg.write(container, id, parsed);
-    await cfg.reload();
+    try {
+      await cfg.reload();
+    } catch (error) {
+      await cfg.remove(container, id);
+      throw error;
+    }
     return c.json(await cfg.present(id, parsed), 201);
   });
 
@@ -73,7 +79,7 @@ export function fileResourceRoutes<C, P extends object>(cfg: FileResourceConfig<
       return c.json({ error: "not_editable" }, 409);
     }
 
-    const parsed = cfg.parse(await c.req.json().catch(() => ({})));
+    const parsed = cfg.parse(await readJsonObject(c));
     if (!parsed.ok) return c.json({ error: "invalid", detail: parsed.detail }, 400);
     const conflict = await cfg.writeConflict?.(container, id, parsed);
     if (conflict) return c.json(conflict, 409);

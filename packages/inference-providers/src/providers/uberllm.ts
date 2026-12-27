@@ -1,4 +1,4 @@
-/** MartLLM gateway (formerly UberLLM; id, env prefix and class name kept so saved configs keep working): the listing also carries image/video/audio models and marks offline ones `available: false`. */
+/** MartLLM gateway, keyed by the `uberllm` id and `UBERLLM` env prefix in saved configs: the listing also carries image/video/audio models and marks offline ones `available: false`. */
 import {
   OpenAiCompatibleProvider,
   readCommonModelFields,

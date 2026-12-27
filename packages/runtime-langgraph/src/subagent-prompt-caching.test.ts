@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { AIMessage, type BaseMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import type { SkillCatalog } from "@pizza-bot/core";
+import type { AgentCatalog } from "@pizza-bot/core";
 import { createPizzaBotAgent } from "./index.js";
 
 interface CapturedCall {
@@ -51,19 +51,17 @@ function delegatingModel(name: string) {
   };
 }
 
-const workerSkill: SkillCatalog = new Map([[
+const workerAgent: AgentCatalog = new Map([[
   "worker",
   {
     id: "worker",
     name: "Worker",
     description: "Handles delegated work.",
+    systemPrompt: "Complete the worker task.",
     source: "user",
     declaredTools: [],
+    skills: [],
     interruptOn: {},
-    files: [{
-      path: "/skills/worker/SKILL.md",
-      content: "---\nname: worker\ndescription: Handles delegated work.\n---\n\nComplete the worker task.",
-    }],
   },
 ]]);
 
@@ -72,8 +70,8 @@ describe("prompt caching", () => {
     "requests a cache point on orchestrator and subagent calls for %s",
     async (name) => {
       const model = new (delegatingModel(name))({});
-      const agent = await createPizzaBotAgent("Help the user.", { model, skills: workerSkill });
-      for await (const _ of agent.streamProtocol(
+      const agent = await createPizzaBotAgent("Help the user.", { model, agents: workerAgent });
+      for await (const _ of agent.streamRun(
         { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Delegate." }] }] },
         { threadId: `caching_${Math.random().toString(36).slice(2)}` },
       )) {
@@ -90,8 +88,8 @@ describe("prompt caching", () => {
 
   it("leaves other providers' calls without cache_control", async () => {
     const model = new (delegatingModel("ChatOpenAI"))({});
-    const agent = await createPizzaBotAgent("Help the user.", { model, skills: workerSkill });
-    for await (const _ of agent.streamProtocol(
+    const agent = await createPizzaBotAgent("Help the user.", { model, agents: workerAgent });
+    for await (const _ of agent.streamRun(
       { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Delegate." }] }] },
       { threadId: `caching_${Math.random().toString(36).slice(2)}` },
     )) {

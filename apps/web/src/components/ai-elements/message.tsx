@@ -1,11 +1,15 @@
-// Derived from Vercel AI Elements and modified for Pizza Bot OSS.
+// Derived from shadcn AI Elements (Message & Bubble) and modified for Pizza Bot OSS.
 "use client";
 
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
+import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import {
-  ButtonGroup,
-  ButtonGroupText,
-} from "@/components/ui/button-group";
+  Message as UiMessage,
+  MessageContent as UiMessageContent,
+  MessageFooter,
+  MessageHeader,
+} from "@/components/ui/message";
 import {
   Tooltip,
   TooltipContent,
@@ -26,24 +30,32 @@ import {
   useMemo,
   useState,
 } from "react";
-import { Streamdown } from "streamdown";
+import { Streamdown, defaultRehypePlugins } from "streamdown";
 import { useStreamdownPlugins } from "./streamdown-plugins.js";
+
+const MessageRoleContext = createContext<UIMessage["role"]>("assistant");
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage["role"];
 };
 
 export const Message = forwardRef<HTMLDivElement, MessageProps>(
-  ({ className, from, ...props }, ref) => (
-    <div
-      ref={ref}
-      className={cn(
-        "group flex w-full max-w-[95%] flex-col gap-2",
-        from === "user" ? "is-user ml-auto justify-end" : "is-assistant",
-        className
-      )}
-      {...props}
-    />
+  ({ className, from, children, ...props }, ref) => (
+    <MessageRoleContext.Provider value={from}>
+      <UiMessage
+        ref={ref}
+        align={from === "user" ? "end" : "start"}
+        className={cn(
+          // The vendored Message lays end-aligned messages out as a row, which would put the footer beside the bubble.
+          "group flex-col gap-1.5 data-[align=end]:flex-col",
+          from === "user" ? "is-user items-end" : "is-assistant items-start",
+          className
+        )}
+        {...props}
+      >
+        {children}
+      </UiMessage>
+    </MessageRoleContext.Provider>
   )
 );
 Message.displayName = "Message";
@@ -54,19 +66,34 @@ export const MessageContent = ({
   children,
   className,
   ...props
-}: MessageContentProps) => (
-  <div
-    className={cn(
-      "is-user:dark flex w-fit min-w-0 max-w-full flex-col gap-2 overflow-hidden text-sm",
-      "group-[.is-user]:ml-auto group-[.is-user]:rounded-lg group-[.is-user]:bg-secondary group-[.is-user]:px-4 group-[.is-user]:py-3 group-[.is-user]:text-foreground",
-      "group-[.is-assistant]:text-foreground",
-      className
-    )}
-    {...props}
-  >
-    {children}
-  </div>
-);
+}: MessageContentProps) => {
+  const role = useContext(MessageRoleContext);
+  const isUser = role === "user";
+
+  return (
+    <UiMessageContent
+      className={cn(isUser ? "items-end" : "items-start", className)}
+      {...props}
+    >
+      <Bubble
+        align={isUser ? "end" : "start"}
+        variant={isUser ? "tinted" : "ghost"}
+        className={isUser ? "max-w-[85%] sm:max-w-[78%]" : "w-full max-w-full"}
+      >
+        <BubbleContent
+          className={cn(
+            "flex flex-col gap-2 text-sm leading-relaxed",
+            isUser ? "rounded-2xl px-4 py-2.5" : "w-full"
+          )}
+        >
+          {children}
+        </BubbleContent>
+      </Bubble>
+    </UiMessageContent>
+  );
+};
+
+export { MessageHeader, MessageFooter };
 
 export type MessageActionsProps = ComponentProps<"div">;
 
@@ -320,25 +347,34 @@ export const MessageBranchPage = ({
   );
 };
 
-export type MessageResponseProps = ComponentProps<typeof Streamdown>;
+export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
+  /** Shows HTML as the text it is, e.g. a `<todo-record>` delimiter in a check-in prompt. */
+  literalHtml?: boolean;
+};
+
+const REHYPE_WITHOUT_RAW_HTML = Object.entries(defaultRehypePlugins)
+  .filter(([name]) => name !== "raw")
+  .map(([, plugin]) => plugin);
 
 export const MessageResponse = memo(
-  ({ className, ...props }: MessageResponseProps) => {
+  ({ className, literalHtml, ...props }: MessageResponseProps) => {
     const plugins = useStreamdownPlugins();
     return (
       <Streamdown
         className={cn(
-          "size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+          "chat-markdown size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
           className
         )}
         plugins={plugins}
+        {...(literalHtml ? { rehypePlugins: REHYPE_WITHOUT_RAW_HTML } : {})}
         {...props}
       />
     );
   },
   (prevProps, nextProps) =>
     prevProps.children === nextProps.children &&
-    nextProps.isAnimating === prevProps.isAnimating
+    nextProps.isAnimating === prevProps.isAnimating &&
+    nextProps.literalHtml === prevProps.literalHtml
 );
 
 MessageResponse.displayName = "MessageResponse";
@@ -352,7 +388,7 @@ export const MessageToolbar = ({
 }: MessageToolbarProps) => (
   <div
     className={cn(
-      "mt-4 flex w-full items-center justify-between gap-4",
+      "mt-2 flex w-full items-center justify-between gap-4",
       className
     )}
     {...props}

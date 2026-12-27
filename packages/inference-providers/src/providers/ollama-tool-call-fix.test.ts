@@ -5,12 +5,10 @@ import {
   ToolMessage,
 } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import type { ChatModelStreamEvent } from "@langchain/core/language_models/event";
 import { describe, expect, it } from "vitest";
 import {
   buildToolArgNames,
   coerceStringifiedToolArgs,
-  coerceStringifiedToolArgsEvent,
   coerceOllamaMessageContent,
 } from "./ollama-tool-call-fix.js";
 import { OllamaLangChainModelProvider } from "./ollama.js";
@@ -140,33 +138,6 @@ describe("coerceStringifiedToolArgs", () => {
     });
   });
 
-  it("normalizes schema keys on the v3 content-block event path", () => {
-    const event = coerceStringifiedToolArgsEvent(
-      {
-        event: "content-block-finish",
-        index: 0,
-        content: {
-          type: "tool_call",
-          name: "task",
-          args: {
-            description: "Check unread email",
-            subagentType: "communications-assistant",
-          },
-        },
-      },
-      buildToolArgNames([TASK_TOOL]),
-    );
-
-    expect(
-      event.event === "content-block-finish"
-        ? event.content.args
-        : undefined,
-    ).toEqual({
-      description: "Check unread email",
-      subagent_type: "communications-assistant",
-    });
-  });
-
   it("coerces structured fields inside streaming tool call chunks", () => {
     const chunk = new AIMessageChunk({
       content: "",
@@ -277,9 +248,6 @@ interface OllamaChatChunk {
   eval_count?: number;
 }
 
-// Stubs the Ollama daemon so `streamEvents(v3)` — which dispatches through
-// `_streamChatModelEvents`, not `_streamResponseChunks` — can be exercised
-// against a real `ChatOllama` subclass without a running daemon.
 function stubOllamaClient(
   model: unknown,
   chunks: OllamaChatChunk[],
@@ -296,7 +264,7 @@ function stubOllamaClient(
   };
 }
 
-describe("Ollama v3 streaming tool-arg coercion", () => {
+describe("Ollama streaming tool-arg coercion", () => {
   it("aborts a stalled Ollama HTTP stream without waiting for another chunk", async () => {
     let resolveChatStarted!: () => void;
     const chatStarted = new Promise<void>((resolve) => {
@@ -328,7 +296,7 @@ describe("Ollama v3 streaming tool-arg coercion", () => {
     const model = await provider.buildModel("test-model");
     const abort = new AbortController();
     const consuming = (async () => {
-      for await (const _event of model.streamEvents(
+      for await (const _chunk of await model.stream(
         [new HumanMessage("wait")],
         { signal: abort.signal },
       )) {
@@ -488,7 +456,7 @@ describe("Ollama v3 streaming tool-arg coercion", () => {
     ]);
   });
 
-  it("replays v3 tool-call blocks as an assistant tool call, without reasoning", async () => {
+  it("replays checkpointed tool-call blocks as an assistant tool call, without reasoning", async () => {
     const model = await new OllamaLangChainModelProvider({
       fetch: async () => new Response(null, { status: 404 }),
     }).buildModel("test-model");
@@ -547,7 +515,7 @@ describe("Ollama v3 streaming tool-arg coercion", () => {
     expect(checkpointedCall.content).toHaveLength(2);
   });
 
-  it("coerces args and assigns an ID that survives the next model turn", async () => {
+  it("coerces streamed args and keeps an ID that survives the next model turn", async () => {
     const model = await new OllamaLangChainModelProvider().buildModel("test-model");
     stubOllamaClient(model, [
       {
@@ -555,51 +523,35 @@ describe("Ollama v3 streaming tool-arg coercion", () => {
           content: "",
           tool_calls: [
             { function: { name: "write_todos", arguments: { todos: '[{"content":"a"}]' } } },
+            {
+              function: {
+                name: "task",
+                arguments: { description: "Check unread email", subagentType: "inbox" },
+              },
+            },
           ],
         },
       },
       { message: { content: "" }, done: true, done_reason: "stop" },
     ]);
+    if (!model.bindTools) throw new Error("Expected Ollama tool binding support");
 
-    // No `version` option is the v3 content-block stream that DeepAgents/LangGraph
-    // drives in production, dispatching through `_streamChatModelEvents`.
-    const stream = model.streamEvents([new HumanMessage("go")]);
-    const events: ChatModelStreamEvent[] = [];
-    for await (const event of stream) events.push(event);
+    let response: AIMessageChunk | undefined;
+    for await (const chunk of await model.bindTools([TASK_TOOL]).stream([
+      new HumanMessage("go"),
+    ])) {
+      response = response ? response.concat(chunk) : chunk;
+    }
+    if (!response) throw new Error("Expected a streamed Ollama response");
 
-    const finish = events.find(
-      (e): e is Extract<ChatModelStreamEvent, { event: "content-block-finish" }> =>
-        e.event === "content-block-finish" && e.content.type === "tool_call",
-    );
-    expect(finish).toBeDefined();
-    const finishedArgs = (finish?.content as unknown as { args: unknown }).args;
-    expect(finishedArgs).toEqual({ todos: [{ content: "a" }] });
-    expect(finish?.content.id).toEqual(expect.any(String));
-    const streamedIds = events.flatMap((event) => {
-      if (
-        event.event === "content-block-start" &&
-        event.content.type === "tool_call_chunk"
-      ) return [event.content.id];
-      if (
-        event.event === "content-block-delta" &&
-        event.delta.type === "block-delta" &&
-        event.delta.fields.type === "tool_call_chunk"
-      ) return [event.delta.fields.id];
-      if (
-        event.event === "content-block-finish" &&
-        event.content.type === "tool_call"
-      ) return [event.content.id];
-      return [];
-    });
-    expect(streamedIds).toEqual([
-      finish?.content.id,
-      finish?.content.id,
-      finish?.content.id,
+    expect(response.tool_calls?.map((call) => call.args)).toEqual([
+      { todos: [{ content: "a" }] },
+      { description: "Check unread email", subagent_type: "inbox" },
     ]);
-
-    const response = await stream;
+    const ids = response.tool_calls?.map((call) => call.id);
+    expect(ids).toEqual([expect.any(String), expect.any(String)]);
+    expect(new Set(ids).size).toBe(2);
     const toolCall = response.tool_calls?.[0];
-    expect(toolCall?.id).toBe(finish?.content.id);
     if (!toolCall?.id) throw new Error("Expected Ollama tool call ID");
 
     const toolResult = new ToolMessage({

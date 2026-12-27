@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { errorMessage } from "@/api-client";
 import type { MemoryInfo, MemoryDoc } from "@/api-client";
-import { Brain, ChevronLeft, FileText, Trash2 } from "lucide-react";
+import { Brain, FileText, Trash2 } from "lucide-react";
 import { ResourceModule, type ResourceDetailArgs } from "../ResourceModule.js";
+import { DetailHeader } from "../DetailHeader.js";
 import { EditAction, ResourceSection, ResourceView } from "../ResourceView.js";
 import { SkeletonLines } from "../ResourceDetailSkeleton.js";
 import { useKeyedDoc } from "../../use-keyed-doc.js";
@@ -73,7 +74,6 @@ function MemoryDetail({
   selection,
   selected,
   setSelection,
-  backToList,
   confirmAction,
   existingIds,
   onCreate,
@@ -143,8 +143,6 @@ function MemoryDetail({
       status={`Updated ${relativeTime(selected.updatedAt)} · ${selected.size.toLocaleString()} bytes`}
       provenance={<code>memories/{id}.md</code>}
       headerAction={<EditAction onEdit={() => setSelection({ mode: "edit", id })} />}
-      backLabel={L.memoriesSection}
-      onBack={backToList}
     >
       <p className="resource-card-lede">The assistant reads this across every conversation.</p>
       <ResourceSection title="Content" icon={<FileText size={14} />}>
@@ -184,25 +182,36 @@ function MemoryEditor({
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   // Ignore content that resolves after this keyed editor switches or unmounts.
   useEffect(() => {
     if (isNew) return;
     let alive = true;
     setLoading(true);
-    void onGetContent(id).then((doc) => {
-      if (!alive) return;
-      setContent(doc?.content ?? "");
-      setLoading(false);
-    });
+    setLoadError(null);
+    onGetContent(id).then(
+      (doc) => {
+        if (!alive) return;
+        setContent(doc?.content ?? "");
+        setLoading(false);
+      },
+      (e: unknown) => {
+        if (!alive) return;
+        setLoadError(errorMessage(e) ?? "Could not load this memory.");
+        setLoading(false);
+      },
+    );
     return () => {
       alive = false;
     };
-  }, [id, isNew, onGetContent]);
+  }, [id, isNew, onGetContent, loadAttempt]);
 
   const slug = slugify(name, "memory");
   const idCollision = isNew && slug !== "" && existingIds.includes(slug);
-  const canSave = name.trim() !== "" && !idCollision && !saving && !loading;
+  // Saving after a failed load would overwrite the memory with an empty draft.
+  const canSave = name.trim() !== "" && !idCollision && !saving && !loading && loadError === null;
 
   const handleSave = async () => {
     if (!canSave) return;
@@ -226,9 +235,11 @@ function MemoryEditor({
 
   return (
     <div className="resource-editor">
-      <button className="module-detail-back" onClick={onCancel}>
-        <ChevronLeft size={18} /> {L.memoriesSection}
-      </button>
+      <DetailHeader
+        inline
+        backLabel={L.memoriesSection}
+        onBack={onCancel}
+      />
       <header className="resource-editor-head">
         <h2 className="resource-editor-title">{isNew ? `New ${L.memory}` : `Edit ${id}`}</h2>
       </header>
@@ -260,9 +271,18 @@ function MemoryEditor({
             value={content}
             onChange={(e) => setContent(e.target.value)}
             placeholder={loading ? "Loading…" : "# Notes\n\n- …"}
-            disabled={loading}
+            disabled={loading || loadError !== null}
           />
         </label>
+
+        {loadError && (
+          <div className="schedule-editor-error" role="alert">
+            {loadError}{" "}
+            <button type="button" className="btn-secondary" onClick={() => setLoadAttempt((n) => n + 1)}>
+              Retry
+            </button>
+          </div>
+        )}
 
         {error && <div className="schedule-editor-error">{error}</div>}
       </div>

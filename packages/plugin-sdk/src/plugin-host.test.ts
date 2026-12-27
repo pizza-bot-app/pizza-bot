@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseFrontmatter } from "./plugin-host.js";
-import { splitFrontmatter } from "./frontmatter.js";
+import { parseFrontmatter, splitFrontmatter } from "./frontmatter.js";
 
 describe("parseFrontmatter", () => {
   it("extracts top-level frontmatter keys as a record", () => {

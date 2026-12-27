@@ -230,7 +230,6 @@ describe("useProvidersAdmin save", () => {
     label: "Anthropic",
     configurable: true,
     availableWithoutConfig: false,
-    modelPreferences: { mode: "selected", selected: ["claude-sonnet"] },
   };
 
   beforeEach(() => {
@@ -243,7 +242,7 @@ describe("useProvidersAdmin save", () => {
     react.cleanups.splice(0).forEach((cleanup) => cleanup());
   });
 
-  it("publishes one refresh only after both provider mutations succeed", async () => {
+  it("publishes one refresh only after the provider mutation succeeds", async () => {
     const events: string[] = [];
     const client = {
       listProviders: async () => {
@@ -254,10 +253,6 @@ describe("useProvidersAdmin save", () => {
       updateProvider: async () => {
         events.push("config");
         return {};
-      },
-      updateProviderModels: async () => {
-        events.push("preferences");
-        return configuredProvider.modelPreferences;
       },
     } as unknown as ApiClient;
     const admin = useProvidersAdmin(
@@ -275,21 +270,19 @@ describe("useProvidersAdmin save", () => {
     await admin.save(
       "anthropic",
       { method: "api-key", values: { apiKey: "${ANTHROPIC_API_KEY}" } },
-      configuredProvider.modelPreferences,
     );
 
     expect(events).toEqual([
       "config",
-      "preferences",
       "providers",
       "catalogs",
       "status",
     ]);
   });
 
-  it("reloads authoritative state after the preference mutation fails", async () => {
+  it("reloads authoritative state after the provider mutation fails", async () => {
     const events: string[] = [];
-    const failure = new Error("preferences failed");
+    const failure = new Error("save failed");
     const client = {
       listProviders: async () => {
         events.push("providers");
@@ -298,10 +291,6 @@ describe("useProvidersAdmin save", () => {
       getDefaultModel: async () => null,
       updateProvider: async () => {
         events.push("config");
-        return {};
-      },
-      updateProviderModels: async () => {
-        events.push("preferences");
         throw failure;
       },
     } as unknown as ApiClient;
@@ -320,12 +309,10 @@ describe("useProvidersAdmin save", () => {
     await expect(admin.save(
       "anthropic",
       { method: "api-key", values: { apiKey: "${ANTHROPIC_API_KEY}" } },
-      configuredProvider.modelPreferences,
     )).rejects.toBe(failure);
 
     expect(events).toEqual([
       "config",
-      "preferences",
       "providers",
       "catalogs",
       "status",

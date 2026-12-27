@@ -2,15 +2,18 @@ import { Fragment } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   BookOpen,
+  Bot,
   Brain,
   Cable,
   Inbox,
+  ListTodo,
   MoreHorizontal,
+  Network,
   Pizza,
   Puzzle,
   ScrollText,
   Settings,
-  Workflow,
+  Zap,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -24,7 +27,6 @@ import { L } from "../lexicon.js";
 
 interface AppNavigationProps {
   view: AppView;
-  enableAutomations: boolean;
   enableMemories: boolean;
   onViewChange: (view: AppView) => void;
 }
@@ -32,7 +34,6 @@ interface AppNavigationProps {
 interface NavDestination {
   view: AppView;
   label: string;
-  mobileLabel?: string;
   icon: LucideIcon;
 }
 
@@ -42,16 +43,34 @@ const inboxDestination: NavDestination = {
   icon: Inbox,
 };
 
-const automationsDestination: NavDestination = {
-  view: "automations",
-  label: L.automationsSection,
-  icon: Workflow,
+const todosDestination: NavDestination = {
+  view: "todos",
+  label: L.todosSection,
+  icon: ListTodo,
+};
+
+const routinesDestination: NavDestination = {
+  view: "routines",
+  label: L.routinesSection,
+  icon: Zap,
+};
+
+const graphsDestination: NavDestination = {
+  view: "graphs",
+  label: L.graphsSection,
+  icon: Network,
 };
 
 const memoriesDestination: NavDestination = {
   view: "memories",
   label: L.memoriesSection,
   icon: Brain,
+};
+
+const agentsDestination: NavDestination = {
+  view: "agents",
+  label: L.agentsSection,
+  icon: Bot,
 };
 
 const skillsDestination: NavDestination = {
@@ -84,6 +103,9 @@ const logsDestination: NavDestination = {
   icon: ScrollText,
 };
 
+// Four plus More is the most a 320px-wide bar fits with readable labels.
+const MOBILE_BAR_SLOTS = 4;
+
 function RailButton({
   destination,
   view,
@@ -98,6 +120,7 @@ function RailButton({
 
   return (
     <button
+      type="button"
       className={`iconrail-btn${active ? " active" : ""}`}
       title={destination.label}
       aria-label={destination.label}
@@ -123,45 +146,53 @@ function MobileNavButton({
 
   return (
     <button
+      type="button"
       className={`mobile-nav-btn${active ? " active" : ""}`}
       aria-label={destination.label}
       aria-current={active ? "page" : undefined}
       onClick={() => onViewChange(destination.view)}
     >
       <Icon size={20} />
-      <span>{destination.mobileLabel ?? destination.label}</span>
+      <span>{destination.label}</span>
     </button>
   );
 }
 
+/** Desktop and mobile share one order; the mobile bar takes its head and More the rest. */
+export function navigationLayout(enableMemories: boolean) {
+  const desktopDestinations = [
+    inboxDestination,
+    todosDestination,
+    routinesDestination,
+    agentsDestination,
+    ...(enableMemories ? [memoriesDestination] : []),
+    graphsDestination,
+    skillsDestination,
+    mcpDestination,
+  ];
+  const mobileFeatureDestinations = desktopDestinations.slice(MOBILE_BAR_SLOTS);
+  const utilityDestinations = [pluginsDestination, logsDestination, settingsDestination];
+  return {
+    desktopDestinations,
+    utilityDestinations,
+    mobileDestinations: desktopDestinations.slice(0, MOBILE_BAR_SLOTS),
+    mobileFeatureDestinations,
+    moreDestinations: [...mobileFeatureDestinations, ...utilityDestinations],
+  };
+}
+
 export function AppNavigation({
   view,
-  enableAutomations,
   enableMemories,
   onViewChange,
 }: AppNavigationProps) {
-  const desktopDestinations = [
-    inboxDestination,
-    skillsDestination,
-    mcpDestination,
-    ...(enableMemories ? [memoriesDestination] : []),
-    ...(enableAutomations ? [automationsDestination] : []),
-  ];
-  const mobileDestinations = [
-    inboxDestination,
-    skillsDestination,
-    mcpDestination,
-  ];
-  const mobileFeatureDestinations = [
-    ...(enableMemories ? [memoriesDestination] : []),
-    ...(enableAutomations ? [automationsDestination] : []),
-  ];
-  const utilityDestinations = [
-    pluginsDestination,
-    logsDestination,
-    settingsDestination,
-  ];
-  const moreDestinations = [...mobileFeatureDestinations, ...utilityDestinations];
+  const {
+    desktopDestinations,
+    utilityDestinations,
+    mobileDestinations,
+    mobileFeatureDestinations,
+    moreDestinations,
+  } = navigationLayout(enableMemories);
   const moreActive = moreDestinations.some((destination) => destination.view === view);
 
   return (
@@ -201,6 +232,7 @@ export function AppNavigation({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
+              type="button"
               className={`mobile-nav-btn${moreActive ? " active" : ""}`}
               aria-label="More destinations"
               aria-current={moreActive ? "page" : undefined}

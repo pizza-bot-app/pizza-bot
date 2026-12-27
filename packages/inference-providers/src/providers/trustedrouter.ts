@@ -1,12 +1,12 @@
 /** TrustedRouter gateway: skips internal/hidden/synthetic and non-chat entries; limits and capabilities live under `top_provider`, `supported_parameters`, and `architecture`. */
 import {
   OpenAiCompatibleProvider,
-  positiveInteger,
   readCommonModelFields,
   type OpenAiCompatibleProviderOptions,
   type OpenAiCompatibleSpec,
   type RawModelEntry,
 } from "./openai-compatible.js";
+import { positiveInteger } from "../provider-helpers.js";
 
 interface TrustedRouterExtension {
   internal_only?: boolean;

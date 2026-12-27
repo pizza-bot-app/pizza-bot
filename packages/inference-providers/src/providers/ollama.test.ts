@@ -77,3 +77,37 @@ describe("Ollama model discovery", () => {
     );
   });
 });
+
+describe("Ollama decision models", () => {
+  const fetchFn = vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/api/tags")) return Response.json({ models: [{ name: "qwen:4b" }, { name: "tev1:0.8b" }] });
+    if (url.endsWith("/api/show")) {
+      const { model } = JSON.parse(String(init?.body)) as { model: string };
+      return Response.json({ capabilities: model === "tev1:0.8b" ? ["decision"] : ["completion", "tools"] });
+    }
+    if (url.endsWith("/v1/systemone")) {
+      return Response.json({ model: "tev1:0.8b", answers: { urgent: { type: "noul", noul: 0.6 } } });
+    }
+    return new Response(null, { status: 404 });
+  });
+
+  it("lists models with the decision capability apart from chat models", async () => {
+    const provider = new OllamaLangChainModelProvider({ fetch: fetchFn });
+
+    expect((await provider.listModels()).map((m) => m.id)).toEqual(["qwen:4b"]);
+    await expect(provider.decisions.listModels()).resolves.toEqual([
+      { id: "tev1:0.8b", provider: "ollama", displayName: "tev1:0.8b (Ollama)" },
+    ]);
+  });
+
+  it("answers through the daemon's /v1/systemone endpoint", async () => {
+    const provider = new OllamaLangChainModelProvider({ host: "http://127.0.0.1:11434/", fetch: fetchFn });
+
+    const model = await provider.decisions.buildModel("tev1:0.8b");
+    const result = await model.decide({ state: "Down!", questions: { urgent: { type: "noul", instructions: "Urgent?" } } });
+
+    expect(result.answers.urgent).toEqual({ type: "noul", noul: 0.6 });
+    expect(String(fetchFn.mock.calls.at(-1)![0])).toBe("http://127.0.0.1:11434/v1/systemone");
+  });
+});

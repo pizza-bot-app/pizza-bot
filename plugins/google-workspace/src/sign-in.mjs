@@ -39,6 +39,10 @@ export function createSignIn({
       });
       pending = flow;
     }
+    return pendingMessage();
+  }
+
+  function pendingMessage() {
     return pending.then(
       (url) =>
         `Finish signing in to Google in the browser tab Pizza Bot opened, then ask again. If no tab opened, visit: ${url}`,
@@ -55,6 +59,8 @@ export function createSignIn({
     async credentials() {
       const fromEnv = envCredentials();
       if (fromEnv) return fromEnv;
+      // Stored credentials may be the revoked ones a pending re-consent is replacing.
+      if (pending) throw new Error(await pendingMessage());
       let stored;
       try {
         stored = loadCredentials();

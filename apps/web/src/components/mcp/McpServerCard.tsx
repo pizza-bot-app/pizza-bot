@@ -2,7 +2,6 @@ import type { McpServerRow, McpToolInfo } from "@/api-client";
 import { Cable, Globe, TerminalSquare } from "lucide-react";
 import { ResourceSection, ResourceView } from "../ResourceView.js";
 import { ProvenanceBadge } from "../ProvenanceBadge.js";
-import { L } from "../../lexicon.js";
 import { useState, type ReactNode } from "react";
 import { CapabilityStatusDot, type CapabilityVisualState } from "../CapabilityControls.js";
 import { McpToolsDialog } from "./McpToolsDialog.js";
@@ -32,7 +31,6 @@ export function mcpStatusLabel(server: McpServerRow): string {
 
 export interface McpServerCardProps {
   server: McpServerRow;
-  onBack?: () => void;
   onGetTools?: (id: string) => Promise<McpToolInfo[]>;
   headerAction?: ReactNode;
   enablement?: ReactNode;
@@ -48,7 +46,6 @@ export function McpServerCard({
   reconnectControl,
   dependents,
   loadError,
-  onBack,
   onGetTools,
 }: McpServerCardProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -84,8 +81,6 @@ export function McpServerCard({
         </>
       }
       headerAction={headerAction}
-      backLabel={L.mcpSection}
-      onBack={onBack}
     >
       {loadError}
       {enablement}

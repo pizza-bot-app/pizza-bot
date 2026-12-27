@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { DEFAULT_TITLE } from "@pizza-bot/core";
 import {
-  DEFAULT_TITLE,
   isDefaultTitle,
   cleanTitle,
   buildTitleUserMessage,

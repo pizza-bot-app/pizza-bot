@@ -53,4 +53,12 @@ describe("sandbox Watchdog", () => {
     vi.advanceTimersByTime(60_000);
     expect(onExpire).not.toHaveBeenCalled();
   });
+
+  it("never keeps the process alive by itself", () => {
+    const schedule = vi.spyOn(globalThis, "setTimeout");
+    new Watchdog(1_000, vi.fn()).resume();
+    const timer = schedule.mock.results[0]!.value as NodeJS.Timeout;
+    expect(timer.hasRef()).toBe(false);
+    schedule.mockRestore();
+  });
 });

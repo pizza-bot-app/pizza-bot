@@ -61,7 +61,7 @@ export function ResourceList<T>({
             onChange={(e) => setQuery(e.target.value)}
           />
           {query && (
-            <button className="sidebar-search-clear" aria-label="Clear search" onClick={() => setQuery("")}>
+            <button type="button" className="sidebar-search-clear" aria-label="Clear search" onClick={() => setQuery("")}>
               <X size={15} />
             </button>
           )}

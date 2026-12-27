@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import { ContextOverflowError } from "@langchain/core/errors";
 import {
   HumanMessage,
@@ -19,6 +20,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
+
+class StreamingHandler extends BaseCallbackHandler {
+  name = "streaming";
+  lc_prefer_streaming = true;
+}
+
+function completionsStreamCutOffAtLimit(): Response {
+  const chunk = (delta: unknown, finishReason: string | null = null) => ({
+    id: "chunk-1",
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "test-model",
+    choices: [{ index: 0, delta, finish_reason: finishReason }],
+  });
+  const body = [chunk({ role: "assistant", content: "Partial" }), chunk({}, "length"), "[DONE]"]
+    .map((frame) => `data: ${typeof frame === "string" ? frame : JSON.stringify(frame)}\n\n`)
+    .join("");
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
 
 describe("OpenAI model discovery", () => {
   it("lists chat models returned by the configured endpoint", async () => {
@@ -88,6 +108,20 @@ describe("OpenAI model discovery", () => {
         values: { apiKey: "", baseUrl: "http://localhost:8080/v1" },
       })
     ).not.toThrow();
+  });
+
+  it("keeps the live endpoint when a new configuration is rejected", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "");
+    vi.stubEnv("OPENAI_BASE_URL", "");
+    const fetchFn = vi.fn(async () => Response.json({ data: [{ id: "local-chat-model" }] }));
+    const provider = new OpenAiLangChainModelProvider({
+      baseUrl: "http://localhost:8080/v1",
+      fetch: fetchFn,
+    });
+
+    expect(() => provider.configure({ method: "api-key", values: {} })).toThrow(/Base URL/);
+
+    await expect(provider.listModels()).resolves.toMatchObject([{ id: "local-chat-model" }]);
   });
 
   it("excludes known non-chat model families", () => {
@@ -166,6 +200,27 @@ describe("OpenAI output token cap recovery", () => {
     expect(retryOutputCap(new Error("rate limit"), 8_192)).toBeUndefined();
     expect(retryOutputCap(new Error("max_tokens exceeds max_total_tokens=8192"), 4_096))
       .toBeUndefined();
+  });
+});
+
+describe("OpenAI streamed finish reason", () => {
+  it("keeps an output-limit stop on a streamed Chat Completions reply", async () => {
+    const model = await createOpenAiChatModel({
+      modelId: "test-model",
+      apiKey: "test-key",
+      maxTokens: 10,
+      apiMode: "chat-completions",
+      fetch: vi.fn(async () => completionsStreamCutOffAtLimit()),
+    });
+
+    const reply = await model.withConfig({}).invoke([new HumanMessage("go")], {
+      callbacks: [new StreamingHandler()],
+    });
+
+    expect(reply.response_metadata).toMatchObject({
+      finish_reason: "length",
+      normalized_finish_reason: "length",
+    });
   });
 });
 
@@ -409,7 +464,10 @@ describe("OpenAI model construction", () => {
 });
 
 describe("OpenAI attachment conversion", () => {
-  it("projects base64 images into native Responses input blocks", async () => {
+  it.each([
+    ["responses", "responses-vision-model"],
+    ["auto", "gpt-5.5-pro"],
+  ])("projects base64 images into native Responses input blocks in %s mode", async (apiMode, modelId) => {
     let requestBody: Record<string, unknown> | undefined;
     const provider = new OpenAiLangChainModelProvider({
       fetch: vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
@@ -417,7 +475,7 @@ describe("OpenAI attachment conversion", () => {
         return openAiError("stop");
       }),
       models: [{
-        id: "responses-vision-model",
+        id: modelId,
         provider: "openai",
         displayName: "Responses Vision Model",
       }],
@@ -427,7 +485,7 @@ describe("OpenAI attachment conversion", () => {
       values: {
         apiKey: "test-key",
         baseUrl: "https://proxy.example/openai/v1",
-        apiMode: "responses",
+        apiMode,
       },
     });
     const message = new HumanMessage({
@@ -442,7 +500,7 @@ describe("OpenAI attachment conversion", () => {
       ] as unknown as string,
     });
 
-    const model = await provider.buildModel("responses-vision-model");
+    const model = await provider.buildModel(modelId);
     await expect(consume(model.stream([message]))).rejects.toThrow("stop");
 
     expect(requestBody?.input).toEqual([{
@@ -523,3 +581,54 @@ async function consume(stream: Promise<AsyncIterable<unknown>>): Promise<void> {
     // The test responses fail before producing a chunk.
   }
 }
+
+describe("OpenAI decision models", () => {
+  it("lists the Decisions model only for api.openai.com", async () => {
+    vi.stubEnv("OPENAI_BASE_URL", "");
+    const direct = new OpenAiLangChainModelProvider({ apiKey: "sk-test" });
+    await expect(direct.decisions.listModels()).resolves.toEqual([
+      { id: "gpt-6-luna", provider: "openai", displayName: "gpt-6-luna (OpenAI)" },
+    ]);
+
+    const gateway = new OpenAiLangChainModelProvider({ apiKey: "sk-test", baseUrl: "http://localhost:4000/v1" });
+    await expect(gateway.decisions.listModels()).resolves.toEqual([]);
+  });
+
+  it("calls POST /decisions and maps the answers", async () => {
+    vi.stubEnv("OPENAI_BASE_URL", "");
+    const fetchFn = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+      Response.json({
+        id: "dec_1",
+        object: "decision",
+        model: "gpt-6-luna",
+        answers: [{ name: "urgent", type: "predicate", probability: 0.9 }],
+        usage: {
+          input_tokens: 10,
+          input_tokens_details: { cache_write_tokens: 0, cached_tokens: 0 },
+          output_tokens: 0,
+          output_tokens_details: { reasoning_tokens: 0 },
+          total_tokens: 10,
+        },
+      })
+    );
+    const provider = new OpenAiLangChainModelProvider({ apiKey: "sk-test", fetch: fetchFn });
+
+    const model = await provider.decisions.buildModel("gpt-6-luna");
+    const result = await model.decide({ state: "Down!", questions: { urgent: { type: "noul", instructions: "Urgent?" } } });
+
+    expect(result).toEqual({ model: "gpt-6-luna", answers: { urgent: { type: "noul", noul: 0.9 } } });
+    expect(String(fetchFn.mock.calls[0]![0])).toBe("https://api.openai.com/v1/decisions");
+  });
+
+  it("reports missing credentials instead of an empty listing, and lists for an explicit default URL", async () => {
+    vi.stubEnv("OPENAI_BASE_URL", "");
+    vi.stubEnv("OPENAI_API_KEY", "");
+    await expect(new OpenAiLangChainModelProvider().decisions.listModels())
+      .rejects.toMatchObject({ name: "ModelCatalogError", code: "credentials" });
+
+    const explicit = new OpenAiLangChainModelProvider({ apiKey: "sk-test", baseUrl: "https://api.openai.com/v1" });
+    await expect(explicit.decisions.listModels()).resolves.toEqual([
+      { id: "gpt-6-luna", provider: "openai", displayName: "gpt-6-luna (OpenAI)" },
+    ]);
+  });
+});

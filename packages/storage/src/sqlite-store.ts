@@ -29,9 +29,10 @@ export class SqliteStore extends BaseStore {
 
   constructor(connString: string) {
     super();
-    ensurePrivateDirectory(path.dirname(connString));
+    const isMemory = connString === ":memory:" || connString.startsWith("file::memory:");
+    if (!isMemory) ensurePrivateDirectory(path.dirname(connString));
     this.db = new Database(connString);
-    ensurePrivateFile(connString);
+    if (!isMemory) ensurePrivateFile(connString);
     this.db.pragma("journal_mode = WAL");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS store (
@@ -46,6 +47,10 @@ export class SqliteStore extends BaseStore {
   }
 
   async batch<Op extends Operation[]>(operations: Op): Promise<OperationResults<Op>> {
+    return this.db.transaction(() => this.runBatch(operations))();
+  }
+
+  private runBatch<Op extends Operation[]>(operations: Op): OperationResults<Op> {
     const results: unknown[] = [];
     for (const op of operations) {
       if (isGet(op)) {

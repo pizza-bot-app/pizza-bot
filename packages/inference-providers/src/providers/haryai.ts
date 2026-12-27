@@ -1,11 +1,11 @@
 /** HaryAI: `/models` also lists image, video and audio models; each entry's `model_type`, `contextTokens` and `readsImages` say which and what it can do. */
 import {
   OpenAiCompatibleProvider,
-  positiveInteger,
   readCommonModelFields,
   type OpenAiCompatibleProviderOptions,
   type OpenAiCompatibleSpec,
 } from "./openai-compatible.js";
+import { positiveInteger } from "../provider-helpers.js";
 
 export const HARYAI_SPEC: OpenAiCompatibleSpec = {
   id: "haryai",
