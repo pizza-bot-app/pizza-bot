@@ -55,7 +55,7 @@ async function runTurn(agent: LangGraphAgent, threadId: string, signal?: AbortSi
   };
   const options: RunOptions = signal ? { threadId, signal } : { threadId };
   try {
-    for await (const frame of agent.streamProtocol(input, options)) void frame;
+    for await (const frame of agent.streamRun(input, options)) void frame;
   } catch (error) {
     if (!signal?.aborted) throw error;
   }

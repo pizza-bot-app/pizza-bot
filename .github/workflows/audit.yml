@@ -42,3 +42,8 @@ jobs:
       # shipped to anyone running the app.
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
+
+      # The shipped plugins install from their own lockfile, which the root
+      # audit never reads.
+      - name: Audit shipped plugin dependencies
+        run: npm audit --prefix plugins --omit=dev --audit-level=high

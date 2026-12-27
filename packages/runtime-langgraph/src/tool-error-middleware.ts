@@ -1,7 +1,5 @@
-/** Converts thrown tool failures into model-visible error ToolMessages. */
-import { createMiddleware, ToolInvocationError } from "langchain";
-import { ToolMessage } from "@langchain/core/messages";
-import { isGraphInterrupt } from "@langchain/langgraph";
+/** Words thrown tool failures for the model; LangChain's middleware does the catching. */
+import { toolErrorMiddleware, ToolInvocationError } from "langchain";
 import { classifyError } from "@pizza-bot/core";
 
 const RATE_LIMIT_GUIDANCE =
@@ -20,36 +18,20 @@ const FAILURE_GUIDANCE =
   "tell the user what failed and what would unblock it.";
 
 /**
- * In langchain@1.6.7/deepagents@1.17.0, inner wrappers turn tool failures into
- * `MiddlewareError`, which @langchain/langgraph@1.7.5 rethrows instead of handing
- * to the model. This outer wrapper preserves tool-result parity and self-recovery.
- * GraphInterrupt remains control flow and must escape. Revalidate on upgrades
- * because LangGraph's error path has changed upstream.
+ * Without this, a failure that crosses any `wrapToolCall` middleware ends the run
+ * instead of reaching the model (langchainjs#12143).
  */
 export function toolErrorRecoveryMiddleware() {
-  return createMiddleware({
-    name: "toolErrorRecovery",
-    wrapToolCall: async (request, handler) => {
-      try {
-        return await handler(request);
-      } catch (err) {
-        // Swallowing GraphInterrupt would prevent HITL from pausing the run.
-        if (isGraphInterrupt(err)) throw err;
-        const { id, name } = request.toolCall;
-        const detail = toolErrorDetail(err);
-        const guidance =
-          toolErrorCode(err) === "RATE_LIMIT" ? RATE_LIMIT_GUIDANCE : FAILURE_GUIDANCE;
-        return new ToolMessage({
-          status: "error",
-          content: `Error running tool "${name}": ${detail}\n${guidance}`,
-          tool_call_id: id ?? "",
-          name,
-        });
-      }
+  return toolErrorMiddleware({
+    onError: (error, { toolCall }) => {
+      const guidance =
+        toolErrorCode(error) === "RATE_LIMIT" ? RATE_LIMIT_GUIDANCE : FAILURE_GUIDANCE;
+      return `Error running tool "${toolCall.name}": ${toolErrorDetail(error)}\n${guidance}`;
     },
   });
 }
 
+/** `ToolInvocationError`'s own message embeds a stack trace with host paths (langchainjs#11828). */
 function toolErrorDetail(error: unknown): string {
   let current = error;
   const seen = new Set<unknown>();

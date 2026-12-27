@@ -4,6 +4,7 @@ import {
   type LoadedPlugins,
 } from "@pizza-bot/plugin-sdk";
 import { pluginManifestSchema } from "@pizza-bot/plugin-api";
+import type { GraphSpec } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
 import { pluginRoutes } from "./routes-plugins.js";
 import { storedZip } from "./test-utils/stored-zip.js";
@@ -69,6 +70,10 @@ describe("plugin routes", () => {
       tools: {},
       catalog: {},
       skills: new Map(),
+      agents: new Map(),
+      graphs: new Map([
+        ["external-bundle/triage", { pluginName: "external-bundle", localId: "triage", spec: {} as GraphSpec }],
+      ]),
       materializations: {
         "external-bundle": {
           state: "synced",
@@ -104,8 +109,10 @@ describe("plugin routes", () => {
           },
           removable: false,
           contributions: {
+            agents: 0,
             skills: 1,
             mcpServers: 1,
+            graphs: 1,
           },
           materialization: {
             state: "synced",
@@ -158,6 +165,8 @@ describe("plugin routes", () => {
       tools: {},
       catalog: {},
       skills: new Map(),
+      agents: new Map(),
+      graphs: new Map(),
       materializations: {},
     } satisfies LoadedPlugins;
     const host = {
@@ -178,7 +187,7 @@ describe("plugin routes", () => {
           status: "incompatible",
           detail: "Unsupported plugin API version",
           removable: true,
-          contributions: { skills: 0, mcpServers: 0 },
+          contributions: { agents: 0, skills: 0, mcpServers: 0, graphs: 0 },
         },
         {
           name: "paused-plugin",

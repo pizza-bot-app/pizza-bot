@@ -10,6 +10,7 @@ import type {
   LocalFolderList,
 } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
+import { readJsonObject } from "./request-body.js";
 
 const MAX_PATH_LENGTH = 4096;
 const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -257,7 +258,7 @@ export function localFolderRoutes(
         403,
       );
     }
-    const raw = (await c.req.json().catch(() => ({}))) as Partial<CreateLocalFolderInput>;
+    const raw = (await readJsonObject(c)) as Partial<CreateLocalFolderInput>;
     if (raw.readOnly !== undefined && typeof raw.readOnly !== "boolean") {
       return c.json(
         { error: "invalid_access", detail: "readOnly must be a boolean" },

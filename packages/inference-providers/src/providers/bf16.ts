@@ -1,11 +1,11 @@
 /** bf16.ai: `/models` lists chat models and `bf16/auto*` smart routers; nested `bf16` and OpenRouter-style fields fill gaps when top-level fields are omitted. */
 import {
   OpenAiCompatibleProvider,
-  positiveInteger,
   readCommonModelFields,
   type OpenAiCompatibleProviderOptions,
   type OpenAiCompatibleSpec,
 } from "./openai-compatible.js";
+import { positiveInteger } from "../provider-helpers.js";
 
 export const BF16_SPEC: OpenAiCompatibleSpec = {
   id: "bf16",

@@ -96,21 +96,21 @@ try {
   assert.equal(handshake.status, 200);
   assert.deepEqual(
     await handshake.json(),
-    { service: "pizza-bot", protocolVersion: 1, apiVersion: "1" },
+    { service: "pizza-bot", protocolVersion: 2, apiVersion: "2" },
     "root endpoint must advertise the expected protocol",
   );
 
   await waitForHealthy(baseUrl, origin);
 
-  const shippedSkill = await fetch(`${baseUrl}/skills/browser-automation`, {
+  const shippedAgent = await fetch(`${baseUrl}/agents/browser-automation`, {
     headers: authHeaders,
   });
-  assert.equal(shippedSkill.status, 200);
-  const shippedSkillBody = await shippedSkill.json();
+  assert.equal(shippedAgent.status, 200);
+  const shippedAgentBody = await shippedAgent.json();
   assert.deepEqual(
     {
-      source: shippedSkillBody.source,
-      pluginName: shippedSkillBody.pluginName,
+      source: shippedAgentBody.source,
+      pluginName: shippedAgentBody.pluginName,
     },
     { source: "plugin", pluginName: "playwright-mcp" },
   );
@@ -132,27 +132,21 @@ try {
     assert.match(playwright.detail ?? "", /PIZZA_PLAYWRIGHT_BROWSER_PATH/);
   }
 
-  const skills = await fetch(`${baseUrl}/skills`, { headers: authHeaders });
-  assert.equal(skills.status, 200);
-  const skillRows = (await skills.json()).skills;
-  const browserAutomation = skillRows.find(
-    (skill) => skill.id === "browser-automation",
+  const agents = await fetch(`${baseUrl}/agents`, { headers: authHeaders });
+  assert.equal(agents.status, 200);
+  const agentRows = (await agents.json()).agents;
+  const browserAutomation = agentRows.find(
+    (agent) => agent.id === "browser-automation",
   );
   assert.equal(
     browserAutomation?.status,
     expectPlaywrightUnavailable ? "unavailable" : "ready",
-    `unexpected browser skill state: ${browserAutomation?.statusDetail ?? "not found"}`,
+    `unexpected browser agent state: ${browserAutomation?.statusDetail ?? "not found"}`,
   );
-  assert.deepEqual(
-    skillRows
-      .filter((skill) => skill.pluginName === "google-workspace")
-      .map(({ id, status }) => ({ id, status }))
-      .sort((a, b) => a.id.localeCompare(b.id)),
-    [
-      { id: "calendar", status: "disabled" },
-      { id: "email", status: "disabled" },
-    ],
-    "google-workspace skills must ship disabled",
+  assert.equal(
+    agentRows.find((agent) => agent.id === "google-workspace")?.status,
+    "disabled",
+    "the google-workspace agent must ship disabled",
   );
 
   const mcpServers = await fetch(`${baseUrl}/mcp-servers`, { headers: authHeaders });
@@ -184,28 +178,25 @@ try {
   assert.equal(created.status, 200);
   assert.equal((await created.json()).thread_id, threadId);
 
-  const started = await fetch(`${baseUrl}/threads/${threadId}/commands`, {
+  const started = await fetch(`${baseUrl}/threads/${threadId}/runs`, {
     method: "POST",
     headers: { ...authHeaders, "content-type": "application/json" },
     body: JSON.stringify({
-      id: 1,
-      method: "run.start",
-      params: {
-        input: {
-          messages: [
-            { id: "smoke-message", role: "user", content: "backend smoke test" },
-          ],
-        },
+      assistant_id: "pizza-bot",
+      input: {
+        messages: [
+          { id: "smoke-message", role: "user", content: "backend smoke test" },
+        ],
       },
     }),
   });
   assert.equal(started.status, 200);
   const startedBody = await started.json();
-  assert.equal(startedBody.type, "success");
+  assert.equal(typeof startedBody.run_id, "string");
   assert.equal((await streamReader.next()).event, "changed");
 
   const cancelled = await fetch(
-    `${baseUrl}/threads/${threadId}/runs/${startedBody.result.run_id}/cancel`,
+    `${baseUrl}/threads/${threadId}/runs/${startedBody.run_id}/cancel?wait=1`,
     {
       method: "POST",
       headers: authHeaders,

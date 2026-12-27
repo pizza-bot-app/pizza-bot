@@ -1,5 +1,7 @@
 /** Durable thread metadata; message content remains in the checkpointer. */
 import Database from "better-sqlite3";
+import { GRAPH_SPEC_VERSION, type GraphSpec } from "@pizza-bot/core";
+import { DEFAULT_TITLE } from "@pizza-bot/core";
 
 export type ThreadSource = "user" | "trigger" | "fork";
 
@@ -13,6 +15,8 @@ export interface ThreadRecord {
   unread: boolean;
   /** Indicates a durable HITL pause that requires a user decision. */
   awaitingAction: boolean;
+  /** While in the future, the user has deferred the pause; cleared once the thread stops awaiting. */
+  snoozedUntil?: string;
   createdAt: string;
   /** Most recent message or run activity; metadata-only edits do not change it. */
   lastActivityAt: string;
@@ -20,6 +24,13 @@ export interface ThreadRecord {
   parentCheckpointId?: string;
   /** Model selected for this conversation; set on its first model turn. */
   modelId?: string;
+  /** Set at creation for a graph run; the thread's checkpoints belong to that graph. */
+  graphId?: string;
+  /** Set at creation when the thread talks to an agent instead of the assistant; never changes. */
+  agentId?: string;
+  /** A Todo owner's check-in thread: hidden from the Inbox unless it awaits the user. */
+  background?: boolean;
+  todoId?: string;
   lastMessage?: string;
   lastMessageRole?: string;
 }
@@ -34,7 +45,12 @@ interface ThreadRow {
   pinned: number;
   unread: number;
   awaiting_action: number;
+  snoozed_until: string | null;
   model_id: string | null;
+  graph_id: string | null;
+  agent_id: string | null;
+  background: number;
+  todo_id: string | null;
   created_at: string;
   last_activity_at: string;
   last_message: string | null;
@@ -50,6 +66,10 @@ export interface NewThreadInput {
   parentThreadId?: string;
   parentCheckpointId?: string;
   modelId?: string;
+  graphId?: string;
+  agentId?: string;
+  background?: boolean;
+  todoId?: string;
   createdAt?: string;
 }
 
@@ -69,6 +89,7 @@ export type ThreadPatch = Partial<
   >
 > & {
   folderId?: string | null;
+  snoozedUntil?: string | null;
 };
 
 export class ThreadStore {
@@ -104,7 +125,26 @@ export class ThreadStore {
     if (!columns.some((column) => column.name === "folder_id")) {
       this.db.exec("ALTER TABLE threads ADD COLUMN folder_id TEXT");
     }
+    if (!columns.some((column) => column.name === "graph_id")) {
+      this.db.exec("ALTER TABLE threads ADD COLUMN graph_id TEXT");
+    }
+    if (!columns.some((column) => column.name === "agent_id")) {
+      this.db.exec("ALTER TABLE threads ADD COLUMN agent_id TEXT");
+    }
+    if (!columns.some((column) => column.name === "background")) {
+      this.db.exec("ALTER TABLE threads ADD COLUMN background INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!columns.some((column) => column.name === "todo_id")) {
+      this.db.exec("ALTER TABLE threads ADD COLUMN todo_id TEXT");
+    }
+    if (!columns.some((column) => column.name === "snoozed_until")) {
+      this.db.exec("ALTER TABLE threads ADD COLUMN snoozed_until TEXT");
+    }
+    if (!columns.some((column) => column.name === "graph_spec")) {
+      this.db.exec("ALTER TABLE threads ADD COLUMN graph_spec TEXT");
+    }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_threads_folder ON threads (folder_id)");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_threads_todo ON threads (todo_id)");
   }
 
   /** The shared database handle is owned by `openAppDatabase`. */
@@ -114,7 +154,7 @@ export class ThreadStore {
     const now = input.createdAt ?? new Date().toISOString();
     const rec: ThreadRecord = {
       threadId: input.threadId,
-      title: input.title ?? "New conversation",
+      title: input.title ?? DEFAULT_TITLE,
       source: input.source ?? "user",
       ...(input.folderId !== undefined ? { folderId: input.folderId } : {}),
       pinned: input.pinned ?? false,
@@ -127,17 +167,21 @@ export class ThreadStore {
         ? { parentCheckpointId: input.parentCheckpointId }
         : {}),
       ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
+      ...(input.graphId !== undefined ? { graphId: input.graphId } : {}),
+      ...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
+      ...(input.background ? { background: true } : {}),
+      ...(input.todoId !== undefined ? { todoId: input.todoId } : {}),
     };
     this.db
       .prepare(
         `INSERT INTO threads
            (thread_id, title, folder_id, parent_thread_id, parent_checkpoint_id, source, pinned, unread,
-            awaiting_action, model_id, created_at, last_activity_at, last_message,
-            last_message_role)
+            awaiting_action, model_id, graph_id, agent_id, background, todo_id, created_at,
+            last_activity_at, last_message, last_message_role)
          VALUES
            (@thread_id, @title, @folder_id, @parent_thread_id, @parent_checkpoint_id, @source, @pinned, @unread,
-            @awaiting_action, @model_id, @created_at, @last_activity_at, @last_message,
-            @last_message_role)`,
+            @awaiting_action, @model_id, @graph_id, @agent_id, @background, @todo_id, @created_at,
+            @last_activity_at, @last_message, @last_message_role)`,
       )
       .run(toRow(rec));
     this.emit({ type: "upsert", threadId: rec.threadId });
@@ -149,12 +193,55 @@ export class ThreadStore {
     return this.get(input.threadId) ?? this.create(input);
   }
 
+  /** Conversations, plus Todo work threads while they await the user (the Inbox lists those by their Todo). */
   list(limit = 200): ThreadRecord[] {
     const rows = this.db
       .prepare<[number], ThreadRow>(
-        "SELECT * FROM threads ORDER BY pinned DESC, last_activity_at DESC LIMIT ?",
+        `SELECT * FROM threads WHERE background = 0 OR awaiting_action = 1
+         ORDER BY pinned DESC, last_activity_at DESC LIMIT ?`,
       )
       .all(limit);
+    return rows.map(toThread);
+  }
+
+  backgroundIds(): string[] {
+    return this.db
+      .prepare<[], { thread_id: string }>("SELECT thread_id FROM threads WHERE background = 1")
+      .all()
+      .map((row) => row.thread_id);
+  }
+
+  listByGraph(graphId: string): ThreadRecord[] {
+    const rows = this.db
+      .prepare<[string], ThreadRow>("SELECT * FROM threads WHERE graph_id = ? ORDER BY last_activity_at DESC")
+      .all(graphId);
+    return rows.map(toThread);
+  }
+
+  /** The spec pinned to a graph run; kept off `ThreadRecord`, which clients poll in lists. */
+  graphSpec(threadId: string): GraphSpec | undefined {
+    const row = this.db
+      .prepare<[string], { graph_spec: string | null }>("SELECT graph_spec FROM threads WHERE thread_id = ?")
+      .get(threadId);
+    if (!row?.graph_spec) return undefined;
+    // Not re-parsed: a run keeps the spec it started with even if validation tightens later.
+    const spec = JSON.parse(row.graph_spec) as Omit<GraphSpec, "version"> & { version?: GraphSpec["version"] };
+    return { ...spec, version: spec.version ?? GRAPH_SPEC_VERSION };
+  }
+
+  /** Only the first pin counts: the run's checkpoints belong to that spec. */
+  pinGraphSpec(threadId: string, spec: GraphSpec): void {
+    this.db
+      .prepare("UPDATE threads SET graph_spec = ? WHERE thread_id = ? AND graph_spec IS NULL")
+      .run(JSON.stringify(spec), threadId);
+  }
+
+  listByTodo(todoId: string): ThreadRecord[] {
+    const rows = this.db
+      .prepare<[string], ThreadRow>(
+        "SELECT * FROM threads WHERE todo_id = ? AND background = 1 ORDER BY created_at DESC, rowid DESC",
+      )
+      .all(todoId);
     return rows.map(toThread);
   }
 
@@ -168,7 +255,7 @@ export class ThreadStore {
   update(threadId: string, patch: ThreadPatch): ThreadRecord | undefined {
     const current = this.get(threadId);
     if (!current) return undefined;
-    const { folderId, ...rest } = patch;
+    const { folderId, snoozedUntil, ...rest } = patch;
     const merged: ThreadRecord = {
       ...current,
       ...rest,
@@ -178,13 +265,16 @@ export class ThreadStore {
       ...(folderId ? { folderId } : {}),
     };
     if ("folderId" in patch && folderId === null) delete merged.folderId;
+    if (snoozedUntil) merged.snoozedUntil = snoozedUntil;
+    else if ("snoozedUntil" in patch) delete merged.snoozedUntil;
+    if (!merged.awaitingAction) delete merged.snoozedUntil;
     this.db
       .prepare(
         `UPDATE threads SET
            title = @title, folder_id = @folder_id, parent_thread_id = @parent_thread_id,
            parent_checkpoint_id = @parent_checkpoint_id, source = @source,
            pinned = @pinned, unread = @unread, awaiting_action = @awaiting_action,
-           model_id = @model_id,
+           snoozed_until = @snoozed_until, model_id = @model_id,
            last_message = @last_message, last_message_role = @last_message_role
          WHERE thread_id = @thread_id`,
       )
@@ -234,9 +324,14 @@ function toThread(row: ThreadRow): ThreadRecord {
     lastActivityAt: row.last_activity_at,
   };
   if (row.folder_id !== null) rec.folderId = row.folder_id;
+  if (row.snoozed_until !== null) rec.snoozedUntil = row.snoozed_until;
   if (row.parent_thread_id !== null) rec.parentThreadId = row.parent_thread_id;
   if (row.parent_checkpoint_id !== null) rec.parentCheckpointId = row.parent_checkpoint_id;
   if (row.model_id !== null) rec.modelId = row.model_id;
+  if (row.graph_id !== null) rec.graphId = row.graph_id;
+  if (row.agent_id !== null) rec.agentId = row.agent_id;
+  if (row.background === 1) rec.background = true;
+  if (row.todo_id !== null) rec.todoId = row.todo_id;
   if (row.last_message !== null) rec.lastMessage = row.last_message;
   if (row.last_message_role !== null) rec.lastMessageRole = row.last_message_role;
   return rec;
@@ -253,7 +348,12 @@ function toRow(rec: ThreadRecord): ThreadRow {
     pinned: rec.pinned ? 1 : 0,
     unread: rec.unread ? 1 : 0,
     awaiting_action: rec.awaitingAction ? 1 : 0,
+    snoozed_until: rec.snoozedUntil ?? null,
     model_id: rec.modelId ?? null,
+    graph_id: rec.graphId ?? null,
+    agent_id: rec.agentId ?? null,
+    background: rec.background ? 1 : 0,
+    todo_id: rec.todoId ?? null,
     created_at: rec.createdAt,
     last_activity_at: rec.lastActivityAt,
     last_message: rec.lastMessage ?? null,

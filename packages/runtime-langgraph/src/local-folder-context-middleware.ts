@@ -25,7 +25,9 @@ export function localFolderContext(folders: readonly LocalFolder[]): string {
     "longest matching hostPath and replace that prefix with virtualPath before " +
     "calling a filesystem tool. Preserve the remaining path characters exactly. " +
     "A read-only grant permits reads only; a read-write grant permits mutations. " +
-    "Paths outside these grants are unavailable through local-folder access. An " +
+    "Paths outside these grants are unavailable through local-folder access; " +
+    "never report such a path as missing. Say its folder is not granted and that " +
+    "the user can add it under Settings > Files. An " +
     "empty list means no backend-host local folder is granted. Do not ask the " +
     "user to move a file when its host path is covered by a grant."
   );

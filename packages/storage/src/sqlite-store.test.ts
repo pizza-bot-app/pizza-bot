@@ -109,4 +109,23 @@ describe("SqliteStore: parity with InMemoryStore", () => {
     await expect(sq.search(["docs"], { query: "anything" })).rejects.toThrow(/semantic search/);
     sq.close();
   });
+
+  it("opens an in-memory database without touching the filesystem", async () => {
+    const sq = new SqliteStore(":memory:");
+    await sq.put(["n"], "k", { v: 1 });
+    expect((await sq.get(["n"], "k"))?.value).toEqual({ v: 1 });
+    sq.close();
+  });
+
+  it("rolls back every write of a batch that fails part-way", async () => {
+    const sq = new SqliteStore(tmpDb());
+    await expect(
+      sq.batch([
+        { namespace: ["n"], key: "first", value: { v: 1 } },
+        { namespace: ["n"], key: "second", value: { v: 1n } },
+      ]),
+    ).rejects.toThrow(/BigInt/);
+    expect(await sq.get(["n"], "first")).toBeNull();
+    sq.close();
+  });
 });

@@ -71,11 +71,12 @@ function forReplay(msg: BaseMessage): BaseMessage | undefined {
 
 /**
  * Projects history into what Converse can replay; checkpoints keep the original.
- * Reasoning blocks go because @langchain/aws@1.4.2 drops their signatures on the
- * native v3 path and Bedrock rejects them; remove that part once
- * langchainjs#11164 and #11246 land. Invalid tool calls go because Converse
+ * Reasoning blocks go because Bedrock rejects one replayed without its signature,
+ * and checkpoints can hold unsigned ones. Invalid tool calls go because Converse
  * discards them, and assistant turns left with neither content nor tool calls go
  * because Bedrock rejects empty content.
+ * TODO(langchainjs#11164, #11246): replay signed reasoning once the chunk path is
+ * verified live to keep signatures.
  */
 export function stripUnreplayableBlocksForBedrock(messages: BaseMessage[]): BaseMessage[] {
   let rewritten: BaseMessage[] | undefined;

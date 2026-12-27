@@ -15,6 +15,7 @@ interface ToastInput {
   title: string;
   description?: string;
   tone?: ToastTone;
+  action?: { label: string; onSelect: () => void };
 }
 
 interface ToastEntry extends ToastInput {
@@ -75,6 +76,18 @@ export function AppToastProvider({ children }: { children: ReactNode }) {
                   <div className="app-toast-description">{toast.description}</div>
                 )}
               </div>
+              {toast.action && (
+                <button
+                  className="app-toast-action"
+                  type="button"
+                  onClick={() => {
+                    toast.action!.onSelect();
+                    dismiss(toast.id);
+                  }}
+                >
+                  {toast.action.label}
+                </button>
+              )}
               <button
                 className="app-toast-close"
                 type="button"

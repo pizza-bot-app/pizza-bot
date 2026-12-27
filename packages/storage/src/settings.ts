@@ -4,7 +4,10 @@ import {
   DEFAULT_SETTINGS,
   isMaxToolCalls,
   isPromptAddendum,
+  isQualifiedModelId,
+  isThemePalette,
   isThemePreference,
+  normalizeThemePalette,
   type AppSettings,
   type AppSettingsPatch,
 } from "@pizza-bot/core";
@@ -44,6 +47,9 @@ export class SettingsStore {
     }
     return {
       theme: isThemePreference(stored.theme) ? stored.theme : DEFAULT_SETTINGS.theme,
+      palette: isThemePalette(stored.palette)
+        ? normalizeThemePalette(stored.palette)
+        : DEFAULT_SETTINGS.palette,
       customPromptAddendum: isPromptAddendum(stored.customPromptAddendum)
         ? stored.customPromptAddendum
         : DEFAULT_SETTINGS.customPromptAddendum,
@@ -51,17 +57,31 @@ export class SettingsStore {
         typeof stored.enableMemories === "boolean"
           ? stored.enableMemories
           : DEFAULT_SETTINGS.enableMemories,
-      enableAutomations:
-        typeof stored.enableAutomations === "boolean"
-          ? stored.enableAutomations
-          : DEFAULT_SETTINGS.enableAutomations,
       maxToolCalls: isMaxToolCalls(stored.maxToolCalls)
         ? stored.maxToolCalls
         : DEFAULT_SETTINGS.maxToolCalls,
       maxSubagentToolCalls: isMaxToolCalls(stored.maxSubagentToolCalls)
         ? stored.maxSubagentToolCalls
         : DEFAULT_SETTINGS.maxSubagentToolCalls,
+      favoriteModels: Array.isArray(stored.favoriteModels)
+        ? [...new Set(stored.favoriteModels.filter(isQualifiedModelId))]
+        : [],
     };
+  }
+
+  setFavoriteModel(modelId: string, favorite: boolean): string[] {
+    const write = this.db.transaction(() => {
+      const others = this.get().favoriteModels.filter((id) => id !== modelId);
+      const next = favorite ? [...others, modelId] : others;
+      this.db
+        .prepare(
+          `INSERT INTO app_settings (key, value, updated_at) VALUES ('favoriteModels', @value, @updated_at)
+           ON CONFLICT(key) DO UPDATE SET value = @value, updated_at = @updated_at`,
+        )
+        .run({ value: JSON.stringify(next), updated_at: new Date().toISOString() });
+      return next;
+    });
+    return write.immediate();
   }
 
   /** Writes provided keys atomically; undefined fields leave stored values intact. */
@@ -78,14 +98,14 @@ export class SettingsStore {
 
     const entries: SettingRow[] = [];
     if (patch.theme !== undefined) entries.push({ key: "theme", value: JSON.stringify(patch.theme) });
+    if (patch.palette !== undefined) {
+      entries.push({ key: "palette", value: JSON.stringify(normalizeThemePalette(patch.palette)) });
+    }
     if (patch.customPromptAddendum !== undefined) {
       entries.push({ key: "customPromptAddendum", value: JSON.stringify(patch.customPromptAddendum) });
     }
     if (patch.enableMemories !== undefined) {
       entries.push({ key: "enableMemories", value: JSON.stringify(patch.enableMemories) });
-    }
-    if (patch.enableAutomations !== undefined) {
-      entries.push({ key: "enableAutomations", value: JSON.stringify(patch.enableAutomations) });
     }
     if (patch.maxToolCalls !== undefined) {
       entries.push({ key: "maxToolCalls", value: JSON.stringify(patch.maxToolCalls) });

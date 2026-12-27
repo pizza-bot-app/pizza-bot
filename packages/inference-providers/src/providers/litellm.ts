@@ -2,12 +2,12 @@
 import { ModelCatalogError } from "@pizza-bot/core";
 import {
   OpenAiCompatibleProvider,
-  positiveInteger,
   type CompatibleModelFacts,
   type OpenAiCompatibleProviderOptions,
   type OpenAiCompatibleSpec,
   type RawModelEntry,
 } from "./openai-compatible.js";
+import { positiveInteger } from "../provider-helpers.js";
 
 interface LiteLLMModelInfo {
   mode?: string | null;

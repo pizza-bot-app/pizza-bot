@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { ToolMessage } from "@langchain/core/messages";
-import { GraphInterrupt } from "@langchain/langgraph";
+import { GraphDrained, GraphInterrupt } from "@langchain/langgraph";
 import { ToolInvocationError } from "langchain";
 import { toolErrorRecoveryMiddleware } from "./tool-error-middleware.js";
 
@@ -90,6 +90,16 @@ describe("toolErrorRecoveryMiddleware", () => {
         throw interrupt;
       }),
     ).rejects.toBe(interrupt);
+  });
+
+  it("re-throws a drain so the run can stop and resume later", async () => {
+    const wrap = wrapToolCall();
+    const drained = new GraphDrained("shutting down");
+    await expect(
+      wrap(request(), async () => {
+        throw drained;
+      }),
+    ).rejects.toBe(drained);
   });
 
   it("handles a non-Error throw by stringifying it", async () => {

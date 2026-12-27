@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { probeRemoteConnection } from "./connection-probe.js";
+import { DESKTOP_RENDERER_ORIGIN } from "./renderer-protocol.js";
 
-const origin = "null";
+const origin = DESKTOP_RENDERER_ORIGIN;
 
 function response(
   body: unknown,

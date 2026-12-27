@@ -2,16 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Folder } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { LocalFolderBrowseResult } from "@pizza-bot/core";
-import type { ApiClient } from "@/api-client";
+import { errorMessage, type ApiClient } from "@/api-client";
 
 interface BackendDirectoryPickerProps {
   client: ApiClient;
   onCancel: () => void;
   onSelect: (path: string) => void;
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function BackendDirectoryPicker({
@@ -29,7 +25,7 @@ export function BackendDirectoryPicker({
     try {
       setResult(await client.browseLocalFolders(path));
     } catch (cause) {
-      setError(message(cause));
+      setError(errorMessage(cause) ?? String(cause));
     } finally {
       setLoading(false);
     }

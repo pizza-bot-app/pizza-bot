@@ -1,11 +1,11 @@
 /** Scrokroad: OpenAI-compatible API for open-weight models; the output limit and tool support come from each model's `scrokroad` object, image input from `architecture`. */
 import {
   OpenAiCompatibleProvider,
-  positiveInteger,
   readCommonModelFields,
   type OpenAiCompatibleProviderOptions,
   type OpenAiCompatibleSpec,
 } from "./openai-compatible.js";
+import { positiveInteger } from "../provider-helpers.js";
 
 export const SCROKROAD_SPEC: OpenAiCompatibleSpec = {
   id: "scrokroad",

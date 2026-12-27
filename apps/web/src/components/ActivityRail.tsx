@@ -3,6 +3,7 @@ import { CheckCircle2, ChevronDown, ChevronRight, Clock, Loader2, X, XCircle } f
 import type { DelegationInfo, UIMessageLike, UIPartLike } from "@/projection";
 import { Avatar } from "./Avatar.js";
 import { useSubagentTranscript } from "../use-thread-slice.js";
+import { useAgentName } from "./agent-names.js";
 
 export function ActivityRail({
   delegations,
@@ -34,7 +35,7 @@ export function ActivityRail({
         )}
         <span className="rail-head-spacer" />
         {onClose && (
-          <button className="rail-close" title="Hide activity" aria-label="Hide activity" onClick={onClose}>
+          <button type="button" className="rail-close" title="Hide activity" aria-label="Hide activity" onClick={onClose}>
             <X size={14} />
           </button>
         )}
@@ -110,7 +111,8 @@ function DelegationBatch({
   const items = batch.items;
   const rel = (items[0]?.depth ?? 0) - baseDepth;
   const indent = rel > 0 ? { marginLeft: rel * 12 } : undefined;
-  const names = [...new Set(items.map((i) => i.subagent))];
+  const agentName = useAgentName();
+  const names = [...new Set(items.map((i) => agentName(i.subagent)))];
   const label = names.join(" · ");
   const showCount = items.length !== names.length;
   const awaiting = items.some((i) => i.status === "awaiting-input");
@@ -136,6 +138,7 @@ function DelegationBatch({
         className="delegation-head expandable batch-head"
         role="button"
         tabIndex={0}
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -196,6 +199,7 @@ function DelegationGroup({
   const rel = (g.depth ?? 0) - baseDepth;
   const indent = !inBatch && rel > 0 ? { marginLeft: rel * 12 } : undefined;
   const toggle = () => setOpen((v) => !v);
+  const agentName = useAgentName();
 
   return (
     <li className="delegation-group" style={indent}>
@@ -205,6 +209,7 @@ function DelegationGroup({
           ? {
               role: "button",
               tabIndex: 0,
+              "aria-expanded": open,
               onClick: toggle,
               onKeyDown: (e: KeyboardEvent) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -224,8 +229,8 @@ function DelegationGroup({
         ) : (
           <span className="delegation-caret-spacer" />
         )}
-        <Avatar label={g.subagent} size={16} />
-        <span className="delegation-subagent">{g.subagent}</span>
+        <Avatar label={agentName(g.subagent)} size={16} />
+        <span className="delegation-subagent">{agentName(g.subagent)}</span>
         {duration && <span className="delegation-duration">{duration}</span>}
         <CallIndicator status={g.status} />
       </div>
@@ -242,7 +247,7 @@ function DelegationGroup({
         ) : (
           <div className="delegation-detail muted">
             {g.status === "awaiting-input"
-              ? "Waiting for your approval…"
+              ? "Waiting for you…"
               : g.status === "running"
                 ? "Waiting for the subagent to report…"
                 : "No transcript available."}
@@ -252,7 +257,7 @@ function DelegationGroup({
   );
 }
 
-function SubagentTranscript({ messages, settled }: { messages: UIMessageLike[]; settled: boolean }) {
+export function SubagentTranscript({ messages, settled }: { messages: UIMessageLike[]; settled: boolean }) {
   const parts = messages.flatMap((m) => m.parts.map((p) => ({ role: m.role, part: p })));
   return (
     <div className="subagent-transcript">
@@ -295,7 +300,7 @@ function ToolStatusIcon({ state }: { state?: string }) {
   return <Loader2 className="activity-icon activity-icon-active spin" size={12} />;
 }
 
-function outputText(output: unknown): string | undefined {
+export function outputText(output: unknown): string | undefined {
   if (output === undefined || output === null) return undefined;
   if (typeof output === "string") return output;
   const content = messageContent(output);
@@ -343,8 +348,8 @@ function CallIndicator({ status }: { status: DelegationInfo["status"] }) {
   }
   if (status === "awaiting-input") {
     return (
-      <Clock className="activity-icon activity-icon-await" size={13} aria-label="Awaiting approval">
-        <title>Awaiting approval</title>
+      <Clock className="activity-icon activity-icon-await" size={13} aria-label="Waiting for you">
+        <title>Waiting for you</title>
       </Clock>
     );
   }

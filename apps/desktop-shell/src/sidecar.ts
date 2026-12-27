@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import {
   isDesktopSecretName,
   isSidecarSecretUpdateResult,
+  isSidecarStartupFailure,
   type SidecarSecretUpdate,
 } from "@pizza-bot/api-server/sidecar-ipc";
 import { findSystemNode } from "@pizza-bot/plugin-sdk/runtime-resolver";
@@ -18,6 +19,7 @@ import {
   type HealthState,
   type ProbeOutcome,
 } from "./sidecar-health.js";
+import { DESKTOP_RENDERER_ORIGIN } from "./renderer-protocol.js";
 
 /**
  * Development native modules target system Node's ABI, not Electron's. Resolve a
@@ -62,7 +64,7 @@ export interface SidecarOptions {
   mcpNodeIsElectron?: boolean;
   dataRoot: string;
   apiToken?: string;
-  /** CORS allowlist for the child; dev sets the Vite origin, packaged pages are origin "null". */
+  /** CORS allowlist for the child; defaults to the desktop app origin plus Vite dev origins. */
   allowedOrigins?: string;
   /**
    * Decrypted secret values keyed by env-ref name. Fixed sidecar variables override
@@ -310,7 +312,8 @@ async function spawnOnce(
       PIZZA_HOST: "127.0.0.1",
       PIZZA_API_TOKEN: opts.apiToken ?? "",
       PIZZA_ALLOWED_ORIGINS:
-        opts.allowedOrigins ?? "null,http://localhost:5173,http://127.0.0.1:5173",
+        opts.allowedOrigins ??
+        `${DESKTOP_RENDERER_ORIGIN},http://localhost:5173,http://127.0.0.1:5173`,
       PIZZA_DATA_ROOT: opts.dataRoot,
       PIZZA_ALLOW_LOCAL_FOLDER_CONFIGURATION: "1",
     },
@@ -334,6 +337,12 @@ async function spawnOnce(
     timer.unref?.();
 
     const onMessage = (msg: unknown): void => {
+      if (isSidecarStartupFailure(msg)) {
+        cleanup();
+        killTree(child, "SIGKILL");
+        reject(new Error(msg.message));
+        return;
+      }
       if (!isHandshake(msg)) return;
       cleanup();
       if (msg.apiVersion !== opts.expectedApiVersion) {

@@ -1,3 +1,6 @@
+"use client"
+// Vendored unmodified from the shadcn registry (style radix-nova, shadcn 4.24.1).
+
 import { Collapsible as CollapsiblePrimitive } from "radix-ui"
 
 function Collapsible({

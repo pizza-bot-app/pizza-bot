@@ -1,7 +1,6 @@
 /** YAML frontmatter splitting for Markdown-defined plugin contributions. */
 import { parse as parseYaml } from "yaml";
-
-const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+import { FRONTMATTER_PATTERN } from "@pizza-bot/core";
 
 /** The parsed frontmatter mapping plus the Markdown body after the closing `---`. */
 export interface Frontmatter {
@@ -12,7 +11,7 @@ export interface Frontmatter {
 
 /** Recovery is limited to name/description so malformed tool policies cannot be dropped. */
 export function splitFrontmatter(markdown: string): Frontmatter {
-  const match = FRONTMATTER.exec(markdown);
+  const match = FRONTMATTER_PATTERN.exec(markdown);
   if (!match) return { data: {}, body: markdown };
   let data: Record<string, unknown> = {};
   try {

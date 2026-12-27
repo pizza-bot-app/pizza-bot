@@ -3,18 +3,24 @@ import { describe, expect, it } from "vitest";
 import { McpDependents } from "./McpDependents.js";
 
 describe("McpDependents", () => {
-  it("says no skill uses the server instead of rendering nothing", () => {
-    const html = renderToStaticMarkup(<McpDependents skills={[]} />);
-    expect(html).toContain("Required by skills");
-    expect(html).toContain("No skill uses this server’s tools yet");
+  it("says no agent uses the server instead of rendering nothing", () => {
+    const html = renderToStaticMarkup(<McpDependents agents={[]} />);
+    expect(html).toContain("Required by agents");
+    expect(html).toContain("No agent uses this server’s tools yet");
     expect(html).not.toContain("mcp-dependent-list");
+    expect(html).not.toContain("Create an agent");
   });
 
-  it("lists the skills that use the server", () => {
+  it("offers to create an agent when nothing uses the server", () => {
+    const html = renderToStaticMarkup(<McpDependents agents={[]} onCreateAgent={() => {}} />);
+    expect(html).toContain("Create an agent with these tools");
+  });
+
+  it("lists the agents that use the server", () => {
     const html = renderToStaticMarkup(
-      <McpDependents skills={[{ id: "mail", name: "Mail triage", enabled: true, source: "user" }]} />,
+      <McpDependents agents={[{ id: "mail", name: "Mail triage", enabled: true, source: "user" }]} />,
     );
     expect(html).toContain("Mail triage");
-    expect(html).not.toContain("No skill uses");
+    expect(html).not.toContain("No agent uses");
   });
 });

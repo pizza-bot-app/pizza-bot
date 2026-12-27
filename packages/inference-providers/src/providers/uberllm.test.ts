@@ -19,7 +19,7 @@ function catalogFetch(catalogs: Record<string, unknown>) {
   });
 }
 
-describe("UberLLM model discovery", () => {
+describe("MartLLM (formerly UberLLM) model discovery", () => {
   it("lists available chat models with the metadata from the listing", async () => {
     const fetchFn = catalogFetch({
       "https://uberllm.example/v1/models": {
@@ -59,7 +59,7 @@ describe("UberLLM model discovery", () => {
       {
         id: "anthropic/claude-sonnet-4.6",
         provider: "uberllm",
-        displayName: "anthropic/claude-sonnet-4.6 (UberLLM)",
+        displayName: "anthropic/claude-sonnet-4.6 (MartLLM)",
         contextWindow: 1_000_000,
         maxOutputTokens: 64_000,
         supportsTools: true,
@@ -68,7 +68,7 @@ describe("UberLLM model discovery", () => {
       {
         id: "deepseek/deepseek-v4.1-flash",
         provider: "uberllm",
-        displayName: "deepseek/deepseek-v4.1-flash (UberLLM)",
+        displayName: "deepseek/deepseek-v4.1-flash (MartLLM)",
         contextWindow: 1_048_576,
         maxOutputTokens: 384_000,
         supportsTools: true,
@@ -92,7 +92,7 @@ describe("UberLLM model discovery", () => {
     await provider.listModels();
 
     expect(fetchFn).toHaveBeenCalledWith(
-      "https://api.uberllm.dev/v1/models",
+      "https://api.martllm.com/v1/models",
       expect.any(Object),
     );
   });
