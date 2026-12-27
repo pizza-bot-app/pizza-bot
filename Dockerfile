@@ -5,10 +5,6 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /src
 
-RUN apt-get update \
-    && apt-get install --no-install-recommends --yes g++ make python3 \
-    && rm -rf /var/lib/apt/lists/*
-
 # Install from the manifests alone, so a source edit leaves this layer cached.
 # `--parents` keeps each manifest's directory, which npm workspaces need to
 # resolve the tree. It does not expand braces: `{apps,packages}/*/package.json`

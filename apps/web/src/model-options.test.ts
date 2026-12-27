@@ -6,6 +6,7 @@ import {
   groupModelsByProvider,
   providerLabel,
   reconcileSelectedModel,
+  sectionModels,
 } from "./model-options.js";
 
 const models: ModelsInfo = {
@@ -34,7 +35,6 @@ const provider = (
   ...(options.configured
     ? { config: { method: "credentials", values: {} } }
     : {}),
-  modelPreferences: { mode: "all", selected: [] },
 });
 
 describe("configuredModels", () => {
@@ -68,14 +68,6 @@ describe("configuredModels", () => {
     ]);
 
     expect(result.default).toBe("bedrock:sonnet");
-  });
-
-  it("filters a configured provider to its selected models", () => {
-    const anthropic = provider("anthropic", { configured: true });
-    anthropic.modelPreferences = { mode: "selected", selected: ["sonnet"] };
-    const result = configuredModels(models, [provider("bedrock"), anthropic, provider("openai")]);
-
-    expect(result.models.map((model) => model.id)).toEqual(["anthropic:sonnet"]);
   });
 });
 
@@ -113,6 +105,17 @@ describe("model provider presentation", () => {
     expect(result.map((group) => group.provider)).toEqual(["bedrock", "anthropic", "openai"]);
     expect(result[0]?.models.map(({ model, index }) => [model.id, index]))
       .toEqual([["bedrock:sonnet", 0]]);
+  });
+
+  it("lists favorites first, once, with indexes in render order", () => {
+    const sections = sectionModels(models.models, ["openai:gpt", "gone:model"], { bedrock: "Amazon Bedrock" });
+
+    expect(sections.map((s) => [s.label, s.models.map(({ model, index }) => [model.id, index])])).toEqual([
+      ["Favorites", [["openai:gpt", 0]]],
+      ["Amazon Bedrock", [["bedrock:sonnet", 1]]],
+      ["Anthropic", [["anthropic:sonnet", 2]]],
+    ]);
+    expect(sectionModels(models.models, []).map((s) => s.key)).not.toContain("favorites");
   });
 
   it("prefers the server's label and title-cases an unlabeled id", () => {

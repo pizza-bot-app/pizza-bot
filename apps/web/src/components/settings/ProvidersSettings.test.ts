@@ -1,9 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderConfigView, ProviderView } from "@/api-client";
 import type { ProviderAuthMethod } from "@pizza-bot/core";
 import {
+  deleteStoredSecrets,
   getProviderStatus,
   FieldInput,
   syncedMethodId,
@@ -19,7 +20,6 @@ function provider(overrides: Partial<ProviderView>): ProviderView {
     label: "Example",
     configurable: true,
     availableWithoutConfig: false,
-    modelPreferences: { mode: "all", selected: [] },
     ...overrides,
   };
 }
@@ -293,5 +293,34 @@ describe("syncedMethodId", () => {
 
   it("keeps a method the user switched to locally", () => {
     expect(syncedMethodId("access-keys", "api-key", "profile")).toBe("access-keys");
+  });
+});
+
+describe("deleteStoredSecrets", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("deletes the provider's stored keys for every sign-in method and nothing else", async () => {
+    const deleted: string[] = [];
+    vi.stubGlobal("window", {
+      __PIZZA_SECRETS__: {
+        list: async () => ["PIZZA_SECRET_BEDROCK_APIKEY", "PIZZA_SECRET_BEDROCK_SECRETACCESSKEY", "PIZZA_SECRET_OPENAI_APIKEY"],
+        set: async () => {},
+        delete: async (name: string) => void deleted.push(name),
+      },
+    });
+    const field = (key: string, type: "password" | "text") => ({ key, label: key, type, required: false });
+    const authSchema = [
+      { id: "keys", label: "Keys", fields: [field("region", "text"), field("secretAccessKey", "password"), field("sessionToken", "password")] },
+      { id: "api-key", label: "API key", fields: [field("apiKey", "password")] },
+    ] as ProviderAuthMethod[];
+
+    await deleteStoredSecrets({ id: "bedrock", authSchema });
+
+    expect(deleted.sort()).toEqual(["PIZZA_SECRET_BEDROCK_APIKEY", "PIZZA_SECRET_BEDROCK_SECRETACCESSKEY"]);
+  });
+
+  it("does nothing in a browser, where no keys are stored", async () => {
+    vi.stubGlobal("window", {});
+    await expect(deleteStoredSecrets({ id: "openai", authSchema: [] })).resolves.toBeUndefined();
   });
 });

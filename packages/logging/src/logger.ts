@@ -171,11 +171,11 @@ class StructuredLogger implements Logger {
     }
     if (this.state.console) {
       const output = `[${record.timestamp}] [${level}] [${record.process}:${component}] ${record.message}`;
-      const args = record.error ?? record.context;
-      if (level === "error") originalConsole.error(output, args ?? "");
-      else if (level === "warn") originalConsole.warn(output, args ?? "");
-      else if (level === "debug") originalConsole.debug(output, args ?? "");
-      else originalConsole.log(output, args ?? "");
+      const details = [record.error, record.context].filter((detail) => detail !== undefined);
+      if (level === "error") originalConsole.error(output, ...details);
+      else if (level === "warn") originalConsole.warn(output, ...details);
+      else if (level === "debug") originalConsole.debug(output, ...details);
+      else originalConsole.log(output, ...details);
     }
   }
 }
@@ -217,13 +217,21 @@ class DeferredLogger implements Logger {
 }
 
 function logConsole(logger: Logger, level: LogLevel, args: unknown[]): void {
-  const error = args.find((arg) => arg instanceof Error);
+  // Only `error` records carry a structured error; other levels keep it in the message.
+  const error = level === "error" ? args.find((arg) => arg instanceof Error) : undefined;
   const message = args
     .filter((arg) => arg !== error)
-    .map((arg) => (typeof arg === "string" ? arg : inspect(arg, { depth: 5, breakLength: 160 })))
+    .map(renderConsoleArg)
     .join(" ");
   if (level === "error") logger.error(message || "Console error", error);
   else logger[level](message);
+}
+
+function renderConsoleArg(arg: unknown): string {
+  if (typeof arg === "string") return arg;
+  // Inspecting an Error prints its attached properties, which can hold request bodies.
+  if (arg instanceof Error) return arg.stack ?? String(arg);
+  return inspect(arg, { depth: 5, breakLength: 160 });
 }
 
 function isNonEmptyRecord(value: LogValue): value is Record<string, LogValue> {

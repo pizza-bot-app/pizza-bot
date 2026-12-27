@@ -32,6 +32,8 @@ export class McpHealthMonitor {
   readonly #stderrTails = new Map<string, string[]>();
   readonly #lastError = new Map<string, string>();
   readonly #tokens = new Map<string, object>();
+  // A connection that survives a re-arm keeps its one listener; only the tail changes.
+  readonly #stderrTaps = new WeakMap<StderrStreamLike, { tail: string[] }>();
 
   async arm(
     client: McpClientLike,
@@ -66,20 +68,9 @@ export class McpHealthMonitor {
     if (stderr) {
       const tail: string[] = [];
       this.#stderrTails.set(server, tail);
-      stderr.on("data", (chunk) => {
-        const text = chunk.toString();
-        for (const line of text.split(/\r?\n/)) {
-          if (line.length === 0) continue;
-          const sanitizedLine = redactDiagnosticText(line);
-          this.#log.info(sanitizedLine, {
-            event: "mcp.stderr",
-            mcpServer: server,
-            stream: "stderr",
-          });
-          tail.push(sanitizedLine);
-          if (tail.length > STDERR_TAIL_LINES) tail.shift();
-        }
-      });
+      const tap = this.#stderrTaps.get(stderr);
+      if (tap) tap.tail = tail;
+      else this.#tapStderr(server, stderr, tail);
     }
 
     conn.onerror = (error: Error) => {
@@ -104,6 +95,25 @@ export class McpHealthMonitor {
       out[server] = { ...health, ...(health.stderrTail ? { stderrTail: [...health.stderrTail] } : {}) };
     }
     return out;
+  }
+
+  #tapStderr(server: string, stderr: StderrStreamLike, initialTail: string[]): void {
+    const tap = { tail: initialTail };
+    this.#stderrTaps.set(stderr, tap);
+    stderr.on("data", (chunk) => {
+      const text = chunk.toString();
+      for (const line of text.split(/\r?\n/)) {
+        if (line.length === 0) continue;
+        const sanitizedLine = redactDiagnosticText(line);
+        this.#log.info(sanitizedLine, {
+          event: "mcp.stderr",
+          mcpServer: server,
+          stream: "stderr",
+        });
+        tap.tail.push(sanitizedLine);
+        if (tap.tail.length > STDERR_TAIL_LINES) tap.tail.shift();
+      }
+    });
   }
 
   #onClose(server: string, token: object, onCrash: (server: string) => void): void {

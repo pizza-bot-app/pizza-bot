@@ -86,5 +86,3 @@ export function attachmentRoutes(host: AgentHost): Hono {
 
   return app;
 }
-
-export { MAX_ATTACHMENT_BYTES };

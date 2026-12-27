@@ -9,6 +9,7 @@ import {
 } from "@pizza-bot/plugin-api";
 import { CapabilityDependencyError, type AgentHost } from "./agent-host.js";
 import { fileResourceRoutes, type ParseResult } from "./resource-crud.js";
+import { readJsonObject } from "./request-body.js";
 
 // The user config file plus its parsed entry map, loaded once per request.
 interface McpContainer {
@@ -89,7 +90,7 @@ export function mcpRoutes(host: AgentHost): Hono {
   });
 
   app.put("/mcp-servers/:id/enabled", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { enabled?: unknown };
+    const body = (await readJsonObject(c)) as { enabled?: unknown };
     if (typeof body.enabled !== "boolean") {
       return c.json({ error: "invalid", detail: "enabled must be a boolean" }, 400);
     }

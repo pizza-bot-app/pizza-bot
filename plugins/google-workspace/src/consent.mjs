@@ -35,10 +35,20 @@ export function findClientFile(dir) {
 export async function startConsent({ clientId, clientSecret, scope, timeoutMs = TIMEOUT_MS }) {
   const state = randomBytes(16).toString("hex");
   const http = createServer();
-  await new Promise((resolve) => http.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve, reject) => {
+    http.once("error", reject);
+    http.listen(0, "127.0.0.1", resolve);
+  });
   const redirectUri = `http://127.0.0.1:${http.address().port}`;
   const oauth = createOAuthClient({ clientId, clientSecret });
-  const { codeVerifier, codeChallenge } = await oauth.generateCodeVerifierAsync();
+  let codeVerifier;
+  let codeChallenge;
+  try {
+    ({ codeVerifier, codeChallenge } = await oauth.generateCodeVerifierAsync());
+  } catch (err) {
+    http.close();
+    throw err;
+  }
   const url = oauth.generateAuthUrl({
     access_type: "offline",
     prompt: "consent",
@@ -51,15 +61,19 @@ export async function startConsent({ clientId, clientSecret, scope, timeoutMs = 
 
   const code = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Timed out waiting for Google consent.")), timeoutMs);
+    timer.unref();
+    http.on("error", reject);
+    // close() only drops idle sockets, so every response closes its own; a kept-alive
+    // browser socket would otherwise hold the port open.
     http.on("request", (req, res) => {
       const params = new URL(req.url, redirectUri).searchParams;
       if (!params.has("code") && !params.has("error")) {
-        res.writeHead(404).end();
+        res.writeHead(404, { connection: "close" }).end();
         return;
       }
       clearTimeout(timer);
       const ok = params.get("state") === state && params.has("code");
-      res.writeHead(ok ? 200 : 400, { "content-type": "text/plain" });
+      res.writeHead(ok ? 200 : 400, { "content-type": "text/plain", connection: "close" });
       res.end(ok ? "Pizza Bot is connected. You can close this tab." : "Authorization failed. Close this tab and try again.");
       if (ok) resolve(params.get("code"));
       else reject(new Error(params.get("error") ?? "OAuth state mismatch."));

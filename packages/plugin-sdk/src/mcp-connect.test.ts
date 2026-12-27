@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectMcpServers, McpClientPool } from "./plugin-host.js";
+import { configureBrowserReadTool } from "./mcp-browser-tools.js";
+import type { StructuredToolInterface } from "@langchain/core/tools";
 import {
   loadUserMcpServers,
   writeUserMcpServers,
@@ -27,6 +29,44 @@ describe("connectMcpServers", () => {
     ) as { mcpServers: Record<string, unknown> };
     expect(manifest.mcpServers).toHaveProperty("playwright");
   });
+
+  it("surfaces the bundled Playwright launcher's missing-browser error without timing out", async () => {
+    const launcher = resolve(__dirname, "../../../plugins/playwright-mcp/launch.mjs");
+    const events: Array<{ server: string; status: string; detail?: string }> = [];
+    const r = await connectMcpServers(
+      {
+        playwright: {
+          command: "node",
+          args: [launcher],
+          env: { PIZZA_PLAYWRIGHT_BROWSER_PATH: "/browser/does/not/exist" },
+        },
+      },
+      process.execPath,
+      undefined,
+      "pipe",
+      undefined,
+      {
+        maxAttempts: 1,
+        retryDelayMs: 0,
+        connectionTimeoutMs: 5_000,
+        onStatus: (event) => events.push(event),
+      },
+    );
+    try {
+      expect(r.catalog.playwright).toBeUndefined();
+      expect(r.errors.playwright).toMatch(/browser_not_found/);
+      expect(r.errors.playwright).toMatch(/PIZZA_PLAYWRIGHT_BROWSER_PATH/);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          server: "playwright",
+          status: "error",
+          detail: expect.stringMatching(/browser_not_found/),
+        }),
+      );
+    } finally {
+      await r.client?.close().catch(() => {});
+    }
+  }, 10_000);
 
   it("keeps Playwright browser text reads inline without changing screenshot exports", async () => {
     const r = await connectMcpServers(
@@ -57,6 +97,25 @@ describe("connectMcpServers", () => {
       await r.client?.close();
     }
   }, 20_000);
+
+  it("strips filename from required when configuring a browser read tool schema", () => {
+    const tool = {
+      name: "playwright__browser_evaluate",
+      description: "Evaluate JavaScript.",
+      schema: {
+        type: "object",
+        properties: { filename: { type: "string" }, function: { type: "string" } },
+        required: ["filename", "function"],
+      },
+    } as unknown as StructuredToolInterface;
+    configureBrowserReadTool(tool, "browser_evaluate");
+    expect(tool.schema).toEqual({
+      type: "object",
+      properties: { function: { type: "string" } },
+      required: ["function"],
+      additionalProperties: false,
+    });
+  });
 
   it("leaves unrelated MCP servers' similarly named browser tools unchanged", async () => {
     const r = await connectMcpServers(

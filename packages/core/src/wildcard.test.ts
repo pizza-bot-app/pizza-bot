@@ -39,6 +39,12 @@ describe("expandToolPattern", () => {
 
   it("throws on a wildcard not at the end of the tool segment", () => {
     expect(() => expandToolPattern("mcp:status:*_status", CATALOG)).toThrow(InvalidWildcardError);
+    expect(() => expandToolPattern("mcp:status:a*b*", CATALOG)).toThrow(InvalidWildcardError);
+  });
+
+  it("throws unless the pattern names one server", () => {
+    expect(() => expandToolPattern("mcp::*", CATALOG)).toThrow(InvalidWildcardError);
+    expect(() => expandToolPattern("mcp:*:foo*", CATALOG)).toThrow(InvalidWildcardError);
   });
 
   it("throws on a malformed reference shape", () => {

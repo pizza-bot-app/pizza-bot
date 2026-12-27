@@ -44,7 +44,7 @@ target until the renderer is ready.
 | | Server entry | Forked under | Renderer | Native modules |
 |---|---|---|---|---|
 | **dev** (`npm run dev`) | api-server **TS source** via `tsx` | **system Node** | Vite dev server `:5273` | system-Node ABI |
-| **packaged** (`npm run make`) | **esbuild bundle** (`dist-server/index.js`) | **Electron's own Node** (`ELECTRON_RUN_AS_NODE`) | built static files (`file://`) | N-API prebuild |
+| **packaged** (`npm run make`) | **esbuild bundle** (`dist-server/index.js`) | **Electron's own Node** (`ELECTRON_RUN_AS_NODE`) | built static files (`app://pizza-bot`) | N-API prebuild |
 
 The packaged **sidecar** is standalone: it is one bundle, so no external Node and
 no `node_modules` resolution. `better-sqlite3` (the only native dep) runs on
@@ -144,8 +144,9 @@ which packages and verifies signatures through
 [`package.yml`](../../.github/workflows/package.yml); see
 [Contributing](../../CONTRIBUTING.md#releases) for signing secrets and the
 release process. Automatic updates are not configured, so installers must not be
-presented as self-updating. A release requires Authenticode signing and verifies
-the installer signature and timestamp before uploading it.
+presented as self-updating. Windows installers ship unsigned until an
+Authenticode certificate exists; with `sign-windows` on, a release verifies the
+installer signature and timestamp before uploading it.
 
 ## Windows installer lifecycle
 
@@ -198,7 +199,8 @@ Notification preferences live only on the current device at
 `<PIZZA_DATA_ROOT>/desktop-notifications.json`; both finished-run and
 action-required alerts default on and can be changed under **Settings >
 General**. Finished-run alerts include errors and timeouts but not explicit
-cancellation. Browser builds do not expose these settings. Native delivery
+cancellation. Action-required alerts include Todo `notify_user` messages.
+Browser builds show Web Push settings here instead. Native delivery
 follows the operating system's notification policy; macOS production builds
 must be signed for reliable delivery.
 

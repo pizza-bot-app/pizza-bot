@@ -151,4 +151,17 @@ describe("SearchStore: reindex + search", () => {
     expect(s.search("cheese").length).toBe(1);
     s.close();
   });
+
+  it("matches message text only, not the role", () => {
+    const s = openSearchStore(tmpDb());
+    s.reindexThread("th1", [
+      instanceMsg("human", "order a pizza", "m1"),
+      instanceMsg("ai", "done", "m2"),
+      instanceMsg("tool", "ok", "m3"),
+    ]);
+    expect(s.search("human")).toEqual([]);
+    expect(s.search("to")).toEqual([]);
+    expect(s.search("ai pizza").map((h) => h.messageId)).toEqual(["m1"]);
+    s.close();
+  });
 });

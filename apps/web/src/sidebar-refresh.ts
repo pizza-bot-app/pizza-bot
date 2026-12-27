@@ -1,3 +1,4 @@
+import { DEFAULT_TITLE } from "@pizza-bot/core";
 import type { ApiClient, ThreadInfo } from "@/api-client";
 
 interface SidebarRefreshHandlers {
@@ -53,7 +54,7 @@ export function createThreadCompletionRefresh(
         const byId = new Map(threads.map((thread) => [thread.threadId, thread]));
         for (const threadId of pending) {
           const thread = byId.get(threadId);
-          if (thread && thread.title !== "New conversation") pending.delete(threadId);
+          if (thread && thread.title !== DEFAULT_TITLE) pending.delete(threadId);
         }
       })
       .catch((error) => onError("completed thread metadata refresh failed", error))

@@ -17,9 +17,12 @@ export function useDesktopConnection(): DesktopConnection | undefined {
   useEffect(() => {
     let alive = true;
     if (!bridge) return;
-    void bridge.get().then((next) => {
-      if (alive) setState(next);
-    });
+    bridge.get().then(
+      (next) => {
+        if (alive) setState(next);
+      },
+      (error: unknown) => console.error("read desktop connection failed", error),
+    );
     return () => {
       alive = false;
     };

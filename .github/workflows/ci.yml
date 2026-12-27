@@ -31,6 +31,11 @@ jobs:
       - name: Install
         run: npm ci
 
+      # Dependabot's root entry bumps plugin manifests but can't update this
+      # separate lockfile; fail here rather than at desktop packaging.
+      - name: Check plugin lockfile is in sync
+        run: npm ci --prefix plugins --omit=dev --dry-run --ignore-scripts
+
       # Exercise production workspace bundles before the longer test suite.
       - name: Build
         run: npm run build

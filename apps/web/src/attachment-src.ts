@@ -33,12 +33,19 @@ export function useAttachmentSrc(
   client: Pick<ApiClient, "fetchAttachment">,
 ): string | undefined {
   const id = parseAttachmentUrl(url);
-  const [src, setSrc] = useState<string | undefined>();
+  // Keyed by what was loaded so the render that switches id or client drops the
+  // old object URL before the effect cleanup revokes it.
+  const [loaded, setLoaded] = useState<{ id: string; client: object; src: string | undefined }>();
 
   useEffect(() => {
     if (!id) return;
-    return loadAttachmentObjectUrl(id, client, setSrc);
-  }, [client, id, url]);
+    const release = loadAttachmentObjectUrl(id, client, (src) => setLoaded({ id, client, src }));
+    return () => {
+      setLoaded(undefined);
+      release();
+    };
+  }, [client, id]);
 
-  return id ? src : url;
+  if (!id) return url;
+  return loaded?.id === id && loaded.client === client ? loaded.src : undefined;
 }

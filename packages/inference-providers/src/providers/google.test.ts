@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DecisionRequest } from "@pizza-bot/core";
 import {
   GoogleLangChainModelProvider,
   googleModelDescriptor,
@@ -6,6 +7,16 @@ import {
 } from "./google.js";
 
 describe("Google Gemini model discovery", () => {
+  it("reports an HTTP failure when Google AI Studio is chosen explicitly", async () => {
+    const provider = new GoogleLangChainModelProvider({
+      apiKey: "test-key",
+      platform: "gai",
+      fetch: vi.fn(async () => new Response(null, { status: 401 })),
+    });
+
+    await expect(provider.listModels()).rejects.toMatchObject({ code: "authentication" });
+  });
+
   it("paginates Google AI generateContent models and maps endpoint limits", async () => {
     const fetchFn = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -432,12 +443,19 @@ describe("Google Vertex AI Express model-not-found recovery", () => {
     vi.unstubAllEnvs();
   });
 
+  const replyResponse = (mode: "invoke" | "stream") =>
+    mode === "stream"
+      ? new Response(`data: ${JSON.stringify(reply)}\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        })
+      : Response.json(reply);
+
   it.each(["invoke", "stream"] as const)(
     "retries on the key's own project when Express cannot find the model (%s)",
     async (mode) => {
       const fetchFn = vi.fn()
         .mockResolvedValueOnce(Response.json(notFound("123456789012"), { status: 404 }))
-        .mockImplementation(async () => Response.json(reply));
+        .mockImplementation(async () => replyResponse(mode));
       vi.stubGlobal("fetch", fetchFn);
 
       await call(vertexProvider(), mode);
@@ -610,5 +628,167 @@ describe("Google Gemini helpers", () => {
       translateGoogleError(new Error("RESOURCE_EXHAUSTED: quota exceeded")),
     ).toBe("RATE_LIMIT");
     expect(translateGoogleError(new Error("socket closed"))).toBeUndefined();
+  });
+});
+
+describe("Google Gemini decision models", () => {
+  const request: DecisionRequest = {
+    state: { ticket: "Every checkout fails" },
+    questions: {
+      urgent: { type: "noul", instructions: "Urgent?", criteria: { true: "an outage" } },
+      team: { type: "choice", instructions: "Team?", criteria: { billing: "payments", technical: null } },
+      severity: { type: "score", instructions: "Severity?", criteria: ["low", { label: "high" }] },
+    },
+  };
+  const answers = {
+    urgent: { type: "noul", noul: 0.9 },
+    team: { type: "choice", choice: "technical", probabilities: { billing: 0.1, technical: 0.9 }, confidence: 0.8 },
+    severity: {
+      type: "score",
+      score: 0.7,
+      legend: { "0": "low", "1": '{"label":"high"}' },
+      probabilities: { "0": 0.3, "1": 0.7 },
+      confidence: 0.6,
+    },
+  };
+
+  it("lists the AI Studio decision model without a catalog request", async () => {
+    const fetchFn = vi.fn();
+    const provider = new GoogleLangChainModelProvider({ apiKey: "test-key", platform: "gai", fetch: fetchFn });
+
+    await expect(provider.decisions.listModels()).resolves.toEqual([
+      { id: "gemini-decision-2", provider: "google", displayName: "gemini-decision-2 (Google)" },
+    ]);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("asks AI Studio's /v1beta/decisions with the API key and returns System One answers", async () => {
+    const fetchFn = vi.fn(async (_input: Request) =>
+      new Response(JSON.stringify({ answers, usage: { input_tokens: 42, output_tokens: 0 } }), { status: 200 }));
+    const provider = new GoogleLangChainModelProvider({
+      apiKey: "test-key",
+      platform: "gai",
+      aiApiBase: "https://google.example",
+      fetch: fetchFn as typeof fetch,
+    });
+
+    const model = await provider.decisions.buildModel("gemini-decision-2");
+    const signal = new AbortController().signal;
+    const result = await model.decide(request, { signal });
+
+    const sent = fetchFn.mock.calls[0]![0];
+    expect(sent.url).toBe("https://google.example/v1beta/decisions");
+    expect(sent.headers.get("x-goog-api-key")).toBe("test-key");
+    expect(sent.signal.aborted).toBe(false);
+    expect(await sent.json()).toMatchObject({
+      model: "gemini-decision-2",
+      questions: {
+        urgent: { type: "noul", criteria: { true_description: "an outage" } },
+        team: { type: "choice", criteria: { billing: "payments", technical: "" } },
+        severity: { type: "score", criteria: ["low", '{"label":"high"}'] },
+      },
+    });
+    expect(model.model).toBe("gemini-decision-2");
+    expect(result).toEqual({
+      model: "gemini-decision-2",
+      answers: { ...answers, severity: { ...answers.severity, legend: { "0": "low", "1": { label: "high" } } } },
+    });
+  });
+
+  it("stops a request when the signal aborts", async () => {
+    const controller = new AbortController();
+    const fetchFn = vi.fn(async (input: Request) => {
+      const signal = input.signal;
+      controller.abort();
+      if (signal.aborted) throw signal.reason;
+      return new Response(JSON.stringify({ answers }), { status: 200 });
+    });
+    const provider = new GoogleLangChainModelProvider({ apiKey: "test-key", platform: "gai", fetch: fetchFn as typeof fetch });
+
+    const model = await provider.decisions.buildModel("gemini-decision-2");
+    await expect(model.decide(request, { signal: controller.signal })).rejects.toThrow();
+  });
+
+  it("reports a rejected key as expired credentials", async () => {
+    const fetchFn = vi.fn(async () => new Response(
+      JSON.stringify({ error: { code: 401, message: "API key not valid.", status: "UNAUTHENTICATED" } }),
+      { status: 401 },
+    ));
+    const provider = new GoogleLangChainModelProvider({ apiKey: "test-key", platform: "gai", fetch: fetchFn });
+
+    const model = await provider.decisions.buildModel("gemini-decision-2");
+    await expect(model.decide(request)).rejects.toMatchObject({
+      name: "GoogleBuildError",
+      code: "AUTH_EXPIRED",
+      cause: { name: "RequestError", statusCode: 401 },
+    });
+  });
+
+  it("refuses box questions without a request", async () => {
+    const fetchFn = vi.fn();
+    const provider = new GoogleLangChainModelProvider({ apiKey: "test-key", platform: "gai", fetch: fetchFn });
+
+    const model = await provider.decisions.buildModel("gemini-decision-2");
+    await expect(model.decide({ state: "x", questions: { logo: { type: "box", instructions: "Find it" } } }))
+      .rejects.toThrow(/box/);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("serves no decision models on Vertex AI, which needs OAuth2 for them", async () => {
+    const fetchFn = vi.fn();
+    const provider = new GoogleLangChainModelProvider({ apiKey: "test-key", platform: "gcp", fetch: fetchFn });
+
+    await expect(provider.decisions.listModels()).resolves.toEqual([]);
+    await expect(provider.decisions.buildModel("gemini-decision-2")).rejects.toThrow(/does not accept API keys/);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("serves none when auto-detect settles on Vertex AI", async () => {
+    const provider = new GoogleLangChainModelProvider({
+      apiKey: "test-key",
+      fetch: vi.fn().mockResolvedValue(new Response("denied", { status: 403 })),
+      modelsDevFetch: vi.fn().mockResolvedValue(new Response("{}", { status: 200 })),
+    });
+
+    await expect(provider.decisions.listModels()).resolves.toEqual([]);
+    await expect(provider.decisions.buildModel("gemini-decision-2")).rejects.toThrow(/does not accept API keys/);
+  });
+
+  it("reports missing credentials", async () => {
+    const provider = new GoogleLangChainModelProvider({ apiKey: "", fetch: vi.fn() });
+
+    await expect(provider.decisions.listModels()).rejects.toMatchObject({ code: "credentials" });
+    await expect(provider.decisions.buildModel("gemini-decision-2")).rejects.toMatchObject({ code: "AUTH_EXPIRED" });
+  });
+
+  it("reads the status from a RequestError's statusCode", () => {
+    expect(translateGoogleError(Object.assign(new Error("boom"), { statusCode: 429 }))).toBe("RATE_LIMIT");
+  });
+});
+
+describe("Google catalog discovery sharing", () => {
+  it("discovers once when the chat and decision catalogs load together", async () => {
+    const fetchFn = vi.fn(async () => new Response("denied", { status: 403 }));
+    const modelsDevFetch = vi.fn(async () => new Response("{}", { status: 200 }));
+    const provider = new GoogleLangChainModelProvider({ apiKey: "test-key", fetch: fetchFn, modelsDevFetch });
+
+    await Promise.all([provider.listModels(), provider.decisions.listModels()]);
+
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(modelsDevFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("discovers afresh on a later refresh", async () => {
+    const fetchFn = vi.fn(async () => new Response("denied", { status: 403 }));
+    const provider = new GoogleLangChainModelProvider({
+      apiKey: "test-key",
+      fetch: fetchFn,
+      modelsDevFetch: vi.fn(async () => new Response("{}", { status: 200 })),
+    });
+
+    await provider.listModels();
+    await provider.listModels();
+
+    expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 });

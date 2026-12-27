@@ -106,6 +106,17 @@ test("reauthorize reuses the stored client without a client file", async () => {
   assert.deepEqual(calls.consents[0], { ...CLIENT, scope: ["s"] });
 });
 
+test("a pending reauthorization holds off revoked stored credentials until it finishes", async () => {
+  const { signIn, calls, finish } = harness({ stored: { ...CLIENT, refreshToken: "revoked" } });
+  assert.match(await signIn.reauthorize({ ...CLIENT, refreshToken: "revoked" }), /consent\/1/);
+  await assert.rejects(signIn.credentials(), /visit: https:\/\/consent\/1/);
+  assert.equal(calls.consents.length, 1);
+
+  finish().resolve("fresh");
+  await settle();
+  assert.deepEqual(await signIn.credentials(), { ...CLIENT, refreshToken: "fresh" });
+});
+
 test("findClientFile creates the folder and skips files that are not OAuth clients", () => {
   const dir = join(mkdtempSync(join(tmpdir(), "gw-")), "google-workspace");
   try {
@@ -129,6 +140,7 @@ test("startConsent's loopback listener rejects a mismatched state", async () => 
   const rejected = assert.rejects(refreshToken, /OAuth state mismatch/);
   const res = await fetch(`${redirect.origin}/?code=c&state=wrong`);
   assert.equal(res.status, 400);
+  assert.equal(res.headers.get("connection"), "close");
   await rejected;
 });
 

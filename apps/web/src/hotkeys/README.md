@@ -50,15 +50,12 @@ claim. The reference system listened in capture phase and consequently had to
 // A global action (chord + scope come from the catalog):
 useHotkey("app.toggleRail", () => setShowRail(v => !v));
 
-// A focus zone — wrap or stamp the container, then bind zone-scoped actions:
+// A focus zone — stamp the container, then bind zone-scoped actions:
 <div data-hotkey-zone="selectable-list">…</div>
 useHotkey("list.navDown", () => moveSelection("down"));   // fires only in-zone
 
 // A trapping layer for a modal/popover (auto-pops on unmount / when !active):
 useLayer("delete-modal", { active: open, onEscape: onCancel });
-
-// Wrap a VENDORED component without editing it:
-<HotkeyZone id="feed"><Conversation/></HotkeyZone>
 ```
 
 Add a new shortcut by adding a row to `catalog.ts` and a `useHotkey(id, …)` at

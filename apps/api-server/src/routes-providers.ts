@@ -3,10 +3,10 @@ import {
   envReferenceName,
   isEnvReference,
   type ProviderAuthMethod,
-  type ProviderModelPreferences,
   type SavedProviderConfig,
 } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
+import { readJsonObject } from "./request-body.js";
 
 // Password values are never returned to clients. This sentinel retains a stored
 // reference without requiring the client to read and resubmit it.
@@ -21,7 +21,6 @@ interface ProviderView {
   availableWithoutConfig: boolean;
   authSchema?: readonly ProviderAuthMethod[];
   config?: { method: string; values: Record<string, RedactedValue> };
-  modelPreferences: ProviderModelPreferences;
 }
 
 function secretKeys(authSchema?: readonly ProviderAuthMethod[]): Set<string> {
@@ -65,10 +64,6 @@ export function providerRoutes(host: AgentHost): Hono {
               },
             }
           : {}),
-        modelPreferences: host.providerConfigs.getModelPreferences(p.id) ?? {
-          mode: "all",
-          selected: [],
-        },
       };
     });
     return c.json({ providers: views });
@@ -80,7 +75,7 @@ export function providerRoutes(host: AgentHost): Hono {
   });
 
   app.put("/providers/default", async (c) => {
-    const raw = (await c.req.json().catch(() => ({}))) as { default?: unknown };
+    const raw = (await readJsonObject(c)) as { default?: unknown };
     if (raw.default !== null && typeof raw.default !== "string") {
       return c.json({ error: "Body must be { default: string | null }." }, 400);
     }
@@ -101,41 +96,13 @@ export function providerRoutes(host: AgentHost): Hono {
     return c.json({ options, ...(saved ? { selected: saved } : {}) });
   });
 
-  app.put("/providers/:id/models", async (c) => {
-    const id = c.req.param("id");
-    const provider = (await host.listProviders()).find((candidate) => candidate.id === id);
-    if (!provider) return c.json({ error: `Unknown provider "${id}".` }, 404);
-    const raw = (await c.req.json().catch(() => ({}))) as {
-      mode?: unknown;
-      selected?: unknown;
-    };
-    if (
-      (raw.mode !== "all" && raw.mode !== "selected") ||
-      !Array.isArray(raw.selected) ||
-      !raw.selected.every((modelId) =>
-        typeof modelId === "string" &&
-        modelId.length > 0 &&
-        modelId.length <= 512
-      ) ||
-      raw.selected.length > 5_000
-    ) {
-      return c.json({ error: "Body must be { mode: \"all\" | \"selected\", selected: string[] }." }, 400);
-    }
-    const preferences: ProviderModelPreferences = {
-      mode: raw.mode,
-      selected: [...new Set(raw.selected)],
-    };
-    await host.setProviderModelPreferences(id, preferences);
-    return c.json(preferences);
-  });
-
   app.put("/providers/:id", async (c) => {
     const id = c.req.param("id");
     const providers = await host.listProviders();
     const provider = providers.find((p) => p.id === id);
     if (!provider) return c.json({ error: `Unknown provider "${id}".` }, 404);
 
-    const raw = (await c.req.json().catch(() => ({}))) as {
+    const raw = (await readJsonObject(c)) as {
       method?: unknown;
       values?: unknown;
     };
@@ -199,9 +166,7 @@ export function providerRoutes(host: AgentHost): Hono {
   });
 
   app.delete("/providers/:id", async (c) => {
-    const id = c.req.param("id");
-    host.providerConfigs.removeConfig(id);
-    await host.clearProviderModelPreferences(id);
+    await host.removeProviderConfig(c.req.param("id"));
     return c.json({ ok: true });
   });
 

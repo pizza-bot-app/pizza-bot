@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { PROTOCOL_VERSION } from "@pizza-bot/core";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
@@ -12,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { build } from "esbuild";
 import {
@@ -22,6 +24,7 @@ import {
   type Sidecar,
   type SidecarChildExitReport,
 } from "./sidecar.js";
+import { DESKTOP_RENDERER_ORIGIN } from "./renderer-protocol.js";
 
 const shellRoot = path.resolve(__dirname, "..");
 const distServer = path.join(shellRoot, "dist-server");
@@ -91,13 +94,13 @@ describe("startSidecar (real api-server)", () => {
       apiToken: "sidecar-secret",
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
     });
 
     expect(sidecar.handshake.type).toBe("ready");
-    expect(sidecar.handshake.apiVersion).toBe("1");
+    expect(sidecar.handshake.apiVersion).toBe(String(PROTOCOL_VERSION));
     expect(sidecar.handshake.port).toBeGreaterThan(0);
     expect(sidecar.handshake.pid).toBeGreaterThan(0);
     expect(sidecar.baseUrl).toBe(`http://127.0.0.1:${sidecar.handshake.port}`);
@@ -106,13 +109,26 @@ describe("startSidecar (real api-server)", () => {
     expect(res.status).toBe(200);
     expect(["Healthy", "HealthyBusy"]).toContain((await res.json() as { status: string }).status);
     expect((await fetch(`${sidecar.baseUrl}/`)).status).toBe(401);
+    const desktopOriginRes = await fetch(`${sidecar.baseUrl}/`, {
+      headers: {
+        authorization: "Bearer sidecar-secret",
+        origin: DESKTOP_RENDERER_ORIGIN,
+      },
+    });
+    expect(desktopOriginRes.status).toBe(200);
+    expect(desktopOriginRes.headers.get("access-control-allow-origin")).toBe(
+      DESKTOP_RENDERER_ORIGIN,
+    );
     expect(
       (
         await fetch(`${sidecar.baseUrl}/`, {
-          headers: { authorization: "Bearer sidecar-secret" },
+          headers: {
+            authorization: "Bearer sidecar-secret",
+            origin: "null",
+          },
         })
       ).status,
-    ).toBe(200);
+    ).toBe(403);
     const originalEndpoint = sidecar.baseUrl;
     const originalPid = sidecar.handshake.pid;
     await sidecar.updateSecrets({
@@ -132,11 +148,11 @@ describe("startSidecar (real api-server)", () => {
     });
     expect(providerSave.status).toBe(200);
     const preferenceSave = await fetch(
-      `${sidecar.baseUrl}/providers/openai/models`,
+      `${sidecar.baseUrl}/settings/favorite-models`,
       {
         method: "PUT",
         headers: authHeaders,
-        body: JSON.stringify({ mode: "all", selected: [] }),
+        body: JSON.stringify({ model: "openai:gpt-5", favorite: true }),
       },
     );
     expect(preferenceSave.status).toBe(200);
@@ -181,7 +197,7 @@ describe("startSidecar (real api-server)", () => {
         // turn Electron's Node mode on.
         mcpNodePath: process.execPath,
         mcpNodeIsElectron: true,
-        expectedApiVersion: "1",
+        expectedApiVersion: String(PROTOCOL_VERSION),
         handshakeTimeoutMs: 60_000,
         healthIntervalMs: 60_000,
       });
@@ -201,6 +217,26 @@ describe("startSidecar (real api-server)", () => {
       await new Promise((r) => setTimeout(r, 200));
     }
     expect(server).toMatchObject({ status: "connected" });
+  }, 90_000);
+
+  it("fails with the server's own message when it refuses the data root", async () => {
+    const dataRoot = tempRoot("electron-shell-newer-");
+    const { pluginsDir, builtinSkillsDir } = emptyContributionDirs(dataRoot);
+    const db = new DatabaseSync(path.join(dataRoot, "app.sqlite"));
+    db.exec("PRAGMA user_version = 9999");
+    db.close();
+
+    await expect(
+      startSidecar({
+        serverModulePath: serverEntry(),
+        dataRoot,
+        apiToken: "sidecar-secret",
+        pluginsDir,
+        builtinSkillsDir,
+        expectedApiVersion: String(PROTOCOL_VERSION),
+        handshakeTimeoutMs: 60_000,
+      }),
+    ).rejects.toThrow(/^This data was last used by a newer version of Pizza Bot/);
   }, 90_000);
 
   it("builds and forks the packaged server bundle with its runtime dependencies", async () => {
@@ -290,7 +326,7 @@ describe("startSidecar (real api-server)", () => {
       nativeModulesPath: path.join(distServer, "node_modules"),
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
     });
@@ -311,7 +347,7 @@ describe("startSidecar (real api-server)", () => {
       dataRoot,
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 50,
       healthTimeoutMs: 50,
@@ -347,7 +383,7 @@ describe("startSidecar (real api-server)", () => {
       dataRoot,
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 50,
       healthTimeoutMs: 50,
@@ -385,7 +421,7 @@ describe("startSidecar (real api-server)", () => {
       apiToken: "restart-secret",
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
       onEndpointChanged: (baseUrl) => resolveEndpoint(baseUrl),
@@ -436,7 +472,7 @@ describe("startSidecar (real api-server)", () => {
       dataRoot,
       pluginsDir,
       builtinSkillsDir,
-      expectedApiVersion: "1",
+      expectedApiVersion: String(PROTOCOL_VERSION),
       handshakeTimeoutMs: 60_000,
       healthIntervalMs: 60_000,
       // This test is about the exit report, not the restart loop: trip the
