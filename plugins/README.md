@@ -74,7 +74,7 @@ them.
   "apiVersion": "pizza-bot/v1",
   "name": "example-tools",
   "version": "1.2.0",
-  "engines": { "pizzaBot": ">=1.5.0 <3.0.0" },
+  "engines": { "pizzaBot": ">=2.0.0 <3.0.0" },
   "capabilities": {
     "required": ["mcp-servers/v1", "agents/v1", "skills/v1", "graphs/v1"],
     "optional": ["mcp-apps/v1"]
