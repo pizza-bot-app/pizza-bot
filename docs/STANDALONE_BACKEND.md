@@ -373,7 +373,7 @@ version, `<major>.<minor>`, and `sha-<commit>`. `latest` only moves on a
 release, never on a push to `main` or `next`:
 
 ```bash
-docker pull ghcr.io/pizza-bot-app/pizza-bot:1.5.0
+docker pull ghcr.io/pizza-bot-app/pizza-bot:2.0.0
 ```
 
 Pin a version for a deployment. `latest` moves under you on the next release, and

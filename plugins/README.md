@@ -196,7 +196,7 @@ by declaring the `dev.pizzabot.materializer` extension:
   "apiVersion": "pizza-bot/v1",
   "name": "generated-tools",
   "version": "1.0.0",
-  "engines": { "pizzaBot": ">=1.5.0 <3.0.0" },
+  "engines": { "pizzaBot": ">=2.0.0 <3.0.0" },
   "capabilities": {
     "required": ["materializer/v1"]
   },
