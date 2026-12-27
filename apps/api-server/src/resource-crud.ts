@@ -32,6 +32,7 @@ export interface FileResourceConfig<C, P extends object> {
     container: C,
     id: string,
   ) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined;
+  create?: (container: C, id: string, parsed: ParseOk<P>) => Promise<Record<string, unknown> | undefined>;
   write: (container: C, id: string, parsed: ParseOk<P>) => Promise<void>;
   remove: (container: C, id: string) => Promise<void>;
   reload: () => Promise<void>;
@@ -58,7 +59,12 @@ export function fileResourceRoutes<C, P extends object>(cfg: FileResourceConfig<
     const conflict = await cfg.writeConflict?.(container, id, parsed);
     if (conflict) return c.json(conflict, 409);
 
-    await cfg.write(container, id, parsed);
+    if (cfg.create) {
+      const conflict = await cfg.create(container, id, parsed);
+      if (conflict) return c.json(conflict, 409);
+    } else {
+      await cfg.write(container, id, parsed);
+    }
     try {
       await cfg.reload();
     } catch (error) {
