@@ -13,8 +13,7 @@ import {
   seedDataRoot15,
 } from "./test-utils/data-root-1-5.js";
 
-// The workspace stays at 1.5.0 until release prep; boot as the 2.0.0 host an
-// upgrade lands on, so plugin engine ranges are judged as they will be then.
+// Pinned so the expected incompatibility message does not change with each release.
 vi.mock("../package.json", async (importOriginal) => {
   const original = (await importOriginal<{ default: Record<string, unknown> }>()).default;
   return { default: { ...original, version: "2.0.0" } };
