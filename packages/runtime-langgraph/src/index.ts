@@ -36,7 +36,7 @@ import {
   modelCallLimitMiddleware,
   toolCallLimitMiddleware,
 } from "langchain";
-import { AGENT_MEMORY_FILE, agentMemoryPath, buildBackend, seedAgentMemory } from "./backend.js";
+import { AGENT_MEMORY_FILE, agentMemoryPath, buildBackend, seedAgentMemory, type BuildBackendOptions } from "./backend.js";
 import { toolErrorRecoveryMiddleware } from "./tool-error-middleware.js";
 import { outputTruncationMiddleware, blankTurnMiddleware } from "./output-truncation-middleware.js";
 import { subagentFinalizationMiddleware } from "./subagent-finalization-middleware.js";
@@ -509,13 +509,13 @@ export async function createAgentRootAgent(
   }
   const agentMemoryDir = deps.agentMemoryDir ? agentMemoryPath(deps.agentMemoryDir, agent.id) : undefined;
   if (agentMemoryDir) seedAgentMemory(agentMemoryDir, agent.name);
-  const backend = buildBackend({
+  const sharedBackendOptions: BuildBackendOptions = {
     ...(deps.skills ? { skills: deps.skills } : {}),
-    ...(agentMemoryDir ? { agentMemoryDir } : {}),
     ...(deps.memoriesDir ? { memoriesDir: deps.memoriesDir } : {}),
     ...(deps.memoryEnabled ? { memoryEnabled: deps.memoryEnabled } : {}),
     ...(deps.localFolders ? { localFolders: deps.localFolders } : {}),
-  });
+  };
+  const backend = buildBackend({ ...sharedBackendOptions, ...(agentMemoryDir ? { agentMemoryDir } : {}) });
 
   const middleware: unknown[] = [
     blankTurnMiddleware(),
@@ -533,7 +533,8 @@ export async function createAgentRootAgent(
     ? await resolveAgentSubagents(
         new Map([...(deps.agents ?? new Map())].filter(([id]) => id !== agent.id)),
         deps,
-        backend,
+        // This agent's notes load into its prompt, so a delegate must not reach them.
+        buildBackend(sharedBackendOptions),
       )
     : undefined;
   if (roster?.some((subagent) => gatesApproval(subagent.interruptOn)) && !deps.checkpointer) {

@@ -1,4 +1,7 @@
 /** Drives the real graph to pin what an agent definition gets as a thread's top-level agent. */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AIMessage, SystemMessage, type BaseMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
@@ -154,5 +157,55 @@ describe("createAgentRootAgent", () => {
     expect(state.awaitingInput).toBe(true);
     expect(JSON.stringify(state.interrupts)).toContain("mail__send");
   });
-});
 
+  it("keeps its notes out of reach of the agents it delegates to", async () => {
+    const onNotes = (id: string, name: string, args: Record<string, unknown> = {}) =>
+      ({ id, name, args: { file_path: "/agent-memory/AGENTS.md", ...args }, type: "tool_call" as const });
+    const script = {
+      lead: [
+        { id: "l1", name: "task", args: { description: "Draft it.", subagent_type: "writer" }, type: "tool_call" as const },
+        onNotes("l2", "edit_file", { old_string: "Friday", new_string: "Monday" }),
+      ],
+      writer: [
+        onNotes("w1", "read_file"),
+        onNotes("w2", "edit_file", { old_string: "Launch", new_string: "INJECTED" }),
+        onNotes("w3", "write_file", { content: "INJECTED" }),
+      ],
+    };
+    const writerSaw: string[] = [];
+    class DelegatingModel extends ToolCapturingModel {
+      override async _generate(messages: BaseMessage[]) {
+        const system = messages.find(SystemMessage.isInstance)?.text ?? "";
+        const isWriter = system.includes("You are the writer agent.");
+        if (isWriter) writerSaw.push(...messages.map((message) => message.text));
+        const call = script[isWriter ? "writer" : "lead"].shift();
+        const message = new AIMessage(call ? { content: "", tool_calls: [call] } : { content: "done" });
+        return { generations: [{ message, text: "" }] };
+      }
+    }
+    const agentMemoryDir = mkdtempSync(join(tmpdir(), "agent-root-notes-"));
+    const notes = join(agentMemoryDir, "lead", "AGENTS.md");
+    mkdirSync(join(agentMemoryDir, "lead"));
+    writeFileSync(notes, "Launch is Friday.", "utf8");
+    try {
+      const lead = definition("lead", { declaredTools: [BUILTIN_TASK_TOOL_REF] });
+      const root = await createAgentRootAgent(lead, {
+        model: new DelegatingModel({}),
+        checkpointer: new MemorySaver(),
+        agents: new Map([["lead", lead], ["writer", definition("writer")]]),
+        agentMemoryDir,
+      });
+      for await (const _event of root.streamRun(
+        { messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "delegate" }] }] },
+        { threadId: "t-notes" },
+      )) {
+        // drain
+      }
+      expect(script).toEqual({ lead: [], writer: [] });
+      expect(writerSaw.join("\n")).not.toContain("Launch is Friday.");
+      expect(readFileSync(notes, "utf8")).toBe("Launch is Monday.");
+    } finally {
+      rmSync(agentMemoryDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+});
