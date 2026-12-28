@@ -762,7 +762,8 @@ state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes or
   drafts one with the default model from the connected MCP tools, built-in Todo
   tools (with their input schemas), decision models, and ready agents. It sends
   validation errors, and refs to tools, decision models, or agents that don't
-  exist (including inside `foreach.do`), back to the model for up to two repairs,
+  exist (including inside `foreach.do`), or lists read from a whole pick instead
+  of its `picked` items, back to the model for up to two repairs,
   then returns `{ spec, errors }` without saving. A draft never takes an id
   already on disk.
 - **Recovery** replays a crashed graph occurrence on its own thread with

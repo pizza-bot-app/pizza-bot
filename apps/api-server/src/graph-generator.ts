@@ -115,7 +115,9 @@ export function buildGraphGeneratorPrompt(
     '  "output". With "choices" (a state path to an array) the user picks from that',
     '  list, "choiceLabel" (optional template rendered against each choice item,',
     '  e.g. "{{subject}} ({{score}})") formats each option\'s label, and',
-    '  "multiple": true lets them pick several.',
+    '  "multiple": true lets them pick several. The answer is then',
+    '  {"picked": [<chosen items>], "note"?}, even for a single pick, so a later step',
+    '  reads "<output>.picked".',
     '- "decide": a decision model answers typed questions with probabilities, faster',
     '  and cheaper than an "llm" step, for routing, triage, and yes/no gates. "model"',
     '  is one of the decision models listed below (required). "state" is a template for',
@@ -204,7 +206,7 @@ export function normalizeGraphDraft(
   return { ...raw, id: uniqueId(proposed, takenIds), name };
 }
 
-/** Errors a run would hit that the spec schema cannot see: refs to tools or specialists that do not exist. */
+/** Errors a run would hit that the spec schema cannot see: missing tools, specialists, or decision models, and list paths that name a whole pick. */
 export function graphReferenceErrors(
   spec: Record<string, unknown>,
   context: Pick<GraphGeneratorContext, "tools" | "agents" | "decisionModels">,
@@ -213,6 +215,8 @@ export function graphReferenceErrors(
   const tools = new Set(context.tools.map(({ ref }) => ref));
   const agents = new Set(context.agents.map(({ id }) => id));
   const decisionModels = new Set((context.decisionModels ?? []).map(({ id }) => id));
+  const nodes = spec.nodes as Array<Record<string, unknown>>;
+  const picks = pickOutputs(nodes);
   const errors: string[] = [];
   const checkStep = (nodeId: string, step: Record<string, unknown> | undefined) => {
     if (!step) return;
@@ -226,14 +230,36 @@ export function graphReferenceErrors(
       errors.push(`node "${nodeId}" uses decision model "${step.model}", which is not available`);
     }
   };
-  for (const node of spec.nodes as Array<Record<string, unknown>>) {
+  for (const node of nodes) {
     const nodeId = String(node?.id);
     checkStep(nodeId, node);
+    const field = node?.type === "human" ? "choices" : "items";
+    const path = node?.[field];
+    if (typeof path === "string" && picks.has(path)) {
+      errors.push(
+        `node "${nodeId}" reads "${field}" from "${path}", which holds {"picked": [...]}; use "${path}.picked"`,
+      );
+    }
     if (node?.type === "foreach" && node.do && typeof node.do === "object") {
       checkStep(nodeId, node.do as Record<string, unknown>);
     }
   }
   return errors;
+}
+
+/** State keys that only ever hold a pick; a key another step also writes may be a list. */
+function pickOutputs(nodes: ReadonlyArray<Record<string, unknown>>): Set<string> {
+  const picks = new Set<string>();
+  const others = new Set<string>();
+  for (const node of nodes) {
+    if (typeof node?.output === "string") {
+      (node.type === "human" && node.choices !== undefined ? picks : others).add(node.output);
+    }
+    if (node?.type === "transform" && node.set && typeof node.set === "object") {
+      for (const key of Object.keys(node.set)) others.add(key);
+    }
+  }
+  return new Set([...picks].filter((key) => !others.has(key)));
 }
 
 export async function generateGraphDraft(

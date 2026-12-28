@@ -297,7 +297,9 @@ the borderline ones:
 - **`when`**, in `branch` and `partition`, is one condition or a list that must
   all match.
 - **`human`** steps wait until other parallel work has finished before they ask.
-  `choices` offers a list from state, and `choiceLabel` formats each option.
+  `choices` offers a list from state, and `choiceLabel` formats each option. The
+  answer is `{ picked, note? }`, so later steps read the chosen items from
+  `<output>.picked`.
 - **Todo tools** `builtin:create_todo`, `builtin:list_todos`, and
   `builtin:update_todo` work in `tool` steps. `create_todo` needs a `title` and
   non-empty `notes`. Graphs can't assign Todos to agents.
