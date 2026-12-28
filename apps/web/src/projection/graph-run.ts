@@ -102,9 +102,10 @@ interface RawHistoryState {
 // LangGraph's own entry task; not a spec node.
 const INTERNAL_TASKS = new Set(["__start__", "__end__"]);
 
-function parseInternalForeach(name: string): { owner: string; role: "item" | "collect" } | undefined {
+function parseInternalForeach(name: string): { owner: string; role: "item" | "collect" | "hold" } | undefined {
   if (name.endsWith(".item")) return { owner: name.slice(0, -".item".length), role: "item" };
   if (name.endsWith(".collect")) return { owner: name.slice(0, -".collect".length), role: "collect" };
+  if (name.endsWith(".hold")) return { owner: name.slice(0, -".hold".length), role: "hold" };
   return undefined;
 }
 
@@ -114,11 +115,23 @@ function isJoinHoldResult(nodeName: string, result: unknown): boolean {
   return Boolean(holds && typeof holds === "object" && (holds as Record<string, unknown>)[nodeName] === true);
 }
 
-function sendIndexOf(input: unknown, path: readonly unknown[] | undefined): number | undefined {
+function inputForeachIndex(input: unknown): number | undefined {
   if (input && typeof input === "object" && !Array.isArray(input)) {
     const idx = (input as { _foreach_index?: unknown })._foreach_index;
     if (typeof idx === "number" && Number.isInteger(idx) && idx >= 0) return idx;
   }
+  return undefined;
+}
+
+function resultForeachIndex(owner: string, result: unknown): number | undefined {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
+  const update = (result as Record<string, unknown>)[`_foreach_${owner}`];
+  if (!update || typeof update !== "object" || Array.isArray(update)) return undefined;
+  const idx = (update as { index?: unknown }).index;
+  return typeof idx === "number" && Number.isInteger(idx) && idx >= 0 ? idx : undefined;
+}
+
+function rawPushPathIndex(path: readonly unknown[] | undefined): number | undefined {
   if (Array.isArray(path) && path[0] === "__pregel_push" && typeof path[1] === "number" && Number.isInteger(path[1])) {
     return path[1];
   }
@@ -129,9 +142,7 @@ function collectedItemError(owner: string, result: unknown): string | undefined 
   if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
   const update = (result as Record<string, unknown>)[`_foreach_${owner}`];
   if (!update || typeof update !== "object" || Array.isArray(update)) return undefined;
-  const entry = (update as { entry?: unknown }).entry;
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return undefined;
-  const err = (entry as { error?: unknown }).error;
+  const err = (update as { error?: unknown }).error;
   return typeof err === "string" && err.length > 0 ? err : undefined;
 }
 
@@ -255,8 +266,20 @@ export function foldGraphRun(frames: readonly TaskFrame[], running: boolean): Gr
 
   const foreachOwners = new Set<string>();
   for (const taskId of order) {
-    const internal = parseInternalForeach(tasks.get(taskId)!.name);
-    if (internal) foreachOwners.add(internal.owner);
+    const task = tasks.get(taskId)!;
+    const internal = parseInternalForeach(task.name);
+    if (internal) {
+      foreachOwners.add(internal.owner);
+      continue;
+    }
+    if (
+      task.result &&
+      typeof task.result === "object" &&
+      !Array.isArray(task.result) &&
+      `_foreach_${task.name}` in task.result
+    ) {
+      foreachOwners.add(task.name);
+    }
   }
 
   const byNode: GraphNodeRuns = {};
@@ -274,7 +297,7 @@ export function foldGraphRun(frames: readonly TaskFrame[], running: boolean): Gr
       const pass = foreachPasses.get(internal.owner) ?? { runs: 0, items: [] };
       foreachPasses.set(internal.owner, pass);
       if (internal.role === "item") pass.items.push(task);
-      else pass.collect = task;
+      else if (internal.role === "collect") pass.collect = task;
       continue;
     }
 
@@ -304,10 +327,20 @@ export function foldGraphRun(frames: readonly TaskFrame[], running: boolean): Gr
   }
 
   for (const [owner, pass] of foreachPasses) {
+    // `__pregel_push` indexes are superstep-global across parallel `foreach` nodes;
+    // normalize them against this pass's minimum when live input/result indexes are absent.
+    const pushIndexes = pass.items
+      .map((t) => rawPushPathIndex(t.path))
+      .filter((n): n is number => n !== undefined);
+    const minPushIndex = pushIndexes.length > 0 ? Math.min(...pushIndexes) : undefined;
     const items: GraphForeachItemRun[] = pass.items
       .map((t): GraphForeachItemRun => {
         const itemStatus = t.status === "pending" && running ? "running" : t.status;
-        const idx = sendIndexOf(t.input, t.path);
+        const rawPush = rawPushPathIndex(t.path);
+        const idx =
+          inputForeachIndex(t.input) ??
+          resultForeachIndex(owner, t.result) ??
+          (rawPush !== undefined && minPushIndex !== undefined ? rawPush - minPushIndex : undefined);
         const collected = collectedItemError(owner, t.result);
         return {
           taskId: t.taskId,
@@ -619,8 +652,10 @@ export function traversedEdges(
     start: number;
     end?: number;
     done: boolean;
+    branchTarget?: string;
   }
   const joinIds = new Set(spec?.nodes.filter((n) => n.type === "join").map((n) => n.id) ?? []);
+  const branchIds = new Set(spec?.nodes.filter((n) => n.type === "branch").map((n) => n.id) ?? []);
   const spans = new Map<string, Span>();
   const foreachActivePass = new Map<string, Span>();
 
@@ -653,6 +688,8 @@ export function traversedEdges(
       if (isJoinHoldResult(frame.name, frame.result)) return;
       span.end = seq;
       span.done = frame.error === undefined && frame.interrupts.length === 0;
+      const route = branchRouteOf(frame.name, frame.result);
+      if (route !== undefined) span.branchTarget = route;
     }
   });
 
@@ -696,9 +733,15 @@ export function traversedEdges(
           taken.add(edge.id);
           continue;
         }
-        const ran = [...spans.values()].some(
-          (candidate) => candidate.name === edge.from && candidate.done && candidate.end !== undefined && candidate.end < cutoff,
-        );
+        const ran = [...spans.values()].some((candidate) => {
+          if (candidate.name !== edge.from || !candidate.done || candidate.end === undefined || candidate.end >= cutoff) {
+            return false;
+          }
+          if (branchIds.has(edge.from) && candidate.branchTarget !== undefined) {
+            return candidate.branchTarget === span.name;
+          }
+          return true;
+        });
         if (ran) taken.add(edge.id);
       }
       continue;
@@ -711,6 +754,14 @@ export function traversedEdges(
     if (edge) taken.add(edge.id);
   }
   return taken;
+}
+
+function branchRouteOf(nodeName: string, result: unknown): string | undefined {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
+  const routes = (result as { _branch_routes?: unknown })._branch_routes;
+  if (!routes || typeof routes !== "object" || Array.isArray(routes)) return undefined;
+  const target = (routes as Record<string, unknown>)[nodeName];
+  return typeof target === "string" ? target : undefined;
 }
 
 function interruptsOf(raw: unknown): PendingInterrupt[] {

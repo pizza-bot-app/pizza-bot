@@ -62,7 +62,7 @@ interface JoinArrivalUpdate {
 
 type ForeachChannelUpdate =
   | { reset: true }
-  | { index: number; entry: unknown };
+  | { index: number; entry: unknown; error?: string };
 
 interface ForeachSendPayload {
   _foreach_index: number;
@@ -75,7 +75,7 @@ interface LooseBuilder {
   addEdge(from: string, to: string): LooseBuilder;
   addConditionalEdges(
     from: string,
-    route: (state: GraphState) => string | string[] | Send[],
+    route: (state: GraphState) => string | Array<string | Send>,
     pathMap?: Record<string, string> | string[],
   ): LooseBuilder;
   compile(options: { checkpointer?: BaseCheckpointSaver }): unknown;
@@ -91,6 +91,10 @@ export function foreachItemNodeId(nodeId: string): string {
 
 export function foreachCollectNodeId(nodeId: string): string {
   return `${nodeId}.collect`;
+}
+
+function foreachHoldNodeId(nodeId: string): string {
+  return `${nodeId}.hold`;
 }
 
 function foreachChannelKey(nodeId: string): string {
@@ -253,6 +257,7 @@ function addForeachNodes(
   const channelKey = foreachChannelKey(node.id);
   const itemNode = foreachItemNodeId(node.id);
   const collectNode = foreachCollectNodeId(node.id);
+  const holdNode = foreachHoldNodeId(node.id);
   const neededKeys = collectTemplateRoots(node.do);
   neededKeys.delete(node.as);
   // Keyed per thread so concurrent runs sharing a cached compiled graph keep separate limits.
@@ -281,13 +286,17 @@ function addForeachNodes(
     return { [channelKey]: { reset: true } };
   });
 
+  // A regular no-op node scheduled alongside Send packets so LangGraph does not
+  // release an already-waiting deferred `join` during the dispatch superstep.
+  builder.addNode(holdNode, async () => ({}));
+
   builder.addConditionalEdges(
     node.id,
     (state) => {
       const items = readPath(state, node.items) as unknown[];
       if (items.length === 0) return collectNode;
       const forwarded = pickForwardedState(state, neededKeys);
-      return items.map(
+      const sends = items.map(
         (item, index) =>
           new Send(itemNode, {
             _foreach_index: index,
@@ -295,8 +304,9 @@ function addForeachNodes(
             _foreach_state: forwarded,
           } satisfies ForeachSendPayload),
       );
+      return [holdNode, ...sends];
     },
-    [itemNode, collectNode],
+    [holdNode, itemNode, collectNode],
   );
 
   builder.addNode(itemNode, async (rawPayload, config) => {
@@ -316,7 +326,7 @@ function addForeachNodes(
         node.attach !== undefined && isPlainObject(item)
           ? { ...item, error: message }
           : { item, error: message };
-      return { [channelKey]: { index, entry } };
+      return { [channelKey]: { index, entry, error: message } };
     } finally {
       release();
     }

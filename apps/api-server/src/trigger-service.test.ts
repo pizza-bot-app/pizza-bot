@@ -1,7 +1,9 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import type { RunHandle, RunInput, RunOptions } from "@pizza-bot/core";
 import { openAppDatabase, type AppDatabase, type TriggerStore } from "@pizza-bot/storage";
 import { TriggerService, type RunLauncher, type RunScopedEvent } from "./trigger-service.js";
+import { RunManager } from "./run-manager.js";
+import { standardRunLauncher } from "./run-launcher.js";
 
 function mockLauncher(prefix = "run") {
   const starts: Array<{ threadId: string; input: RunInput; opts: Partial<RunOptions> | undefined }> = [];
@@ -795,5 +797,43 @@ describe("TriggerService: agent targets", () => {
 
     expect(() => svc.runNow("t")).toThrow(/researcher/);
     expect(m.starts).toHaveLength(0);
+  });
+
+  it("keeps a waiting occurrence open across a partial multi-pause resume until the last pause completes", async () => {
+    const store = memStore();
+    store.create({ id: "t", kind: "webhook", graphId: "foreach-graph", enabled: true, webhookSecret: "k" });
+    const pending = new Set(["int-0", "int-1"]);
+    const runs = new RunManager(async function* (input) {
+      if ("command" in input) pending.delete(input.command.interruptId);
+      if (pending.size > 0) {
+        yield {
+          namespace: [],
+          mode: "updates",
+          data: { __interrupt__: [...pending].map((id) => ({ id, value: { actionRequests: [] } })) },
+        };
+      } else {
+        yield { namespace: [], mode: "values", data: { done: true } };
+      }
+    });
+    const svc = new TriggerService(standardRunLauncher(runs), store, {
+      log: () => {},
+      awaitsInput: async () => pending.size > 0,
+    });
+    svc.start();
+
+    const launched = svc.invokeWebhook("t", { items: ["a", "b"] })!;
+    const occId = store.occurrences("t")[0]!.id;
+    await vi.waitFor(() => expect(store.getOccurrence(occId)?.status).toBe("waiting"));
+
+    // Answering the first of two parallel pauses emits the remaining __interrupt__, keeping the occurrence waiting.
+    runs.start(launched.handle.threadId, { command: { interruptId: "int-0", decisions: [{ decision: "approve" }] } });
+    await vi.waitFor(() => expect(pending.size).toBe(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(store.getOccurrence(occId)?.status).toBe("waiting");
+
+    // Answering the second pause finishes the run and closes the occurrence as succeeded.
+    runs.start(launched.handle.threadId, { command: { interruptId: "int-1", decisions: [{ decision: "approve" }] } });
+    await vi.waitFor(() => expect(store.getOccurrence(occId)?.status).toBe("succeeded"));
+    svc.stop();
   });
 });

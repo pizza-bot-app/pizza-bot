@@ -291,14 +291,21 @@ describe("foreach, join, and compound branch projections", () => {
             id: "ti0",
             name: "each.item",
             path: ["__pregel_push", 0, false],
-            result: { _foreach_each: { index: 0, entry: { item: "a", value: 1 } } },
+            // A successful item that happens to carry its own `error` field is not marked failed.
+            result: { _foreach_each: { index: 0, entry: { item: "a", error: "from-earlier", value: 1 } } },
             interrupts: [],
           },
           {
             id: "ti1",
             name: "each.item",
             path: ["__pregel_push", 1, false],
-            result: { _foreach_each: { index: 1, entry: { item: "b", error: "bad" } } },
+            result: { _foreach_each: { index: 1, entry: { item: "b", error: "bad" }, error: "bad" } },
+            interrupts: [],
+          },
+          {
+            id: "thold",
+            name: "each.hold",
+            result: {},
             interrupts: [],
           },
         ],
@@ -316,6 +323,16 @@ describe("foreach, join, and compound branch projections", () => {
       { index: 0, collectedError: undefined },
       { index: 1, collectedError: "bad" },
     ]);
+
+    // Dispatch alone (before any .item frame arrives) stays running instead of flashing done.
+    const midDispatch = foldGraphRun(
+      [
+        { kind: "start", id: "td", name: "each" },
+        { kind: "result", id: "td", name: "each", result: { _foreach_each: { reset: true } }, interrupts: [] },
+      ],
+      true,
+    );
+    expect(midDispatch.each?.status).toBe("running");
   });
 
   it("recovers paused foreach item labels from task.path + values after reload", () => {
@@ -443,5 +460,112 @@ describe("foreach, join, and compound branch projections", () => {
     expect(graphEdges(parsed.spec).find((e) => e.from === "route")?.label).toBe(
       "input.score ≥ 0.4 and input.score < 0.8 / otherwise",
     );
+  });
+
+  it("normalizes Send path indexes per foreach when two parallel foreach nodes dispatch in one step", () => {
+    const parsed = parseGraphSpec({
+      id: "two-fe",
+      name: "Two FE",
+      nodes: [
+        {
+          id: "fa",
+          type: "foreach",
+          items: "input.a",
+          as: "x",
+          do: { type: "agent", prompt: "{{x.subject}}" },
+          output: "oa",
+        },
+        {
+          id: "fb",
+          type: "foreach",
+          items: "input.b",
+          as: "x",
+          do: { type: "agent", prompt: "{{x.subject}}" },
+          output: "ob",
+        },
+        { id: "both", type: "join" },
+      ],
+      edges: [
+        { from: "start", to: "fa" },
+        { from: "start", to: "fb" },
+        { from: "fa", to: "both" },
+        { from: "fb", to: "both" },
+        { from: "both", to: "end" },
+      ],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const history = [
+      {
+        tasks: [
+          { id: "a0", name: "fa.item", path: ["__pregel_push", 0, false], result: { _foreach_fa: { index: 0, entry: { item: {}, value: "ok" } } }, interrupts: [] },
+          { id: "a1", name: "fa.item", path: ["__pregel_push", 1, false], result: { _foreach_fa: { index: 1, entry: { item: {}, value: "ok" } } }, interrupts: [] },
+          { id: "a2", name: "fa.item", path: ["__pregel_push", 2, false], result: { _foreach_fa: { index: 2, entry: { item: {}, value: "ok" } } }, interrupts: [] },
+          { id: "b0", name: "fb.item", path: ["__pregel_push", 3, false], interrupts: [{ id: "int-b0", value: { actionRequests: [] } }] },
+          { id: "b1", name: "fb.item", path: ["__pregel_push", 4, false], interrupts: [{ id: "int-b1", value: { actionRequests: [] } }] },
+        ],
+      },
+      {
+        tasks: [
+          { id: "da", name: "fa", result: { _foreach_fa: { reset: true } }, interrupts: [] },
+          { id: "db", name: "fb", result: { _foreach_fb: { reset: true } }, interrupts: [] },
+        ],
+      },
+    ];
+    const runs = foldGraphRun(taskFramesFromHistory(history), false);
+    expect(runs.fb?.items?.map((i) => i.index)).toEqual([0, 1]);
+    const reqs = graphRequests(
+      [
+        { id: "int-b0", value: { actionRequests: [] } },
+        { id: "int-b1", value: { actionRequests: [] } },
+      ],
+      runs,
+      parsed.spec,
+      { input: { a: [{ subject: "A0" }, { subject: "A1" }, { subject: "A2" }], b: [{ subject: "B0" }, { subject: "B1" }] } },
+    );
+    expect(reqs.map((r) => (r.kind === "approval" ? [r.nodeId, r.itemIndex, r.itemLabel] : null))).toEqual([
+      ["fb", 0, "B0"],
+      ["fb", 1, "B1"],
+    ]);
+  });
+
+  it("keeps an untaken branch -> join edge dark when the branch routed to another path into the join", () => {
+    const parsed = parseGraphSpec({
+      id: "branch-join",
+      name: "Branch Join",
+      nodes: [
+        { id: "a", type: "transform", set: { av: 1 } },
+        {
+          id: "b",
+          type: "branch",
+          cases: [{ when: { path: "input.skip", op: "truthy" }, to: "j" }],
+          default: "c",
+        },
+        { id: "c", type: "transform", set: { cv: 2 } },
+        { id: "j", type: "join" },
+      ],
+      edges: [
+        { from: "start", to: "a" },
+        { from: "start", to: "b" },
+        { from: "a", to: "j" },
+        { from: "c", to: "j" },
+        { from: "j", to: "end" },
+      ],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const frames: TaskFrame[] = [
+      { kind: "start", id: "t1", name: "a" },
+      { kind: "result", id: "t1", name: "a", result: { av: 1 }, interrupts: [] },
+      { kind: "start", id: "t2", name: "b" },
+      { kind: "result", id: "t2", name: "b", result: { _branch_routes: { b: "c" } }, interrupts: [] },
+      { kind: "start", id: "t3", name: "c" },
+      { kind: "result", id: "t3", name: "c", result: { cv: 2 }, interrupts: [] },
+      { kind: "start", id: "t4", name: "j" },
+      { kind: "result", id: "t4", name: "j", result: { _join_holds: { j: false } }, interrupts: [] },
+    ];
+    const taken = traversedEdges(frames, graphEdges(parsed.spec), true, parsed.spec);
+    expect(taken.has("b->c")).toBe(true);
+    expect(taken.has("c->j")).toBe(true);
+    expect(taken.has("a->j")).toBe(true);
+    expect(taken.has("b->j")).toBe(false);
   });
 });

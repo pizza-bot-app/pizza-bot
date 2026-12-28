@@ -303,7 +303,7 @@ function GraphDetail({
         {runs === null ? (
           <p className="graph-runs-empty">Loading runs…</p>
         ) : runs.length === 0 ? (
-          <p className="graph-runs-empty">No runs yet. Runs start from a schedule, a webhook, or the API.</p>
+          <p className="graph-runs-empty">No runs yet. Click Run above, or start one from a schedule, a webhook, or the API.</p>
         ) : (
           <ul className="graph-runs">
             {runs.map((run) => (

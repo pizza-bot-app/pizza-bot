@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { InputField, markdownText, RequestCard } from "./GraphRunPane.js";
+import { InputField, markdownText, RequestCard, runPhase } from "./GraphRunPane.js";
 
 describe("graph run markdown", () => {
   it("renders a human step's prompt as markdown, not literal asterisks", () => {
@@ -127,5 +127,28 @@ describe("graph run markdown", () => {
       />,
     );
     expect(approvalHtml).toContain("Draft each · Budget review asks to run");
+
+    expect(
+      runPhase({
+        status: "idle",
+        frames: [],
+        runs: {
+          each: {
+            nodeId: "each",
+            taskId: "tc",
+            status: "done",
+            runs: 1,
+            interrupts: [],
+            items: [
+              { taskId: "t0", nodeName: "each.item", index: 0, status: "done", interrupts: [] },
+              { taskId: "t1", nodeName: "each.item", index: 1, status: "done", collectedError: "boom", interrupts: [] },
+            ],
+            progress: { total: 2, done: 1, failed: 1, paused: 0, running: 0 },
+          },
+        },
+        interrupts: [],
+        values: {},
+      }),
+    ).toBe("finished");
   });
 });

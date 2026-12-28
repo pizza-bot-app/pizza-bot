@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MemorySaver } from "@langchain/langgraph";
+import { MemorySaver, interrupt } from "@langchain/langgraph";
 import { AIMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { RunnableLambda } from "@langchain/core/runnables";
@@ -657,6 +657,129 @@ describe("compileGraphSpec", () => {
       await drain(graph, "join-loop", { graphInput: {} });
       expect(pass).toBe(3);
     });
+
+    it("does not release a waiting join early when a parallel foreach dispatches Send packets", async () => {
+      const seen: unknown[] = [];
+      const meet = tool(
+        async (args) => {
+          seen.push(args);
+          return JSON.stringify(args);
+        },
+        { name: "meet", description: "meet", schema: z.object({ a: z.unknown(), out: z.unknown() }) },
+      );
+      const step = tool(
+        async ({ v }: { v: string }) => `done:${v}`,
+        { name: "step", description: "step", schema: z.object({ v: z.string() }) },
+      );
+      const graph = compileGraphSpec(
+        spec({
+          id: "join-foreach-dispatch",
+          name: "Join Foreach Dispatch",
+          nodes: [
+            { id: "a", type: "transform", set: { av: 1 } },
+            { id: "x", type: "transform", set: { items: ["one", "two", "three"] } },
+            {
+              id: "each",
+              type: "foreach",
+              items: "items",
+              as: "v",
+              do: { type: "tool", tool: "mcp:t:step", args: { v: "{{v}}" } },
+              output: "out",
+            },
+            { id: "both", type: "join" },
+            { id: "meet", type: "tool", tool: "mcp:t:meet", args: { a: "{{av}}", out: "{{out}}" }, output: "res" },
+          ],
+          edges: [
+            { from: "start", to: "a" },
+            { from: "start", to: "x" },
+            { from: "a", to: "both" },
+            { from: "x", to: "each" },
+            { from: "each", to: "both" },
+            { from: "both", to: "meet" },
+            { from: "meet", to: "end" },
+          ],
+        }),
+        baseDeps({ "mcp:t:meet": meet, "mcp:t:step": step }),
+      );
+      await drain(graph, "jfd-1", { graphInput: {} });
+      expect(seen).toEqual([
+        {
+          a: 1,
+          out: [
+            { item: "one", value: "done:one" },
+            { item: "two", value: "done:two" },
+            { item: "three", value: "done:three" },
+          ],
+        },
+      ]);
+
+      // Same shape with pausing agent items + concurrency: 1.
+      const seenPaused: unknown[] = [];
+      const meetPaused = tool(
+        async (args) => {
+          seenPaused.push(args);
+          return JSON.stringify(args);
+        },
+        { name: "meet", description: "meet", schema: z.object({ a: z.unknown(), out: z.unknown() }) },
+      );
+      const pausedGraph = compileGraphSpec(
+        spec({
+          id: "join-foreach-pause",
+          name: "Join Foreach Pause",
+          nodes: [
+            { id: "a", type: "transform", set: { av: 1 } },
+            { id: "x", type: "transform", set: { items: ["alpha", "beta"] } },
+            {
+              id: "each",
+              type: "foreach",
+              items: "items",
+              as: "v",
+              do: { type: "agent", prompt: "Handle {{v}}" },
+              concurrency: 1,
+              output: "out",
+            },
+            { id: "both", type: "join" },
+            { id: "meet", type: "tool", tool: "mcp:t:meet", args: { a: "{{av}}", out: "{{out}}" }, output: "res" },
+          ],
+          edges: [
+            { from: "start", to: "a" },
+            { from: "start", to: "x" },
+            { from: "a", to: "both" },
+            { from: "x", to: "each" },
+            { from: "each", to: "both" },
+            { from: "both", to: "meet" },
+            { from: "meet", to: "end" },
+          ],
+        }),
+        {
+          checkpointer: new MemorySaver(),
+          agentFor: async () => ({
+            runAsNode: async (prompt) => String(interrupt({ type: "custom.ask", prompt })),
+          }),
+          modelFor: async () => new EchoModel({}),
+          decisionModelFor: async () => { throw new Error("unused"); },
+          tool: (ref) => (ref === "mcp:t:meet" ? meetPaused : undefined),
+        },
+      );
+      await drain(pausedGraph, "jfp-1", { graphInput: {} });
+      expect(seenPaused).toEqual([]);
+      const pausedState = await pausedGraph.getState("jfp-1");
+      expect(pausedState.interrupts).toHaveLength(2);
+      for (const it of pausedState.interrupts ?? []) {
+        await drain(pausedGraph, "jfp-1", {
+          command: { interruptId: it.id, response: `ok:${(it.value as { prompt: string }).prompt}` },
+        });
+      }
+      expect(seenPaused).toEqual([
+        {
+          a: 1,
+          out: [
+            { item: "alpha", value: "ok:Handle alpha" },
+            { item: "beta", value: "ok:Handle beta" },
+          ],
+        },
+      ]);
+    });
   });
 
   describe("foreach nodes", () => {
@@ -1126,6 +1249,283 @@ describe("compileGraphSpec", () => {
       expect(finalState.next).toEqual([]);
       expect(finalState.values.summary).toContain("Prod outage");
       expect(finalState.values.summary).toContain("Budget review");
+    });
+
+    it("releases concurrency slots on pause, never collects interrupts, and does not slow parallel paths", async () => {
+      let sideFinishedAt = 0;
+      let foreachFinishedAt = 0;
+      const slowTool = tool(
+        async ({ v }: { v: string }) => {
+          await new Promise((r) => setTimeout(r, 25));
+          foreachFinishedAt = performance.now();
+          return v;
+        },
+        { name: "slow", description: "slow", schema: z.object({ v: z.string() }) },
+      );
+      const fastSide = tool(
+        async () => {
+          sideFinishedAt = performance.now();
+          return "fast";
+        },
+        { name: "fast", description: "fast", schema: z.object({}) },
+      );
+      const parallelGraph = compileGraphSpec(
+        spec({
+          id: "par-conc",
+          name: "Parallel Concurrency",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "v",
+              do: { type: "tool", tool: "mcp:t:slow", args: { v: "{{v}}" } },
+              concurrency: 1,
+              output: "out",
+            },
+            { id: "side", type: "tool", tool: "mcp:t:fast", output: "sideOut" },
+            { id: "both", type: "join" },
+            { id: "wrap", type: "transform", set: { done: true } },
+          ],
+          edges: [
+            { from: "start", to: "each" },
+            { from: "start", to: "side" },
+            { from: "each", to: "both" },
+            { from: "side", to: "both" },
+            { from: "both", to: "wrap" },
+            { from: "wrap", to: "end" },
+          ],
+        }),
+        {
+          checkpointer: new MemorySaver(),
+          agentFor: async () => { throw new Error("unused"); },
+          modelFor: async () => new EchoModel({}),
+          decisionModelFor: async () => { throw new Error("unused"); },
+          tool: (ref) => (ref === "mcp:t:slow" ? slowTool : ref === "mcp:t:fast" ? fastSide : undefined),
+        },
+      );
+      for await (const _ of parallelGraph.streamRun({ graphInput: { items: ["a", "b", "c"] } }, { threadId: "par-1" })) {
+        /* drain */
+      }
+      expect(sideFinishedAt).toBeLessThan(foreachFinishedAt);
+
+      // concurrency: 1 + onError: "collect" with two pausing items must release the slot on pause
+      // (so both items pause instead of deadlocking) and never collect GraphInterrupt as an error.
+      const pauseGraph = compileGraphSpec(
+        spec({
+          id: "pause-conc",
+          name: "Pause Concurrency",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "item",
+              do: { type: "agent", prompt: "Ask {{item}}" },
+              concurrency: 1,
+              onError: "collect",
+              output: "answers",
+            },
+          ],
+          edges: [{ from: "start", to: "each" }, { from: "each", to: "end" }],
+        }),
+        {
+          checkpointer: new MemorySaver(),
+          agentFor: async () => ({
+            runAsNode: async (prompt) => String(interrupt({ type: "custom.ask", prompt })),
+          }),
+          modelFor: async () => new EchoModel({}),
+          decisionModelFor: async () => { throw new Error("unused"); },
+          tool: () => undefined,
+        },
+      );
+      for await (const _ of pauseGraph.streamRun({ graphInput: { items: ["one", "two"] } }, { threadId: "pause-c" })) {
+        /* drain */
+      }
+      const pausedState = await pauseGraph.getState("pause-c");
+      expect(pausedState.interrupts).toHaveLength(2);
+      for (const it of pausedState.interrupts ?? []) {
+        for await (const _ of pauseGraph.streamRun(
+          { command: { interruptId: it.id, response: `ok:${(it.value as { prompt: string }).prompt}` } },
+          { threadId: "pause-c" },
+        )) {
+          /* drain */
+        }
+      }
+      expect((await pauseGraph.getState("pause-c")).values.answers).toEqual([
+        { item: "one", value: "ok:Ask one" },
+        { item: "two", value: "ok:Ask two" },
+      ]);
+    });
+
+    it("handles attach + collect errors, empty-list fan-out, partition edge cases, compound branch, and choiceLabel fallback", async () => {
+      const failOnBad = tool(
+        async ({ v }: { v: unknown }) => {
+          if (v === "bad") throw new Error("bad value");
+          return `ok:${String(v)}`;
+        },
+        { name: "check", description: "check", schema: z.object({ v: z.unknown() }) },
+      );
+      const deps: GraphRuntimeDeps = {
+        checkpointer: new MemorySaver(),
+        agentFor: async () => { throw new Error("unused"); },
+        modelFor: async () => new EchoModel({}),
+        decisionModelFor: async () => { throw new Error("unused"); },
+        tool: (ref) => (ref === "mcp:t:check" ? failOnBad : undefined),
+      };
+
+      // onError: "collect" + attach on plain object failure and non-object fallback.
+      const attachCollect = compileGraphSpec(
+        spec({
+          id: "attach-collect",
+          name: "Attach Collect",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "x",
+              do: { type: "tool", tool: "mcp:t:check", args: { v: "{{x.v}}" } },
+              attach: "res",
+              onError: "collect",
+              output: "out",
+            },
+          ],
+          edges: [{ from: "start", to: "each" }, { from: "each", to: "end" }],
+        }),
+        deps,
+      );
+      for await (const _ of attachCollect.streamRun(
+        { graphInput: { items: [{ v: "good" }, { v: "bad" }, "primitive"] } },
+        { threadId: "ac-1" },
+      )) {
+        /* drain */
+      }
+      expect((await attachCollect.getState("ac-1")).values.out).toEqual([
+        { v: "good", res: "ok:good" },
+        { v: "bad", error: "bad value" },
+        { item: "primitive", error: 'Foreach step each uses attach "res", which requires object items.' },
+      ]);
+
+      // Empty-list foreach fanning out to two parallel branches into a join.
+      const emptyFanout = compileGraphSpec(
+        spec({
+          id: "empty-fanout",
+          name: "Empty Fanout",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "x",
+              do: { type: "transform", set: { x: "{{x}}" } },
+              output: "out",
+            },
+            { id: "left", type: "transform", set: { l: 1 } },
+            { id: "right", type: "transform", set: { r: 2 } },
+            { id: "j", type: "join" },
+            { id: "done", type: "transform", set: { sum: "{{l}}+{{r}}" } },
+          ],
+          edges: [
+            { from: "start", to: "each" },
+            { from: "each", to: "left" },
+            { from: "each", to: "right" },
+            { from: "left", to: "j" },
+            { from: "right", to: "j" },
+            { from: "j", to: "done" },
+            { from: "done", to: "end" },
+          ],
+        }),
+        deps,
+      );
+      for await (const _ of emptyFanout.streamRun({ graphInput: { items: [] } }, { threadId: "ef-1" })) {
+        /* drain */
+      }
+      expect((await emptyFanout.getState("ef-1")).values).toMatchObject({ out: [], l: 1, r: 2, sum: "1+2" });
+
+      // Partition without default (drops unmatched), empty list, non-list failure, compound AND branch, and choiceLabel fallback.
+      const partGraph = compileGraphSpec(
+        spec({
+          id: "part-branch",
+          name: "Partition Branch",
+          nodes: [
+            {
+              id: "split",
+              type: "partition",
+              items: "input.items",
+              as: "x",
+              buckets: [
+                {
+                  name: "kept",
+                  when: [
+                    { path: "x.score", op: "gte", value: 0.5 },
+                    { path: "x.score", op: "lt", value: 0.9 },
+                  ],
+                },
+              ],
+              output: "buckets",
+            },
+            {
+              id: "route",
+              type: "branch",
+              cases: [
+                {
+                  when: [
+                    { path: "buckets.kept", op: "exists" },
+                    { path: "input.ask", op: "truthy" },
+                  ],
+                  to: "ask",
+                },
+              ],
+              default: "end",
+            },
+            {
+              id: "ask",
+              type: "human",
+              prompt: "Pick",
+              choices: "input.items",
+              choiceLabel: "{{missingField}}",
+              output: "picked",
+            },
+          ],
+          edges: [
+            { from: "start", to: "split" },
+            { from: "split", to: "route" },
+            { from: "ask", to: "end" },
+          ],
+        }),
+        deps,
+      );
+      for await (const _ of partGraph.streamRun(
+        { graphInput: { items: [{ title: "Keep", score: 0.7 }, { title: "Drop", score: 0.2 }], ask: false } },
+        { threadId: "pb-1" },
+      )) {
+        /* drain */
+      }
+      expect((await partGraph.getState("pb-1")).values.buckets).toEqual({ kept: [{ title: "Keep", score: 0.7 }] });
+
+      for await (const _ of partGraph.streamRun({ graphInput: { items: [], ask: false } }, { threadId: "pb-empty" })) {
+        /* drain */
+      }
+      expect((await partGraph.getState("pb-empty")).values.buckets).toEqual({ kept: [] });
+
+      const drainErr = async () => {
+        for await (const _ of partGraph.streamRun({ graphInput: { items: "not-a-list" } }, { threadId: "pb-bad" })) {
+          /* drain */
+        }
+      };
+      await expect(drainErr()).rejects.toThrow("which is not a list");
+
+      // Compound AND branch routes to human step, and empty choiceLabel falls back to .title / primitive.
+      const paused: StreamRunChunk[] = [];
+      for await (const ev of partGraph.streamRun(
+        { graphInput: { items: [{ title: "Fallback title", score: 0.7 }, "plain string"], ask: true } },
+        { threadId: "pb-ask" },
+      )) paused.push(ev);
+      expect(requestedInputs(paused)[0]?.payload).toMatchObject({
+        type: "graph.human",
+        choices: ["Fallback title", "plain string"],
+      });
     });
   });
 });
