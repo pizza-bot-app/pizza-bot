@@ -276,5 +276,172 @@ describe("traversedEdges", () => {
 describe("agentNodeNamespace", () => {
   it("matches the checkpoint namespace LangGraph gives a node's task", () => {
     expect(agentNodeNamespace({ nodeId: "draft", taskId: "abc" })).toEqual(["draft:abc"]);
+    expect(agentNodeNamespace({ nodeId: "draft", nodeName: "draft.item", taskId: "xyz" })).toEqual(["draft.item:xyz"]);
+  });
+});
+
+describe("foreach, join, and compound branch projections", () => {
+  it("folds foreach internal tasks into per-item progress, hides internal nodes, and keeps collected errors done", () => {
+    const history = [
+      { tasks: [] },
+      { tasks: [{ id: "tc", name: "each.collect", result: { out: [{ item: "a", value: 1 }, { item: "b", error: "bad" }] }, interrupts: [] }] },
+      {
+        tasks: [
+          {
+            id: "ti0",
+            name: "each.item",
+            path: ["__pregel_push", 0, false],
+            result: { _foreach_each: { index: 0, entry: { item: "a", value: 1 } } },
+            interrupts: [],
+          },
+          {
+            id: "ti1",
+            name: "each.item",
+            path: ["__pregel_push", 1, false],
+            result: { _foreach_each: { index: 1, entry: { item: "b", error: "bad" } } },
+            interrupts: [],
+          },
+        ],
+      },
+      { tasks: [{ id: "td", name: "each", result: { _foreach_each: { reset: true } }, interrupts: [] }] },
+    ];
+    const runs = foldGraphRun(taskFramesFromHistory(history), false);
+    expect(Object.keys(runs)).toEqual(["each"]);
+    expect(runs.each).toMatchObject({
+      status: "done",
+      runs: 1,
+      progress: { total: 2, done: 1, failed: 1, paused: 0, running: 0 },
+    });
+    expect(runs.each?.items?.map((i) => ({ index: i.index, collectedError: i.collectedError }))).toEqual([
+      { index: 0, collectedError: undefined },
+      { index: 1, collectedError: "bad" },
+    ]);
+  });
+
+  it("recovers paused foreach item labels from task.path + values after reload", () => {
+    const parsed = parseGraphSpec({
+      id: "fe",
+      name: "FE",
+      nodes: [
+        {
+          id: "each",
+          type: "foreach",
+          items: "input.emails",
+          as: "email",
+          do: { type: "agent", prompt: "Handle {{email.subject}}" },
+          output: "out",
+        },
+      ],
+      edges: [{ from: "start", to: "each" }, { from: "each", to: "end" }],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const history = [
+      {
+        tasks: [
+          {
+            id: "ti0",
+            name: "each.item",
+            path: ["__pregel_push", 0, false],
+            interrupts: [{ id: "int-0", value: { actionRequests: [] } }],
+          },
+          {
+            id: "ti1",
+            name: "each.item",
+            path: ["__pregel_push", 1, false],
+            interrupts: [{ id: "int-1", value: { actionRequests: [] } }],
+          },
+        ],
+      },
+      { tasks: [{ id: "td", name: "each", result: {}, interrupts: [] }] },
+    ];
+    const runs = foldGraphRun(taskFramesFromHistory(history), false);
+    const reqs = graphRequests(
+      [
+        { id: "int-0", value: { actionRequests: [] } },
+        { id: "int-1", value: { actionRequests: [] } },
+      ],
+      runs,
+      parsed.spec,
+      { input: { emails: [{ subject: "Alpha" }, { subject: "Beta" }] } },
+    );
+    expect(reqs).toEqual([
+      { kind: "approval", interruptId: "int-0", nodeId: "each", itemIndex: 0, itemLabel: "Alpha", value: { actionRequests: [] } },
+      { kind: "approval", interruptId: "int-1", nodeId: "each", itemIndex: 1, itemLabel: "Beta", value: { actionRequests: [] } },
+    ]);
+  });
+
+  it("ignores join holds in run count and lights all parallel incoming edges into a join and outgoing from foreach", () => {
+    const parsed = parseGraphSpec({
+      id: "par",
+      name: "Par",
+      nodes: [
+        { id: "a", type: "transform", set: { x: 1 } },
+        { id: "each", type: "foreach", items: "input.items", as: "i", do: { type: "transform", set: { v: "{{i}}" } }, output: "out" },
+        { id: "both", type: "join" },
+        { id: "done", type: "transform", set: { ok: true } },
+      ],
+      edges: [
+        { from: "start", to: "a" },
+        { from: "start", to: "each" },
+        { from: "a", to: "both" },
+        { from: "each", to: "both" },
+        { from: "both", to: "done" },
+        { from: "done", to: "end" },
+      ],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const frames: TaskFrame[] = [
+      { kind: "start", id: "t1", name: "a" },
+      { kind: "result", id: "t1", name: "a", result: { x: 1 }, interrupts: [] },
+      { kind: "start", id: "t2", name: "each" },
+      { kind: "result", id: "t2", name: "each", result: {}, interrupts: [] },
+      { kind: "start", id: "th", name: "both" },
+      { kind: "result", id: "th", name: "both", result: { _join_holds: { both: true } }, interrupts: [] },
+      { kind: "start", id: "t3", name: "each.collect" },
+      { kind: "result", id: "t3", name: "each.collect", result: { out: [] }, interrupts: [] },
+      { kind: "start", id: "t4", name: "both" },
+      { kind: "result", id: "t4", name: "both", result: { _join_holds: { both: false } }, interrupts: [] },
+      { kind: "start", id: "t5", name: "done" },
+      { kind: "result", id: "t5", name: "done", result: { ok: true }, interrupts: [] },
+    ];
+    const runs = foldGraphRun(frames, false);
+    expect(runs.both).toMatchObject({ status: "done", runs: 1 });
+    const taken = traversedEdges(frames, graphEdges(parsed.spec), true, parsed.spec);
+    expect([...taken].sort()).toEqual([
+      "a->both",
+      "both->done",
+      "done->end",
+      "each->both",
+      "start->a",
+      "start->each",
+    ]);
+  });
+
+  it("formats compound AND branch conditions on edges", () => {
+    const parsed = parseGraphSpec({
+      id: "compound",
+      name: "Compound",
+      nodes: [
+        {
+          id: "route",
+          type: "branch",
+          cases: [
+            {
+              when: [
+                { path: "input.score", op: "gte", value: 0.4 },
+                { path: "input.score", op: "lt", value: 0.8 },
+              ],
+              to: "end",
+            },
+          ],
+          default: "end",
+        },
+      ],
+      edges: [{ from: "start", to: "route" }],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    expect(graphEdges(parsed.spec).find((e) => e.from === "route")?.label).toBe(
+      "input.score ≥ 0.4 and input.score < 0.8 / otherwise",
+    );
   });
 });

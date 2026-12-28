@@ -158,10 +158,16 @@ export class UnknownInterruptError extends Error {
 }
 
 export class LangGraphThreadGraph implements AgentHandle {
-  constructor(protected readonly compiled: CompiledGraph) {}
+  constructor(
+    protected readonly compiled: CompiledGraph,
+    private readonly recursionLimit?: number,
+  ) {}
 
   async *streamRun(input: RunInput, opts: RunOptions): AsyncIterable<StreamRunChunk> {
-    yield* streamRunChunks(this.compiled, await this.runInput(input, opts), opts);
+    yield* streamRunChunks(this.compiled, await this.runInput(input, opts), {
+      ...opts,
+      ...(this.recursionLimit !== undefined ? { recursionLimit: this.recursionLimit } : {}),
+    });
   }
 
   /** Validates a resume against the paused checkpoint, then maps the input for LangGraph. */

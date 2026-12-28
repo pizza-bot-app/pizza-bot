@@ -19,7 +19,7 @@ export interface StreamRunCapableGraph {
 export async function* streamRunChunks(
   graph: StreamRunCapableGraph,
   input: unknown,
-  opts: RunOptions,
+  opts: RunOptions & { recursionLimit?: number },
 ): AsyncIterable<StreamRunChunk> {
   yield* detachedFromCaller(chunksInRunContext(graph, input, opts));
 }
@@ -27,12 +27,13 @@ export async function* streamRunChunks(
 async function* chunksInRunContext(
   graph: StreamRunCapableGraph,
   input: unknown,
-  opts: RunOptions,
+  opts: RunOptions & { recursionLimit?: number },
 ): AsyncIterable<StreamRunChunk> {
   const stream = await graph.stream(input, {
     configurable: { thread_id: opts.threadId, ...opts.configurable },
     streamMode: [...STREAM_RUN_MODES],
     subgraphs: true,
+    ...(opts.recursionLimit !== undefined ? { recursionLimit: opts.recursionLimit } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
   });
   for await (const chunk of stream) {

@@ -2,10 +2,13 @@
 import {
   GRAPH_END,
   GRAPH_START,
+  graphForwardDag,
+  readPath,
   type GraphCondition,
   type GraphHumanRequest,
   type GraphNodeType,
   type GraphSpec,
+  type GraphWhen,
 } from "@pizza-bot/core";
 
 export type GraphNodeStatus = "idle" | "pending" | "running" | "paused" | "done" | "error";
@@ -13,6 +16,27 @@ export type GraphNodeStatus = "idle" | "pending" | "running" | "paused" | "done"
 export interface PendingInterrupt {
   id: string;
   value: unknown;
+}
+
+export interface GraphForeachItemRun {
+  taskId: string;
+  nodeName: string;
+  index?: number;
+  status: GraphNodeStatus;
+  input?: unknown;
+  result?: unknown;
+  error?: string;
+  /** Set when `onError: "collect"` stored an error entry instead of failing the task. */
+  collectedError?: string;
+  interrupts: PendingInterrupt[];
+}
+
+export interface GraphForeachProgress {
+  total: number;
+  done: number;
+  failed: number;
+  paused: number;
+  running: number;
 }
 
 /** One node's latest task, plus how many tasks it has run. */
@@ -25,16 +49,20 @@ export interface GraphNodeRun {
   result?: unknown;
   error?: string;
   interrupts: PendingInterrupt[];
+  /** Latest pass's per-item tasks for a `foreach` node. */
+  items?: GraphForeachItemRun[];
+  progress?: GraphForeachProgress;
 }
 
 export type GraphNodeRuns = Record<string, GraphNodeRun>;
 
 export type TaskFrame =
-  | { kind: "start"; id: string; name: string; input?: unknown }
+  | { kind: "start"; id: string; name: string; input?: unknown; path?: unknown[] }
   | {
       kind: "result";
       id: string;
       name: string;
+      path?: unknown[];
       result?: unknown;
       error?: string;
       interrupts: PendingInterrupt[];
@@ -49,11 +77,19 @@ export type GraphRequest =
       choices?: string[];
       multiple?: boolean;
     }
-  | { kind: "approval"; interruptId: string; nodeId?: string; value: unknown };
+  | {
+      kind: "approval";
+      interruptId: string;
+      nodeId?: string;
+      itemIndex?: number;
+      itemLabel?: string;
+      value: unknown;
+    };
 
 interface RawHistoryTask {
   id?: unknown;
   name?: unknown;
+  path?: unknown;
   result?: unknown;
   error?: unknown;
   interrupts?: unknown;
@@ -66,17 +102,52 @@ interface RawHistoryState {
 // LangGraph's own entry task; not a spec node.
 const INTERNAL_TASKS = new Set(["__start__", "__end__"]);
 
+function parseInternalForeach(name: string): { owner: string; role: "item" | "collect" } | undefined {
+  if (name.endsWith(".item")) return { owner: name.slice(0, -".item".length), role: "item" };
+  if (name.endsWith(".collect")) return { owner: name.slice(0, -".collect".length), role: "collect" };
+  return undefined;
+}
+
+function isJoinHoldResult(nodeName: string, result: unknown): boolean {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return false;
+  const holds = (result as { _join_holds?: unknown })._join_holds;
+  return Boolean(holds && typeof holds === "object" && (holds as Record<string, unknown>)[nodeName] === true);
+}
+
+function sendIndexOf(input: unknown, path: readonly unknown[] | undefined): number | undefined {
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const idx = (input as { _foreach_index?: unknown })._foreach_index;
+    if (typeof idx === "number" && Number.isInteger(idx) && idx >= 0) return idx;
+  }
+  if (Array.isArray(path) && path[0] === "__pregel_push" && typeof path[1] === "number" && Number.isInteger(path[1])) {
+    return path[1];
+  }
+  return undefined;
+}
+
+function collectedItemError(owner: string, result: unknown): string | undefined {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
+  const update = (result as Record<string, unknown>)[`_foreach_${owner}`];
+  if (!update || typeof update !== "object" || Array.isArray(update)) return undefined;
+  const entry = (update as { entry?: unknown }).entry;
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return undefined;
+  const err = (entry as { error?: unknown }).error;
+  return typeof err === "string" && err.length > 0 ? err : undefined;
+}
+
 /** A root `tasks` chunk as a frame; an agent node's inner tasks sit at a deeper namespace. */
 export function taskFrameFromChunk(chunk: unknown, namespace: readonly string[] = []): TaskFrame | undefined {
   if (namespace.length > 0) return undefined;
   const data = chunk as Record<string, unknown> | undefined;
   if (!data || typeof data.id !== "string" || typeof data.name !== "string") return undefined;
   if (INTERNAL_TASKS.has(data.name)) return undefined;
+  const path = Array.isArray(data.path) ? data.path : undefined;
   if (!("input" in data)) {
     return {
       kind: "result",
       id: data.id,
       name: data.name,
+      ...(path ? { path } : {}),
       ...(data.result !== undefined ? { result: data.result } : {}),
       ...(errorText(data.error) !== undefined ? { error: errorText(data.error)! } : {}),
       interrupts: interruptsOf(data.interrupts),
@@ -86,6 +157,7 @@ export function taskFrameFromChunk(chunk: unknown, namespace: readonly string[] 
     kind: "start",
     id: data.id,
     name: data.name,
+    ...(path ? { path } : {}),
     ...(data.input !== undefined ? { input: data.input } : {}),
   };
 }
@@ -102,7 +174,8 @@ export function taskFramesFromHistory(history: readonly unknown[]): TaskFrame[] 
     for (const task of state?.tasks ?? []) {
       if (typeof task.id !== "string" || typeof task.name !== "string") continue;
       if (INTERNAL_TASKS.has(task.name)) continue;
-      frames.push({ kind: "start", id: task.id, name: task.name });
+      const path = Array.isArray(task.path) ? task.path : undefined;
+      frames.push({ kind: "start", id: task.id, name: task.name, ...(path ? { path } : {}) });
       // An older checkpoint keeps the interrupts its task raised before it was resumed.
       const interrupts = latest ? interruptsOf(task.interrupts) : [];
       const error = errorText(task.error);
@@ -111,6 +184,7 @@ export function taskFramesFromHistory(history: readonly unknown[]): TaskFrame[] 
           kind: "result",
           id: task.id,
           name: task.name,
+          ...(path ? { path } : {}),
           ...(task.result !== undefined ? { result: task.result } : {}),
           ...(error !== undefined ? { error } : {}),
           interrupts,
@@ -121,21 +195,41 @@ export function taskFramesFromHistory(history: readonly unknown[]): TaskFrame[] 
   return frames;
 }
 
+interface FoldedTask {
+  taskId: string;
+  name: string;
+  status: GraphNodeStatus;
+  input?: unknown;
+  path?: unknown[];
+  result?: unknown;
+  error?: string;
+  interrupts: PendingInterrupt[];
+  hold: boolean;
+}
+
 /**
- * Folds task frames into each node's latest task. Frames may repeat across
- * history and live replay; they merge by task id. A started task without a
- * result is `running` while a run is active and `pending` otherwise.
+ * Folds task frames into each spec node's run state. Frames may repeat across
+ * history and live replay; they merge by task id. Internal `foreach` tasks
+ * (`<id>.item`, `<id>.collect`) roll up into their owning `<id>` node, and
+ * `join` holds do not count as completed runs.
  */
 export function foldGraphRun(frames: readonly TaskFrame[], running: boolean): GraphNodeRuns {
-  const tasks = new Map<string, GraphNodeRun>();
+  const tasks = new Map<string, FoldedTask>();
   const order: string[] = [];
   for (const frame of frames) {
     let task = tasks.get(frame.id);
     if (!task) {
-      task = { nodeId: frame.name, taskId: frame.id, status: "pending", runs: 0, interrupts: [] };
+      task = {
+        taskId: frame.id,
+        name: frame.name,
+        status: "pending",
+        interrupts: [],
+        hold: false,
+      };
       tasks.set(frame.id, task);
       order.push(frame.id);
     }
+    if (frame.path !== undefined) task.path = frame.path;
     if (frame.kind === "start") {
       if (frame.input !== undefined) task.input = frame.input;
       // A resumed task re-starts under the same id; only a pause may be reopened,
@@ -149,16 +243,133 @@ export function foldGraphRun(frames: readonly TaskFrame[], running: boolean): Gr
     if (frame.result !== undefined) task.result = frame.result;
     if (frame.error !== undefined) task.error = frame.error;
     task.interrupts = frame.interrupts;
-    task.status = frame.error !== undefined ? "error" : frame.interrupts.length > 0 ? "paused" : "done";
+    task.hold = isJoinHoldResult(frame.name, frame.result);
+    task.status = frame.error !== undefined
+      ? "error"
+      : frame.interrupts.length > 0
+        ? "paused"
+        : task.hold
+          ? "pending"
+          : "done";
+  }
+
+  const foreachOwners = new Set<string>();
+  for (const taskId of order) {
+    const internal = parseInternalForeach(tasks.get(taskId)!.name);
+    if (internal) foreachOwners.add(internal.owner);
   }
 
   const byNode: GraphNodeRuns = {};
+  const foreachPasses = new Map<
+    string,
+    { runs: number; dispatch?: FoldedTask; items: FoldedTask[]; collect?: FoldedTask }
+  >();
+
   for (const taskId of order) {
     const task = tasks.get(taskId)!;
-    const runs = (byNode[task.nodeId]?.runs ?? 0) + 1;
     const status = task.status === "pending" && running ? "running" : task.status;
-    byNode[task.nodeId] = { ...task, status, runs };
+    const internal = parseInternalForeach(task.name);
+
+    if (internal) {
+      const pass = foreachPasses.get(internal.owner) ?? { runs: 0, items: [] };
+      foreachPasses.set(internal.owner, pass);
+      if (internal.role === "item") pass.items.push(task);
+      else pass.collect = task;
+      continue;
+    }
+
+    if (foreachOwners.has(task.name)) {
+      const prev = foreachPasses.get(task.name);
+      // Each dispatch starts a fresh pass for this foreach (e.g. inside a loop).
+      foreachPasses.set(task.name, {
+        runs: (prev?.runs ?? 0) + 1,
+        dispatch: task,
+        items: [],
+      });
+      continue;
+    }
+
+    const prevRuns = byNode[task.name]?.runs ?? 0;
+    const runs = task.hold ? prevRuns : prevRuns + 1;
+    byNode[task.name] = {
+      nodeId: task.name,
+      taskId: task.taskId,
+      status,
+      runs,
+      ...(task.input !== undefined ? { input: task.input } : {}),
+      ...(task.result !== undefined && !task.hold ? { result: task.result } : {}),
+      ...(task.error !== undefined ? { error: task.error } : {}),
+      interrupts: task.interrupts,
+    };
   }
+
+  for (const [owner, pass] of foreachPasses) {
+    const items: GraphForeachItemRun[] = pass.items
+      .map((t): GraphForeachItemRun => {
+        const itemStatus = t.status === "pending" && running ? "running" : t.status;
+        const idx = sendIndexOf(t.input, t.path);
+        const collected = collectedItemError(owner, t.result);
+        return {
+          taskId: t.taskId,
+          nodeName: t.name,
+          ...(idx !== undefined ? { index: idx } : {}),
+          status: itemStatus,
+          ...(t.input !== undefined ? { input: t.input } : {}),
+          ...(t.result !== undefined ? { result: t.result } : {}),
+          ...(t.error !== undefined ? { error: t.error } : {}),
+          ...(collected !== undefined ? { collectedError: collected } : {}),
+          interrupts: t.interrupts,
+        };
+      })
+      .sort((a, b) => (a.index ?? Number.POSITIVE_INFINITY) - (b.index ?? Number.POSITIVE_INFINITY));
+
+    const progress: GraphForeachProgress = {
+      total: items.length,
+      done: items.filter((item) => item.status === "done" && item.collectedError === undefined).length,
+      failed: items.filter((item) => item.status === "error" || item.collectedError !== undefined).length,
+      paused: items.filter((item) => item.status === "paused").length,
+      running: items.filter((item) => item.status === "running").length,
+    };
+
+    const dispatchStatus = pass.dispatch
+      ? pass.dispatch.status === "pending" && running
+        ? "running"
+        : pass.dispatch.status
+      : undefined;
+    const collectStatus = pass.collect
+      ? pass.collect.status === "pending" && running
+        ? "running"
+        : pass.collect.status
+      : undefined;
+
+    const status: GraphNodeStatus =
+      dispatchStatus === "error" || collectStatus === "error" || items.some((i) => i.status === "error")
+        ? "error"
+        : items.some((i) => i.status === "paused")
+          ? "paused"
+          : collectStatus === "done"
+            ? "done"
+            : running
+              ? "running"
+              : "pending";
+
+    const error = pass.dispatch?.error ?? pass.collect?.error ?? items.find((i) => i.error)?.error;
+    const interrupts = [...(pass.dispatch?.interrupts ?? []), ...items.flatMap((i) => i.interrupts)];
+    const primary = pass.collect ?? pass.dispatch ?? pass.items[0];
+    byNode[owner] = {
+      nodeId: owner,
+      taskId: primary?.taskId ?? owner,
+      status,
+      runs: Math.max(pass.runs, 1),
+      ...(pass.dispatch?.input !== undefined ? { input: pass.dispatch.input } : {}),
+      ...(pass.collect?.result !== undefined ? { result: pass.collect.result } : {}),
+      ...(error !== undefined ? { error } : {}),
+      interrupts,
+      items,
+      progress,
+    };
+  }
+
   return byNode;
 }
 
@@ -166,10 +377,25 @@ export function foldGraphRun(frames: readonly TaskFrame[], running: boolean): Gr
 export function graphRequests(
   interrupts: readonly PendingInterrupt[],
   runs: GraphNodeRuns,
+  spec?: GraphSpec | null,
+  values?: Record<string, unknown>,
 ): GraphRequest[] {
-  const ownerOf = new Map<string, string>();
+  const ownerOf = new Map<string, { nodeId: string; itemIndex?: number; itemInput?: unknown }>();
   for (const run of Object.values(runs)) {
-    for (const interrupt of run.interrupts) ownerOf.set(interrupt.id, run.nodeId);
+    if (run.items && run.items.length > 0) {
+      for (const item of run.items) {
+        for (const interrupt of item.interrupts) {
+          ownerOf.set(interrupt.id, {
+            nodeId: run.nodeId,
+            ...(item.index !== undefined ? { itemIndex: item.index } : {}),
+            ...(item.input !== undefined ? { itemInput: item.input } : {}),
+          });
+        }
+      }
+    }
+    for (const interrupt of run.interrupts) {
+      if (!ownerOf.has(interrupt.id)) ownerOf.set(interrupt.id, { nodeId: run.nodeId });
+    }
   }
   return interrupts.map((interrupt) => {
     if (isHumanRequest(interrupt.value)) {
@@ -183,14 +409,54 @@ export function graphRequests(
           : {}),
       };
     }
-    const nodeId = ownerOf.get(interrupt.id);
+    const owner = ownerOf.get(interrupt.id);
+    const itemLabel = owner ? resolveForeachItemLabel(owner.nodeId, owner.itemIndex, owner.itemInput, spec, values) : undefined;
     return {
       kind: "approval",
       interruptId: interrupt.id,
-      ...(nodeId ? { nodeId } : {}),
+      ...(owner ? { nodeId: owner.nodeId } : {}),
+      ...(owner?.itemIndex !== undefined ? { itemIndex: owner.itemIndex } : {}),
+      ...(itemLabel !== undefined ? { itemLabel } : {}),
       value: interrupt.value,
     };
   });
+}
+
+export function resolveForeachItemLabel(
+  nodeId: string,
+  itemIndex: number | undefined,
+  itemInput: unknown,
+  spec?: GraphSpec | null,
+  values?: Record<string, unknown>,
+): string | undefined {
+  let rawItem: unknown =
+    itemInput && typeof itemInput === "object" && !Array.isArray(itemInput)
+      ? (itemInput as { _foreach_item?: unknown })._foreach_item
+      : undefined;
+  if (rawItem === undefined && itemIndex !== undefined && spec && values) {
+    const node = spec.nodes.find((n) => n.id === nodeId);
+    if (node?.type === "foreach") {
+      const list = readPath(values, node.items);
+      if (Array.isArray(list) && itemIndex >= 0 && itemIndex < list.length) rawItem = list[itemIndex];
+    }
+  }
+  if (rawItem !== undefined) return shortItemLabel(rawItem);
+  return itemIndex !== undefined ? `Item #${itemIndex + 1}` : undefined;
+}
+
+export function shortItemLabel(item: unknown): string {
+  if (typeof item === "string") return item.length > 60 ? `${item.slice(0, 57)}…` : item;
+  if (item && typeof item === "object" && !Array.isArray(item)) {
+    const record = item as Record<string, unknown>;
+    for (const field of ["label", "title", "subject", "name", "id"]) {
+      if (typeof record[field] === "string" && record[field].trim()) {
+        const text = record[field].trim();
+        return text.length > 60 ? `${text.slice(0, 57)}…` : text;
+      }
+    }
+  }
+  const text = JSON.stringify(item) ?? String(item);
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text;
 }
 
 export function isHumanRequest(value: unknown): value is GraphHumanRequest {
@@ -198,9 +464,9 @@ export function isHumanRequest(value: unknown): value is GraphHumanRequest {
   return v?.type === "graph.human" && typeof v.nodeId === "string" && typeof v.prompt === "string";
 }
 
-/** Namespace an agent node's subgraph frames and checkpoints nest under. */
-export function agentNodeNamespace(run: Pick<GraphNodeRun, "nodeId" | "taskId">): string[] {
-  return [`${run.nodeId}:${run.taskId}`];
+/** Namespace an agent node's (or foreach agent item's) subgraph frames and checkpoints nest under. */
+export function agentNodeNamespace(run: { nodeId: string; taskId: string; nodeName?: string }): string[] {
+  return [`${run.nodeName ?? run.nodeId}:${run.taskId}`];
 }
 
 export interface GraphLayoutNode {
@@ -238,27 +504,10 @@ const SPACING: Record<GraphDirection, { rank: number; sibling: number }> = {
  */
 export function graphLayout(spec: GraphSpec, direction: GraphDirection = "right"): GraphLayout {
   const edges = graphEdges(spec);
-  const next = new Map<string, string[]>();
-  for (const edge of edges) next.set(edge.from, [...(next.get(edge.from) ?? []), edge.to]);
-
-  // Depth-first post-order without back edges gives a reverse topological order.
-  const order: string[] = [];
-  const state = new Map<string, "open" | "closed">();
-  const forward = new Map<string, string[]>();
-  const visit = (id: string) => {
-    state.set(id, "open");
-    for (const to of next.get(id) ?? []) {
-      if (state.get(to) === "open") continue;
-      forward.set(id, [...(forward.get(id) ?? []), to]);
-      if (!state.has(to)) visit(to);
-    }
-    state.set(id, "closed");
-    order.push(id);
-  };
-  visit(GRAPH_START);
+  const { forward, order } = graphForwardDag(spec);
 
   const rank = new Map<string, number>([[GRAPH_START, 0]]);
-  for (const id of order.reverse()) {
+  for (const id of order) {
     const from = rank.get(id) ?? 0;
     for (const to of forward.get(id) ?? []) rank.set(to, Math.max(rank.get(to) ?? 0, from + 1));
   }
@@ -320,7 +569,7 @@ export function graphEdges(spec: GraphSpec): GraphLayoutEdge[] {
     if (node.type !== "branch") continue;
     const labels = new Map<string, string[]>();
     for (const branchCase of node.cases) {
-      labels.set(branchCase.to, [...(labels.get(branchCase.to) ?? []), conditionLabel(branchCase.when)]);
+      labels.set(branchCase.to, [...(labels.get(branchCase.to) ?? []), whenLabel(branchCase.when)]);
     }
     labels.set(node.default, [...(labels.get(node.default) ?? []), "otherwise"]);
     for (const [to, parts] of labels) {
@@ -349,15 +598,21 @@ export function conditionLabel(condition: GraphCondition): string {
   return `${condition.path} ${op} ${JSON.stringify(condition.value)}`;
 }
 
+export function whenLabel(when: GraphWhen): string {
+  return Array.isArray(when) ? when.map(conditionLabel).join(" and ") : conditionLabel(when);
+}
+
 /**
  * Edges a run went down. A task is reached through the predecessor whose task
- * finished last before it started, so a branch's untaken edge stays dark even
- * when its target is reached another way.
+ * finished last before it started (or every predecessor that finished before it
+ * for a `join`), so a branch's untaken edge stays dark while all parallel
+ * branches feeding a `join` light up.
  */
 export function traversedEdges(
   frames: readonly TaskFrame[],
   edges: readonly GraphLayoutEdge[],
   finished: boolean,
+  spec?: GraphSpec | null,
 ): Set<string> {
   interface Span {
     name: string;
@@ -365,19 +620,58 @@ export function traversedEdges(
     end?: number;
     done: boolean;
   }
+  const joinIds = new Set(spec?.nodes.filter((n) => n.type === "join").map((n) => n.id) ?? []);
   const spans = new Map<string, Span>();
+  const foreachActivePass = new Map<string, Span>();
+
   frames.forEach((frame, seq) => {
+    const internal = parseInternalForeach(frame.name);
+    if (internal) {
+      if (internal.role === "collect" && frame.kind === "result") {
+        const ownerSpan = foreachActivePass.get(internal.owner);
+        const done = frame.error === undefined && frame.interrupts.length === 0;
+        if (ownerSpan && done && !ownerSpan.done) {
+          ownerSpan.end = seq;
+          ownerSpan.done = true;
+        }
+      }
+      return;
+    }
+
     let span = spans.get(frame.id);
     if (!span) {
       span = { name: frame.name, start: seq, done: false };
       spans.set(frame.id, span);
+      if (spec?.nodes.find((n) => n.id === frame.name)?.type === "foreach") {
+        foreachActivePass.set(frame.name, span);
+      }
     }
-    // History and live replay repeat a task; its first finishing result counts.
+    // Foreach completes on its `.collect` frame, not its dispatch frame.
+    if (foreachActivePass.get(frame.name) === span) return;
+    // History and live replay repeat a task; its first non-hold finishing result counts.
     if (frame.kind === "result" && !span.done) {
+      if (isJoinHoldResult(frame.name, frame.result)) return;
       span.end = seq;
       span.done = frame.error === undefined && frame.interrupts.length === 0;
     }
   });
+
+  // Fallback when `spec` was not supplied: map any `.collect` results onto the owner's latest span.
+  if (!spec) {
+    const latestOwnerSpan = new Map<string, Span>();
+    for (const span of spans.values()) latestOwnerSpan.set(span.name, span);
+    frames.forEach((frame, seq) => {
+      const internal = parseInternalForeach(frame.name);
+      if (internal?.role === "collect" && frame.kind === "result" && frame.error === undefined && frame.interrupts.length === 0) {
+        const ownerSpan = latestOwnerSpan.get(internal.owner);
+        if (ownerSpan) {
+          ownerSpan.end = seq;
+          ownerSpan.done = true;
+        }
+      }
+    });
+  }
+
   const into = new Map<string, GraphLayoutEdge[]>();
   for (const edge of edges) into.set(edge.to, [...(into.get(edge.to) ?? []), edge]);
 
@@ -395,6 +689,20 @@ export function traversedEdges(
   const taken = new Set<string>();
   for (const span of spans.values()) {
     const incoming = into.get(span.name) ?? [];
+    if (joinIds.has(span.name)) {
+      const cutoff = span.end ?? Number.POSITIVE_INFINITY;
+      for (const edge of incoming) {
+        if (edge.from === GRAPH_START) {
+          taken.add(edge.id);
+          continue;
+        }
+        const ran = [...spans.values()].some(
+          (candidate) => candidate.name === edge.from && candidate.done && candidate.end !== undefined && candidate.end < cutoff,
+        );
+        if (ran) taken.add(edge.id);
+      }
+      continue;
+    }
     const edge = lastBefore(incoming, span.start) ?? incoming.find((e) => e.from === GRAPH_START);
     if (edge) taken.add(edge.id);
   }

@@ -100,4 +100,32 @@ describe("graph run markdown", () => {
     expect(html).toContain("{&quot;trigger&quot;:{&quot;id&quot;:&quot;t&quot;}}");
     expect(renderToStaticMarkup(<InputField value={{}} />)).toContain("No input.");
   });
+
+  it("hides internal _-prefixed channels from InputField and labels foreach item approvals", () => {
+    const inputHtml = renderToStaticMarkup(
+      <InputField value={{ emails: ["a"], _join_arrivals: { j1: true }, _foreach_each: {} }} />,
+    );
+    expect(inputHtml).toContain("<dt>emails</dt>");
+    expect(inputHtml).not.toContain("_join_arrivals");
+    expect(inputHtml).not.toContain("_foreach_each");
+
+    const approvalHtml = renderToStaticMarkup(
+      <RequestCard
+        threadId="thread_graph_1"
+        nodeLabel="Draft each"
+        request={{
+          kind: "approval",
+          interruptId: "int-item-0",
+          nodeId: "draft_each",
+          itemIndex: 0,
+          itemLabel: "Budget review",
+          value: {
+            actionRequests: [{ name: "mailer__send", args: { to: "ada@example.com" } }],
+            reviewConfigs: [{ actionName: "mailer__send", allowedDecisions: ["approve", "reject"] }],
+          },
+        }}
+      />,
+    );
+    expect(approvalHtml).toContain("Draft each · Budget review asks to run");
+  });
 });

@@ -72,6 +72,11 @@ export function buildGraphGeneratorPrompt(
     '- "name": a short, human-friendly name (2–5 words).',
     '- "description": one or two sentences: what the graph does and which `input`',
     "  fields a run expects.",
+    '- "input" (optional): declared manual run inputs mapping a key to',
+    '  {"type": "string"|"number"|"boolean"|"json", "label"?, "description"?,',
+    '  "required"?, "default"?}.',
+    '- "output" (optional): the state key holding the graph\'s final result, shown',
+    "  when a run finishes.",
     '- "nodes": the steps, described below.',
     '- "edges": an array of {"from": ..., "to": ...}.',
     "",
@@ -108,11 +113,14 @@ export function buildGraphGeneratorPrompt(
     '  "output" receives the result.',
     '- "human": pauses the run until the user answers "prompt"; the answer goes to',
     '  "output". With "choices" (a state path to an array) the user picks from that',
-    '  list, and "multiple": true lets them pick several.',
+    '  list, "choiceLabel" (optional template rendered against each choice item,',
+    '  e.g. "{{subject}} ({{score}})") formats each option\'s label, and',
+    '  "multiple": true lets them pick several.',
     '- "decide": a decision model answers typed questions with probabilities, faster',
     '  and cheaper than an "llm" step, for routing, triage, and yes/no gates. "model"',
     '  is one of the decision models listed below (required). "state" is a template for',
-    '  what to judge, such as "{{input.body}}" (omit it to judge the whole state).',
+    '  what to judge, such as "{{input.body}}" (omit it to judge the whole state, or',
+    '  the current item inside a "foreach").',
     '  "questions" maps an id (letters, digits, _) to one of:',
     '  {"type": "noul", "instructions": <yes/no question>, "criteria"?: {"true": <what',
     '  yes means>, "false": <what no means>}} → {"noul": <probability of yes>};',
@@ -123,18 +131,34 @@ export function buildGraphGeneratorPrompt(
     '  keyed by question id, so a branch can test {"path": "<output>.<id>.noul", "op":',
     '  "gte", "value": 0.8} or "<output>.<id>.choice". Write the full judgment in',
     "  instructions, and add an \"other\" label when the choices may not cover every input.",
+    '- "foreach": runs one step per item in a list in state and stores results in item',
+    '  order. "items" is a path to a list, "as" names the current item in templates',
+    '  (must not collide with a state key), "do" is a single tool, llm, agent, decide,',
+    '  or transform step without "id" or "output", and "output" receives the list.',
+    '  Optional: "attach" (a key name other than "error") merges each result directly',
+    '  onto object items as {...item, [attach]: value} instead of {item, value} (useful',
+    '  when chaining foreach steps), "maxItems" (default 50), "concurrency" (default 4),',
+    '  and "onError": "fail" (default) or "collect".',
+    '- "partition": splits a list in state into named buckets without a model call.',
+    '  "items" is a path to a list, "as" names the current item, "buckets" is an ordered',
+    '  array of {"name", "when"} checked in order (first match wins), optional "default"',
+    '  names a bucket for unmatched items, and "output" receives {<name>: [...]}.',
+    '- "join": waits for parallel paths leading to it, then continues once. Writes no',
+    '  output. Required whenever parallel paths from a fork meet again.',
     '- "transform": "set" maps state keys to values (placeholders allowed), to copy or',
     "  reshape values without a model call.",
-    '- "branch": routes the run. "cases" is [{"when": {"path", "op", "value"}, "to"}],',
-    '  checked in order, and "default" is where the run goes when none matches. "to"',
-    '  and "default" name a step id or "end". ops: eq, neq, gt, gte, lt, lte, contains',
-    "  (substring or array member), and exists, truthy, empty (these take no value). A",
-    '  branch writes no state and never appears as an edge\'s "from".',
+    '- "branch": routes the run. "cases" is [{"when", "to"}], checked in order, and',
+    '  "default" is where the run goes when none matches. "when" (in both branch and',
+    '  partition) is {"path", "op", "value"} or an array of conditions that must all',
+    '  match (AND). "to" and "default" name a step id or "end". ops: eq, neq, gt, gte,',
+    '  lt, lte, contains (substring or array member), and exists, truthy, empty (these',
+    '  take no value). A branch writes no state and never appears as an edge\'s "from".',
     "",
     "Edges:",
     '- {"from": "start", "to": <first step>} begins the run; route to "end" to finish.',
     "- Every step except a branch needs an outgoing edge, and every step must be",
     "  reachable from start. A loop must pass through a branch so it can exit.",
+    '- Parallel paths that meet again MUST meet at a "join" step.',
     "- Keep the graph as small as the workflow allows, usually 2–8 steps.",
     "",
     'Available tools (for "tool" steps):',
@@ -190,15 +214,23 @@ export function graphReferenceErrors(
   const agents = new Set(context.agents.map(({ id }) => id));
   const decisionModels = new Set((context.decisionModels ?? []).map(({ id }) => id));
   const errors: string[] = [];
+  const checkStep = (nodeId: string, step: Record<string, unknown> | undefined) => {
+    if (!step) return;
+    if (step.type === "tool" && typeof step.tool === "string" && !tools.has(step.tool)) {
+      errors.push(`node "${nodeId}" uses tool "${step.tool}", which is not in the available tools`);
+    }
+    if (step.type === "agent" && typeof step.agentId === "string" && !agents.has(step.agentId)) {
+      errors.push(`node "${nodeId}" uses specialist "${step.agentId}", which is not available`);
+    }
+    if (step.type === "decide" && typeof step.model === "string" && !decisionModels.has(step.model)) {
+      errors.push(`node "${nodeId}" uses decision model "${step.model}", which is not available`);
+    }
+  };
   for (const node of spec.nodes as Array<Record<string, unknown>>) {
-    if (node?.type === "tool" && typeof node.tool === "string" && !tools.has(node.tool)) {
-      errors.push(`node "${String(node.id)}" uses tool "${node.tool}", which is not in the available tools`);
-    }
-    if (node?.type === "agent" && typeof node.agentId === "string" && !agents.has(node.agentId)) {
-      errors.push(`node "${String(node.id)}" uses specialist "${node.agentId}", which is not available`);
-    }
-    if (node?.type === "decide" && typeof node.model === "string" && !decisionModels.has(node.model)) {
-      errors.push(`node "${String(node.id)}" uses decision model "${node.model}", which is not available`);
+    const nodeId = String(node?.id);
+    checkStep(nodeId, node);
+    if (node?.type === "foreach" && node.do && typeof node.do === "object") {
+      checkStep(nodeId, node.do as Record<string, unknown>);
     }
   }
   return errors;

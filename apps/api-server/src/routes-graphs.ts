@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { parseGraphRef, parseGraphSpec, pluginGraphId } from "@pizza-bot/core";
+import { parseGraphRef, parseGraphSpec, pluginGraphId, prepareGraphInput } from "@pizza-bot/core";
 import type { Context } from "hono";
 import { redactDiagnosticText } from "@pizza-bot/logging";
 import type { AgentHost } from "./agent-host.js";
@@ -15,16 +15,21 @@ export function graphRoutes(host: AgentHost): Hono {
   const app = new Hono();
 
   const startRun = async (c: Context, id: string) => {
-    if (!(await host.graphCatalog.get(id))) return c.json({ error: "not_found" }, 404);
+    const spec = await host.graphCatalog.get(id);
+    if (!spec) return c.json({ error: "not_found" }, 404);
     const body = (await readJsonObject(c)) as { input?: unknown };
     const input = body.input ?? {};
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return c.json({ error: "invalid", detail: ["input must be an object"] }, 400);
     }
+    const prepared = prepareGraphInput(spec, input as Record<string, unknown>);
+    if (!prepared.ok) {
+      return c.json({ error: "invalid", detail: prepared.errors }, 400);
+    }
     const threadId = `thread_graph_${randomUUID()}`;
     const { run_id } = host.runs.start(
       threadId,
-      { graphInput: input as Record<string, unknown> },
+      { graphInput: prepared.input },
       { configurable: { graph_id: id }, kwargs: { subgraphs: true } },
     );
     return c.json({ thread_id: threadId, run_id }, 201);

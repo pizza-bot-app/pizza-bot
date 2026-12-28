@@ -116,4 +116,36 @@ describe("GraphRegistry", () => {
     expect(await graphs.get("digest")).toMatchObject({ name: "Digest" });
     expect((await graphs.list()).invalid).toEqual([]);
   });
+
+  it("migrates saved specs with unsynchronized parallel merges by inserting joins", async () => {
+    const graphs = registry();
+    fs.mkdirSync(graphs.dir, { recursive: true });
+    const legacy = {
+      id: "parallel",
+      name: "Parallel",
+      nodes: [
+        { id: "a", type: "transform", set: { x: 1 } },
+        { id: "b", type: "transform", set: { y: 2 } },
+        { id: "meet", type: "transform", set: { z: 3 } },
+      ],
+      edges: [
+        { from: "start", to: "a" },
+        { from: "start", to: "b" },
+        { from: "a", to: "meet" },
+        { from: "b", to: "meet" },
+        { from: "meet", to: "end" },
+      ],
+    };
+    fs.writeFileSync(path.join(graphs.dir, "parallel.json"), JSON.stringify(legacy), "utf8");
+    fs.writeFileSync(path.join(graphs.dir, "digest.json"), JSON.stringify(raw), "utf8");
+    fs.writeFileSync(path.join(graphs.dir, "broken.json"), "{", "utf8");
+
+    const logs: string[] = [];
+    expect(await graphs.migrateParallelMerges((m) => logs.push(m))).toEqual(["parallel"]);
+    expect(logs).toEqual(['migrated graph "parallel": inserted join_meet']);
+    const loaded = await graphs.get("parallel");
+    expect(loaded?.nodes.some((n) => n.id === "join_meet" && n.type === "join")).toBe(true);
+    // Idempotent on second pass.
+    expect(await graphs.migrateParallelMerges()).toEqual([]);
+  });
 });

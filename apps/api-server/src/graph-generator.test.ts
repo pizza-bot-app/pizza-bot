@@ -103,6 +103,23 @@ describe("graphReferenceErrors", () => {
     expect(graphReferenceErrors(spec, { ...context, decisionModels: [{ id: "llamacpp:lev", displayName: "lev" }] }))
       .toEqual(['node "a" uses decision model "openrouter:typesafe/jev-1.14", which is not available']);
   });
+
+  it("checks tool, specialist, and decision model references inside foreach do", () => {
+    const spec = {
+      nodes: [
+        { id: "f1", type: "foreach", do: { type: "tool", tool: "mcp:bad:tool" } },
+        { id: "f2", type: "foreach", do: { type: "agent", agentId: "missing" } },
+        { id: "f3", type: "foreach", do: { type: "decide", model: "local:missing" } },
+        { id: "f4", type: "foreach", do: { type: "tool", tool: "mcp:news:search" } },
+      ],
+    };
+    expect(graphReferenceErrors(spec, { ...context, decisionModels: [{ id: "llamacpp:lev", displayName: "lev" }] }))
+      .toEqual([
+        'node "f1" uses tool "mcp:bad:tool", which is not in the available tools',
+        'node "f2" uses specialist "missing", which is not available',
+        'node "f3" uses decision model "local:missing", which is not available',
+      ]);
+  });
 });
 
 describe("generateGraphDraft", () => {

@@ -1,5 +1,5 @@
 /** `{{path}}` templates and branch conditions over graph state; no expressions, so runs stay deterministic. */
-import type { GraphCondition } from "./graph-spec.js";
+import type { GraphCondition, GraphWhen } from "./graph-spec.js";
 
 // Capture without surrounding \s*, which would overlap the path and backtrack
 // polynomially on long runs of spaces; paths are trimmed instead.
@@ -39,6 +39,32 @@ export function renderValue(value: unknown, state: unknown): unknown {
     );
   }
   return value;
+}
+
+/** Root state keys referenced by `{{path}}` placeholders anywhere inside a JSON value. */
+export function collectTemplateRoots(value: unknown, out = new Set<string>()): Set<string> {
+  if (typeof value === "string") {
+    TEMPLATE.lastIndex = 0;
+    for (let match = TEMPLATE.exec(value); match; match = TEMPLATE.exec(value)) {
+      const path = match[1]!.trim();
+      if (path) out.add(path.split(".")[0]!);
+    }
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectTemplateRoots(item, out);
+    return out;
+  }
+  if (value && typeof value === "object") {
+    for (const entry of Object.values(value)) collectTemplateRoots(entry, out);
+  }
+  return out;
+}
+
+export function evaluateWhen(when: GraphWhen, state: unknown): boolean {
+  return Array.isArray(when)
+    ? when.every((condition) => evaluateCondition(condition, state))
+    : evaluateCondition(when, state);
 }
 
 export function evaluateCondition(condition: GraphCondition, state: unknown): boolean {

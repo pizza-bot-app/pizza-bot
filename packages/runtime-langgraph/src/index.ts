@@ -581,4 +581,10 @@ export { UnknownInterruptError } from "./thread-graph.js";
 
 // Export the production stream path for stream-run conformance tests.
 export { STREAM_RUN_MODES, type StreamRunChunk, type StreamRunMode } from "./stream-run.js";
-export { compileGraphSpec, type GraphNodeAgent, type GraphRuntimeDeps } from "./graph-compiler.js";
+export {
+  compileGraphSpec,
+  GRAPH_RECURSION_LIMIT,
+  type GraphNodeAgent,
+  type GraphRuntimeDeps,
+} from "./graph-compiler.js";
+export { graphTodoTools } from "./todo-tools.js";

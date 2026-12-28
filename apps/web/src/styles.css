@@ -2396,6 +2396,15 @@ select:focus-visible,
 .graph-node-icon { flex: 0 0 auto; color: var(--dim); }
 .graph-node-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .graph-node-runs { margin-left: auto; font-size: 11px; color: var(--dim); }
+.graph-node-progress { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--dim); white-space: nowrap; }
+.graph-foreach-detail { display: flex; flex-direction: column; gap: 8px; }
+.graph-foreach-summary { font-size: 12px; font-weight: 600; color: var(--dim); }
+.graph-foreach-items { display: flex; flex-direction: column; gap: 6px; }
+.graph-foreach-item { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+.graph-foreach-item-head { display: flex; align-items: center; gap: 8px; }
+.graph-foreach-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--text); }
+.graph-detail-actions { display: flex; align-items: center; gap: 8px; }
+.graph-run-form { display: flex; flex-direction: column; gap: 10px; }
 .graph-node.selected { box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 45%, transparent); }
 .graph-node.status-done { border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
 .graph-node.status-done .graph-node-icon { color: var(--ok); }

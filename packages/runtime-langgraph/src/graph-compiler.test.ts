@@ -3,10 +3,11 @@ import { MemorySaver } from "@langchain/langgraph";
 import { AIMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { RunnableLambda } from "@langchain/core/runnables";
-import { tool } from "@langchain/core/tools";
+import { tool, type StructuredToolInterface } from "@langchain/core/tools";
 import { z } from "zod";
-import { parseGraphSpec, type DecisionRequest, type GraphSpec, type RunInput } from "@pizza-bot/core";
+import { parseGraphSpec, type DecisionRequest, type GraphSpec, type RunInput, type Todo, type TodoAccess } from "@pizza-bot/core";
 import { compileGraphSpec, type GraphRuntimeDeps } from "./graph-compiler.js";
+import { graphTodoTools } from "./todo-tools.js";
 import type { StreamRunChunk } from "./stream-run.js";
 
 class EchoModel extends BaseChatModel<Record<string, never>> {
@@ -438,6 +439,693 @@ describe("compileGraphSpec", () => {
       await expect(rendered({
         severity: { type: "score", instructions: "How bad?", criteria: ["low", "{{input.missing}}"] },
       })).rejects.toThrow("Decision step judge question severity: score level 2 rendered empty.");
+    });
+  });
+
+  describe("join nodes", () => {
+    const baseDeps = (tools: Record<string, StructuredToolInterface> = {}): GraphRuntimeDeps => ({
+      checkpointer: new MemorySaver(),
+      agentFor: async () => { throw new Error("unused"); },
+      modelFor: async () => new EchoModel({}),
+      decisionModelFor: async () => { throw new Error("unused"); },
+      tool: (ref) => tools[ref],
+    });
+
+    async function drain(graph: ReturnType<typeof compileGraphSpec>, threadId: string, input: RunInput) {
+      const events: StreamRunChunk[] = [];
+      for await (const ev of graph.streamRun(input, { threadId })) events.push(ev);
+      return events;
+    }
+
+    it("waits for parallel paths of different lengths and runs downstream once", async () => {
+      const seen: unknown[] = [];
+      const meet = tool(
+        async (args) => {
+          seen.push(args);
+          return JSON.stringify(args);
+        },
+        { name: "meet", description: "meet", schema: z.object({ a: z.unknown(), c: z.unknown() }) },
+      );
+      const graph = compileGraphSpec(
+        spec({
+          id: "join-lengths",
+          name: "Join lengths",
+          nodes: [
+            { id: "a", type: "transform", set: { av: 1 } },
+            { id: "b", type: "transform", set: { bv: 2 } },
+            { id: "c", type: "transform", set: { cv: 3 } },
+            { id: "both", type: "join" },
+            { id: "meet", type: "tool", tool: "mcp:t:meet", args: { a: "{{av}}", c: "{{cv}}" }, output: "res" },
+          ],
+          edges: [
+            { from: "start", to: "a" },
+            { from: "start", to: "b" },
+            { from: "a", to: "both" },
+            { from: "b", to: "c" },
+            { from: "c", to: "both" },
+            { from: "both", to: "meet" },
+            { from: "meet", to: "end" },
+          ],
+        }),
+        baseDeps({ "mcp:t:meet": meet }),
+      );
+      await drain(graph, "join-lengths", { graphInput: {} });
+      expect(seen).toEqual([{ a: 1, c: 3 }]);
+    });
+
+    it("continues once when a branch skips one parallel path", async () => {
+      let calls = 0;
+      const done = tool(async () => String(++calls), { name: "done", description: "done", schema: z.object({}) });
+      const graph = compileGraphSpec(
+        spec({
+          id: "join-skip",
+          name: "Join skip",
+          nodes: [
+            { id: "a", type: "transform", set: { av: 1 } },
+            {
+              id: "maybe",
+              type: "branch",
+              cases: [{ when: { path: "input.runB", op: "truthy" }, to: "b" }],
+              default: "both",
+            },
+            { id: "b", type: "transform", set: { bv: 2 } },
+            { id: "both", type: "join" },
+            { id: "finish", type: "tool", tool: "mcp:t:done", output: "count" },
+          ],
+          edges: [
+            { from: "start", to: "a" },
+            { from: "start", to: "maybe" },
+            { from: "a", to: "both" },
+            { from: "b", to: "both" },
+            { from: "both", to: "finish" },
+            { from: "finish", to: "end" },
+          ],
+        }),
+        baseDeps({ "mcp:t:done": done }),
+      );
+      await drain(graph, "join-skip", { graphInput: { runB: false } });
+      expect(calls).toBe(1);
+      expect((await graph.getState("join-skip")).values).toMatchObject({ av: 1, count: 1 });
+    });
+
+    it("holds later joins until earlier chained and back-to-back joins complete", async () => {
+      const order: string[] = [];
+      const mark = (name: string) =>
+        tool(
+          async () => {
+            order.push(name);
+            return name;
+          },
+          { name, description: name, schema: z.object({}) },
+        );
+      const graph = compileGraphSpec(
+        spec({
+          id: "join-chained",
+          name: "Join chained",
+          nodes: [
+            { id: "a", type: "tool", tool: "mcp:t:a", output: "oa" },
+            { id: "b", type: "tool", tool: "mcp:t:b", output: "ob" },
+            { id: "c", type: "tool", tool: "mcp:t:c", output: "oc" },
+            { id: "d", type: "tool", tool: "mcp:t:d", output: "od" },
+            { id: "j1", type: "join" },
+            { id: "e", type: "tool", tool: "mcp:t:e", output: "oe" },
+            { id: "j2", type: "join" },
+            { id: "f", type: "tool", tool: "mcp:t:f", output: "of" },
+          ],
+          edges: [
+            { from: "start", to: "a" },
+            { from: "start", to: "b" },
+            { from: "start", to: "d" },
+            { from: "a", to: "j1" },
+            { from: "b", to: "c" },
+            { from: "c", to: "j1" },
+            { from: "j1", to: "e" },
+            { from: "e", to: "j2" },
+            { from: "d", to: "j2" },
+            { from: "j2", to: "f" },
+            { from: "f", to: "end" },
+          ],
+        }),
+        baseDeps({
+          "mcp:t:a": mark("a"),
+          "mcp:t:b": mark("b"),
+          "mcp:t:c": mark("c"),
+          "mcp:t:d": mark("d"),
+          "mcp:t:e": mark("e"),
+          "mcp:t:f": mark("f"),
+        }),
+      );
+      await drain(graph, "join-chained", { graphInput: {} });
+      expect(order.filter((x) => x === "e")).toHaveLength(1);
+      expect(order.filter((x) => x === "f")).toHaveLength(1);
+      expect(order.indexOf("c")).toBeLessThan(order.indexOf("e"));
+      expect(order.indexOf("e")).toBeLessThan(order.indexOf("f"));
+      expect(order.indexOf("d")).toBeLessThan(order.indexOf("f"));
+
+      // Back-to-back joins (j1 -> j2 directly)
+      order.length = 0;
+      const backToBack = compileGraphSpec(
+        spec({
+          id: "join-b2b",
+          name: "Join b2b",
+          nodes: [
+            { id: "a", type: "tool", tool: "mcp:t:a", output: "oa" },
+            { id: "b", type: "tool", tool: "mcp:t:b", output: "ob" },
+            { id: "c", type: "tool", tool: "mcp:t:c", output: "oc" },
+            { id: "d", type: "tool", tool: "mcp:t:d", output: "od" },
+            { id: "j1", type: "join" },
+            { id: "j2", type: "join" },
+            { id: "f", type: "tool", tool: "mcp:t:f", output: "of" },
+          ],
+          edges: [
+            { from: "start", to: "a" },
+            { from: "start", to: "b" },
+            { from: "start", to: "d" },
+            { from: "a", to: "j1" },
+            { from: "b", to: "c" },
+            { from: "c", to: "j1" },
+            { from: "j1", to: "j2" },
+            { from: "d", to: "j2" },
+            { from: "j2", to: "f" },
+            { from: "f", to: "end" },
+          ],
+        }),
+        baseDeps({
+          "mcp:t:a": mark("a"),
+          "mcp:t:b": mark("b"),
+          "mcp:t:c": mark("c"),
+          "mcp:t:d": mark("d"),
+          "mcp:t:f": mark("f"),
+        }),
+      );
+      await drain(backToBack, "join-b2b", { graphInput: {} });
+      expect(order.filter((x) => x === "f")).toHaveLength(1);
+    });
+
+    it("runs once per pass inside a loop", async () => {
+      let pass = 0;
+      const inc = tool(async () => JSON.stringify({ n: ++pass }), { name: "inc", description: "inc", schema: z.object({}) });
+      const graph = compileGraphSpec(
+        spec({
+          id: "join-loop",
+          name: "Join loop",
+          nodes: [
+            { id: "fork", type: "transform", set: { started: true } },
+            { id: "a", type: "transform", set: { av: 1 } },
+            { id: "b", type: "transform", set: { bv: 2 } },
+            { id: "j", type: "join" },
+            { id: "tick", type: "tool", tool: "mcp:t:inc", output: "counter" },
+            {
+              id: "again",
+              type: "branch",
+              cases: [{ when: { path: "counter.n", op: "lt", value: 3 }, to: "fork" }],
+              default: "end",
+            },
+          ],
+          edges: [
+            { from: "start", to: "fork" },
+            { from: "fork", to: "a" },
+            { from: "fork", to: "b" },
+            { from: "a", to: "j" },
+            { from: "b", to: "j" },
+            { from: "j", to: "tick" },
+            { from: "tick", to: "again" },
+          ],
+        }),
+        baseDeps({ "mcp:t:inc": inc }),
+      );
+      await drain(graph, "join-loop", { graphInput: {} });
+      expect(pass).toBe(3);
+    });
+  });
+
+  describe("foreach nodes", () => {
+    async function drain(graph: ReturnType<typeof compileGraphSpec>, threadId: string, input: RunInput) {
+      const events: StreamRunChunk[] = [];
+      for await (const ev of graph.streamRun(input, { threadId })) events.push(ev);
+      return events;
+    }
+
+    it("keeps item order regardless of finish order, supports attach, and handles empty/non-list/over-limit", async () => {
+      const slow = tool(
+        async ({ v, delay }: { v: string; delay: number }) => {
+          await new Promise((r) => setTimeout(r, delay));
+          return `done:${v}`;
+        },
+        { name: "slow", description: "slow", schema: z.object({ v: z.string(), delay: z.number() }) },
+      );
+      const deps: GraphRuntimeDeps = {
+        checkpointer: new MemorySaver(),
+        agentFor: async () => { throw new Error("unused"); },
+        modelFor: async () => new EchoModel({}),
+        decisionModelFor: async () => { throw new Error("unused"); },
+        tool: (ref) => (ref === "mcp:t:slow" ? slow : undefined),
+      };
+      const reverseGraph = compileGraphSpec(
+        spec({
+          id: "order",
+          name: "Order",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "entry",
+              do: { type: "tool", tool: "mcp:t:slow", args: { v: "{{entry.name}}", delay: "{{entry.delay}}" } },
+              attach: "result",
+              maxItems: 3,
+              output: "out",
+            },
+          ],
+          edges: [{ from: "start", to: "each" }, { from: "each", to: "end" }],
+        }),
+        deps,
+      );
+      await drain(reverseGraph, "order-1", {
+        graphInput: {
+          items: [
+            { name: "first", delay: 30 },
+            { name: "second", delay: 15 },
+            { name: "third", delay: 1 },
+          ],
+        },
+      });
+      expect((await reverseGraph.getState("order-1")).values.out).toEqual([
+        { name: "first", delay: 30, result: "done:first" },
+        { name: "second", delay: 15, result: "done:second" },
+        { name: "third", delay: 1, result: "done:third" },
+      ]);
+
+      // Empty list stores [] and continues into a join.
+      const emptyJoin = compileGraphSpec(
+        spec({
+          id: "empty-join",
+          name: "Empty join",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "entry",
+              do: { type: "tool", tool: "mcp:t:slow", args: { v: "{{entry.name}}", delay: 1 } },
+              output: "out",
+            },
+            { id: "other", type: "transform", set: { side: "ok" } },
+            { id: "both", type: "join" },
+            { id: "finish", type: "transform", set: { final: "{{out}}" } },
+          ],
+          edges: [
+            { from: "start", to: "each" },
+            { from: "start", to: "other" },
+            { from: "each", to: "both" },
+            { from: "other", to: "both" },
+            { from: "both", to: "finish" },
+            { from: "finish", to: "end" },
+          ],
+        }),
+        deps,
+      );
+      await drain(emptyJoin, "empty-1", { graphInput: { items: [] } });
+      expect((await emptyJoin.getState("empty-1")).values).toMatchObject({ out: [], side: "ok", final: [] });
+
+      // Non-list and over-limit fail before running any item.
+      await expect(drain(reverseGraph, "bad-list", { graphInput: { items: "nope" } }))
+        .rejects.toThrow("which is not a list");
+      await expect(drain(reverseGraph, "too-many", { graphInput: { items: [1, 2, 3, 4] } }))
+        .rejects.toThrow("exceeding maxItems (3)");
+    });
+
+    it("enforces per-run concurrency without slowing concurrent runs or other paths", async () => {
+      const activeByRun = new Map<string, number>();
+      const peakByRun = new Map<string, number>();
+      const work = tool(
+        async ({ run, id }: { run: string; id: number }) => {
+          const cur = (activeByRun.get(run) ?? 0) + 1;
+          activeByRun.set(run, cur);
+          peakByRun.set(run, Math.max(peakByRun.get(run) ?? 0, cur));
+          await new Promise((r) => setTimeout(r, 20));
+          activeByRun.set(run, (activeByRun.get(run) ?? 1) - 1);
+          return id;
+        },
+        { name: "work", description: "work", schema: z.object({ run: z.string(), id: z.number() }) },
+      );
+      const graph = compileGraphSpec(
+        spec({
+          id: "conc",
+          name: "Conc",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "n",
+              do: { type: "tool", tool: "mcp:t:work", args: { run: "{{input.run}}", id: "{{n}}" } },
+              concurrency: 2,
+              output: "out",
+            },
+          ],
+          edges: [{ from: "start", to: "each" }, { from: "each", to: "end" }],
+        }),
+        {
+          checkpointer: new MemorySaver(),
+          agentFor: async () => { throw new Error("unused"); },
+          modelFor: async () => new EchoModel({}),
+          decisionModelFor: async () => { throw new Error("unused"); },
+          tool: (ref) => (ref === "mcp:t:work" ? work : undefined),
+        },
+      );
+      await Promise.all([
+        drain(graph, "run-a", { graphInput: { run: "a", items: [1, 2, 3, 4, 5, 6] } }),
+        drain(graph, "run-b", { graphInput: { run: "b", items: [1, 2, 3, 4, 5, 6] } }),
+      ]);
+      expect(peakByRun.get("a")).toBeLessThanOrEqual(2);
+      expect(peakByRun.get("b")).toBeLessThanOrEqual(2);
+    });
+
+    it("supports onError fail/collect, retries only failed items on continue, and resets across loop passes", async () => {
+      let failOnce = true;
+      const calls: string[] = [];
+      const flaky = tool(
+        async ({ id }: { id: string }) => {
+          calls.push(id);
+          if (id === "b" && failOnce) {
+            failOnce = false;
+            throw new Error("boom on b");
+          }
+          return `ok:${id}`;
+        },
+        { name: "flaky", description: "flaky", schema: z.object({ id: z.string() }) },
+      );
+      const deps: GraphRuntimeDeps = {
+        checkpointer: new MemorySaver(),
+        agentFor: async () => { throw new Error("unused"); },
+        modelFor: async () => new EchoModel({}),
+        decisionModelFor: async () => { throw new Error("unused"); },
+        tool: (ref) => (ref === "mcp:t:flaky" ? flaky : undefined),
+      };
+      const failGraph = compileGraphSpec(
+        spec({
+          id: "fail-retry",
+          name: "Fail retry",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "id",
+              do: { type: "tool", tool: "mcp:t:flaky", args: { id: "{{id}}" } },
+              output: "out",
+            },
+          ],
+          edges: [{ from: "start", to: "each" }, { from: "each", to: "end" }],
+        }),
+        deps,
+      );
+      await expect(drain(failGraph, "retry-1", { graphInput: { items: ["a", "b", "c"] } }))
+        .rejects.toThrow("boom on b");
+      const callsBeforeContinue = [...calls];
+      expect(callsBeforeContinue.sort()).toEqual(["a", "b", "c"]);
+      calls.length = 0;
+      await drain(failGraph, "retry-1", { graphInput: { items: ["a", "b", "c"] }, continueFromCheckpoint: true });
+      // Only the failed item ran again.
+      expect(calls).toEqual(["b"]);
+      expect((await failGraph.getState("retry-1")).values.out).toEqual([
+        { item: "a", value: "ok:a" },
+        { item: "b", value: "ok:b" },
+        { item: "c", value: "ok:c" },
+      ]);
+
+      // onError: collect records errors and carries on.
+      failOnce = true;
+      const collectGraph = compileGraphSpec(
+        spec({
+          id: "collect",
+          name: "Collect",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "id",
+              do: { type: "tool", tool: "mcp:t:flaky", args: { id: "{{id}}" } },
+              onError: "collect",
+              output: "out",
+            },
+          ],
+          edges: [{ from: "start", to: "each" }, { from: "each", to: "end" }],
+        }),
+        deps,
+      );
+      await drain(collectGraph, "collect-1", { graphInput: { items: ["a", "b", "c"] } });
+      expect((await collectGraph.getState("collect-1")).values.out).toEqual([
+        { item: "a", value: "ok:a" },
+        { item: "b", error: "boom on b" },
+        { item: "c", value: "ok:c" },
+      ]);
+
+      // Foreach inside a loop starts each pass with empty results.
+      let batch = 0;
+      const nextBatch = tool(
+        async () => JSON.stringify(batch++ === 0 ? ["x", "y", "z"] : ["only"]),
+        { name: "nextBatch", description: "next", schema: z.object({}) },
+      );
+      const loopGraph = compileGraphSpec(
+        spec({
+          id: "loop-foreach",
+          name: "Loop foreach",
+          nodes: [
+            { id: "load", type: "tool", tool: "mcp:t:next", output: "items" },
+            {
+              id: "each",
+              type: "foreach",
+              items: "items",
+              as: "id",
+              do: { type: "transform", set: { upper: "{{id}}" } },
+              output: "out",
+            },
+            {
+              id: "more",
+              type: "branch",
+              cases: [{ when: { path: "items", op: "contains", value: "x" }, to: "load" }],
+              default: "end",
+            },
+          ],
+          edges: [
+            { from: "start", to: "load" },
+            { from: "load", to: "each" },
+            { from: "each", to: "more" },
+          ],
+        }),
+        { ...deps, tool: (ref) => (ref === "mcp:t:next" ? nextBatch : undefined) },
+      );
+      await drain(loopGraph, "loop-fe", { graphInput: {} });
+      expect((await loopGraph.getState("loop-fe")).values.out).toEqual([{ item: "only", value: { upper: "only" } }]);
+    });
+  });
+
+  describe("triage pipeline: foreach + decide + partition + human.choiceLabel + builtin:create_todo + join", () => {
+    it("runs the full email triage workflow end to end", async () => {
+      const createdTodos: Todo[] = [];
+      let nextTodoId = 1;
+      const todos: TodoAccess = {
+        get: (id) => createdTodos.find((t) => t.id === id),
+        list: () => createdTodos,
+        create: (input) => {
+          const todo: Todo = {
+            id: `todo-${nextTodoId++}`,
+            title: input.title,
+            notes: input.notes ?? "",
+            importance: input.importance ?? "normal",
+            completed: false,
+            steps: (input.steps ?? []).map((s, i) => ({ id: `s${i}`, title: s.title, completed: false })),
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            history: [],
+            workThreads: [],
+            unread: false,
+            ...(input.originThreadId ? { originThreadId: input.originThreadId } : {}),
+          };
+          createdTodos.push(todo);
+          return todo;
+        },
+        update: () => undefined,
+        assign: async () => undefined,
+      };
+      const builtinTodos = graphTodoTools(todos);
+      expect(Object.keys(builtinTodos).sort()).toEqual([
+        "builtin:create_todo",
+        "builtin:list_todos",
+        "builtin:update_todo",
+      ]);
+
+      const listUnread = tool(
+        async () => JSON.stringify([
+          { id: "e1", threadId: "t1", subject: "Prod outage" },
+          { id: "e2", threadId: "t2", subject: "Budget review" },
+          { id: "e3", threadId: "t3", subject: "Newsletter" },
+        ]),
+        { name: "mail__list", description: "list", schema: z.object({}) },
+      );
+      const getThread = tool(
+        async ({ id }: { id: string }) => JSON.stringify({ body: `Full thread ${id}` }),
+        { name: "mail__get_thread", description: "get", schema: z.object({ id: z.string() }) },
+      );
+      const scores: Record<string, number> = { "Prod outage": 0.95, "Budget review": 0.55, Newsletter: 0.1 };
+      const judgedStates: unknown[] = [];
+
+      const pipeline = spec({
+        id: "triage-emails",
+        name: "Triage Emails",
+        output: "summary",
+        nodes: [
+          { id: "fetch", type: "tool", tool: "mcp:mail:list", output: "emails" },
+          {
+            id: "read_threads",
+            type: "foreach",
+            items: "emails",
+            as: "email",
+            do: { type: "tool", tool: "mcp:mail:get_thread", args: { id: "{{email.threadId}}" } },
+            attach: "thread",
+            output: "threads",
+          },
+          {
+            id: "score_each",
+            type: "foreach",
+            items: "threads",
+            as: "email",
+            do: {
+              type: "decide",
+              model: "local:lev",
+              questions: { importance: { type: "score", instructions: "How important?", criteria: ["low", "high"] } },
+            },
+            attach: "triage",
+            output: "scored",
+          },
+          {
+            id: "bucket",
+            type: "partition",
+            items: "scored",
+            as: "e",
+            buckets: [
+              { name: "high", when: { path: "e.triage.importance.score", op: "gte", value: 0.8 } },
+              {
+                name: "borderline",
+                when: [
+                  { path: "e.triage.importance.score", op: "gte", value: 0.4 },
+                  { path: "e.triage.importance.score", op: "lt", value: 0.8 },
+                ],
+              },
+            ],
+            default: "low",
+            output: "buckets",
+          },
+          {
+            id: "auto_todos",
+            type: "foreach",
+            items: "buckets.high",
+            as: "email",
+            do: {
+              type: "tool",
+              tool: "builtin:create_todo",
+              args: { title: "{{email.subject}}", notes: "{{email.thread.body}}", importance: "high" },
+            },
+            output: "autoTodos",
+          },
+          {
+            id: "confirm",
+            type: "human",
+            prompt: "Confirm borderline TODOs",
+            choices: "buckets.borderline",
+            choiceLabel: "{{subject}} ({{triage.importance.score}})",
+            multiple: true,
+            output: "confirmed",
+          },
+          {
+            id: "confirmed_todos",
+            type: "foreach",
+            items: "confirmed.picked",
+            as: "email",
+            do: {
+              type: "tool",
+              tool: "builtin:create_todo",
+              args: { title: "{{email.subject}}", notes: "{{email.thread.body}}" },
+            },
+            output: "confirmedTodos",
+          },
+          { id: "done", type: "join" },
+          { id: "summarize", type: "llm", prompt: "Auto={{autoTodos}} Confirmed={{confirmedTodos}}", output: "summary" },
+        ],
+        edges: [
+          { from: "start", to: "fetch" },
+          { from: "fetch", to: "read_threads" },
+          { from: "read_threads", to: "score_each" },
+          { from: "score_each", to: "bucket" },
+          { from: "bucket", to: "auto_todos" },
+          { from: "bucket", to: "confirm" },
+          { from: "auto_todos", to: "done" },
+          { from: "confirm", to: "confirmed_todos" },
+          { from: "confirmed_todos", to: "done" },
+          { from: "done", to: "summarize" },
+          { from: "summarize", to: "end" },
+        ],
+      });
+
+      const graph = compileGraphSpec(pipeline, {
+        checkpointer: new MemorySaver(),
+        agentFor: async () => { throw new Error("unused"); },
+        modelFor: async () => new EchoModel({}),
+        decisionModelFor: async () => ({
+          model: "lev",
+          decide: async (request) => {
+            judgedStates.push(request.state);
+            const subject = (request.state as { subject?: string }).subject ?? "";
+            return {
+              model: "lev",
+              answers: {
+                importance: {
+                  type: "score",
+                  score: scores[subject] ?? 0,
+                  legend: { "0": "low", "1": "high" },
+                  probabilities: { "0": 0.1, "1": 0.9 },
+                  confidence: 0.9,
+                },
+              },
+            };
+          },
+        }),
+        tool: (ref) =>
+          ref === "mcp:mail:list"
+            ? listUnread
+            : ref === "mcp:mail:get_thread"
+              ? getThread
+              : builtinTodos[ref as keyof typeof builtinTodos],
+      });
+
+      const paused: StreamRunChunk[] = [];
+      for await (const ev of graph.streamRun({ graphInput: {} }, { threadId: "triage-run" })) paused.push(ev);
+      // Decide inside foreach with omitted `state` judged each item individually, not the full graph state.
+      expect(judgedStates).toHaveLength(3);
+      expect(judgedStates.every((s) => typeof (s as { subject?: unknown }).subject === "string")).toBe(true);
+      // `auto_todos` dispatch and `confirm` share the same superstep, so `confirm` pauses before `auto_todos.item` runs.
+      const [ask] = requestedInputs(paused);
+      expect(ask?.payload).toEqual({
+        type: "graph.human",
+        nodeId: "confirm",
+        prompt: "Confirm borderline TODOs",
+        choices: ["Budget review (0.55)"],
+        multiple: true,
+      });
+
+      for await (const _ of graph.streamRun(
+        { command: { interruptId: ask!.interrupt_id, response: { picked: [0] } } },
+        { threadId: "triage-run" },
+      )) { /* drain */ }
+
+      expect(createdTodos.map((t) => t.title).sort()).toEqual(["Budget review", "Prod outage"]);
+      const finalState = await graph.getState("triage-run");
+      expect(finalState.next).toEqual([]);
+      expect(finalState.values.summary).toContain("Prod outage");
+      expect(finalState.values.summary).toContain("Budget review");
     });
   });
 });
