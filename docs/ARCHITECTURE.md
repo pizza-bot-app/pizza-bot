@@ -715,6 +715,11 @@ state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes or
   (such as a parallel `foreach`) to complete before a `human` step pauses,
   while downstream `join`s hold until the `human` step is answered—without
   hanging on skipped branches or loops.
+  Two shapes fall outside this. A `human` node never asks while a parallel loop
+  is still running, so a loop that polls for its answer ends the run at
+  `GRAPH_RECURSION_LIMIT`. The merge check ignores a loop's back edges, so
+  parallel paths that meet only at the loop's first node are accepted but run it
+  once per path; put a `join` in front of that node.
 - **Iteration and partitioning.** A `foreach` node runs one `tool`, `llm`, `agent`,
   `decide`, or `transform` body (`do`) per item in an `items` list via LangGraph
   `Send` (dispatch → `<id>.item` → `<id>.collect`), keeping results in item order
