@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CircleStop, Loader2 } from "lucide-react";
-import type { GraphSpec } from "@pizza-bot/core";
+import type { GraphNodeSpec, GraphSpec } from "@pizza-bot/core";
 import {
   agentNodeNamespace,
   graphLayout,
@@ -8,7 +8,9 @@ import {
   isQuestionAction,
   parseInterruptActions,
   questionText,
+  resolveForeachItemLabel,
   traversedEdges,
+  type GraphForeachItemRun,
   type GraphNodeRun,
   type GraphRequest,
 } from "@/projection";
@@ -76,16 +78,36 @@ export function GraphRunPane({
   const layout = useMemo(() => (spec ? graphLayout(spec, "down") : null), [spec]);
   const finished = phase === "finished";
   const traversed = useMemo(
-    () => (layout ? traversedEdges(run.frames, layout.edges, finished) : new Set<string>()),
-    [layout, run.frames, finished],
+    () => (layout ? traversedEdges(run.frames, layout.edges, finished, spec) : new Set<string>()),
+    [layout, run.frames, finished, spec],
   );
-  const requests = useMemo(() => graphRequests(run.interrupts, run.runs), [run.interrupts, run.runs]);
+  const requests = useMemo(
+    () => graphRequests(run.interrupts, run.runs, spec, run.values),
+    [run.interrupts, run.runs, spec, run.values],
+  );
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [autoSelectedPause, setAutoSelectedPause] = useState(false);
   const pausedNode = requests[0]?.nodeId;
   useEffect(() => {
-    if (pausedNode) setSelectedId(pausedNode);
+    if (pausedNode) {
+      setSelectedId(pausedNode);
+      setAutoSelectedPause(true);
+    }
   }, [pausedNode]);
+  useEffect(() => {
+    // Once a run with a declared output finishes, reveal the final result instead of
+    // leaving the previously auto-selected pause step pinned in the side panel.
+    if (finished && spec?.output && autoSelectedPause) {
+      setSelectedId(null);
+      setAutoSelectedPause(false);
+    }
+  }, [finished, spec?.output, autoSelectedPause]);
+
+  const handleSelectNode = (nodeId: string) => {
+    setSelectedId(nodeId);
+    setAutoSelectedPause(false);
+  };
 
   const selectedNode = spec?.nodes.find((node) => node.id === selectedId);
   const selectedRun = selectedId ? run.runs[selectedId] : undefined;
@@ -124,7 +146,7 @@ export function GraphRunPane({
               traversed={traversed}
               finished={finished}
               selectedId={selectedId}
-              onSelect={setSelectedId}
+              onSelect={handleSelectNode}
             />
           ) : (
             <div className="graph-canvas graph-canvas-loading">
@@ -144,14 +166,25 @@ export function GraphRunPane({
             {selectedNode ? (
               <NodeDetail
                 threadId={threadId}
-                label={selectedNode.label ?? selectedNode.id}
-                type={selectedNode.type}
+                node={selectedNode}
+                spec={spec!}
+                values={run.values}
                 run={selectedRun}
                 output={"output" in selectedNode ? run.values[selectedNode.output] : undefined}
               />
             ) : (
               requests.length === 0 && (
-                <p className="graph-run-hint">Select a step to see its input and result.</p>
+                finished && spec?.output && run.values[spec.output] !== undefined ? (
+                  <section className="graph-node-detail">
+                    <div className="graph-node-detail-head">
+                      <span className="graph-node-detail-title">Result</span>
+                      <span className="graph-node-detail-type"><code>{spec.output}</code></span>
+                    </div>
+                    <Field label="Output" value={run.values[spec.output]} />
+                  </section>
+                ) : (
+                  <p className="graph-run-hint">Select a step to see its input and result.</p>
+                )
               )
             )}
           </aside>
@@ -327,10 +360,11 @@ export function RequestCard({
   const interrupt = { id: request.interruptId, value: request.value };
   const approvals = actions.filter((action) => !isQuestionAction(action));
   const answered = actions.every((action, index) => !isQuestionAction(action) || answers[index]?.trim());
+  const approvalOwner = `${nodeLabel ?? "An agent"}${request.itemLabel ? ` · ${request.itemLabel}` : ""}`;
   return (
     <div className="graph-request">
       <div className="graph-request-head">
-        {nodeLabel ?? "An agent"} {approvals.length > 0 ? "asks to run" : "needs your answer"}
+        {approvalOwner} {approvals.length > 0 ? "asks to run" : "needs your answer"}
       </div>
       {actions.map((action, index) =>
         isQuestionAction(action) ? (
@@ -395,39 +429,167 @@ export function RequestCard({
 
 function NodeDetail({
   threadId,
-  label,
-  type,
+  node,
+  spec,
+  values,
   run,
   output,
 }: {
   threadId: string;
-  label: string;
-  type: keyof typeof GRAPH_NODE_TYPE_LABEL;
+  node: GraphNodeSpec;
+  spec: GraphSpec;
+  values: Record<string, unknown>;
   run: GraphNodeRun | undefined;
   output: unknown;
 }) {
+  const label = node.label ?? node.id;
+  const cleanedResult = stripInternalKeys(run?.result);
   return (
     <section className="graph-node-detail">
       <div className="graph-node-detail-head">
         <span className="graph-node-detail-title">{label}</span>
-        <span className="graph-node-detail-type">{GRAPH_NODE_TYPE_LABEL[type]}</span>
+        <span className="graph-node-detail-type">{GRAPH_NODE_TYPE_LABEL[node.type]}</span>
         <span className={`graph-node-detail-status status-${run?.status ?? "idle"}`}>
           {GRAPH_STATUS_LABEL[run?.status ?? "idle"]}
           {run && run.runs > 1 ? ` · ran ${run.runs}×` : ""}
         </span>
       </div>
       {run?.error && <pre className="graph-node-detail-io error">{run.error}</pre>}
-      {type === "agent" && run ? (
+      {node.type === "agent" && run ? (
         <AgentNodeTranscript threadId={threadId} run={run} output={output} />
+      ) : node.type === "foreach" && run ? (
+        <ForeachNodeDetail
+          threadId={threadId}
+          node={node}
+          spec={spec}
+          values={values}
+          run={run}
+          output={output}
+        />
       ) : (
         <>
-          {hasContent(run?.result) && <Field label="Result" value={run!.result} />}
-          {run?.result === undefined && output !== undefined && <Field label="Output" value={output} />}
+          {hasContent(cleanedResult) && <Field label="Result" value={cleanedResult} />}
+          {!hasContent(cleanedResult) && output !== undefined && <Field label="Output" value={output} />}
         </>
       )}
       {run?.input !== undefined && <InputField value={run.input} />}
     </section>
   );
+}
+
+export function ForeachNodeDetail({
+  threadId,
+  node,
+  spec,
+  values,
+  run,
+  output,
+}: {
+  threadId: string;
+  node: Extract<GraphNodeSpec, { type: "foreach" }>;
+  spec: GraphSpec;
+  values: Record<string, unknown>;
+  run: GraphNodeRun;
+  output: unknown;
+}) {
+  const items = run.items ?? [];
+  const progress = run.progress;
+  // Only fall back to the node's output list once the current pass has been collected;
+  // in a loop, `values[node.output]` still holds the previous pass's results until then.
+  const outputList = run.status === "done" && Array.isArray(output) ? output : undefined;
+  const summaryParts: string[] = [];
+  if (progress) {
+    summaryParts.push(`${progress.done + progress.failed}/${progress.total} done`);
+    if (progress.failed > 0) summaryParts.push(`${progress.failed} failed`);
+    if (progress.paused > 0) summaryParts.push(`${progress.paused} waiting`);
+  }
+  return (
+    <div className="graph-foreach-detail">
+      {summaryParts.length > 0 && <div className="graph-foreach-summary">{summaryParts.join(" · ")}</div>}
+      {items.length > 0 ? (
+        <div className="graph-foreach-items">
+          {items.map((item, pos) => (
+            <ForeachItemRow
+              key={item.taskId}
+              threadId={threadId}
+              node={node}
+              spec={spec}
+              values={values}
+              item={item}
+              position={pos}
+              entry={item.index !== undefined && outputList ? outputList[item.index] : undefined}
+            />
+          ))}
+        </div>
+      ) : (
+        outputList !== undefined && <Field label="Output" value={outputList} />
+      )}
+    </div>
+  );
+}
+
+function ForeachItemRow({
+  threadId,
+  node,
+  spec,
+  values,
+  item,
+  position,
+  entry,
+}: {
+  threadId: string;
+  node: Extract<GraphNodeSpec, { type: "foreach" }>;
+  spec: GraphSpec;
+  values: Record<string, unknown>;
+  item: GraphForeachItemRun;
+  position: number;
+  entry: unknown;
+}) {
+  const itemLabel =
+    resolveForeachItemLabel(node.id, item.index ?? position, item.input, spec, values) ??
+    `Item #${(item.index ?? position) + 1}`;
+  const displayStatus = item.collectedError ? "error" : item.status;
+  const statusText = item.collectedError ? "Failed (collected)" : GRAPH_STATUS_LABEL[item.status];
+  const itemEntry = extractForeachEntry(node.id, item.result) ?? entry;
+  const [expanded, setExpanded] = useState(() => item.status === "paused" || displayStatus === "error");
+  useEffect(() => {
+    if (item.status === "paused" || displayStatus === "error") setExpanded(true);
+  }, [item.status, displayStatus]);
+  return (
+    <details
+      className="graph-node-field graph-foreach-item"
+      open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary className="graph-foreach-item-head">
+        <span className="graph-foreach-item-label">{itemLabel}</span>
+        <span className={`graph-node-detail-status status-${displayStatus}`}>{statusText}</span>
+      </summary>
+      {(item.error ?? item.collectedError) && (
+        <pre className="graph-node-detail-io error">{item.error ?? item.collectedError}</pre>
+      )}
+      {node.do.type === "agent" ? (
+        expanded && (
+          <AgentNodeTranscript
+            threadId={threadId}
+            run={{ nodeId: node.id, nodeName: item.nodeName, taskId: item.taskId, status: item.status }}
+            output={itemEntry}
+          />
+        )
+      ) : (
+        itemEntry !== undefined && <Field label="Result" value={itemEntry} />
+      )}
+    </details>
+  );
+}
+
+function extractForeachEntry(nodeId: string, result: unknown): unknown {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
+  const channel = (result as Record<string, unknown>)[`_foreach_${nodeId}`];
+  if (channel && typeof channel === "object" && !Array.isArray(channel) && "entry" in channel) {
+    return (channel as { entry?: unknown }).entry;
+  }
+  return undefined;
 }
 
 function AgentNodeTranscript({
@@ -436,7 +598,7 @@ function AgentNodeTranscript({
   output,
 }: {
   threadId: string;
-  run: GraphNodeRun;
+  run: Pick<GraphNodeRun, "nodeId" | "taskId" | "status"> & { nodeName?: string };
   output: unknown;
 }) {
   const namespace = useMemo(() => agentNodeNamespace(run), [run]);
@@ -471,12 +633,18 @@ export function markdownText(value: unknown): string | undefined {
   return entries.length === 1 && typeof entries[0] === "string" ? entries[0] : undefined;
 }
 
+function stripInternalKeys(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const kept = Object.entries(value).filter(([k]) => !k.startsWith("_"));
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
+
 /** A node's input state, one row per key; prose reads as markdown, everything else as compact JSON. */
 export function InputField({ value }: { value: unknown }) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return <Field label="Input" value={value} collapsed />;
   }
-  const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+  const entries = Object.entries(value).filter(([k, v]) => !k.startsWith("_") && v !== undefined);
   return (
     <details className="graph-node-field">
       <summary>Input</summary>

@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { GRAPH_ID_PATTERN, parseGraphSpec, type GraphSpec } from "@pizza-bot/core";
+import { GRAPH_ID_PATTERN, migrateParallelMerges, parseGraphSpec, type GraphSpec } from "@pizza-bot/core";
 
 export interface GraphListing {
   graphs: GraphSpec[];
@@ -74,6 +74,38 @@ export class GraphRegistry {
     if (!(await this.files()).includes(file)) return false;
     await this.serialized(id, () => rm(join(this.dir, file), { force: true }));
     return true;
+  }
+
+  /** Inserts `join` nodes into saved specs whose parallel paths meet without one. */
+  async migrateParallelMerges(log: (msg: string) => void = () => {}): Promise<string[]> {
+    const migratedIds: string[] = [];
+    for (const file of await this.files()) {
+      const expectedId = file.slice(0, -".json".length);
+      if (!GRAPH_ID_PATTERN.test(expectedId)) continue;
+      let text: string;
+      try {
+        text = (await readFile(join(this.dir, file), "utf8")).replace(/^\uFEFF/, "");
+      } catch {
+        continue;
+      }
+      let raw: unknown;
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      if (parseGraphSpec(raw).ok) continue;
+      const migrated = migrateParallelMerges(raw);
+      if (!migrated || migrated.insertedJoins.length === 0 || migrated.spec.id !== expectedId) continue;
+      try {
+        await this.put(migrated.spec);
+        migratedIds.push(expectedId);
+        log(`migrated graph "${expectedId}": inserted ${migrated.insertedJoins.join(", ")}`);
+      } catch (err) {
+        log(`could not migrate graph "${expectedId}": ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return migratedIds;
   }
 
   // Two renames onto one file collide with EPERM on Windows far more often than a

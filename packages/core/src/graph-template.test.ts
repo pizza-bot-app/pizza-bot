@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateCondition, renderTemplate, renderValue } from "./graph-template.js";
+import { collectTemplateRoots, evaluateCondition, evaluateWhen, renderTemplate, renderValue } from "./graph-template.js";
 
 const state = { input: { body: { n: 3, tags: ["a", "b"], who: "Ada" } }, summary: "ok" };
 
@@ -61,5 +61,36 @@ describe("evaluateCondition", () => {
     ).toBe(true);
     expect(evaluateCondition({ path: "reply", op: "eq", value: { ...reordered, extra: 1 } }, nested)).toBe(false);
     expect(evaluateCondition({ path: "list", op: "eq", value: [2, 1] }, { list: [1, 2] })).toBe(false);
+  });
+
+  it("evaluates single and compound AND when conditions", () => {
+    expect(evaluateWhen({ path: "input.body.n", op: "gte", value: 3 }, state)).toBe(true);
+    expect(
+      evaluateWhen(
+        [
+          { path: "input.body.n", op: "gte", value: 2 },
+          { path: "input.body.n", op: "lt", value: 5 },
+        ],
+        state,
+      ),
+    ).toBe(true);
+    expect(
+      evaluateWhen(
+        [
+          { path: "input.body.n", op: "gte", value: 2 },
+          { path: "input.body.n", op: "lt", value: 3 },
+        ],
+        state,
+      ),
+    ).toBe(false);
+  });
+
+  it("collects root keys from nested templates", () => {
+    expect(
+      [...collectTemplateRoots({
+        prompt: "Hi {{email.subject}} from {{ input.owner }}",
+        nested: ["{{config.limit}}", "{{  }}", 42],
+      })].sort(),
+    ).toEqual(["config", "email", "input"]);
   });
 });

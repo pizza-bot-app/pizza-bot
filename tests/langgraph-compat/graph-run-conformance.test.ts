@@ -148,7 +148,7 @@ describe("compiled GraphSpec run stream (offline)", () => {
     expect(state.next).toEqual([]);
   });
 
-  it("resumes only the approval it names while a parallel human step waits", async () => {
+  it("defers a parallel human step until a sibling agent finishes and resumes only named interrupts", async () => {
     const checkpointer = new MemorySaver();
     const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
       model: new ScriptedModel([
@@ -191,9 +191,10 @@ describe("compiled GraphSpec run stream (offline)", () => {
     for await (const _ of graph.streamRun({ graphInput: {} }, { threadId })) {
       // drain
     }
-    const interrupts = (await graph.getState(threadId)).tasks.flatMap((task) => task.interrupts ?? []);
-    const approval = interrupts.find((it) => (it.value as { type?: string }).type !== "graph.human");
-    expect(interrupts).toHaveLength(2);
+    // `ask` is deferred so sibling work runs (or pauses) first.
+    const firstInterrupts = (await graph.getState(threadId)).tasks.flatMap((task) => task.interrupts ?? []);
+    const approval = firstInterrupts.find((it) => (it.value as { type?: string }).type !== "graph.human");
+    expect(firstInterrupts).toHaveLength(1);
     expect(approval).toBeDefined();
 
     for await (const _ of graph.streamRun(
@@ -222,6 +223,51 @@ describe("compiled GraphSpec run stream (offline)", () => {
       interruptIds: [approval!.id],
       pendingIds: pending.map((it) => it.id),
     });
+
+    // Two parallel human steps pause together and resume independently by interrupt id.
+    const parsedHumans = parseGraphSpec({
+      id: "two-humans",
+      name: "Two Humans",
+      nodes: [
+        { id: "ask1", type: "human", prompt: "First?", output: "a1" },
+        { id: "ask2", type: "human", prompt: "Second?", output: "a2" },
+      ],
+      edges: [
+        { from: "start", to: "ask1" },
+        { from: "start", to: "ask2" },
+        { from: "ask1", to: "end" },
+        { from: "ask2", to: "end" },
+      ],
+    });
+    if (!parsedHumans.ok) throw new Error(parsedHumans.errors.join("; "));
+    const twoHumans = compileGraphSpec(parsedHumans.spec, {
+      checkpointer: new MemorySaver(),
+      agentFor: async () => { throw new Error("unused"); },
+      modelFor: async () => { throw new Error("unused"); },
+      decisionModelFor: async () => { throw new Error("unused"); },
+      tool: () => undefined,
+    });
+    const humansThread = `graph_two_humans_${Math.random().toString(36).slice(2)}`;
+    for await (const _ of twoHumans.streamRun({ graphInput: {} }, { threadId: humansThread })) {
+      // drain
+    }
+    const humanInterrupts = (await twoHumans.getState(humansThread)).tasks.flatMap((task) => task.interrupts ?? []);
+    expect(humanInterrupts).toHaveLength(2);
+    const first = humanInterrupts.find((it) => (it.value as { nodeId?: string }).nodeId === "ask1");
+    const second = humanInterrupts.find((it) => (it.value as { nodeId?: string }).nodeId === "ask2");
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+
+    for await (const _ of twoHumans.streamRun(
+      { command: { interruptId: first!.id, response: "yes-1" } },
+      { threadId: humansThread },
+    )) {
+      // drain
+    }
+    const afterFirst = await twoHumans.getState(humansThread);
+    expect(afterFirst.values).toMatchObject({ a1: "yes-1" });
+    expect((afterFirst.values as { a2?: unknown }).a2).toBeUndefined();
+    expect(afterFirst.next).toEqual(["ask2"]);
   });
 
   it("lets an agent node make more tool calls than the outer graph's recursion limit", async () => {
@@ -255,5 +301,122 @@ describe("compiled GraphSpec run stream (offline)", () => {
     const state = await graph.getState(threadId);
     expect(state.values).toMatchObject({ reply: "Looked around." });
     expect(state.next).toEqual([]);
+  });
+
+  it("pins foreach Send task paths, parallel agent approvals, partial-resume __interrupt__, and join deferral", async () => {
+    const checkpointer = new MemorySaver();
+    const makeAgent = () =>
+      createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+        model: new ScriptedModel([
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "task-1", name: "task", args: { description: "send", subagent_type: "specialist" }, type: "tool_call" }],
+          }),
+          new AIMessage({ content: "", tool_calls: [{ id: "send-1", name: "mailer__send", args: {}, type: "tool_call" }] }),
+          new AIMessage({ content: "Sent." }),
+          new AIMessage({ content: "Done." }),
+        ]),
+        tools: { "mcp:mailer:send": tool(() => "sent", { name: "mailer__send", description: "send", schema: z.object({}) }) },
+        catalog: { mailer: ["send"] },
+        agents,
+        checkpointer,
+      });
+    // One agent instance per item prompt, so a resumed item continues its scripted model
+    // rather than resetting to turn 0 (a real cached LangGraphAgent reuses its live model).
+    const agentsByPrompt = new Map<string, ReturnType<typeof makeAgent>>();
+    const parsed = parseGraphSpec({
+      id: "foreach-hitl",
+      name: "Foreach HITL",
+      nodes: [
+        {
+          id: "send_each",
+          type: "foreach",
+          items: "input.items",
+          as: "item",
+          do: { type: "agent", prompt: "Send {{item.subject}}" },
+          attach: "reply",
+          output: "sent",
+        },
+        { id: "side", type: "transform", set: { noted: true } },
+        { id: "done", type: "join" },
+        { id: "wrap", type: "transform", set: { final: "{{sent}}" } },
+      ],
+      edges: [
+        { from: "start", to: "send_each" },
+        { from: "start", to: "side" },
+        { from: "send_each", to: "done" },
+        { from: "side", to: "done" },
+        { from: "done", to: "wrap" },
+        { from: "wrap", to: "end" },
+      ],
+    });
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "));
+    const graph = compileGraphSpec(parsed.spec, {
+      checkpointer,
+      agentFor: async () => ({
+        runAsNode: async (prompt, config) => {
+          let built = agentsByPrompt.get(prompt);
+          if (!built) {
+            built = makeAgent();
+            agentsByPrompt.set(prompt, built);
+          }
+          return (await built).runAsNode(prompt, config);
+        },
+      }),
+      modelFor: async () => { throw new Error("unused"); },
+      decisionModelFor: async () => { throw new Error("unused"); },
+      tool: () => undefined,
+    });
+    const threadId = `graph_foreach_hitl_${Math.random().toString(36).slice(2)}`;
+
+    const paused: StreamRunChunk[] = [];
+    for await (const chunk of graph.streamRun(
+      { graphInput: { items: [{ subject: "Alpha" }, { subject: "Beta" }] } },
+      { threadId },
+    )) paused.push(chunk);
+
+    const state1 = await graph.getState(threadId);
+    const itemTasks = (state1.tasks ?? []).filter((t) => t.name === "send_each.item");
+    expect(itemTasks).toHaveLength(2);
+    // Pin LangGraph's Send task path shape so reload UI can recover the item index.
+    expect(itemTasks.map((t) => t.path)).toEqual([
+      ["__pregel_push", 0, false],
+      ["__pregel_push", 1, false],
+    ]);
+    const pending1 = itemTasks.flatMap((t) => t.interrupts);
+    expect(pending1).toHaveLength(2);
+
+    // Resuming only the first item must still emit a root __interrupt__ for the second item.
+    const partialResume: StreamRunChunk[] = [];
+    for await (const chunk of graph.streamRun(
+      { command: { interruptId: pending1[0]!.id, decisions: [{ decision: "approve" }] } },
+      { threadId },
+    )) partialResume.push(chunk);
+
+    const remainingRoot = rootInterrupts(partialResume);
+    expect(remainingRoot.map((it) => it.id)).toEqual([pending1[1]!.id]);
+    const state2 = await graph.getState(threadId);
+    expect(state2.interrupts?.map((it) => it.id)).toEqual([pending1[1]!.id]);
+
+    // Resuming the second item completes foreach, releases join once, and reaches wrap.
+    for await (const _ of graph.streamRun(
+      { command: { interruptId: pending1[1]!.id, decisions: [{ decision: "approve" }] } },
+      { threadId },
+    )) {
+      // drain
+    }
+    const finalState = await graph.getState(threadId);
+    expect(finalState.next).toEqual([]);
+    expect(finalState.values).toMatchObject({
+      noted: true,
+      sent: [
+        { subject: "Alpha", reply: "Done." },
+        { subject: "Beta", reply: "Done." },
+      ],
+      final: [
+        { subject: "Alpha", reply: "Done." },
+        { subject: "Beta", reply: "Done." },
+      ],
+    });
   });
 });

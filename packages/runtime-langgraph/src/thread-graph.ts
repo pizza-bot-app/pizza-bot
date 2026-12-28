@@ -158,10 +158,17 @@ export class UnknownInterruptError extends Error {
 }
 
 export class LangGraphThreadGraph implements AgentHandle {
-  constructor(protected readonly compiled: CompiledGraph) {}
+  constructor(
+    protected readonly compiled: CompiledGraph,
+    private readonly recursionLimit?: number,
+    private readonly initialGraphState?: Record<string, unknown>,
+  ) {}
 
   async *streamRun(input: RunInput, opts: RunOptions): AsyncIterable<StreamRunChunk> {
-    yield* streamRunChunks(this.compiled, await this.runInput(input, opts), opts);
+    yield* streamRunChunks(this.compiled, await this.runInput(input, opts), {
+      ...opts,
+      ...(this.recursionLimit !== undefined ? { recursionLimit: this.recursionLimit } : {}),
+    });
   }
 
   /** Validates a resume against the paused checkpoint, then maps the input for LangGraph. */
@@ -190,7 +197,12 @@ export class LangGraphThreadGraph implements AgentHandle {
       "graphInput" in input &&
       input.continueFromCheckpoint === true &&
       Boolean((await this.compiled.getState(config)).config?.configurable?.checkpoint_id);
-    return continuing ? null : toLangGraphInput(input, { keyDecisions: true });
+    if (continuing) return null;
+    const mapped = toLangGraphInput(input, { keyDecisions: true });
+    if ("graphInput" in input && this.initialGraphState && "input" in mapped) {
+      return { ...this.initialGraphState, ...mapped };
+    }
+    return mapped;
   }
 
   async getState(threadId: string, checkpointId?: string): Promise<ThreadState> {

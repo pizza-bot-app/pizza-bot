@@ -81,7 +81,21 @@ instead of an open-ended agent run. **New graph** can draft one from a
 description using the connected tools and agents; review the preview and the
 JSON spec before saving. Steps can transform state, branch on a condition, call
 a tool, call a model, run an agent, ask a decision model, or pause for a human
-answer. A graph runs from a routine, and each run is shown step by step.
+answer.
+
+Start a graph with **Run** on its page, or from a routine. **Run** shows a form
+first when the graph declares input fields. Each run is shown step by step, and
+the graph's declared output appears when it finishes.
+
+Graphs can also work through lists and run steps in parallel:
+
+- **For each** runs one step per item in a list and shows progress and results
+  per item. It can stop at the first failure or record failures and carry on.
+- **Partition** sorts a list into named buckets by condition, without a model.
+- **Join** waits for parallel paths to finish, then continues once. Parallel
+  paths that meet again need one.
+- A human step asks its question after other parallel work has finished.
+- A tool step can create, list, or update Todos, but not assign them to agents.
 
 A **Decision** step asks a decision model yes/no, choice, or score questions and
 returns typed answers. Decision models come from providers that serve them, such

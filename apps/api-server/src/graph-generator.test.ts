@@ -65,6 +65,14 @@ describe("buildGraphGeneratorPrompt", () => {
       .toContain("- llamacpp:lev (lev (llama.cpp))");
     expect(buildGraphGeneratorPrompt([], [])).toContain('do not use "decide" steps');
   });
+
+  it("warns against passing a lone placeholder to a string argument", () => {
+    expect(buildGraphGeneratorPrompt([], [])).toContain('never just\n  "{{mail.thread}}"');
+  });
+
+  it("says where a human step puts the picked items", () => {
+    expect(buildGraphGeneratorPrompt([], [])).toContain('reads "<output>.picked"');
+  });
 });
 
 describe("normalizeGraphDraft", () => {
@@ -103,6 +111,52 @@ describe("graphReferenceErrors", () => {
     expect(graphReferenceErrors(spec, { ...context, decisionModels: [{ id: "llamacpp:lev", displayName: "lev" }] }))
       .toEqual(['node "a" uses decision model "openrouter:typesafe/jev-1.14", which is not available']);
   });
+
+  it("checks tool, specialist, and decision model references inside foreach do", () => {
+    const spec = {
+      nodes: [
+        { id: "f1", type: "foreach", do: { type: "tool", tool: "mcp:bad:tool" } },
+        { id: "f2", type: "foreach", do: { type: "agent", agentId: "missing" } },
+        { id: "f3", type: "foreach", do: { type: "decide", model: "local:missing" } },
+        { id: "f4", type: "foreach", do: { type: "tool", tool: "mcp:news:search" } },
+      ],
+    };
+    expect(graphReferenceErrors(spec, { ...context, decisionModels: [{ id: "llamacpp:lev", displayName: "lev" }] }))
+      .toEqual([
+        'node "f1" uses tool "mcp:bad:tool", which is not in the available tools',
+        'node "f2" uses specialist "missing", which is not available',
+        'node "f3" uses decision model "local:missing", which is not available',
+      ]);
+  });
+
+  it("flags lists read from a whole pick instead of its picked items", () => {
+    const pick = { id: "ask", type: "human", prompt: "p", choices: "mails", output: "chosen" };
+    const spec = {
+      nodes: [
+        pick,
+        { id: "each", type: "foreach", items: "chosen", as: "m", do: {}, output: "a" },
+        { id: "split", type: "partition", items: "chosen", as: "m", buckets: [], output: "b" },
+        { id: "again", type: "human", prompt: "p", choices: "chosen", output: "c" },
+        { id: "ok", type: "foreach", items: "chosen.picked", as: "m", do: {}, output: "d" },
+      ],
+    };
+    const problem = (id: string, field: string) =>
+      `node "${id}" reads "${field}" from "chosen", which holds {"picked": [...]}; use "chosen.picked"`;
+    expect(graphReferenceErrors(spec, context)).toEqual([
+      problem("each", "items"),
+      problem("split", "items"),
+      problem("again", "choices"),
+    ]);
+  });
+
+  it("allows a pick's key as a list when another step also writes it", () => {
+    const nodes = [
+      { id: "ask", type: "human", prompt: "p", choices: "mails", output: "chosen" },
+      { id: "flat", type: "transform", set: { chosen: "{{chosen.picked}}" } },
+      { id: "each", type: "foreach", items: "chosen", as: "m", do: {}, output: "a" },
+    ];
+    expect(graphReferenceErrors({ nodes }, context)).toEqual([]);
+  });
 });
 
 describe("generateGraphDraft", () => {
@@ -130,6 +184,22 @@ describe("generateGraphDraft", () => {
     const { complete, calls } = scripted(JSON.stringify(wrongTool), JSON.stringify(valid));
     expect((await generateGraphDraft(complete, "news", context)).errors).toEqual([]);
     expect(calls[1]!.at(-1)!.content).toContain('uses tool "mcp:news:find"');
+  });
+
+  it("asks for a repair when a foreach reads a whole pick", async () => {
+    const draft = (items: string) => JSON.stringify({
+      id: "replies",
+      name: "Replies",
+      nodes: [
+        { id: "ask", type: "human", prompt: "Which?", choices: "input.mails", multiple: true, output: "chosen" },
+        { id: "reply", type: "foreach", items, as: "m", do: { type: "llm", prompt: "Reply to {{m}}" }, output: "replies" },
+      ],
+      edges: [{ from: "start", to: "ask" }, { from: "ask", to: "reply" }, { from: "reply", to: "end" }],
+    });
+    const { complete, calls } = scripted(draft("chosen"), draft("chosen.picked"));
+    expect((await generateGraphDraft(complete, "reply to mail", context)).errors).toEqual([]);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.at(-1)!.content).toContain('use "chosen.picked"');
   });
 
   it("gives up after two repairs and returns the last draft with its errors", async () => {

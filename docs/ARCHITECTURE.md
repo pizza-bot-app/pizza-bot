@@ -670,10 +670,11 @@ live one JSON file per graph under `<dataRoot>/graphs` (`graphsDir`), each with 
 `version` (`GRAPH_SPEC_VERSION`; an unversioned file reads as 1), or ship read-only in a
 plugin (§8), and are compiled by
 `compileGraphSpec` (`runtime-langgraph/src/graph-compiler.ts`) into a
-checkpointed `StateGraph`. Node types are `transform`, `branch`, `tool`, `llm`,
+checkpointed `StateGraph` with a superstep ceiling (`GRAPH_RECURSION_LIMIT = 100`).
+Node types are `transform`, `branch`, `join`, `foreach`, `partition`, `tool`, `llm`,
 `agent`, `decide`, and `human`. Their fields use `{{path}}` templates over graph
-state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes is
-deterministic.
+state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes or
+`foreach` bodies is deterministic.
 
 - **One graph per thread.** A graph run is a thread whose `graphId` is fixed at
   creation. `AgentHost.threadGraph` routes every state read and stream for that
@@ -688,11 +689,50 @@ deterministic.
   affects only new runs. A thread without a pinned spec falls back to the
   registry's current one. Compiled graphs are cached by spec contents in a small
   LRU, since paused runs keep several versions of a graph in use.
-- **Input.** The run starts from `input` state: `{ trigger, prompt?, body? }`
+- **Input and output.** The run starts from `input` state: `{ trigger, prompt?, body? }`
   for a trigger (a webhook body is delivered as JSON, not mined for a prompt), or
   the caller's object for `POST /graphs/:id/runs` (or
   `POST /plugins/:plugin/graphs/:id/runs`), which starts the run on a new thread
   through the `RunManager` with `configurable.graph_id` and subgraph output on.
+  An optional top-level `input` declares manual run fields (`string`, `number`,
+  `boolean`, `json` with `label`, `description`, `required`, and `default`):
+  manual run routes apply defaults and validate required/typed fields through
+  `prepareGraphInput`, triggers non-destructively merge defaults, and `GraphDetail`
+  offers a **Run** button (or input form when fields are declared). An optional
+  top-level `output` names the state key holding the graph's final result, shown
+  by default in `GraphRunPane` when a run finishes.
+- **Parallel joins.** Parallel paths from a fork that meet again must meet at a
+  `join` node (`parseGraphSpec` rejects unsynchronized parallel merges while
+  allowing loops and exclusive `branch` reconvergence; an idempotent startup
+  migration upgrades older saved files under `graphsDir` by inserting `join`
+  nodes, plugin graphs migrate in memory on load, and pinned specs on existing
+  runs keep working unchanged; a merge inside a loop with several entry nodes is
+  not migrated, because where its `join` belongs would depend on edge order). Each `join` (and an internal `<id>.gate` in
+  front of each `human` node, keeping the `human` node itself non-deferred so
+  pre-existing checkpoints keep their channel type) compiles to a deferred
+  LangGraph barrier with arrival tracking in `_join_arrivals` so chained
+  barriers hold until earlier ones finish—allowing sibling autonomous paths
+  (such as a parallel `foreach`) to complete before a `human` step pauses,
+  while downstream `join`s hold until the `human` step is answered—without
+  hanging on skipped branches or loops.
+  Two shapes fall outside this. A `human` node never asks while a parallel loop
+  is still running, so a loop that polls for its answer ends the run at
+  `GRAPH_RECURSION_LIMIT`. The merge check ignores a loop's back edges, so
+  parallel paths that meet only at the loop's first node are accepted but run it
+  once per path; put a `join` in front of that node.
+- **Iteration and partitioning.** A `foreach` node runs one `tool`, `llm`, `agent`,
+  `decide`, or `transform` body (`do`) per item in an `items` list via LangGraph
+  `Send` (dispatch → `<id>.item` → `<id>.collect`), keeping results in item order
+  in an index-keyed `_foreach_<id>` channel reset on each pass so loops start
+  clean. Only state keys referenced by `{{...}}` placeholders in `do` are
+  forwarded in each `Send` payload; a per-thread concurrency limiter enforces
+  `concurrency` (default 4) across shared cached graphs and releases its slot in
+  `finally` so paused items don't stall siblings. `attach` merges results onto
+  plain-object items (`{ ...item, [attach]: value }`) to avoid nested
+  `{ item, value }` chains, and `onError: "collect"` records item failures while
+  rethrowing `isGraphInterrupt` and any error once the run itself is aborted. A `partition` node splits a list
+  deterministically into ordered named buckets using the same single-or-AND
+  `when` condition list as `branch`, initializing every declared bucket to `[]`.
 - **The agent node** runs the assistant (or, with `agentId`, that agent definition as its
   root agent) inside the node with the node's config,
   so its checkpoints, stream chunks, and approval pauses nest under the
@@ -700,9 +740,10 @@ deterministic.
 - **The human node** calls `interrupt()` with a `GraphHumanRequest`. It resumes
   with a resume run whose `command.resume` maps the interrupt id to the
   response. With `choices` (a path to a list in state) the request carries the items'
-  labels and the response is `{ picked, note? }`: indexes into that list, at most
-  one unless `multiple`. The resume is refused before any run starts when the
-  indexes don't fit, and the node stores the picked items themselves.
+  labels (formatted with an optional `choiceLabel` template per item, else
+  `.label`/`.title`/JSON) and the response is `{ picked, note? }`: indexes into
+  that list, at most one unless `multiple`. The resume is refused before any run
+  starts when the indexes don't fit, and the node stores the picked items themselves.
 - **Structured output.** An `llm` node with a `schema` (a JSON Schema object)
   stores the parsed object instead of text, which is how a node produces the
   list a later `human` step picks from. The `empty` condition op matches an
@@ -710,44 +751,60 @@ deterministic.
   picked.
 - **The decide node** asks a decision model (named by `model`; there is no
   default) typed `noul`/`choice`/`score` questions about its rendered `state`
-  template, or the whole run state, and stores the answers keyed by question id.
-  A plain `branch` gates on them (`triage.urgent.noul gte 0.8`,
+  template—or, when omitted, the user state minus `_`-prefixed internal channels
+  (or the current item inside `foreach`)—and stores the answers keyed by question id.
+  A plain `branch` or `partition` gates on them (`triage.urgent.noul gte 0.8`,
   `triage.team.confidence`), so thresholds stay in the spec. Box questions are
   refused because graph state carries no images. The models come from the
   registry's decision catalog through `GraphRuntimeDeps.decisionModelFor`.
+- **Built-in Todo tools.** `GraphRuntimeDeps.tool` resolves connected MCP tools
+  plus `builtin:create_todo`, `builtin:list_todos`, and `builtin:update_todo`
+  (`graphTodoTools` in `runtime-langgraph/src/todo-tools.ts`). `assign_todo` is
+  withheld so workflows never assign Todos to agents without the user, and
+  `TodoService` treats a graph run thread as a non-conversational origin.
 - **Authoring.** The Graphs view edits a spec as JSON, checked by
   `parseGraphSpec` as you type, beside a live preview. `POST /graphs/generate`
-  drafts one with the default model from the connected MCP tools (with their
-  input schemas) and the ready agents. It sends validation errors, and refs to
-  tools or agents that don't exist, back to the model for up to two repairs, then
-  returns `{ spec, errors }` without saving. A draft never takes an id already on disk.
+  drafts one with the default model from the connected MCP tools, built-in Todo
+  tools (with their input schemas), decision models, and ready agents. It sends
+  validation errors, and refs to tools, decision models, or agents that don't
+  exist (including inside `foreach.do`), or lists read from a whole pick instead
+  of its `picked` items, back to the model for up to two repairs,
+  then returns `{ spec, errors }` without saving. A draft never takes an id
+  already on disk.
 - **Recovery** replays a crashed graph occurrence on its own thread with
   `continueFromCheckpoint`. If the thread has a checkpoint, the run resumes it
-  instead of re-running finished nodes. If it has none, the run starts from the
-  same seed. A `waiting` occurrence whose thread no longer awaits input lost
-  its resumed run to the crash, so it is continued the same way; a
-  conversation occurrence in that state is marked failed instead, because
-  re-running its prompt would repeat its side effects.
+  instead of re-running finished nodes (or finished `foreach` items). If it has
+  none, the run starts from the same seed. A `waiting` occurrence whose thread
+  no longer awaits input lost its resumed run to the crash, so it is continued
+  the same way; a conversation occurrence in that state is marked failed instead,
+  because re-running its prompt would repeat its side effects.
 - **Tool nodes do not apply an agent's `interruptOn` approval.** Gate a tool node
   that has side effects with a `human` node in front of it.
 - **The live view** reads the run's root `tasks` chunks, which mark node start
   and result. `tests/langgraph-compat/graph-run-conformance.test.ts` pins the
-  namespaces and pauses it depends on.
+  namespaces, `Send` task paths, partial-resume interrupts, and pauses it depends on.
 - **The web renders a graph thread as a graph, never as a chat.** A thread with
   a `graphId` opens `GraphRunPane` instead of the chat pane, so it has no
   composer and no tool-approval card for a `human` pause. `graph-run-store.ts`
   keeps one headless SDK `StreamOrchestrator` per open run. Its projection
   (`apps/web/src/projection/graph-run.ts`) folds two sources by task id:
   checkpoint history, and the live root `tasks` chunks. History is needed
-  because the server evicts a run's events shortly after the run ends. The
-  topology is drawn with React Flow from the run's own spec
-  (`GET /threads/:id/graph`), not from `getGraph()`.
-  Branch edges come from `cases`/`default`, and the edge a run took is the
-  predecessor that finished last before the next node started. A `human` node
-  is answered with `orchestrator.respond(response, { interruptId })`. An `agent`
-  node's tool approvals resume with the usual decisions. Its transcript is the
-  orchestrator's scope at `<node>:<task>` (`orchestrator.scopes.acquire`),
-  streamed while its run streams and otherwise read from its checkpoint.
+  because the server evicts a run's events shortly after the run ends. Internal
+  `foreach` tasks (`<id>.item`, `<id>.collect`, `<id>.hold`) roll up into their owning node
+  with per-item status and progress (recovering item indexes from `task.path` on
+  reload), `join` holds are hidden from run counts, `human` gates (`<id>.gate`)
+  are hidden, and `_`-prefixed internal
+  channels are hidden from node input/result inspectors. The topology is drawn
+  with React Flow from the run's own spec (`GET /threads/:id/graph`), not from
+  `getGraph()`. Branch edges come from `cases`/`default`, and the edge a run took
+  is the predecessor that finished last before the next node started (or every
+  finished incoming predecessor for a `join`). A `human` node is answered with
+  `orchestrator.respond(response, { interruptId })`. An `agent` node's (or
+  `foreach` agent item's) tool approvals resume with the usual decisions,
+  labeling which item raised each request. Its transcript is the orchestrator's
+  scope at `<node>:<task>` (or `<node>.item:<task>`) via
+  `orchestrator.scopes.acquire`, streamed while its run streams and otherwise
+  read from its checkpoint.
 
 ---
 

@@ -1,11 +1,12 @@
-/** The root agent's tools over the user's Todo list; subagents never receive them. */
-import { tool, type ToolRunnableConfig } from "@langchain/core/tools";
+/** Tools over the user's Todo list for the root agent and graph tool nodes; subagents never receive them. */
+import { tool, type StructuredToolInterface, type ToolRunnableConfig } from "@langchain/core/tools";
 import { z } from "zod";
 import {
   todoAssignmentSchema,
   todoCreateSchema,
   todoPatchSchema,
   TODO_STEPS_MAX,
+  type GraphBuiltinTodoRef,
   type Todo,
   type TodoAccess,
 } from "@pizza-bot/core";
@@ -178,4 +179,17 @@ export function todoTools(todos: TodoAccess) {
   );
 
   return [listTodos, createTodo, updateTodo, assignTodo] as const;
+}
+
+/**
+ * Built-in Todo tools exposed to declarative graph `tool` nodes. `assign_todo`
+ * is withheld: only the user assigns Todos to agents.
+ */
+export function graphTodoTools(todos: TodoAccess): Record<GraphBuiltinTodoRef, StructuredToolInterface> {
+  const [listTodos, createTodo, updateTodo] = todoTools(todos);
+  return {
+    "builtin:create_todo": createTodo,
+    "builtin:list_todos": listTodos,
+    "builtin:update_todo": updateTodo,
+  };
 }

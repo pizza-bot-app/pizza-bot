@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { InputField, markdownText, RequestCard } from "./GraphRunPane.js";
+import { ForeachNodeDetail, InputField, markdownText, RequestCard, runPhase } from "./GraphRunPane.js";
 
 describe("graph run markdown", () => {
   it("renders a human step's prompt as markdown, not literal asterisks", () => {
@@ -99,5 +99,117 @@ describe("graph run markdown", () => {
     expect(html).toContain("<dt>input</dt>");
     expect(html).toContain("{&quot;trigger&quot;:{&quot;id&quot;:&quot;t&quot;}}");
     expect(renderToStaticMarkup(<InputField value={{}} />)).toContain("No input.");
+  });
+
+  it("hides internal _-prefixed channels from InputField and labels foreach item approvals", () => {
+    const inputHtml = renderToStaticMarkup(
+      <InputField value={{ emails: ["a"], _join_arrivals: { j1: true }, _foreach_each: {} }} />,
+    );
+    expect(inputHtml).toContain("<dt>emails</dt>");
+    expect(inputHtml).not.toContain("_join_arrivals");
+    expect(inputHtml).not.toContain("_foreach_each");
+
+    const approvalHtml = renderToStaticMarkup(
+      <RequestCard
+        threadId="thread_graph_1"
+        nodeLabel="Draft each"
+        request={{
+          kind: "approval",
+          interruptId: "int-item-0",
+          nodeId: "draft_each",
+          itemIndex: 0,
+          itemLabel: "Budget review",
+          value: {
+            actionRequests: [{ name: "mailer__send", args: { to: "ada@example.com" } }],
+            reviewConfigs: [{ actionName: "mailer__send", allowedDecisions: ["approve", "reject"] }],
+          },
+        }}
+      />,
+    );
+    expect(approvalHtml).toContain("Draft each · Budget review asks to run");
+
+    expect(
+      runPhase({
+        status: "idle",
+        frames: [],
+        runs: {
+          each: {
+            nodeId: "each",
+            taskId: "tc",
+            status: "done",
+            runs: 1,
+            interrupts: [],
+            items: [
+              { taskId: "t0", nodeName: "each.item", index: 0, status: "done", interrupts: [] },
+              { taskId: "t1", nodeName: "each.item", index: 1, status: "done", collectedError: "boom", interrupts: [] },
+            ],
+            progress: { total: 2, done: 1, failed: 1, paused: 0, running: 0 },
+          },
+        },
+        interrupts: [],
+        values: {},
+      }),
+    ).toBe("finished");
+  });
+
+  it("ignores stale prior-pass foreach output while a looped foreach pass is still in flight", () => {
+    const node = {
+      id: "each",
+      type: "foreach" as const,
+      items: "items",
+      as: "x",
+      do: { type: "tool" as const, tool: "mcp:t:run" },
+      output: "results",
+    };
+    const spec = {
+      version: 1 as const,
+      id: "looped",
+      name: "Looped",
+      nodes: [node],
+      edges: [
+        { from: "start", to: "each" },
+        { from: "each", to: "end" },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <ForeachNodeDetail
+        threadId="thread_graph_1"
+        node={node}
+        spec={spec}
+        values={{}}
+        run={{
+          nodeId: "each",
+          taskId: "dispatch-pass-2",
+          status: "paused",
+          runs: 2,
+          interrupts: [],
+          items: [
+            {
+              taskId: "t0",
+              nodeName: "each.item",
+              index: 0,
+              status: "done",
+              input: { _foreach_index: 0, _foreach_item: "one" },
+              result: { _foreach_each: { index: 0, entry: "pass2:one" } },
+              interrupts: [],
+            },
+            {
+              taskId: "t1",
+              nodeName: "each.item",
+              index: 1,
+              status: "paused",
+              input: { _foreach_index: 1, _foreach_item: "two" },
+              interrupts: [],
+            },
+          ],
+          progress: { total: 2, done: 1, failed: 0, paused: 1, running: 0 },
+        }}
+        output={["pass1:one", "pass1:two"]}
+      />,
+    );
+
+    expect(html).toContain("pass2:one");
+    expect(html).not.toContain("pass1:one");
+    expect(html).not.toContain("pass1:two");
   });
 });

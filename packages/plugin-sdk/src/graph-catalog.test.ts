@@ -107,4 +107,30 @@ describe("plugin graphs", () => {
     const catalog = await loadGraphCatalog(await load(await plugin(name, { [`${"g".repeat(40)}.json`]: graph() })));
     expect(catalog.size).toBe(0);
   });
+
+  it("migrates legacy plugin graphs with unsynchronized parallel merges in memory", async () => {
+    const legacy = {
+      name: "Legacy Parallel",
+      nodes: [
+        { id: "a", type: "transform", set: { x: 1 } },
+        { id: "b", type: "transform", set: { y: 2 } },
+        { id: "meet", type: "transform", set: { z: 3 } },
+      ],
+      edges: [
+        { from: "start", to: "a" },
+        { from: "start", to: "b" },
+        { from: "a", to: "meet" },
+        { from: "b", to: "meet" },
+        { from: "meet", to: "end" },
+      ],
+    };
+    const log: string[] = [];
+    const catalog = await loadGraphCatalog(await load(await plugin("legacy-pkg", { "parallel.json": legacy })), (m) =>
+      log.push(m),
+    );
+    const loaded = catalog.get("legacy-pkg/parallel");
+    expect(loaded).toBeDefined();
+    expect(loaded?.spec.nodes.some((n) => n.id === "join_meet" && n.type === "join")).toBe(true);
+    expect(log).toContain('graph "legacy-pkg/parallel": migrated parallel merge in memory: inserted join_meet');
+  });
 });

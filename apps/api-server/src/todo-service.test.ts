@@ -410,6 +410,11 @@ describe("TodoService ambient access", () => {
     await h.service.assign(smuggled.id, { owner: "writer" });
     const writerThread = h.service.get(smuggled.id)!.backgroundThreadId!;
     await expect(h.service.readOrigin(writerThread)).rejects.toThrow(/not created from a conversation/);
+
+    // A graph run has no chat transcript, so its Todos link the run in the UI but don't advertise readOrigin.
+    h.appDb.threadStore.create({ threadId: "graph-run-1", title: "Triage", graphId: "triage" });
+    const { threadId: fromGraph } = await ownedTodo(h, "researcher", "graph-run-1");
+    await expect(h.service.readOrigin(fromGraph)).rejects.toThrow(/not created from a conversation/);
   });
 
   it("bounds the origin conversation to its newest messages", async () => {

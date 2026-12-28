@@ -574,6 +574,18 @@ export class ApiClient {
     return this.json("list graph runs", `${graphPath(id)}/runs`);
   }
 
+  async startGraphRun(
+    id: string,
+    input: Record<string, unknown> = {},
+  ): Promise<{ threadId: string; runId: string }> {
+    const res = await this.json<{ thread_id: string; run_id: string }>(
+      "start graph run",
+      `${graphPath(id)}/runs`,
+      { method: "POST", body: { input } },
+    );
+    return { threadId: res.thread_id, runId: res.run_id };
+  }
+
   /** Returns highlighted FTS hits. */
   async searchMessages(query: string, limit = 50): Promise<SearchHit[]> {
     return this.json("search messages", `/threads/search?q=${encodeURIComponent(query)}&limit=${limit}`);

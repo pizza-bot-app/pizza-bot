@@ -30,12 +30,14 @@ import {
   type ThreadActivityOutcome,
   attentionCount,
   DEFAULT_TITLE,
+  prepareGraphInput,
   type GraphSpec,
   type ToolCatalog,
 } from "@pizza-bot/core";
 import { createBuiltinProvider, registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
 import {
   compileGraphSpec,
+  graphTodoTools,
   type AgentRootOptions,
   type LangGraphAgent,
   type LangGraphThreadGraph,
@@ -1064,17 +1066,28 @@ export class AgentHost {
     const model = await this.graphs!.buildDefaultModel();
 
     const catalog = await this.toolCatalog();
-    const tools: GraphGeneratorTool[] = Object.entries(catalog).flatMap(([server, names]) =>
-      names.map((name) => {
-        const ref = `mcp:${server}:${name}`;
-        const inputSchema = toolInputSchema(this.mcpTools[ref]);
+    const builtinTodos = graphTodoTools(this.todoService);
+    const tools: GraphGeneratorTool[] = [
+      ...Object.entries(catalog).flatMap(([server, names]) =>
+        names.map((name) => {
+          const ref = `mcp:${server}:${name}`;
+          const inputSchema = toolInputSchema(this.mcpTools[ref]);
+          return {
+            ref,
+            description: toolDescription(this.mcpTools[ref], name),
+            ...(inputSchema === undefined ? {} : { inputSchema }),
+          };
+        }),
+      ),
+      ...Object.entries(builtinTodos).map(([ref, builtinTool]) => {
+        const inputSchema = toolInputSchema(builtinTool);
         return {
           ref,
-          description: toolDescription(this.mcpTools[ref], name),
+          description: toolDescription(builtinTool, ref),
           ...(inputSchema === undefined ? {} : { inputSchema }),
         };
       }),
-    );
+    ];
     const ready = new Set(
       (this.graphs?.agentAvailability() ?? []).filter((s) => s.status === "ready").map((s) => s.id),
     );
@@ -1143,14 +1156,14 @@ export class AgentHost {
 
   private async *streamRunReady(input: RunInput, opts: RunOptions): AsyncIterable<RunChunk> {
     const target = await this.runTarget(input, opts);
-    yield* target.graph.streamRun(input, target.opts);
+    yield* target.graph.streamRun(target.input, target.opts);
   }
 
   /** The graph a run executes on, with the configurable keys that only select it removed. */
   private async runTarget(
     input: RunInput,
     opts: RunOptions,
-  ): Promise<{ graph: LangGraphThreadGraph; opts: RunOptions }> {
+  ): Promise<{ graph: LangGraphThreadGraph; opts: RunOptions; input: RunInput }> {
     const requestedGraph = opts.configurable?.graph_id;
     const graphId =
       typeof requestedGraph === "string" && requestedGraph.length > 0
@@ -1158,7 +1171,7 @@ export class AgentHost {
         : this.threadStore.get(opts.threadId)?.graphId;
     if (graphId) return this.graphRunTarget(graphId, input, opts);
     const { agent, cleaned } = await this.resolveTurn(opts);
-    return { graph: agent, opts: cleaned };
+    return { graph: agent, opts: cleaned, input };
   }
 
   /**
@@ -1196,7 +1209,7 @@ export class AgentHost {
     graphId: string,
     input: RunInput,
     opts: RunOptions,
-  ): Promise<{ graph: LangGraphThreadGraph; opts: RunOptions }> {
+  ): Promise<{ graph: LangGraphThreadGraph; opts: RunOptions; input: RunInput }> {
     const thread = this.threadStore.get(opts.threadId);
     // A thread's checkpoints belong to one graph; another graph would misread them.
     if (thread && thread.graphId !== graphId) {
@@ -1219,13 +1232,18 @@ export class AgentHost {
     const spec = await this.runSpec(opts.threadId, graphId);
     const graph = this.compiledGraph(spec);
     if (!thread) this.threadStore.update(opts.threadId, { title: spec.name });
-    if ("graphInput" in input) this.threadStore.pinGraphSpec(opts.threadId, spec);
+    let preparedInput = input;
+    if ("graphInput" in input) {
+      this.threadStore.pinGraphSpec(opts.threadId, spec);
+      const withDefaults = prepareGraphInput(spec, input.graphInput, { strict: false });
+      if (withDefaults.ok) preparedInput = { ...input, graphInput: withDefaults.input };
+    }
     const cleaned = { ...opts };
     if (opts.configurable) {
       const { graph_id: _graphId, model: _model, ...rest } = opts.configurable;
       cleaned.configurable = rest;
     }
-    return { graph, opts: cleaned };
+    return { graph, opts: cleaned, input: preparedInput };
   }
 
   /** The graph whose checkpoints a thread holds: its graph run, its agent, or the assistant. */
@@ -1258,6 +1276,7 @@ export class AgentHost {
 
   private compiledGraph(spec: GraphSpec): LangGraphThreadGraph {
     const fingerprint = JSON.stringify(spec);
+    const builtinTodos = graphTodoTools(this.todoService);
     const graph =
       this.compiledGraphs.get(fingerprint) ??
       compileGraphSpec(spec, {
@@ -1266,7 +1285,9 @@ export class AgentHost {
           agentId ? (await this.graphs!.rootAgentFor(agentId, modelId ?? this.modelId)).agent : this.agentFor(modelId),
         modelFor: (modelId) => this.graphs!.buildModel(modelId ?? this.modelId),
         decisionModelFor: (modelId) => this.graphs!.decisionModel(modelId),
-        tool: (ref) => this.mcpTools[ref] as StructuredToolInterface | undefined,
+        tool: (ref) =>
+          (this.mcpTools[ref] as StructuredToolInterface | undefined) ??
+          builtinTodos[ref as keyof typeof builtinTodos],
       });
     this.compiledGraphs.delete(fingerprint);
     this.compiledGraphs.set(fingerprint, graph);
@@ -2361,6 +2382,7 @@ export class AgentHost {
       if (skillsDir && agentsDir) {
         await migrateSkillToolGrants(skillsDir, agentsDir, (m) => console.log(`[skills] ${m}`));
       }
+      await host.graphRegistry.migrateParallelMerges((m) => console.log(`[graphs] ${m}`));
       const userSkills = skillsDir ? await loadUserSkills(skillsDir, (m) => console.log(`[skills] ${m}`)) : new Map();
       const shippedSkills = mergeShippedSkills(builtinSkills, pluginSkills);
       // User-authored skills intentionally override shipped skills with the same id.

@@ -10,7 +10,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import type { GraphLayout, GraphNodeRuns, GraphNodeStatus } from "@/projection";
+import type { GraphForeachProgress, GraphLayout, GraphNodeRuns, GraphNodeStatus } from "@/projection";
 import { GRAPH_NODE_ICON, GRAPH_NODE_TYPE_LABEL, GRAPH_STATUS_LABEL } from "./graph-labels.js";
 
 interface GraphNodeData extends Record<string, unknown> {
@@ -18,15 +18,24 @@ interface GraphNodeData extends Record<string, unknown> {
   type: keyof typeof GRAPH_NODE_ICON;
   status: GraphNodeStatus;
   runs: number;
+  progress?: GraphForeachProgress;
   direction: GraphLayout["direction"];
 }
 
 type GraphFlowNode = Node<GraphNodeData, "graph">;
 
+function progressBadge(progress: GraphForeachProgress | undefined): string | undefined {
+  if (!progress || progress.total === 0) return undefined;
+  const settled = progress.done + progress.failed;
+  const base = `${settled}/${progress.total}`;
+  return progress.failed > 0 ? `${base} · ${progress.failed} err` : base;
+}
+
 const GraphNodeCard = memo(function GraphNodeCard({ data, selected }: NodeProps<GraphFlowNode>) {
   const Icon = GRAPH_NODE_ICON[data.type];
   const terminal = data.type === "start" || data.type === "end";
   const down = data.direction === "down";
+  const badge = progressBadge(data.progress);
   return (
     <div
       className={`graph-node graph-node-${data.type} status-${data.status}${selected ? " selected" : ""}${
@@ -37,6 +46,7 @@ const GraphNodeCard = memo(function GraphNodeCard({ data, selected }: NodeProps<
       {data.type !== "start" && <Handle type="target" position={down ? Position.Top : Position.Left} isConnectable={false} />}
       <Icon size={14} className="graph-node-icon" />
       <span className="graph-node-label">{data.label}</span>
+      {badge && <span className="graph-node-progress">{badge}</span>}
       {!terminal && data.runs > 1 && <span className="graph-node-runs">×{data.runs}</span>}
       {data.type !== "end" && <Handle type="source" position={down ? Position.Bottom : Position.Right} isConnectable={false} />}
     </div>
@@ -83,6 +93,7 @@ export function GraphCanvas({
             type: node.type,
             status,
             runs: run?.runs ?? 0,
+            ...(run?.progress ? { progress: run.progress } : {}),
             direction: layout.direction,
           },
           selected: node.id === selectedId,

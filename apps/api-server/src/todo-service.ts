@@ -388,7 +388,7 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
     const todo = this.ownedBy(threadId);
     const origin = todo.originThreadId;
     const thread = origin ? this.deps.threads.get(origin) : undefined;
-    if (!thread || thread.background) {
+    if (!thread || thread.background || thread.graphId) {
       throw new TodoRefusal("This Todo was not created from a conversation; work from its notes and timeline.");
     }
     const messages = await this.deps.readMessages(thread.threadId);
@@ -570,13 +570,16 @@ export class TodoService implements TodoAccess, AmbientTodoAccess, OwnedTodoAcce
       reopened: "The user reopened this Todo; pick it back up, starting with anything in the timeline you have not acted on.",
       cron: "This is a scheduled check-in.",
     };
+    const originThread = todo.originThreadId ? this.deps.threads.get(todo.originThreadId) : undefined;
     const details = {
       title: todo.title,
       ...(todo.notes ? { notes: todo.notes } : {}),
       ...(todo.dueDate ? { dueDate: todo.dueDate } : {}),
       importance: todo.importance,
       ...(todo.steps.length > 0 ? { steps: todo.steps } : {}),
-      ...(todo.originThreadId ? { originConversation: "read it with read_origin_conversation" } : {}),
+      ...(originThread && !originThread.background && !originThread.graphId
+        ? { originConversation: "read it with read_origin_conversation" }
+        : {}),
     };
     const timeline = promptTimeline(todo, (event) => describeEvent(event, (id) => this.agentName(id)));
     return escapeRecord([

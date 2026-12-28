@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Copy, History, Network, Waypoints } from "lucide-react";
-import type { GraphSpec, ListedGraph } from "@pizza-bot/core";
+import { AlertTriangle, Copy, History, Network, Play, Waypoints } from "lucide-react";
+import type { GraphInputField, GraphSpec, ListedGraph } from "@pizza-bot/core";
 import { graphLayout } from "@/projection";
 import { errorMessage, type ApiClient, type GraphDraft, type GraphListing, type ThreadInfo } from "@/api-client";
 import { ResourceModule } from "../ResourceModule.js";
@@ -189,9 +189,36 @@ function GraphDetail({
   onDuplicate: () => Promise<void>;
   onOpenPlugin?: (pluginName: string) => void;
 }) {
+  const notify = useAppToast();
   const [duplicating, setDuplicating] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [showRunForm, setShowRunForm] = useState(false);
+  const inputEntries = useMemo(() => Object.entries(graph.input ?? {}), [graph.input]);
   const layout = useMemo(() => graphLayout(graph), [graph]);
   const [runs, setRuns] = useState<ThreadInfo[] | null>(null);
+  const launchRun = async (input: Record<string, unknown>) => {
+    setRunning(true);
+    try {
+      const { threadId } = await client.startGraphRun(graph.id, input);
+      setShowRunForm(false);
+      const now = new Date().toISOString();
+      onOpenRun({
+        threadId,
+        title: graph.name,
+        graphId: graph.id,
+        source: "user",
+        pinned: false,
+        unread: false,
+        awaitingAction: false,
+        createdAt: now,
+        lastActivityAt: now,
+      });
+    } catch (e) {
+      notify({ title: "Could not start run", description: errorMessage(e), tone: "error" });
+    } finally {
+      setRunning(false);
+    }
+  };
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -228,24 +255,45 @@ function GraphDetail({
         )
       }
       headerAction={
-        graph.source === "plugin" ? (
+        <div className="graph-detail-actions">
           <button
             type="button"
-            className="btn-secondary"
-            disabled={duplicating}
-            title="Save an editable copy as your own graph"
+            className="btn-primary"
+            disabled={running}
             onClick={() => {
-              setDuplicating(true);
-              void onDuplicate().finally(() => setDuplicating(false));
+              if (inputEntries.length > 0) setShowRunForm((prev) => !prev);
+              else void launchRun({});
             }}
           >
-            <Copy size={14} /> {duplicating ? "Duplicating…" : "Duplicate"}
+            <Play size={14} /> {running ? "Starting…" : "Run"}
           </button>
-        ) : (
-          <EditAction onEdit={onEdit} />
-        )
+          {graph.source === "plugin" ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={duplicating}
+              title="Save an editable copy as your own graph"
+              onClick={() => {
+                setDuplicating(true);
+                void onDuplicate().finally(() => setDuplicating(false));
+              }}
+            >
+              <Copy size={14} /> {duplicating ? "Duplicating…" : "Duplicate"}
+            </button>
+          ) : (
+            <EditAction onEdit={onEdit} />
+          )}
+        </div>
       }
     >
+      {showRunForm && inputEntries.length > 0 && (
+        <GraphRunInputForm
+          fields={inputEntries}
+          busy={running}
+          onSubmit={launchRun}
+          onCancel={() => setShowRunForm(false)}
+        />
+      )}
       <ResourceSection title="Steps" icon={<Waypoints size={14} />}>
         <div className="graph-preview">
           <GraphCanvas layout={layout} />
@@ -255,7 +303,7 @@ function GraphDetail({
         {runs === null ? (
           <p className="graph-runs-empty">Loading runs…</p>
         ) : runs.length === 0 ? (
-          <p className="graph-runs-empty">No runs yet. Runs start from a schedule, a webhook, or the API.</p>
+          <p className="graph-runs-empty">No runs yet. Click Run above, or start one from a schedule, a webhook, or the API.</p>
         ) : (
           <ul className="graph-runs">
             {runs.map((run) => (
@@ -278,4 +326,116 @@ function GraphDetail({
 function formatWhen(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+}
+
+function initialFieldValue(field: GraphInputField): string | boolean {
+  if (field.type === "boolean") return field.default === true;
+  if (field.default === undefined) return "";
+  return field.type === "json" ? JSON.stringify(field.default, null, 2) : String(field.default);
+}
+
+function GraphRunInputForm({
+  fields,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  fields: ReadonlyArray<[string, GraphInputField]>;
+  busy: boolean;
+  onSubmit: (input: Record<string, unknown>) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [values, setValues] = useState<Record<string, string | boolean>>(() =>
+    Object.fromEntries(fields.map(([name, field]) => [name, initialFieldValue(field)])),
+  );
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const out: Record<string, unknown> = {};
+    for (const [name, field] of fields) {
+      const raw = values[name];
+      if (field.type === "boolean") {
+        out[name] = raw === true;
+        continue;
+      }
+      const text = typeof raw === "string" ? raw : "";
+      if (text.trim() === "") {
+        if (field.required) {
+          setError(`${field.label ?? name} is required.`);
+          return;
+        }
+        continue;
+      }
+      if (field.type === "string") {
+        out[name] = text;
+      } else if (field.type === "number") {
+        const parsed = Number(text);
+        if (!Number.isFinite(parsed)) {
+          setError(`${field.label ?? name} must be a number.`);
+          return;
+        }
+        out[name] = parsed;
+      } else {
+        try {
+          out[name] = JSON.parse(text) as unknown;
+        } catch {
+          setError(`${field.label ?? name} must be valid JSON.`);
+          return;
+        }
+      }
+    }
+    setError(null);
+    void onSubmit(out);
+  };
+
+  return (
+    <ResourceSection title="Run input" icon={<Play size={14} />}>
+      <form className="graph-run-form" onSubmit={handleSubmit}>
+        {fields.map(([name, field]) => (
+          <label key={name} className="field">
+            <span className="field-label">
+              {field.label ?? name}
+              {field.required ? " *" : ""}
+            </span>
+            {field.type === "boolean" ? (
+              <input
+                type="checkbox"
+                checked={values[name] === true}
+                disabled={busy}
+                onChange={(e) => setValues((prev) => ({ ...prev, [name]: e.target.checked }))}
+              />
+            ) : field.type === "json" ? (
+              <textarea
+                className="field-input resource-systemprompt"
+                rows={3}
+                value={typeof values[name] === "string" ? values[name] : ""}
+                disabled={busy}
+                onChange={(e) => setValues((prev) => ({ ...prev, [name]: e.target.value }))}
+              />
+            ) : (
+              <input
+                className="field-input"
+                type={field.type === "number" ? "number" : "text"}
+                step="any"
+                value={typeof values[name] === "string" ? values[name] : ""}
+                disabled={busy}
+                onChange={(e) => setValues((prev) => ({ ...prev, [name]: e.target.value }))}
+              />
+            )}
+            {field.description && <span className="field-hint">{field.description}</span>}
+          </label>
+        ))}
+        {error && <div className="graph-request-error">{error}</div>}
+        <div className="graph-request-actions">
+          <button type="button" className="btn-secondary" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className="btn-primary" disabled={busy}>
+            <Play size={14} /> {busy ? "Starting…" : "Start run"}
+          </button>
+        </div>
+      </form>
+    </ResourceSection>
+  );
 }

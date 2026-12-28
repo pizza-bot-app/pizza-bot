@@ -256,4 +256,33 @@ describe("graph routes", () => {
     expect(payload.error).toBe("generate_failed");
     expect(payload.detail).not.toContain("sk-secret-123");
   });
+
+  it("applies declared input defaults and rejects missing required inputs on manual runs", async () => {
+    const { app, starts } = setup();
+    await app.request(
+      "/graphs/digest",
+      put({
+        ...spec,
+        input: {
+          who: { type: "string", required: true },
+          limit: { type: "number", default: 10 },
+        },
+      }),
+    );
+    const missing = await app.request("/graphs/digest/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: {} }),
+    });
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ error: "invalid", detail: ["input.who is required"] });
+
+    const ok = await app.request("/graphs/digest/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ input: { who: "ada" } }),
+    });
+    expect(ok.status).toBe(201);
+    expect(starts[0]?.input).toEqual({ graphInput: { who: "ada", limit: 10 } });
+  });
 });
