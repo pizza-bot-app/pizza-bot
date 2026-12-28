@@ -148,7 +148,7 @@ describe("compiled GraphSpec run stream (offline)", () => {
     expect(state.next).toEqual([]);
   });
 
-  it("resumes only the approval it names while a parallel human step waits", async () => {
+  it("defers a parallel human step until a sibling agent finishes and resumes only named interrupts", async () => {
     const checkpointer = new MemorySaver();
     const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
       model: new ScriptedModel([
@@ -191,9 +191,10 @@ describe("compiled GraphSpec run stream (offline)", () => {
     for await (const _ of graph.streamRun({ graphInput: {} }, { threadId })) {
       // drain
     }
-    const interrupts = (await graph.getState(threadId)).tasks.flatMap((task) => task.interrupts ?? []);
-    const approval = interrupts.find((it) => (it.value as { type?: string }).type !== "graph.human");
-    expect(interrupts).toHaveLength(2);
+    // `ask` is deferred so sibling work runs (or pauses) first.
+    const firstInterrupts = (await graph.getState(threadId)).tasks.flatMap((task) => task.interrupts ?? []);
+    const approval = firstInterrupts.find((it) => (it.value as { type?: string }).type !== "graph.human");
+    expect(firstInterrupts).toHaveLength(1);
     expect(approval).toBeDefined();
 
     for await (const _ of graph.streamRun(
@@ -222,6 +223,51 @@ describe("compiled GraphSpec run stream (offline)", () => {
       interruptIds: [approval!.id],
       pendingIds: pending.map((it) => it.id),
     });
+
+    // Two parallel human steps pause together and resume independently by interrupt id.
+    const parsedHumans = parseGraphSpec({
+      id: "two-humans",
+      name: "Two Humans",
+      nodes: [
+        { id: "ask1", type: "human", prompt: "First?", output: "a1" },
+        { id: "ask2", type: "human", prompt: "Second?", output: "a2" },
+      ],
+      edges: [
+        { from: "start", to: "ask1" },
+        { from: "start", to: "ask2" },
+        { from: "ask1", to: "end" },
+        { from: "ask2", to: "end" },
+      ],
+    });
+    if (!parsedHumans.ok) throw new Error(parsedHumans.errors.join("; "));
+    const twoHumans = compileGraphSpec(parsedHumans.spec, {
+      checkpointer: new MemorySaver(),
+      agentFor: async () => { throw new Error("unused"); },
+      modelFor: async () => { throw new Error("unused"); },
+      decisionModelFor: async () => { throw new Error("unused"); },
+      tool: () => undefined,
+    });
+    const humansThread = `graph_two_humans_${Math.random().toString(36).slice(2)}`;
+    for await (const _ of twoHumans.streamRun({ graphInput: {} }, { threadId: humansThread })) {
+      // drain
+    }
+    const humanInterrupts = (await twoHumans.getState(humansThread)).tasks.flatMap((task) => task.interrupts ?? []);
+    expect(humanInterrupts).toHaveLength(2);
+    const first = humanInterrupts.find((it) => (it.value as { nodeId?: string }).nodeId === "ask1");
+    const second = humanInterrupts.find((it) => (it.value as { nodeId?: string }).nodeId === "ask2");
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+
+    for await (const _ of twoHumans.streamRun(
+      { command: { interruptId: first!.id, response: "yes-1" } },
+      { threadId: humansThread },
+    )) {
+      // drain
+    }
+    const afterFirst = await twoHumans.getState(humansThread);
+    expect(afterFirst.values).toMatchObject({ a1: "yes-1" });
+    expect((afterFirst.values as { a2?: unknown }).a2).toBeUndefined();
+    expect(afterFirst.next).toEqual(["ask2"]);
   });
 
   it("lets an agent node make more tool calls than the outer graph's recursion limit", async () => {

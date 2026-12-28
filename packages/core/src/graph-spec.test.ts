@@ -383,6 +383,50 @@ describe("parseGraphSpec", () => {
     };
     expect(errorsOf(branchReconverge)).toEqual([]);
 
+    // Exclusive branches that each fork and join internally still reconverge cleanly
+    // without a join, even alongside an outer parallel path.
+    const nestedExclusive = {
+      id: "nested-exclusive",
+      name: "Nested Exclusive",
+      nodes: [
+        { id: "side", type: "transform", set: { s: 1 } },
+        {
+          id: "kind",
+          type: "branch",
+          cases: [{ when: { path: "input.a", op: "truthy" }, to: "f1" }],
+          default: "f2",
+        },
+        { id: "f1", type: "transform", set: { p: 1 } },
+        { id: "a", type: "transform", set: { av: 1 } },
+        { id: "b", type: "transform", set: { bv: 2 } },
+        { id: "j1", type: "join" },
+        { id: "f2", type: "transform", set: { q: 1 } },
+        { id: "c", type: "transform", set: { cv: 1 } },
+        { id: "d", type: "transform", set: { dv: 2 } },
+        { id: "j2", type: "join" },
+        { id: "m", type: "transform", set: { merged: true } },
+        { id: "jj", type: "join" },
+      ],
+      edges: [
+        { from: "start", to: "side" },
+        { from: "start", to: "kind" },
+        { from: "side", to: "jj" },
+        { from: "f1", to: "a" },
+        { from: "f1", to: "b" },
+        { from: "a", to: "j1" },
+        { from: "b", to: "j1" },
+        { from: "j1", to: "m" },
+        { from: "f2", to: "c" },
+        { from: "f2", to: "d" },
+        { from: "c", to: "j2" },
+        { from: "d", to: "j2" },
+        { from: "j2", to: "m" },
+        { from: "m", to: "jj" },
+        { from: "jj", to: "end" },
+      ],
+    };
+    expect(errorsOf(nestedExclusive)).toEqual([]);
+
     // Loop back-edge is allowed without a join.
     const loop = {
       id: "loop",

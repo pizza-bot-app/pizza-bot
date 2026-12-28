@@ -1,6 +1,6 @@
 /** Loads plugin-shipped graph specs, keyed by their qualified `<plugin>/<local-id>`. */
 import { readFile } from "node:fs/promises";
-import { GRAPH_ID_PATTERN, parseGraphRef, parseGraphSpec, type GraphSpec } from "@pizza-bot/core";
+import { GRAPH_ID_PATTERN, migrateParallelMerges, parseGraphRef, parseGraphSpec, type GraphSpec } from "@pizza-bot/core";
 import type { ContributionRegistry } from "./registry.js";
 
 export interface PluginGraphEntry {
@@ -25,7 +25,9 @@ export async function loadGraphCatalog(
         throw new Error("the file name must be lowercase letters, digits, - or _");
       }
       if (parseGraphRef(id)?.source !== "plugin") throw new Error("the qualified id is too long");
-      const spec = parsePluginGraph(localId, await readFile(contribution.value, "utf8"));
+      const spec = parsePluginGraph(localId, await readFile(contribution.value, "utf8"), (msg) =>
+        log(`graph "${id}": ${msg}`),
+      );
       catalog.set(id, { pluginName: contribution.pluginName, localId, spec: { ...spec, id } });
       log(`graph "${id}" from plugin "${contribution.pluginName}"`);
     } catch (err) {
@@ -35,7 +37,7 @@ export async function loadGraphCatalog(
   return catalog;
 }
 
-function parsePluginGraph(localId: string, text: string): GraphSpec {
+function parsePluginGraph(localId: string, text: string, log: (msg: string) => void): GraphSpec {
   let raw: unknown;
   try {
     // Windows PowerShell 5.1 writes UTF-8 with a byte-order mark, which JSON.parse rejects.
@@ -43,8 +45,17 @@ function parsePluginGraph(localId: string, text: string): GraphSpec {
   } catch (error) {
     throw new Error(`invalid JSON: ${(error as Error).message}`, { cause: error });
   }
-  const parsed = parseGraphSpec(raw && typeof raw === "object" && !Array.isArray(raw) ? { id: localId, ...raw } : raw);
-  if (!parsed.ok) throw new Error(parsed.errors.join("; "));
-  if (parsed.spec.id !== localId) throw new Error(`id "${parsed.spec.id}" does not match the file name`);
-  return parsed.spec;
+  const candidate = raw && typeof raw === "object" && !Array.isArray(raw) ? { id: localId, ...raw } : raw;
+  const parsed = parseGraphSpec(candidate);
+  if (parsed.ok) {
+    if (parsed.spec.id !== localId) throw new Error(`id "${parsed.spec.id}" does not match the file name`);
+    return parsed.spec;
+  }
+  const migrated = migrateParallelMerges(candidate);
+  if (migrated && migrated.insertedJoins.length > 0) {
+    if (migrated.spec.id !== localId) throw new Error(`id "${migrated.spec.id}" does not match the file name`);
+    log(`migrated parallel merge in memory: inserted ${migrated.insertedJoins.join(", ")}`);
+    return migrated.spec;
+  }
+  throw new Error(parsed.errors.join("; "));
 }

@@ -148,4 +148,31 @@ describe("GraphRegistry", () => {
     // Idempotent on second pass.
     expect(await graphs.migrateParallelMerges()).toEqual([]);
   });
+
+  it("logs and does not throw when saving a migrated spec fails", async () => {
+    const graphs = registry();
+    fs.mkdirSync(graphs.dir, { recursive: true });
+    const legacy = {
+      id: "parallel",
+      name: "Parallel",
+      nodes: [
+        { id: "a", type: "transform", set: { x: 1 } },
+        { id: "b", type: "transform", set: { y: 2 } },
+        { id: "meet", type: "transform", set: { z: 3 } },
+      ],
+      edges: [
+        { from: "start", to: "a" },
+        { from: "start", to: "b" },
+        { from: "a", to: "meet" },
+        { from: "b", to: "meet" },
+        { from: "meet", to: "end" },
+      ],
+    };
+    fs.writeFileSync(path.join(graphs.dir, "parallel.json"), JSON.stringify(legacy), "utf8");
+    renameFailures.push("ENOSPC");
+
+    const logs: string[] = [];
+    expect(await graphs.migrateParallelMerges((m) => logs.push(m))).toEqual([]);
+    expect(logs).toEqual([expect.stringContaining('could not migrate graph "parallel"')]);
+  });
 });

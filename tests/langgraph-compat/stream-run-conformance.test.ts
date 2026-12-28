@@ -286,7 +286,7 @@ describe("streamRun", () => {
     expect([...subagentNamespaces].sort()).toEqual(starts.map((d) => `tools:${d.id}`).sort());
   });
 
-  it("streams a graph run's node tasks and pauses on both a nested approval and a human step", async () => {
+  it("streams a graph run's node tasks, defers a parallel human step until the agent finishes, and pauses on each", async () => {
     const checkpointer = new MemorySaver();
     const runtimeAgent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
       model: new ScriptedModel(delegatedSendScript()),
@@ -320,15 +320,18 @@ describe("streamRun", () => {
     const threadId = newThread("graph");
     const paused = await collect(graph.streamRun({ graphInput: {} }, { threadId }));
 
+    // `ask` is deferred so sibling autonomous work runs (and pauses) first.
     const nodeTasks = paused.filter((c) => c.namespace.length === 0 && c.mode === "tasks").map((c) => (c.data as { name: string }).name);
-    expect(new Set(nodeTasks)).toEqual(new Set(["assistant", "ask"]));
+    expect(new Set(nodeTasks)).toEqual(new Set(["assistant"]));
     expect(paused.some((c) => c.namespace[0]?.startsWith("assistant:") && c.namespace.some((s) => s.startsWith("tools:")))).toBe(true);
-    const pauses = rootInterrupts(paused);
-    const kinds = pauses.map((i) => ((i.value as { type?: string }).type === "graph.human" ? "human" : "approval"));
-    expect(kinds.sort()).toEqual(["approval", "human"]);
+    const firstPauses = rootInterrupts(paused);
+    expect(firstPauses.map((i) => ((i.value as { type?: string }).type === "graph.human" ? "human" : "approval"))).toEqual(["approval"]);
 
-    const approval = pauses.find((i) => (i.value as { type?: string }).type !== "graph.human")!;
-    await collect(graph.streamRun(approve(approval.id), { threadId }));
+    const approval = firstPauses[0]!;
+    const resumed = await collect(graph.streamRun(approve(approval.id), { threadId }));
+    const resumedTasks = resumed.filter((c) => c.namespace.length === 0 && c.mode === "tasks").map((c) => (c.data as { name: string }).name);
+    expect(resumedTasks).toContain("ask");
+    expect(rootInterrupts(resumed).map((i) => ((i.value as { type?: string }).type === "graph.human" ? "human" : "approval"))).toEqual(["human"]);
     const state = await graph.getState(threadId);
     expect(state.values).toMatchObject({ reply: "Delegation completed." });
     expect(state.next).toEqual(["ask"]);

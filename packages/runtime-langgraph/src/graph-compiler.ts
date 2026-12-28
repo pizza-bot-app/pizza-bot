@@ -19,8 +19,8 @@ import {
   GRAPH_END,
   GRAPH_START,
   collectTemplateRoots,
-  earlierJoinsMap,
   evaluateWhen,
+  graphForwardDag,
   graphStateKeys,
   readPath,
   renderText,
@@ -101,10 +101,32 @@ function foreachChannelKey(nodeId: string): string {
   return `_foreach_${nodeId}`;
 }
 
+function earlierBarriersMap(spec: GraphSpec, barrierIds: ReadonlySet<string>): Map<string, string[]> {
+  const { forward } = graphForwardDag(spec);
+  const earlier = new Map<string, string[]>([...barrierIds].map((id) => [id, []]));
+  for (const source of barrierIds) {
+    const seen = new Set<string>();
+    const stack = [...(forward.get(source) ?? [])];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (id !== source && earlier.has(id)) earlier.get(id)!.push(source);
+      for (const to of forward.get(id) ?? []) stack.push(to);
+    }
+  }
+  return earlier;
+}
+
 export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangGraphThreadGraph {
   const joinIds = new Set(spec.nodes.filter((n) => n.type === "join").map((n) => n.id));
+  const humanIds = new Set(spec.nodes.filter((n) => n.type === "human").map((n) => n.id));
+  // Both `join` and `human` nodes are deferred barriers: sibling autonomous paths
+  // (such as a parallel `foreach`) run to completion before a `human` pauses, while
+  // any downstream `join` holds until an earlier `human` has been answered.
+  const barrierIds = new Set([...joinIds, ...humanIds]);
   const foreachIds = new Set(spec.nodes.filter((n) => n.type === "foreach").map((n) => n.id));
-  const earlierJoins = joinIds.size > 0 ? earlierJoinsMap(spec) : new Map<string, string[]>();
+  const earlierBarriers = barrierIds.size > 0 ? earlierBarriersMap(spec, barrierIds) : new Map<string, string[]>();
 
   const outgoingByFrom = new Map<string, string[]>();
   for (const edge of spec.edges) {
@@ -112,7 +134,10 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
     if (!list.includes(edge.to)) list.push(edge.to);
     outgoingByFrom.set(edge.from, list);
   }
-  const outgoingJoinsOf = (id: string) => (outgoingByFrom.get(id) ?? []).filter((to) => joinIds.has(to));
+  const outgoingBarriersOf = (id: string) => (outgoingByFrom.get(id) ?? []).filter((to) => barrierIds.has(to));
+  const initialArrivals: Record<string, true> = Object.fromEntries(
+    outgoingBarriersOf(GRAPH_START).map((id) => [id, true as const]),
+  );
 
   const channels: Record<string, unknown> = Object.fromEntries(
     graphStateKeys(spec).map((key) => [
@@ -122,7 +147,7 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
     ]),
   );
 
-  if (joinIds.size > 0) {
+  if (barrierIds.size > 0) {
     channels[JOIN_ARRIVALS_KEY] = Annotation<Record<string, true>, JoinArrivalUpdate>({
       reducer: (previous, update) => {
         const next = { ...previous };
@@ -130,7 +155,7 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
         for (const id of update.add ?? []) next[id] = true;
         return next;
       },
-      default: () => ({}),
+      default: () => ({ ...initialArrivals }),
     });
     channels[JOIN_HOLDS_KEY] = Annotation<Record<string, boolean>>({
       reducer: (previous, next) => ({ ...previous, ...next }),
@@ -154,21 +179,23 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
   ) as unknown as LooseBuilder;
 
   for (const node of spec.nodes) {
-    if (node.type === "join") {
-      const earlier = earlierJoins.get(node.id) ?? [];
+    if (node.type === "join" || node.type === "human") {
+      const earlier = earlierBarriers.get(node.id) ?? [];
       const outgoing = outgoingByFrom.get(node.id) ?? [];
-      const nextJoins = outgoingJoinsOf(node.id);
+      const nextBarriers = outgoingBarriersOf(node.id);
       builder.addNode(
         node.id,
         async (state) => {
           const arrivals = (state[JOIN_ARRIVALS_KEY] as Record<string, true> | undefined) ?? {};
           const hold = earlier.some((other) => Boolean(arrivals[other]));
           if (hold) return { [JOIN_HOLDS_KEY]: { [node.id]: true } };
+          const update: GraphState = node.type === "human" ? runHumanStep(node, state) : {};
           return {
+            ...update,
             [JOIN_HOLDS_KEY]: { [node.id]: false },
             [JOIN_ARRIVALS_KEY]: {
               clear: [node.id],
-              ...(nextJoins.length > 0 ? { add: nextJoins } : {}),
+              ...(nextBarriers.length > 0 ? { add: nextBarriers } : {}),
             },
           };
         },
@@ -190,19 +217,19 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
     }
 
     if (node.type === "foreach") {
-      addForeachNodes(builder, node, deps, outgoingJoinsOf(node.id));
+      addForeachNodes(builder, node, deps, outgoingBarriersOf(node.id));
       continue;
     }
 
     if (node.type === "branch") {
       const targets = [...new Set([...node.cases.map((c) => c.to), node.default])];
-      const targetsJoin = targets.some((target) => joinIds.has(target));
-      if (targetsJoin) {
+      const targetsBarrier = targets.some((target) => barrierIds.has(target));
+      if (targetsBarrier) {
         builder.addNode(node.id, async (state) => {
           const chosen = node.cases.find((c) => evaluateWhen(c.when, state))?.to ?? node.default;
           return {
             [BRANCH_ROUTES_KEY]: { [node.id]: chosen },
-            ...(joinIds.has(chosen) ? { [JOIN_ARRIVALS_KEY]: { add: [chosen] } } : {}),
+            ...(barrierIds.has(chosen) ? { [JOIN_ARRIVALS_KEY]: { add: [chosen] } } : {}),
           };
         });
         builder.addConditionalEdges(
@@ -222,21 +249,21 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
     }
 
     const baseFn = nodeFn(node, deps);
-    const nextJoins = outgoingJoinsOf(node.id);
+    const nextBarriers = outgoingBarriersOf(node.id);
     builder.addNode(
       node.id,
-      nextJoins.length > 0
+      nextBarriers.length > 0
         ? async (state, config) => ({
             ...(await baseFn(state, config)),
-            [JOIN_ARRIVALS_KEY]: { add: nextJoins },
+            [JOIN_ARRIVALS_KEY]: { add: nextBarriers },
           })
         : baseFn,
     );
   }
 
   for (const edge of spec.edges) {
-    // Joins route conditionally (hold vs continue); foreach exits from its `.collect` node.
-    if (joinIds.has(edge.from)) continue;
+    // Barriers (`join` / `human`) route conditionally (hold vs continue); foreach exits from `.collect`.
+    if (barrierIds.has(edge.from)) continue;
     const from = foreachIds.has(edge.from) ? foreachCollectNodeId(edge.from) : endpoint(edge.from);
     builder.addEdge(from, endpoint(edge.to));
   }
@@ -266,8 +293,8 @@ function addForeachNodes(
   const limiterFor = (config: LangGraphRunnableConfig) => {
     const key = String(config.configurable?.thread_id ?? "__default__");
     let limiter = limiters.get(key);
-    if (!limiter) {
-      limiter = new ConcurrencyLimiter(concurrency, () => {
+    if (!limiter || (limiter.isFailed && limiter.signal !== config.signal)) {
+      limiter = new ConcurrencyLimiter(concurrency, config.signal, () => {
         if (limiters.get(key) === limiter) limiters.delete(key);
       });
       limiters.set(key, limiter);
@@ -313,14 +340,24 @@ function addForeachNodes(
     const payload = rawPayload as unknown as ForeachSendPayload;
     const { _foreach_index: index, _foreach_item: item, _foreach_state: forwarded } = payload;
     const itemState: GraphState = { ...forwarded, [node.as]: item };
-    const release = await limiterFor(config).acquire(config.signal);
+    const limiter = limiterFor(config);
+    const release = await limiter.acquire(config.signal);
     try {
       const value = await runForeachBody(node.id, node.do, item, itemState, deps, config);
       const entry = buildForeachEntry(node.id, item, value, node.attach);
       return { [channelKey]: { index, entry } };
     } catch (error) {
-      if (isGraphInterrupt(error) || isCancellationError(error, config.signal)) throw error;
-      if (onError !== "collect") throw error;
+      if (isGraphInterrupt(error)) throw error;
+      if (isCancellationError(error, config.signal)) {
+        // Yield a turn when aborted so PregelRunner's abortPromise exits the tick
+        // before this rejection can commit an AbortError write to the checkpoint.
+        if (config.signal?.aborted) await deferTick();
+        throw error;
+      }
+      if (onError !== "collect") {
+        limiter.fail();
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       const entry =
         node.attach !== undefined && isPlainObject(item)
@@ -345,35 +382,79 @@ function addForeachNodes(
   });
 }
 
+interface LimiterWaiter {
+  grant: () => void;
+  abort: () => void;
+}
+
+function abortError(): Error {
+  const err = new Error("Aborted");
+  err.name = "AbortError";
+  return err;
+}
+
+function deferTick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 class ConcurrencyLimiter {
   private active = 0;
-  private readonly waiters: Array<() => void> = [];
+  private failed = false;
+  private readonly waiters: LimiterWaiter[] = [];
 
   constructor(
     private readonly limit: number,
+    readonly signal: AbortSignal | undefined,
     private readonly onIdle: () => void,
   ) {}
 
+  get isFailed(): boolean {
+    return this.failed;
+  }
+
+  /** Stops granting slots to queued waiters after an uncollected failure in `fail` mode. */
+  fail(): void {
+    this.failed = true;
+    for (const waiter of this.waiters.splice(0)) waiter.abort();
+    this.maybeIdle();
+  }
+
   acquire(signal?: AbortSignal): Promise<() => void> {
-    if (signal?.aborted) return Promise.reject(abortError(signal));
+    if (this.failed || signal?.aborted) {
+      return deferTick().then(() => {
+        throw abortError();
+      });
+    }
     if (this.active < this.limit) {
       this.active++;
       return Promise.resolve(this.releaseOnce());
     }
     return new Promise<() => void>((resolve, reject) => {
+      // Defer abort rejection by one macrotask so PregelRunner's abortPromise wins
+      // Promise.race on external Stop without committing AbortError writes to checkpoints,
+      // while exception-triggered aborts still drain cleanly without hanging.
+      const rejectDeferred = () => {
+        setTimeout(() => reject(abortError()), 0);
+      };
       const onAbort = () => {
-        const idx = this.waiters.indexOf(grant);
+        const idx = this.waiters.indexOf(entry);
         if (idx >= 0) this.waiters.splice(idx, 1);
         this.maybeIdle();
-        reject(abortError(signal));
+        rejectDeferred();
       };
-      const grant = () => {
-        signal?.removeEventListener("abort", onAbort);
-        this.active++;
-        resolve(this.releaseOnce());
+      const entry: LimiterWaiter = {
+        grant: () => {
+          signal?.removeEventListener("abort", onAbort);
+          this.active++;
+          resolve(this.releaseOnce());
+        },
+        abort: () => {
+          signal?.removeEventListener("abort", onAbort);
+          rejectDeferred();
+        },
       };
       signal?.addEventListener("abort", onAbort, { once: true });
-      this.waiters.push(grant);
+      this.waiters.push(entry);
     });
   }
 
@@ -383,8 +464,8 @@ class ConcurrencyLimiter {
       if (released) return;
       released = true;
       this.active--;
-      const next = this.waiters.shift();
-      if (next) next();
+      const next = this.failed ? undefined : this.waiters.shift();
+      if (next) next.grant();
       else this.maybeIdle();
     };
   }
@@ -392,14 +473,6 @@ class ConcurrencyLimiter {
   private maybeIdle(): void {
     if (this.active === 0 && this.waiters.length === 0) this.onIdle();
   }
-}
-
-function abortError(signal?: AbortSignal): Error {
-  const reason = signal?.reason;
-  if (reason instanceof Error) return reason;
-  const err = new Error(typeof reason === "string" ? reason : "Run aborted.");
-  err.name = "AbortError";
-  return err;
 }
 
 function isCancellationError(error: unknown, signal?: AbortSignal): boolean {
@@ -413,8 +486,34 @@ function endpoint(id: string): string {
   return id;
 }
 
+function runHumanStep(
+  node: Extract<GraphNodeSpec, { type: "human" }>,
+  state: GraphState,
+): GraphState {
+  const items = node.choices === undefined ? undefined : readPath(state, node.choices);
+  if (items !== undefined && !Array.isArray(items)) {
+    throw new Error(`Human step ${node.id} takes choices from ${node.choices}, which is not a list.`);
+  }
+  const request: GraphHumanRequest = {
+    type: "graph.human",
+    nodeId: node.id,
+    prompt: renderText(node.prompt, state),
+    ...(items
+      ? {
+          choices: items.map((item) => renderChoiceLabel(item, node.choiceLabel)),
+          multiple: node.multiple === true,
+        }
+      : {}),
+  };
+  const response: unknown = interrupt(request);
+  if (!items) return { [node.output]: response };
+  // The resume path validated the indexes against the request, so they are in range.
+  const { picked, note } = response as GraphChoiceResponse;
+  return { [node.output]: { picked: picked.map((index) => items[index]), ...(note ? { note } : {}) } };
+}
+
 function nodeFn(
-  node: Exclude<GraphNodeSpec, { type: "branch" | "join" | "foreach" }>,
+  node: Exclude<GraphNodeSpec, { type: "branch" | "join" | "human" | "foreach" }>,
   deps: GraphRuntimeDeps,
 ): NodeFn {
   switch (node.type) {
@@ -456,29 +555,6 @@ function nodeFn(
           else if (node.default) out[node.default]!.push(item);
         }
         return { [node.output]: out };
-      };
-    case "human":
-      return async (state) => {
-        const items = node.choices === undefined ? undefined : readPath(state, node.choices);
-        if (items !== undefined && !Array.isArray(items)) {
-          throw new Error(`Human step ${node.id} takes choices from ${node.choices}, which is not a list.`);
-        }
-        const request: GraphHumanRequest = {
-          type: "graph.human",
-          nodeId: node.id,
-          prompt: renderText(node.prompt, state),
-          ...(items
-            ? {
-                choices: items.map((item) => renderChoiceLabel(item, node.choiceLabel)),
-                multiple: node.multiple === true,
-              }
-            : {}),
-        };
-        const response: unknown = interrupt(request);
-        if (!items) return { [node.output]: response };
-        // The resume path validated the indexes against the request, so they are in range.
-        const { picked, note } = response as GraphChoiceResponse;
-        return { [node.output]: { picked: picked.map((index) => items[index]), ...(note ? { note } : {}) } };
       };
   }
 }

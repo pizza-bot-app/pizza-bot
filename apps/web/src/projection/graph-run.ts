@@ -154,6 +154,7 @@ export function taskFrameFromChunk(chunk: unknown, namespace: readonly string[] 
   if (INTERNAL_TASKS.has(data.name)) return undefined;
   const path = Array.isArray(data.path) ? data.path : undefined;
   if (!("input" in data)) {
+    if (isAbortTaskError(data.error)) return undefined;
     return {
       kind: "result",
       id: data.id,
@@ -189,8 +190,9 @@ export function taskFramesFromHistory(history: readonly unknown[]): TaskFrame[] 
       frames.push({ kind: "start", id: task.id, name: task.name, ...(path ? { path } : {}) });
       // An older checkpoint keeps the interrupts its task raised before it was resumed.
       const interrupts = latest ? interruptsOf(task.interrupts) : [];
-      const error = errorText(task.error);
-      if (!latest || task.result !== undefined || error !== undefined || interrupts.length > 0) {
+      const aborted = isAbortTaskError(task.error);
+      const error = aborted ? undefined : errorText(task.error);
+      if (!aborted && (!latest || task.result !== undefined || error !== undefined || interrupts.length > 0)) {
         frames.push({
           kind: "result",
           id: task.id,
@@ -770,6 +772,22 @@ function interruptsOf(raw: unknown): PendingInterrupt[] {
     const interrupt = it as { id?: unknown; value?: unknown };
     return typeof interrupt?.id === "string" ? [{ id: interrupt.id, value: interrupt.value }] : [];
   });
+}
+
+/**
+ * LangGraph's PregelRunner disposes its cancel listener after the first task in
+ * a multi-task superstep settles, so a later Stop (or sibling failure) records
+ * `{ name: "AbortError" }` on every unfinished task instead of leaving it pending.
+ */
+function isAbortTaskError(raw: unknown): boolean {
+  if (raw === undefined || raw === null) return false;
+  if (typeof raw === "object") {
+    return (raw as { name?: unknown }).name === "AbortError";
+  }
+  if (typeof raw === "string") {
+    return raw === "AbortError" || raw.startsWith("AbortError:");
+  }
+  return false;
 }
 
 function errorText(raw: unknown): string | undefined {

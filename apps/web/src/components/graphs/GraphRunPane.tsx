@@ -477,7 +477,7 @@ function NodeDetail({
   );
 }
 
-function ForeachNodeDetail({
+export function ForeachNodeDetail({
   threadId,
   node,
   spec,
@@ -494,7 +494,9 @@ function ForeachNodeDetail({
 }) {
   const items = run.items ?? [];
   const progress = run.progress;
-  const outputList = Array.isArray(output) ? output : undefined;
+  // Only fall back to the node's output list once the current pass has been collected;
+  // in a loop, `values[node.output]` still holds the previous pass's results until then.
+  const outputList = run.status === "done" && Array.isArray(output) ? output : undefined;
   const summaryParts: string[] = [];
   if (progress) {
     summaryParts.push(`${progress.done + progress.failed}/${progress.total} done`);
@@ -520,7 +522,7 @@ function ForeachNodeDetail({
           ))}
         </div>
       ) : (
-        output !== undefined && <Field label="Output" value={output} />
+        outputList !== undefined && <Field label="Output" value={outputList} />
       )}
     </div>
   );
@@ -548,9 +550,17 @@ function ForeachItemRow({
     `Item #${(item.index ?? position) + 1}`;
   const displayStatus = item.collectedError ? "error" : item.status;
   const statusText = item.collectedError ? "Failed (collected)" : GRAPH_STATUS_LABEL[item.status];
-  const itemEntry = entry ?? extractForeachEntry(node.id, item.result);
+  const itemEntry = extractForeachEntry(node.id, item.result) ?? entry;
+  const [expanded, setExpanded] = useState(() => item.status === "paused" || displayStatus === "error");
+  useEffect(() => {
+    if (item.status === "paused" || displayStatus === "error") setExpanded(true);
+  }, [item.status, displayStatus]);
   return (
-    <details className="graph-node-field graph-foreach-item" open={item.status === "paused" || displayStatus === "error"}>
+    <details
+      className="graph-node-field graph-foreach-item"
+      open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
       <summary className="graph-foreach-item-head">
         <span className="graph-foreach-item-label">{itemLabel}</span>
         <span className={`graph-node-detail-status status-${displayStatus}`}>{statusText}</span>
@@ -559,11 +569,13 @@ function ForeachItemRow({
         <pre className="graph-node-detail-io error">{item.error ?? item.collectedError}</pre>
       )}
       {node.do.type === "agent" ? (
-        <AgentNodeTranscript
-          threadId={threadId}
-          run={{ nodeId: node.id, nodeName: item.nodeName, taskId: item.taskId, status: item.status }}
-          output={itemEntry}
-        />
+        expanded && (
+          <AgentNodeTranscript
+            threadId={threadId}
+            run={{ nodeId: node.id, nodeName: item.nodeName, taskId: item.taskId, status: item.status }}
+            output={itemEntry}
+          />
+        )
       ) : (
         itemEntry !== undefined && <Field label="Result" value={itemEntry} />
       )}

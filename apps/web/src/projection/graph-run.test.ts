@@ -568,4 +568,85 @@ describe("foreach, join, and compound branch projections", () => {
     expect(taken.has("a->j")).toBe(true);
     expect(taken.has("b->j")).toBe(false);
   });
+
+  it("treats LangGraph AbortError writes on stopped foreach items as pending rather than failed", () => {
+    const history = [
+      {
+        tasks: [
+          {
+            id: "i0",
+            name: "each.item",
+            path: ["__pregel_push", 0, false],
+            result: { _foreach_each: { index: 0, entry: { item: "a", value: "ok" } } },
+            interrupts: [],
+          },
+          {
+            id: "i1",
+            name: "each.item",
+            path: ["__pregel_push", 1, false],
+            error: { name: "AbortError", message: "This operation was aborted" },
+            interrupts: [],
+          },
+          {
+            id: "i2",
+            name: "each.item",
+            path: ["__pregel_push", 2, false],
+            error: { name: "AbortError", message: "This operation was aborted" },
+            interrupts: [],
+          },
+        ],
+      },
+      {
+        tasks: [{ id: "d0", name: "each", result: { _foreach_each: { reset: true } }, interrupts: [] }],
+      },
+    ];
+    const stoppedRuns = foldGraphRun(taskFramesFromHistory(history), false);
+    expect(stoppedRuns.each).toMatchObject({
+      status: "pending",
+      progress: { total: 3, done: 1, failed: 0, paused: 0, running: 0 },
+    });
+    expect(stoppedRuns.each?.items?.map((i) => i.status)).toEqual(["done", "pending", "pending"]);
+
+    // Live tasks chunk carrying an AbortError is likewise ignored so the item stays pending.
+    expect(
+      taskFrameFromChunk({
+        id: "i1",
+        name: "each.item",
+        error: { name: "AbortError", message: "This operation was aborted" },
+        interrupts: [],
+      }),
+    ).toBeUndefined();
+
+    // A real item failure alongside sibling AbortErrors keeps only the real failure.
+    const failedHistory = [
+      {
+        tasks: [
+          {
+            id: "i0",
+            name: "each.item",
+            path: ["__pregel_push", 0, false],
+            error: { name: "Error", message: "boom" },
+            interrupts: [],
+          },
+          {
+            id: "i1",
+            name: "each.item",
+            path: ["__pregel_push", 1, false],
+            error: { name: "AbortError", message: "Aborted" },
+            interrupts: [],
+          },
+        ],
+      },
+      {
+        tasks: [{ id: "d0", name: "each", result: { _foreach_each: { reset: true } }, interrupts: [] }],
+      },
+    ];
+    const failedRuns = foldGraphRun(taskFramesFromHistory(failedHistory), false);
+    expect(failedRuns.each).toMatchObject({
+      status: "error",
+      error: "boom",
+      progress: { total: 2, done: 0, failed: 1, paused: 0, running: 0 },
+    });
+    expect(failedRuns.each?.items?.map((i) => i.status)).toEqual(["error", "pending"]);
+  });
 });

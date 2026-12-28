@@ -1229,7 +1229,8 @@ describe("compileGraphSpec", () => {
       // Decide inside foreach with omitted `state` judged each item individually, not the full graph state.
       expect(judgedStates).toHaveLength(3);
       expect(judgedStates.every((s) => typeof (s as { subject?: unknown }).subject === "string")).toBe(true);
-      // `auto_todos` dispatch and `confirm` share the same superstep, so `confirm` pauses before `auto_todos.item` runs.
+      // `confirm` is deferred so sibling autonomous `auto_todos` creates urgent TODOs before pausing.
+      expect(createdTodos.map((t) => t.title)).toEqual(["Prod outage"]);
       const [ask] = requestedInputs(paused);
       expect(ask?.payload).toEqual({
         type: "graph.human",
@@ -1526,6 +1527,218 @@ describe("compileGraphSpec", () => {
         type: "graph.human",
         choices: ["Fallback title", "plain string"],
       });
+    });
+
+    it("holds a downstream join while a start-seeded human step awaits input", async () => {
+      let wrapRuns = 0;
+      const wrapTool = tool(
+        async ({ a, ans }: { a: string; ans: string }) => {
+          wrapRuns++;
+          return `${a}:${ans}`;
+        },
+        { name: "wrap", description: "wrap", schema: z.object({ a: z.string(), ans: z.string() }) },
+      );
+      const graph = compileGraphSpec(
+        spec({
+          id: "start-human-join",
+          name: "Start Human Join",
+          nodes: [
+            { id: "work", type: "transform", set: { a: "done" } },
+            { id: "ask", type: "human", prompt: "Ready?", output: "ans" },
+            { id: "both", type: "join" },
+            { id: "wrap", type: "tool", tool: "mcp:t:wrap", args: { a: "{{a}}", ans: "{{ans}}" }, output: "summary" },
+          ],
+          edges: [
+            { from: "start", to: "work" },
+            { from: "start", to: "ask" },
+            { from: "work", to: "both" },
+            { from: "ask", to: "both" },
+            { from: "both", to: "wrap" },
+            { from: "wrap", to: "end" },
+          ],
+        }),
+        {
+          checkpointer: new MemorySaver(),
+          agentFor: async () => { throw new Error("unused"); },
+          modelFor: async () => new EchoModel({}),
+          decisionModelFor: async () => { throw new Error("unused"); },
+          tool: (ref) => (ref === "mcp:t:wrap" ? wrapTool : undefined),
+        },
+      );
+
+      const paused: StreamRunChunk[] = [];
+      for await (const ev of graph.streamRun({ graphInput: {} }, { threadId: "shj-1" })) paused.push(ev);
+      expect(wrapRuns).toBe(0);
+      expect((await graph.getState("shj-1")).values).toMatchObject({ a: "done" });
+      const [ask] = requestedInputs(paused);
+      expect(ask).toBeDefined();
+
+      for await (const _ of graph.streamRun(
+        { command: { interruptId: ask!.interrupt_id, response: "yes" } },
+        { threadId: "shj-1" },
+      )) {
+        /* drain */
+      }
+      expect(wrapRuns).toBe(1);
+      expect((await graph.getState("shj-1")).values).toMatchObject({ summary: "done:yes" });
+    });
+
+    it("cancels mid-foreach without collecting AbortErrors and finishes cleanly on continue", async () => {
+      for (const onError of ["fail", "collect"] as const) {
+        const controller = new AbortController();
+        const completedItems: string[] = [];
+        const slowItem = tool(
+          async ({ v }: { v: string }, config) => {
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(resolve, 15);
+              config?.signal?.addEventListener(
+                "abort",
+                () => {
+                  clearTimeout(timer);
+                  const err = new Error("Aborted");
+                  err.name = "AbortError";
+                  reject(err);
+                },
+                { once: true },
+              );
+            });
+            completedItems.push(v);
+            if (completedItems.length === 2 && !controller.signal.aborted) controller.abort();
+            return `done:${v}`;
+          },
+          { name: "slow", description: "slow", schema: z.object({ v: z.string() }) },
+        );
+        const graph = compileGraphSpec(
+          spec({
+            id: `cancel-${onError}`,
+            name: `Cancel ${onError}`,
+            nodes: [
+              {
+                id: "each",
+                type: "foreach",
+                items: "input.items",
+                as: "v",
+                do: { type: "tool", tool: "mcp:t:slow", args: { v: "{{v}}" } },
+                concurrency: 2,
+                onError,
+                output: "results",
+              },
+            ],
+            edges: [{ from: "start", to: "each" }, { from: "each", to: "end" }],
+          }),
+          {
+            checkpointer: new MemorySaver(),
+            agentFor: async () => { throw new Error("unused"); },
+            modelFor: async () => new EchoModel({}),
+            decisionModelFor: async () => { throw new Error("unused"); },
+            tool: (ref) => (ref === "mcp:t:slow" ? slowItem : undefined),
+          },
+        );
+        const items = Array.from({ length: 10 }, (_, i) => `item-${i}`);
+        const threadId = `cancel-${onError}-1`;
+
+        await expect(
+          (async () => {
+            for await (const _ of graph.streamRun(
+              { graphInput: { items } },
+              { threadId, signal: controller.signal },
+            )) {
+              /* drain */
+            }
+          })(),
+        ).rejects.toThrow(/Abort/i);
+
+        // Let any deferred abort callbacks settle before inspecting checkpoints.
+        await new Promise((r) => setTimeout(r, 25));
+        const nonAbortErrors = [];
+        for await (const entry of graph.getStateHistory(threadId)) {
+          for (const task of entry.tasks ?? []) {
+            if (task.error !== undefined && task.error !== null) {
+              const name = (task.error as { name?: unknown }).name;
+              if (name !== "AbortError") nonAbortErrors.push(task);
+            }
+          }
+        }
+        expect(nonAbortErrors).toEqual([]);
+        // `onError: "collect"` must never record an AbortError as a collected item failure.
+        const midValues = (await graph.getState(threadId)).values;
+        const collected = (midValues._foreach_each ?? {}) as Record<number, { error?: unknown }>;
+        expect(Object.values(collected).some((v) => v?.error !== undefined)).toBe(false);
+
+        // Continuing from checkpoint finishes all remaining items cleanly without re-running finished ones.
+        const ranBeforeContinue = completedItems.length;
+        for await (const _ of graph.streamRun({ graphInput: {}, continueFromCheckpoint: true }, { threadId })) {
+          /* drain */
+        }
+        const finalState = await graph.getState(threadId);
+        expect(finalState.next).toEqual([]);
+        expect(finalState.values.results).toEqual(items.map((v) => ({ item: v, value: `done:${v}` })));
+        // At least the first committed item was skipped on continue instead of re-running the whole pass.
+        expect(completedItems.filter((v) => v === "item-0")).toHaveLength(1);
+        expect(ranBeforeContinue).toBeLessThan(items.length);
+      }
+    });
+
+    it("does not start queued foreach items after an error in fail mode and recovers on continue", async () => {
+      const calls: string[] = [];
+      let failFirst = true;
+      const stepTool = tool(
+        async ({ v }: { v: string }) => {
+          calls.push(v);
+          if (v === "first" && failFirst) throw new Error("boom");
+          return `ok:${v}`;
+        },
+        { name: "step", description: "step", schema: z.object({ v: z.string() }) },
+      );
+      const graph = compileGraphSpec(
+        spec({
+          id: "fail-fast-foreach",
+          name: "Fail Fast Foreach",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "v",
+              do: { type: "tool", tool: "mcp:t:step", args: { v: "{{v}}" } },
+              concurrency: 1,
+              onError: "fail",
+              output: "results",
+            },
+          ],
+          edges: [{ from: "start", to: "each" }, { from: "each", to: "end" }],
+        }),
+        {
+          checkpointer: new MemorySaver(),
+          agentFor: async () => { throw new Error("unused"); },
+          modelFor: async () => new EchoModel({}),
+          decisionModelFor: async () => { throw new Error("unused"); },
+          tool: (ref) => (ref === "mcp:t:step" ? stepTool : undefined),
+        },
+      );
+
+      await expect(
+        (async () => {
+          for await (const _ of graph.streamRun(
+            { graphInput: { items: ["first", "second", "third"] } },
+            { threadId: "ff-1" },
+          )) {
+            /* drain */
+          }
+        })(),
+      ).rejects.toThrow("boom");
+      expect(calls).toEqual(["first"]);
+
+      // Continuing after fixing the failure runs all unfinished items cleanly.
+      failFirst = false;
+      for await (const _ of graph.streamRun({ graphInput: {}, continueFromCheckpoint: true }, { threadId: "ff-1" })) {
+        /* drain */
+      }
+      expect((await graph.getState("ff-1")).values.results).toEqual([
+        { item: "first", value: "ok:first" },
+        { item: "second", value: "ok:second" },
+        { item: "third", value: "ok:third" },
+      ]);
     });
   });
 });

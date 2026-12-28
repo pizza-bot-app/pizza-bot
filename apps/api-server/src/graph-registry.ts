@@ -97,9 +97,13 @@ export class GraphRegistry {
       if (parseGraphSpec(raw).ok) continue;
       const migrated = migrateParallelMerges(raw);
       if (!migrated || migrated.insertedJoins.length === 0 || migrated.spec.id !== expectedId) continue;
-      await this.put(migrated.spec);
-      migratedIds.push(expectedId);
-      log(`migrated graph "${expectedId}": inserted ${migrated.insertedJoins.join(", ")}`);
+      try {
+        await this.put(migrated.spec);
+        migratedIds.push(expectedId);
+        log(`migrated graph "${expectedId}": inserted ${migrated.insertedJoins.join(", ")}`);
+      } catch (err) {
+        log(`could not migrate graph "${expectedId}": ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
     return migratedIds;
   }

@@ -384,7 +384,10 @@ export function unsynchronizedParallelMerges(spec: GraphSpec): string[] {
 
       const node = nodes.get(id);
       if (node?.type === "join") {
-        tokens.set(id, new Set([`join:${id}`]));
+        // Only collapse to a fresh token when this join merges 2+ arms of `fork`;
+        // a join wholly inside one arm preserves that arm's token so exclusive
+        // branches containing internal fork/joins still reconverge cleanly.
+        tokens.set(id, merged.size <= 1 ? merged : new Set([`join:${id}`]));
         continue;
       }
 

@@ -705,10 +705,13 @@ deterministic.
   `join` node (`parseGraphSpec` rejects unsynchronized parallel merges while
   allowing loops and exclusive `branch` reconvergence; an idempotent startup
   migration upgrades older saved files under `graphsDir` by inserting `join`
-  nodes, while pinned specs on existing runs keep working unchanged). Each
-  `join` compiles to a deferred LangGraph node with arrival tracking in
-  `_join_arrivals` so chained and back-to-back joins hold until earlier joins
-  finish without hanging on skipped branches or loops.
+  nodes, plugin graphs migrate in memory on load, and pinned specs on existing
+  runs keep working unchanged). Each `join` and `human` node compiles to a
+  deferred LangGraph barrier with arrival tracking in `_join_arrivals` so
+  chained barriers hold until earlier ones finish—allowing sibling autonomous
+  paths (such as a parallel `foreach`) to complete before a `human` step pauses,
+  while downstream `join`s hold until the `human` step is answered—without
+  hanging on skipped branches or loops.
 - **Iteration and partitioning.** A `foreach` node runs one `tool`, `llm`, `agent`,
   `decide`, or `transform` body (`do`) per item in an `items` list via LangGraph
   `Send` (dispatch → `<id>.item` → `<id>.collect`), keeping results in item order
