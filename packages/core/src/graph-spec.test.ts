@@ -447,6 +447,48 @@ describe("parseGraphSpec", () => {
     };
     expect(errorsOf(loop)).toEqual([]);
 
+    // Multi-entry cycles have no unique DFS back-edge, so migrateParallelMerges skips them
+    // regardless of edge order rather than rewriting the file with the wrong join.
+    const twoEntryNodes = [
+      { id: "a", type: "transform", set: { av: 1 } },
+      { id: "b", type: "transform", set: { bv: 1 } },
+      { id: "xx", type: "transform", set: { xv: 1 } },
+      { id: "c", type: "transform", set: { cv: 1 } },
+      {
+        id: "br",
+        type: "branch",
+        cases: [{ when: { path: "input.again", op: "truthy" }, to: "b" }],
+        default: "end",
+      },
+    ];
+    const orderAFirst = {
+      id: "two-entry-a",
+      name: "Two Entry A",
+      nodes: twoEntryNodes,
+      edges: [
+        { from: "start", to: "a" },
+        { from: "start", to: "b" },
+        { from: "a", to: "c" },
+        { from: "b", to: "xx" },
+        { from: "xx", to: "c" },
+        { from: "c", to: "br" },
+      ],
+    };
+    const orderBFirst = {
+      ...orderAFirst,
+      id: "two-entry-b",
+      edges: [
+        { from: "start", to: "b" },
+        { from: "start", to: "a" },
+        { from: "a", to: "c" },
+        { from: "b", to: "xx" },
+        { from: "xx", to: "c" },
+        { from: "c", to: "br" },
+      ],
+    };
+    expect(migrateParallelMerges(orderAFirst)).toBeUndefined();
+    expect(migrateParallelMerges(orderBFirst)).toBeUndefined();
+
     // Chained joins compute earlier joins via forward edges without cycling on loop edges.
     const chained = parseGraphSpec({
       id: "chained",

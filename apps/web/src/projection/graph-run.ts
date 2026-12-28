@@ -782,18 +782,26 @@ function interruptsOf(raw: unknown): PendingInterrupt[] {
   });
 }
 
+const ABORT_MESSAGES = new Set(["", "Aborted", "Run aborted.", "This operation was aborted"]);
+
 /**
  * LangGraph's PregelRunner disposes its cancel listener after the first task in
  * a multi-task superstep settles, so a later Stop (or sibling failure) records
  * `{ name: "AbortError" }` on every unfinished task instead of leaving it pending.
+ * Only match standard cancellation messages so a step's own AbortError message stays visible.
  */
 function isAbortTaskError(raw: unknown): boolean {
   if (raw === undefined || raw === null) return false;
   if (typeof raw === "object") {
-    return (raw as { name?: unknown }).name === "AbortError";
+    const { name, message } = raw as { name?: unknown; message?: unknown };
+    return (
+      name === "AbortError" &&
+      (message === undefined || (typeof message === "string" && ABORT_MESSAGES.has(message)))
+    );
   }
   if (typeof raw === "string") {
-    return raw === "AbortError" || raw.startsWith("AbortError:");
+    if (raw === "AbortError") return true;
+    if (raw.startsWith("AbortError:")) return ABORT_MESSAGES.has(raw.slice("AbortError:".length).trim());
   }
   return false;
 }

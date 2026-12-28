@@ -427,6 +427,13 @@ export function migrateParallelMerges(
   if (!parsed.success) return undefined;
   const baseErrors = graphTopologyErrors(parsed.data, { checkParallelMerges: false });
   if (baseErrors.length > 0) return undefined;
+  if (unsynchronizedParallelMerges(parsed.data).length === 0) {
+    const verified = parseGraphSpec(parsed.data);
+    return verified.ok ? { spec: verified.spec, insertedJoins: [] } : undefined;
+  }
+  // Cycles entered at more than one node have no unique DFS back-edge, so skip
+  // auto-migration instead of rewriting the file with an edge-order-dependent join.
+  if (hasMultiEntryCycle(parsed.data)) return undefined;
 
   let current: GraphSpec = parsed.data;
   const insertedJoins: string[] = [];
@@ -467,6 +474,61 @@ export function migrateParallelMerges(
   }
   const verified = parseGraphSpec(current);
   return verified.ok ? { spec: verified.spec, insertedJoins } : undefined;
+}
+
+function hasMultiEntryCycle(spec: GraphSpec): boolean {
+  const successors = graphSuccessors(spec);
+  const nodeIds = spec.nodes.map((node) => node.id);
+  const index = new Map<string, number>();
+  const lowlink = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const components: string[][] = [];
+  let nextIndex = 0;
+
+  const visit = (id: string) => {
+    index.set(id, nextIndex);
+    lowlink.set(id, nextIndex);
+    nextIndex++;
+    stack.push(id);
+    onStack.add(id);
+    for (const to of successors.get(id) ?? []) {
+      if (to === GRAPH_END) continue;
+      if (!index.has(to)) {
+        visit(to);
+        lowlink.set(id, Math.min(lowlink.get(id)!, lowlink.get(to)!));
+      } else if (onStack.has(to)) {
+        lowlink.set(id, Math.min(lowlink.get(id)!, index.get(to)!));
+      }
+    }
+    if (lowlink.get(id) === index.get(id)) {
+      const scc: string[] = [];
+      for (;;) {
+        const w = stack.pop()!;
+        onStack.delete(w);
+        scc.push(w);
+        if (w === id) break;
+      }
+      if (scc.length > 1) components.push(scc);
+    }
+  };
+
+  for (const id of nodeIds) {
+    if (!index.has(id)) visit(id);
+  }
+
+  for (const scc of components) {
+    const members = new Set(scc);
+    const entries = new Set<string>();
+    for (const [from, targets] of successors) {
+      if (members.has(from)) continue;
+      for (const to of targets) {
+        if (members.has(to)) entries.add(to);
+      }
+    }
+    if (entries.size > 1) return true;
+  }
+  return false;
 }
 
 function uniqueJoinId(target: string, taken: ReadonlySet<string>): string {

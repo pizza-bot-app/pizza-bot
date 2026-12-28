@@ -139,9 +139,7 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
     outgoingByFrom.set(edge.from, list);
   }
   const outgoingBarriersOf = (id: string) => (outgoingByFrom.get(id) ?? []).filter((to) => barrierIds.has(to));
-  const initialArrivals: Record<string, true> = Object.fromEntries(
-    outgoingBarriersOf(GRAPH_START).map((id) => [id, true as const]),
-  );
+  const startBarriers = outgoingBarriersOf(GRAPH_START);
 
   const channels: Record<string, unknown> = Object.fromEntries(
     graphStateKeys(spec).map((key) => [
@@ -159,7 +157,9 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
         for (const id of update.add ?? []) next[id] = true;
         return next;
       },
-      default: () => ({ ...initialArrivals }),
+      // Keep the default empty so checkpoints written without this channel never
+      // mark already-completed `start`-fed barriers as pending on resume.
+      default: () => ({}),
     });
     channels[JOIN_HOLDS_KEY] = Annotation<Record<string, boolean>>({
       reducer: (previous, next) => ({ ...previous, ...next }),
@@ -307,7 +307,9 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
   }
 
   const compiled = builder.compile(deps.checkpointer ? { checkpointer: deps.checkpointer } : {});
-  return new LangGraphThreadGraph(compiled as CompiledGraph, GRAPH_RECURSION_LIMIT);
+  const initialGraphState =
+    startBarriers.length > 0 ? { [JOIN_ARRIVALS_KEY]: { add: startBarriers } satisfies JoinArrivalUpdate } : undefined;
+  return new LangGraphThreadGraph(compiled as CompiledGraph, GRAPH_RECURSION_LIMIT, initialGraphState);
 }
 
 function addForeachNodes(
@@ -390,7 +392,7 @@ function addForeachNodes(
         // Yield a turn when aborted so PregelRunner's abortPromise exits the tick
         // before this rejection can commit an AbortError write to the checkpoint.
         await deferTick();
-        throw error;
+        throw abortError();
       }
       if (onError !== "collect") {
         limiter.fail();

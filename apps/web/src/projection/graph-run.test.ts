@@ -700,5 +700,23 @@ describe("foreach, join, and compound branch projections", () => {
     expect(
       taskFramesFromHistory([{ tasks: [{ id: "g0", name: "confirm.gate", result: { _join_holds: { "confirm.gate": false } }, interrupts: [] }] }]),
     ).toEqual([]);
+
+    // A step that genuinely fails with a custom AbortError message keeps its error status and text.
+    const genuineAbortRuns = foldGraphRun(
+      taskFramesFromHistory([
+        {
+          tasks: [
+            {
+              id: "t-fetch",
+              name: "fetch",
+              error: { name: "AbortError", message: "upstream timed out" },
+              interrupts: [],
+            },
+          ],
+        },
+      ]),
+      false,
+    );
+    expect(genuineAbortRuns.fetch).toMatchObject({ status: "error", error: "upstream timed out" });
   });
 });

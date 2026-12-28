@@ -1876,6 +1876,98 @@ describe("compileGraphSpec", () => {
       const resumedHistory = [];
       for await (const h of upgraded.getStateHistory("legacy-paused")) resumedHistory.push(h);
       expect(resumedHistory.length).toBeGreaterThan(pausedHistory.length);
+
+      // Multi-human pre-upgrade run (`start -> h1 -> mid -> h2 -> mid2 -> h3 -> end`):
+      // answer h1 on the old layout, pause at h2, upgrade, then finish h2 and h3 without
+      // `h3.gate` spinning on a hallucinated pending `h1` arrival.
+      const multiCheckpointer = new MemorySaver();
+      const multiLegacyChannels = Annotation.Root({
+        input: Annotation<unknown>({ reducer: (_p, n) => n, default: () => undefined }),
+        a1: Annotation<unknown>({ reducer: (_p, n) => n, default: () => undefined }),
+        m1: Annotation<unknown>({ reducer: (_p, n) => n, default: () => undefined }),
+        a2: Annotation<unknown>({ reducer: (_p, n) => n, default: () => undefined }),
+        m2: Annotation<unknown>({ reducer: (_p, n) => n, default: () => undefined }),
+        a3: Annotation<unknown>({ reducer: (_p, n) => n, default: () => undefined }),
+      });
+      const multiLegacy = new StateGraph(multiLegacyChannels)
+        .addNode("h1", async () => ({ a1: interrupt({ type: "graph.human", nodeId: "h1", prompt: "First?" }) }))
+        .addNode("mid", async (state) => ({ m1: `m1:${String(state.a1)}` }))
+        .addNode("h2", async () => ({ a2: interrupt({ type: "graph.human", nodeId: "h2", prompt: "Second?" }) }))
+        .addNode("mid2", async (state) => ({ m2: `m2:${String(state.a2)}` }))
+        .addNode("h3", async () => ({ a3: interrupt({ type: "graph.human", nodeId: "h3", prompt: "Third?" }) }))
+        .addEdge(START, "h1")
+        .addEdge("h1", "mid")
+        .addEdge("mid", "h2")
+        .addEdge("h2", "mid2")
+        .addEdge("mid2", "h3")
+        .addEdge("h3", END)
+        .compile({ checkpointer: multiCheckpointer });
+
+      await multiLegacy.invoke({ input: {} }, { configurable: { thread_id: "legacy-multi" } });
+      const h1Int = (await multiLegacy.getState({ configurable: { thread_id: "legacy-multi" } })).tasks.flatMap(
+        (t) => t.interrupts,
+      )[0]!;
+      // Answer h1 on the old compiler so the run pauses at h2.
+      await multiLegacy.invoke(
+        new Command({ resume: { [h1Int.id!]: "one" } }),
+        { configurable: { thread_id: "legacy-multi" } },
+      );
+
+      const multiUpgraded = compileGraphSpec(
+        spec({
+          id: "legacy-multi-human",
+          name: "Legacy Multi Human",
+          nodes: [
+            { id: "h1", type: "human", prompt: "First?", output: "a1" },
+            { id: "mid", type: "transform", set: { m1: "m1:{{a1}}" } },
+            { id: "h2", type: "human", prompt: "Second?", output: "a2" },
+            { id: "mid2", type: "transform", set: { m2: "m2:{{a2}}" } },
+            { id: "h3", type: "human", prompt: "Third?", output: "a3" },
+          ],
+          edges: [
+            { from: "start", to: "h1" },
+            { from: "h1", to: "mid" },
+            { from: "mid", to: "h2" },
+            { from: "h2", to: "mid2" },
+            { from: "mid2", to: "h3" },
+            { from: "h3", to: "end" },
+          ],
+        }),
+        {
+          checkpointer: multiCheckpointer,
+          agentFor: async () => { throw new Error("unused"); },
+          modelFor: async () => new EchoModel({}),
+          decisionModelFor: async () => { throw new Error("unused"); },
+          tool: () => undefined,
+        },
+      );
+
+      const atH2 = await multiUpgraded.getState("legacy-multi");
+      expect(atH2.next).toEqual(["h2"]);
+      const h2Int = atH2.tasks?.flatMap((t) => t.interrupts)[0];
+      expect(h2Int).toBeDefined();
+
+      // Resuming h2 must reach h3 without spinning at h3.gate.
+      for await (const _ of multiUpgraded.streamRun(
+        { command: { interruptId: h2Int!.id, response: "two" } },
+        { threadId: "legacy-multi" },
+      )) {
+        /* drain */
+      }
+      const atH3 = await multiUpgraded.getState("legacy-multi");
+      expect(atH3.next).toEqual(["h3"]);
+      const h3Int = atH3.tasks?.flatMap((t) => t.interrupts)[0];
+      expect(h3Int).toBeDefined();
+
+      for await (const _ of multiUpgraded.streamRun(
+        { command: { interruptId: h3Int!.id, response: "three" } },
+        { threadId: "legacy-multi" },
+      )) {
+        /* drain */
+      }
+      const multiDone = await multiUpgraded.getState("legacy-multi");
+      expect(multiDone.next).toEqual([]);
+      expect(multiDone.values).toMatchObject({ a1: "one", m1: "m1:one", a2: "two", m2: "m2:two", a3: "three" });
     });
   });
 });

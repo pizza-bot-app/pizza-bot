@@ -161,6 +161,7 @@ export class LangGraphThreadGraph implements AgentHandle {
   constructor(
     protected readonly compiled: CompiledGraph,
     private readonly recursionLimit?: number,
+    private readonly initialGraphState?: Record<string, unknown>,
   ) {}
 
   async *streamRun(input: RunInput, opts: RunOptions): AsyncIterable<StreamRunChunk> {
@@ -196,7 +197,12 @@ export class LangGraphThreadGraph implements AgentHandle {
       "graphInput" in input &&
       input.continueFromCheckpoint === true &&
       Boolean((await this.compiled.getState(config)).config?.configurable?.checkpoint_id);
-    return continuing ? null : toLangGraphInput(input, { keyDecisions: true });
+    if (continuing) return null;
+    const mapped = toLangGraphInput(input, { keyDecisions: true });
+    if ("graphInput" in input && this.initialGraphState && "input" in mapped) {
+      return { ...this.initialGraphState, ...mapped };
+    }
+    return mapped;
   }
 
   async getState(threadId: string, checkpointId?: string): Promise<ThreadState> {
