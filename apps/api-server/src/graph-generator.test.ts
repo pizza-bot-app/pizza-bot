@@ -66,6 +66,10 @@ describe("buildGraphGeneratorPrompt", () => {
     expect(buildGraphGeneratorPrompt([], [])).toContain('do not use "decide" steps');
   });
 
+  it("warns against passing a lone placeholder to a string argument", () => {
+    expect(buildGraphGeneratorPrompt([], [])).toContain('never just\n  "{{mail.thread}}"');
+  });
+
   it("says where a human step puts the picked items", () => {
     expect(buildGraphGeneratorPrompt([], [])).toContain('reads "<output>.picked"');
   });
