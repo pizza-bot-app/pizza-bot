@@ -97,6 +97,10 @@ function foreachHoldNodeId(nodeId: string): string {
   return `${nodeId}.hold`;
 }
 
+function humanGateNodeId(nodeId: string): string {
+  return `${nodeId}.gate`;
+}
+
 function foreachChannelKey(nodeId: string): string {
   return `_foreach_${nodeId}`;
 }
@@ -178,8 +182,10 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
     Annotation.Root(channels as Record<string, ReturnType<typeof Annotation<unknown>>>),
   ) as unknown as LooseBuilder;
 
+  const targetEndpoint = (id: string) => (humanIds.has(id) ? humanGateNodeId(id) : endpoint(id));
+
   for (const node of spec.nodes) {
-    if (node.type === "join" || node.type === "human") {
+    if (node.type === "join") {
       const earlier = earlierBarriers.get(node.id) ?? [];
       const outgoing = outgoingByFrom.get(node.id) ?? [];
       const nextBarriers = outgoingBarriersOf(node.id);
@@ -189,9 +195,7 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
           const arrivals = (state[JOIN_ARRIVALS_KEY] as Record<string, true> | undefined) ?? {};
           const hold = earlier.some((other) => Boolean(arrivals[other]));
           if (hold) return { [JOIN_HOLDS_KEY]: { [node.id]: true } };
-          const update: GraphState = node.type === "human" ? runHumanStep(node, state) : {};
           return {
-            ...update,
             [JOIN_HOLDS_KEY]: { [node.id]: false },
             [JOIN_ARRIVALS_KEY]: {
               clear: [node.id],
@@ -201,9 +205,10 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
         },
         { defer: true },
       );
-      const pathMap = Object.fromEntries(
-        [node.id, ...outgoing].map((target) => [target, endpoint(target)]),
-      );
+      const pathMap = Object.fromEntries([
+        [node.id, node.id],
+        ...outgoing.map((target) => [target, targetEndpoint(target)]),
+      ]);
       builder.addConditionalEdges(
         node.id,
         (state) => {
@@ -213,6 +218,39 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
         },
         pathMap,
       );
+      continue;
+    }
+
+    if (node.type === "human") {
+      const gateId = humanGateNodeId(node.id);
+      const earlier = earlierBarriers.get(node.id) ?? [];
+      const nextBarriers = outgoingBarriersOf(node.id);
+      // Keep the `human` node itself non-deferred so its `branch:to:<id>` channel
+      // stays EphemeralValue and checkpoints written without a gate still load.
+      builder.addNode(
+        gateId,
+        async (state) => {
+          const arrivals = (state[JOIN_ARRIVALS_KEY] as Record<string, true> | undefined) ?? {};
+          const hold = earlier.some((other) => Boolean(arrivals[other]));
+          return { [JOIN_HOLDS_KEY]: { [gateId]: hold } };
+        },
+        { defer: true },
+      );
+      builder.addConditionalEdges(
+        gateId,
+        (state) => {
+          const holds = (state[JOIN_HOLDS_KEY] as Record<string, boolean> | undefined) ?? {};
+          return holds[gateId] ? gateId : node.id;
+        },
+        { [gateId]: gateId, [node.id]: node.id },
+      );
+      builder.addNode(node.id, async (state) => ({
+        ...runHumanStep(node, state),
+        [JOIN_ARRIVALS_KEY]: {
+          clear: [node.id],
+          ...(nextBarriers.length > 0 ? { add: nextBarriers } : {}),
+        },
+      }));
       continue;
     }
 
@@ -235,14 +273,14 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
         builder.addConditionalEdges(
           node.id,
           (state) => ((state[BRANCH_ROUTES_KEY] as Record<string, string> | undefined)?.[node.id] ?? node.default),
-          Object.fromEntries(targets.map((target) => [target, endpoint(target)])),
+          Object.fromEntries(targets.map((target) => [target, targetEndpoint(target)])),
         );
       } else {
         builder.addNode(node.id, async () => ({}));
         builder.addConditionalEdges(
           node.id,
           (state) => node.cases.find((c) => evaluateWhen(c.when, state))?.to ?? node.default,
-          Object.fromEntries(targets.map((target) => [target, endpoint(target)])),
+          Object.fromEntries(targets.map((target) => [target, targetEndpoint(target)])),
         );
       }
       continue;
@@ -262,10 +300,10 @@ export function compileGraphSpec(spec: GraphSpec, deps: GraphRuntimeDeps): LangG
   }
 
   for (const edge of spec.edges) {
-    // Barriers (`join` / `human`) route conditionally (hold vs continue); foreach exits from `.collect`.
-    if (barrierIds.has(edge.from)) continue;
+    // Joins route conditionally (hold vs continue); foreach exits from `.collect`.
+    if (joinIds.has(edge.from)) continue;
     const from = foreachIds.has(edge.from) ? foreachCollectNodeId(edge.from) : endpoint(edge.from);
-    builder.addEdge(from, endpoint(edge.to));
+    builder.addEdge(from, targetEndpoint(edge.to));
   }
 
   const compiled = builder.compile(deps.checkpointer ? { checkpointer: deps.checkpointer } : {});
@@ -348,10 +386,10 @@ function addForeachNodes(
       return { [channelKey]: { index, entry } };
     } catch (error) {
       if (isGraphInterrupt(error)) throw error;
-      if (isCancellationError(error, config.signal)) {
+      if (config.signal?.aborted) {
         // Yield a turn when aborted so PregelRunner's abortPromise exits the tick
         // before this rejection can commit an AbortError write to the checkpoint.
-        if (config.signal?.aborted) await deferTick();
+        await deferTick();
         throw error;
       }
       if (onError !== "collect") {
@@ -473,11 +511,6 @@ class ConcurrencyLimiter {
   private maybeIdle(): void {
     if (this.active === 0 && this.waiters.length === 0) this.onIdle();
   }
-}
-
-function isCancellationError(error: unknown, signal?: AbortSignal): boolean {
-  if (signal?.aborted) return true;
-  return error instanceof Error && error.name === "AbortError";
 }
 
 function endpoint(id: string): string {

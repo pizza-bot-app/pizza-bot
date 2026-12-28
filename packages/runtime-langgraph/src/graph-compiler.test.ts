@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MemorySaver, interrupt } from "@langchain/langgraph";
+import { Annotation, Command, END, MemorySaver, START, StateGraph, interrupt } from "@langchain/langgraph";
 import { AIMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { RunnableLambda } from "@langchain/core/runnables";
@@ -1739,6 +1739,143 @@ describe("compileGraphSpec", () => {
         { item: "second", value: "ok:second" },
         { item: "third", value: "ok:third" },
       ]);
+    });
+
+    it("collects a tool-thrown AbortError under onError: collect when the run itself was not aborted", async () => {
+      const flakyFetch = tool(
+        async ({ v }: { v: string }) => {
+          if (v === "timeout") {
+            const err = new Error("upstream timeout");
+            err.name = "AbortError";
+            throw err;
+          }
+          return `ok:${v}`;
+        },
+        { name: "fetch", description: "fetch", schema: z.object({ v: z.string() }) },
+      );
+      const graph = compileGraphSpec(
+        spec({
+          id: "collect-tool-abort",
+          name: "Collect Tool Abort",
+          nodes: [
+            {
+              id: "each",
+              type: "foreach",
+              items: "input.items",
+              as: "v",
+              do: { type: "tool", tool: "mcp:t:fetch", args: { v: "{{v}}" } },
+              onError: "collect",
+              output: "results",
+            },
+          ],
+          edges: [{ from: "start", to: "each" }, { from: "each", to: "end" }],
+        }),
+        {
+          checkpointer: new MemorySaver(),
+          agentFor: async () => { throw new Error("unused"); },
+          modelFor: async () => new EchoModel({}),
+          decisionModelFor: async () => { throw new Error("unused"); },
+          tool: (ref) => (ref === "mcp:t:fetch" ? flakyFetch : undefined),
+        },
+      );
+
+      for await (const _ of graph.streamRun({ graphInput: { items: ["good", "timeout"] } }, { threadId: "cta-1" })) {
+        /* drain */
+      }
+      expect((await graph.getState("cta-1")).values.results).toEqual([
+        { item: "good", value: "ok:good" },
+        { item: "timeout", error: "upstream timeout" },
+      ]);
+    });
+
+    it("loads history and resumes pre-upgrade checkpoints written with a non-deferred human node", async () => {
+      // Simulate a checkpoint written by the previous compiler layout: non-deferred `ask`
+      // (`branch:to:ask` is EphemeralValue) with no `.gate` node and no `_join_*` channels.
+      const checkpointer = new MemorySaver();
+      const legacyChannels = Annotation.Root({
+        input: Annotation<unknown>({ reducer: (_p, n) => n, default: () => undefined }),
+        prepared: Annotation<unknown>({ reducer: (_p, n) => n, default: () => undefined }),
+        answer: Annotation<unknown>({ reducer: (_p, n) => n, default: () => undefined }),
+        final: Annotation<unknown>({ reducer: (_p, n) => n, default: () => undefined }),
+      });
+      const legacyCompiled = new StateGraph(legacyChannels)
+        .addNode("prep", async () => ({ prepared: "ready" }))
+        .addNode("ask", async () => ({
+          answer: interrupt({ type: "graph.human", nodeId: "ask", prompt: "Proceed?" }),
+        }))
+        .addNode("finish", async (state) => ({ final: `${String(state.prepared)}:${String(state.answer)}` }))
+        .addEdge(START, "prep")
+        .addEdge("prep", "ask")
+        .addEdge("ask", "finish")
+        .addEdge("finish", END)
+        .compile({ checkpointer });
+
+      // 1. Paused run on the old layout.
+      await legacyCompiled.invoke({ input: {} }, { configurable: { thread_id: "legacy-paused" } });
+      // 2. Answered & finished run on the old layout.
+      await legacyCompiled.invoke({ input: {} }, { configurable: { thread_id: "legacy-done" } });
+      const legacyDoneState = await legacyCompiled.getState({ configurable: { thread_id: "legacy-done" } });
+      const legacyDoneInt = legacyDoneState.tasks.flatMap((t) => t.interrupts)[0]!;
+      await legacyCompiled.invoke(
+        new Command({ resume: { [legacyDoneInt.id!]: "yes" } }),
+        { configurable: { thread_id: "legacy-done" } },
+      );
+
+      // Now compile the same spec with the current compiler against the same checkpointer.
+      const upgraded = compileGraphSpec(
+        spec({
+          id: "legacy-human",
+          name: "Legacy Human",
+          nodes: [
+            { id: "prep", type: "transform", set: { prepared: "ready" } },
+            { id: "ask", type: "human", prompt: "Proceed?", output: "answer" },
+            { id: "finish", type: "transform", set: { final: "{{prepared}}:{{answer}}" } },
+          ],
+          edges: [
+            { from: "start", to: "prep" },
+            { from: "prep", to: "ask" },
+            { from: "ask", to: "finish" },
+            { from: "finish", to: "end" },
+          ],
+        }),
+        {
+          checkpointer,
+          agentFor: async () => { throw new Error("unused"); },
+          modelFor: async () => new EchoModel({}),
+          decisionModelFor: async () => { throw new Error("unused"); },
+          tool: () => undefined,
+        },
+      );
+
+      // Historical finished run: both state and full history load cleanly.
+      const doneState = await upgraded.getState("legacy-done");
+      expect(doneState.next).toEqual([]);
+      expect(doneState.values.final).toBe("ready:yes");
+      const doneHistory = [];
+      for await (const h of upgraded.getStateHistory("legacy-done")) doneHistory.push(h);
+      expect(doneHistory.length).toBeGreaterThanOrEqual(3);
+
+      // Historical paused run: state, history, and resume all work cleanly.
+      const pausedState = await upgraded.getState("legacy-paused");
+      expect(pausedState.next).toEqual(["ask"]);
+      const pausedHistory = [];
+      for await (const h of upgraded.getStateHistory("legacy-paused")) pausedHistory.push(h);
+      expect(pausedHistory.length).toBeGreaterThanOrEqual(2);
+      const pending = pausedState.tasks?.flatMap((t) => t.interrupts)[0];
+      expect(pending).toBeDefined();
+
+      for await (const _ of upgraded.streamRun(
+        { command: { interruptId: pending!.id, response: "approved" } },
+        { threadId: "legacy-paused" },
+      )) {
+        /* drain */
+      }
+      const resumed = await upgraded.getState("legacy-paused");
+      expect(resumed.next).toEqual([]);
+      expect(resumed.values.final).toBe("ready:approved");
+      const resumedHistory = [];
+      for await (const h of upgraded.getStateHistory("legacy-paused")) resumedHistory.push(h);
+      expect(resumedHistory.length).toBeGreaterThan(pausedHistory.length);
     });
   });
 });

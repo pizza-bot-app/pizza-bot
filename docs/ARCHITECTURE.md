@@ -673,8 +673,8 @@ plugin (§8), and are compiled by
 checkpointed `StateGraph` with a superstep ceiling (`GRAPH_RECURSION_LIMIT = 100`).
 Node types are `transform`, `branch`, `join`, `foreach`, `partition`, `tool`, `llm`,
 `agent`, `decide`, and `human`. Their fields use `{{path}}` templates over graph
-state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes is
-deterministic.
+state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes or
+`foreach` bodies is deterministic.
 
 - **One graph per thread.** A graph run is a thread whose `graphId` is fixed at
   creation. `AgentHost.threadGraph` routes every state read and stream for that
@@ -706,10 +706,12 @@ deterministic.
   allowing loops and exclusive `branch` reconvergence; an idempotent startup
   migration upgrades older saved files under `graphsDir` by inserting `join`
   nodes, plugin graphs migrate in memory on load, and pinned specs on existing
-  runs keep working unchanged). Each `join` and `human` node compiles to a
-  deferred LangGraph barrier with arrival tracking in `_join_arrivals` so
-  chained barriers hold until earlier ones finish—allowing sibling autonomous
-  paths (such as a parallel `foreach`) to complete before a `human` step pauses,
+  runs keep working unchanged). Each `join` (and an internal `<id>.gate` in
+  front of each `human` node, keeping the `human` node itself non-deferred so
+  pre-existing checkpoints keep their channel type) compiles to a deferred
+  LangGraph barrier with arrival tracking in `_join_arrivals` so chained
+  barriers hold until earlier ones finish—allowing sibling autonomous paths
+  (such as a parallel `foreach`) to complete before a `human` step pauses,
   while downstream `join`s hold until the `human` step is answered—without
   hanging on skipped branches or loops.
 - **Iteration and partitioning.** A `foreach` node runs one `tool`, `llm`, `agent`,

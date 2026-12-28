@@ -102,6 +102,10 @@ interface RawHistoryState {
 // LangGraph's own entry task; not a spec node.
 const INTERNAL_TASKS = new Set(["__start__", "__end__"]);
 
+function isInternalTask(name: string): boolean {
+  return INTERNAL_TASKS.has(name) || name.endsWith(".gate");
+}
+
 function parseInternalForeach(name: string): { owner: string; role: "item" | "collect" | "hold" } | undefined {
   if (name.endsWith(".item")) return { owner: name.slice(0, -".item".length), role: "item" };
   if (name.endsWith(".collect")) return { owner: name.slice(0, -".collect".length), role: "collect" };
@@ -151,18 +155,21 @@ export function taskFrameFromChunk(chunk: unknown, namespace: readonly string[] 
   if (namespace.length > 0) return undefined;
   const data = chunk as Record<string, unknown> | undefined;
   if (!data || typeof data.id !== "string" || typeof data.name !== "string") return undefined;
-  if (INTERNAL_TASKS.has(data.name)) return undefined;
+  if (isInternalTask(data.name)) return undefined;
   const path = Array.isArray(data.path) ? data.path : undefined;
   if (!("input" in data)) {
-    if (isAbortTaskError(data.error)) return undefined;
+    const aborted = isAbortTaskError(data.error);
+    const error = aborted ? undefined : errorText(data.error);
+    const interrupts = interruptsOf(data.interrupts);
+    if (aborted && data.result === undefined && interrupts.length === 0) return undefined;
     return {
       kind: "result",
       id: data.id,
       name: data.name,
       ...(path ? { path } : {}),
       ...(data.result !== undefined ? { result: data.result } : {}),
-      ...(errorText(data.error) !== undefined ? { error: errorText(data.error)! } : {}),
-      interrupts: interruptsOf(data.interrupts),
+      ...(error !== undefined ? { error } : {}),
+      interrupts,
     };
   }
   return {
@@ -185,14 +192,15 @@ export function taskFramesFromHistory(history: readonly unknown[]): TaskFrame[] 
     const latest = index === states.length - 1;
     for (const task of state?.tasks ?? []) {
       if (typeof task.id !== "string" || typeof task.name !== "string") continue;
-      if (INTERNAL_TASKS.has(task.name)) continue;
+      if (isInternalTask(task.name)) continue;
       const path = Array.isArray(task.path) ? task.path : undefined;
       frames.push({ kind: "start", id: task.id, name: task.name, ...(path ? { path } : {}) });
       // An older checkpoint keeps the interrupts its task raised before it was resumed.
       const interrupts = latest ? interruptsOf(task.interrupts) : [];
       const aborted = isAbortTaskError(task.error);
       const error = aborted ? undefined : errorText(task.error);
-      if (!aborted && (!latest || task.result !== undefined || error !== undefined || interrupts.length > 0)) {
+      // A re-run task after a Stop keeps its old AbortError alongside the new result; the result wins.
+      if (task.result !== undefined || (!aborted && (!latest || error !== undefined || interrupts.length > 0))) {
         frames.push({
           kind: "result",
           id: task.id,

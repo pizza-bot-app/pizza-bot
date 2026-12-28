@@ -1,4 +1,4 @@
-/** The root agent's tools over the user's Todo list; subagents never receive them. */
+/** Tools over the user's Todo list for the root agent and graph tool nodes; subagents never receive them. */
 import { tool, type StructuredToolInterface, type ToolRunnableConfig } from "@langchain/core/tools";
 import { z } from "zod";
 import {

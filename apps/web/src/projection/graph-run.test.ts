@@ -648,5 +648,57 @@ describe("foreach, join, and compound branch projections", () => {
       progress: { total: 2, done: 0, failed: 1, paused: 0, running: 0 },
     });
     expect(failedRuns.each?.items?.map((i) => i.status)).toEqual(["error", "pending"]);
+
+    // When a stopped foreach is continued from checkpoint, LangGraph reports re-run tasks with
+    // both the stale AbortError and the new result; the result must win over the stale AbortError.
+    const continuedHistory = [
+      {
+        tasks: [
+          { id: "c0", name: "each.collect", result: { out: ["a", "b", "c"] }, interrupts: [] },
+        ],
+      },
+      {
+        tasks: [
+          {
+            id: "i0",
+            name: "each.item",
+            path: ["__pregel_push", 0, false],
+            result: { _foreach_each: { index: 0, entry: { item: "a", value: "ok" } } },
+            interrupts: [],
+          },
+          {
+            id: "i1",
+            name: "each.item",
+            path: ["__pregel_push", 1, false],
+            error: { name: "AbortError", message: "This operation was aborted" },
+            result: { _foreach_each: { index: 1, entry: { item: "b", value: "ok" } } },
+            interrupts: [],
+          },
+          {
+            id: "i2",
+            name: "each.item",
+            path: ["__pregel_push", 2, false],
+            error: { name: "AbortError", message: "This operation was aborted" },
+            result: { _foreach_each: { index: 2, entry: { item: "c", value: "ok" } } },
+            interrupts: [],
+          },
+        ],
+      },
+      {
+        tasks: [{ id: "d0", name: "each", result: { _foreach_each: { reset: true } }, interrupts: [] }],
+      },
+    ];
+    const continuedRuns = foldGraphRun(taskFramesFromHistory(continuedHistory), false);
+    expect(continuedRuns.each).toMatchObject({
+      status: "done",
+      progress: { total: 3, done: 3, failed: 0, paused: 0, running: 0 },
+    });
+    expect(continuedRuns.each?.items?.map((i) => i.status)).toEqual(["done", "done", "done"]);
+
+    // Internal `.gate` tasks (deferred gate before `human`) are hidden from frames and runs.
+    expect(taskFrameFromChunk({ id: "g0", name: "confirm.gate", input: {} })).toBeUndefined();
+    expect(
+      taskFramesFromHistory([{ tasks: [{ id: "g0", name: "confirm.gate", result: { _join_holds: { "confirm.gate": false } }, interrupts: [] }] }]),
+    ).toEqual([]);
   });
 });
