@@ -427,13 +427,6 @@ export function migrateParallelMerges(
   if (!parsed.success) return undefined;
   const baseErrors = graphTopologyErrors(parsed.data, { checkParallelMerges: false });
   if (baseErrors.length > 0) return undefined;
-  if (unsynchronizedParallelMerges(parsed.data).length === 0) {
-    const verified = parseGraphSpec(parsed.data);
-    return verified.ok ? { spec: verified.spec, insertedJoins: [] } : undefined;
-  }
-  // Cycles entered at more than one node have no unique DFS back-edge, so skip
-  // auto-migration instead of rewriting the file with an edge-order-dependent join.
-  if (hasMultiEntryCycle(parsed.data)) return undefined;
 
   let current: GraphSpec = parsed.data;
   const insertedJoins: string[] = [];
@@ -441,6 +434,10 @@ export function migrateParallelMerges(
   for (let step = 0; step < maxSteps; step++) {
     const merges = unsynchronizedParallelMerges(current);
     if (merges.length === 0) break;
+    // Skip auto-migration when a merge sits inside a cycle entered at multiple nodes,
+    // because DFS back-edge choice (and thus which node gets the join) depends on edge order.
+    const multiEntryNodes = multiEntryCycleNodes(current);
+    if (merges.some((id) => multiEntryNodes.has(id))) return undefined;
     const target = merges[0]!;
     const { forward } = graphForwardDag(current);
     const taken = new Set<string>([
@@ -476,7 +473,7 @@ export function migrateParallelMerges(
   return verified.ok ? { spec: verified.spec, insertedJoins } : undefined;
 }
 
-function hasMultiEntryCycle(spec: GraphSpec): boolean {
+function multiEntryCycleNodes(spec: GraphSpec): Set<string> {
   const successors = graphSuccessors(spec);
   const nodeIds = spec.nodes.map((node) => node.id);
   const index = new Map<string, number>();
@@ -517,6 +514,7 @@ function hasMultiEntryCycle(spec: GraphSpec): boolean {
     if (!index.has(id)) visit(id);
   }
 
+  const flagged = new Set<string>();
   for (const scc of components) {
     const members = new Set(scc);
     const entries = new Set<string>();
@@ -526,9 +524,11 @@ function hasMultiEntryCycle(spec: GraphSpec): boolean {
         if (members.has(to)) entries.add(to);
       }
     }
-    if (entries.size > 1) return true;
+    if (entries.size > 1) {
+      for (const id of scc) flagged.add(id);
+    }
   }
-  return false;
+  return flagged;
 }
 
 function uniqueJoinId(target: string, taken: ReadonlySet<string>): string {

@@ -489,6 +489,45 @@ describe("parseGraphSpec", () => {
     expect(migrateParallelMerges(orderAFirst)).toBeUndefined();
     expect(migrateParallelMerges(orderBFirst)).toBeUndefined();
 
+    // An unrelated two-entry loop elsewhere in the graph does not block migrating a separate parallel merge.
+    const unrelatedLoopPlusMerge = {
+      id: "unrelated-loop-merge",
+      name: "Unrelated Loop Merge",
+      nodes: [
+        {
+          id: "route",
+          type: "branch",
+          cases: [{ when: { path: "input.a", op: "truthy" }, to: "a" }],
+          default: "b",
+        },
+        { id: "a", type: "transform", set: { av: 1 } },
+        { id: "b", type: "transform", set: { bv: 1 } },
+        {
+          id: "again",
+          type: "branch",
+          cases: [{ when: { path: "input.loop", op: "truthy" }, to: "a" }],
+          default: "fork",
+        },
+        { id: "fork", type: "transform", set: { f: 1 } },
+        { id: "p", type: "transform", set: { pv: 1 } },
+        { id: "q", type: "transform", set: { qv: 1 } },
+        { id: "merge", type: "transform", set: { done: true } },
+      ],
+      edges: [
+        { from: "start", to: "route" },
+        { from: "a", to: "b" },
+        { from: "b", to: "again" },
+        { from: "fork", to: "p" },
+        { from: "fork", to: "q" },
+        { from: "p", to: "merge" },
+        { from: "q", to: "merge" },
+        { from: "merge", to: "end" },
+      ],
+    };
+    const migratedUnrelated = migrateParallelMerges(unrelatedLoopPlusMerge);
+    expect(migratedUnrelated?.insertedJoins).toEqual(["join_merge"]);
+    expect(parseGraphSpec(migratedUnrelated?.spec).ok).toBe(true);
+
     // Chained joins compute earlier joins via forward edges without cycling on loop edges.
     const chained = parseGraphSpec({
       id: "chained",

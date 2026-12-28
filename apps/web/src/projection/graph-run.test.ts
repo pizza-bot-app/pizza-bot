@@ -607,12 +607,13 @@ describe("foreach, join, and compound branch projections", () => {
     });
     expect(stoppedRuns.each?.items?.map((i) => i.status)).toEqual(["done", "pending", "pending"]);
 
-    // Live tasks chunk carrying an AbortError is likewise ignored so the item stays pending.
+    // Live tasks chunk carrying an AbortError (including empty `{}` result) is dropped so the item stays pending.
     expect(
       taskFrameFromChunk({
         id: "i1",
         name: "each.item",
-        error: { name: "AbortError", message: "This operation was aborted" },
+        result: {},
+        error: { name: "AbortError", message: "Aborted" },
         interrupts: [],
       }),
     ).toBeUndefined();

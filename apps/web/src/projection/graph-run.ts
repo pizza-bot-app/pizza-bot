@@ -161,7 +161,9 @@ export function taskFrameFromChunk(chunk: unknown, namespace: readonly string[] 
     const aborted = isAbortTaskError(data.error);
     const error = aborted ? undefined : errorText(data.error);
     const interrupts = interruptsOf(data.interrupts);
-    if (aborted && data.result === undefined && interrupts.length === 0) return undefined;
+    // Live abort chunks carry `result: {}` rather than `undefined`; drop them so
+    // cancelled queued items stay pending instead of briefly flashing done.
+    if (aborted && !hasNonEmptyResult(data.result) && interrupts.length === 0) return undefined;
     return {
       kind: "result",
       id: data.id,
@@ -200,7 +202,11 @@ export function taskFramesFromHistory(history: readonly unknown[]): TaskFrame[] 
       const aborted = isAbortTaskError(task.error);
       const error = aborted ? undefined : errorText(task.error);
       // A re-run task after a Stop keeps its old AbortError alongside the new result; the result wins.
-      if (task.result !== undefined || (!aborted && (!latest || error !== undefined || interrupts.length > 0))) {
+      if (
+        aborted
+          ? hasNonEmptyResult(task.result)
+          : !latest || task.result !== undefined || error !== undefined || interrupts.length > 0
+      ) {
         frames.push({
           kind: "result",
           id: task.id,
@@ -780,6 +786,12 @@ function interruptsOf(raw: unknown): PendingInterrupt[] {
     const interrupt = it as { id?: unknown; value?: unknown };
     return typeof interrupt?.id === "string" ? [{ id: interrupt.id, value: interrupt.value }] : [];
   });
+}
+
+function hasNonEmptyResult(result: unknown): boolean {
+  if (result === undefined || result === null) return false;
+  if (typeof result === "object" && !Array.isArray(result)) return Object.keys(result).length > 0;
+  return true;
 }
 
 const ABORT_MESSAGES = new Set(["", "Aborted", "Run aborted.", "This operation was aborted"]);
