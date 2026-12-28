@@ -56,8 +56,9 @@ Pizza Bot was developed at Amazon and is released under the Apache 2.0 license.
   conversation with Pizza Bot or an agent, or run a graph, without an open
   window. Checkpointed runs survive client disconnects.
 - **Build graphs.** Describe a workflow and Pizza Bot drafts a graph of tool,
-  model, agent, decision, and human steps that you review, edit, and run from a
-  routine.
+  model, agent, decision, and human steps that you review, edit, and run
+  yourself or from a routine. Steps can repeat for each item in a list and run
+  in parallel.
 - **Bring your model provider.** Amazon Bedrock, Anthropic, Google Gemini,
   OpenAI, Ollama, and OpenAI-compatible gateways are supported, and several also
   serve decision models for graph decision steps; see
@@ -75,7 +76,7 @@ Pizza Bot was developed at Amazon and is released under the Apache 2.0 license.
 | **Inbox** | Conversations, with **Waiting** and **All** views and folder filters. A Todo appears here while its agent waits on you or has an update you haven't opened. |
 | **Todos** | Your to-do list (Today, Planned, Important, All, Completed). Assign a Todo to an agent, optionally with a check-in schedule, and follow its timeline. |
 | **Routines** | Schedules (cron) and webhooks that run a conversation or a graph. While the api-server is running, an enabled schedule fires when it comes due and an enabled webhook fires when it receives a request. |
-| **Graphs** | Declarative workflows, generated with AI or written as JSON, with a live view of each run. A **Decision** step asks a decision model a yes/no, choice, or score question. |
+| **Graphs** | Declarative workflows, generated with AI or written as JSON, with a live view of each run. Start one with **Run** or from a routine. A **Decision** step asks a decision model a yes/no, choice, or score question. |
 | **Memories** | The shared notes Pizza Bot reads and updates across conversations. Turn memory off under **Settings > General**. |
 | **Agents** | Specialists Pizza Bot delegates to. Each agent keeps its own **Notes**, which you can read and edit, plus the Todos it owns. **Message** starts a conversation addressed to it. |
 | **Skills**, **MCP Servers**, **Plugins** | Playbooks, external tools, and installable bundles; see [Extend it](#extend-it). |

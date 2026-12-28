@@ -6,7 +6,7 @@ Pizza Bot combines MCP servers, agents, Agent Skills, graphs, and plugins:
 - **Agents** are specialist subagents Pizza Bot delegates to, each with its own
   instructions, model, tools, skills, and approvals.
 - **Skills** are playbooks an agent reads on demand.
-- **Graphs** are declarative workflows that routines run.
+- **Graphs** are declarative workflows that you or a routine can run.
 - **Plugins** package MCP servers, agents, skills, and graphs for installation
   and distribution.
 
@@ -180,23 +180,153 @@ the webhook receives, such as `{"text": "Checkout is down"}`.
 }
 ```
 
-Steps are `transform`, `branch`, `tool`, `llm` (a model call), `agent`,
-`decide`, and `human`. A `decide` step asks a decision model, named by its
-`provider:model` id, yes/no (`noul`), `choice`, or `score` questions; there is no
-default decision model. A `human` step pauses the run until you answer it from
-the Inbox's **Waiting** view.
+Steps are `transform`, `branch`, `join`, `foreach`, `partition`, `tool`, `llm` (a
+model call), `agent`, `decide`, and `human`. A `decide` step asks a decision
+model, named by its `provider:model` id, yes/no (`noul`), `choice`, or `score`
+questions; there is no default decision model. A `human` step pauses the run
+until you answer it from the Inbox's **Waiting** view.
 
-Run a graph by choosing it as what a schedule or webhook runs under
-**Routines**, or start one with `POST /graphs/:id/runs` (plugin graphs:
-`POST /plugins/:plugin/graphs/:id/runs`) and a body of `{"input": {...}}`. Steps
-read the run's `input` with `{{path}}` templates. A routine's run gets:
+### Lists and parallel paths
+
+This graph scores each email, creates Todos for the urgent ones, and asks about
+the borderline ones:
+
+```json
+{
+  "version": 1,
+  "id": "triage-emails",
+  "name": "Triage emails",
+  "input": {
+    "emails": { "type": "json", "label": "Emails", "required": true }
+  },
+  "output": "summary",
+  "nodes": [
+    {
+      "id": "score_each",
+      "type": "foreach",
+      "items": "input.emails",
+      "as": "email",
+      "do": {
+        "type": "decide",
+        "model": "openai:gpt-6-luna",
+        "questions": {
+          "urgent": { "type": "noul", "instructions": "Does this email need action today?" }
+        }
+      },
+      "attach": "triage",
+      "output": "scored"
+    },
+    {
+      "id": "bucket",
+      "type": "partition",
+      "items": "scored",
+      "as": "email",
+      "buckets": [
+        { "name": "high", "when": { "path": "email.triage.urgent.noul", "op": "gte", "value": 0.8 } },
+        { "name": "borderline", "when": { "path": "email.triage.urgent.noul", "op": "gte", "value": 0.4 } }
+      ],
+      "output": "buckets"
+    },
+    {
+      "id": "auto_todos",
+      "type": "foreach",
+      "items": "buckets.high",
+      "as": "email",
+      "do": {
+        "type": "tool",
+        "tool": "builtin:create_todo",
+        "args": { "title": "{{email.subject}}", "notes": "Follow up on this email: {{email.subject}}" }
+      },
+      "output": "autoTodos"
+    },
+    {
+      "id": "confirm",
+      "type": "human",
+      "prompt": "Which of these should also become Todos?",
+      "choices": "buckets.borderline",
+      "choiceLabel": "{{subject}} ({{triage.urgent.noul}})",
+      "multiple": true,
+      "output": "confirmed"
+    },
+    {
+      "id": "confirmed_todos",
+      "type": "foreach",
+      "items": "confirmed.picked",
+      "as": "email",
+      "do": {
+        "type": "tool",
+        "tool": "builtin:create_todo",
+        "args": { "title": "{{email.subject}}", "notes": "Follow up on this email: {{email.subject}}" }
+      },
+      "output": "confirmedTodos"
+    },
+    { "id": "both_done", "type": "join" },
+    {
+      "id": "summarize",
+      "type": "llm",
+      "prompt": "List the Todos created. Automatic: {{autoTodos}} Confirmed: {{confirmedTodos}}",
+      "output": "summary"
+    }
+  ],
+  "edges": [
+    { "from": "start", "to": "score_each" },
+    { "from": "score_each", "to": "bucket" },
+    { "from": "bucket", "to": "auto_todos" },
+    { "from": "bucket", "to": "confirm" },
+    { "from": "confirm", "to": "confirmed_todos" },
+    { "from": "auto_todos", "to": "both_done" },
+    { "from": "confirmed_todos", "to": "both_done" },
+    { "from": "both_done", "to": "summarize" },
+    { "from": "summarize", "to": "end" }
+  ]
+}
+```
+
+- **`foreach`** runs one `tool`, `llm`, `agent`, `decide`, or `transform` step
+  (`do`) for each item and keeps the results in item order. Each result is
+  `{ item, value }`; with `attach`, the value is added to the item under that key
+  instead, which requires object items. `concurrency` (default 4, at most 50)
+  limits how many items run at once. A list longer than `maxItems` (default 50,
+  at most 1000) fails the step before any item runs. `onError` is `fail` (the
+  default) or `collect`, which records an item's `error` and carries on.
+- **`partition`** puts each item in the first bucket whose `when` matches.
+  Unmatched items go to the `default` bucket, or are dropped when there is none.
+- **`join`** waits for parallel paths and continues once. Parallel paths that meet
+  again must meet at a `join`; paths split by a `branch` don't need one, because
+  only one of them runs.
+- **`when`**, in `branch` and `partition`, is one condition or a list that must
+  all match.
+- **`human`** steps wait until other parallel work has finished before they ask.
+  `choices` offers a list from state, and `choiceLabel` formats each option.
+- **Todo tools** `builtin:create_todo`, `builtin:list_todos`, and
+  `builtin:update_todo` work in `tool` steps. `create_todo` needs a `title` and
+  non-empty `notes`. Graphs can't assign Todos to agents.
+
+Graphs saved before `join` existed are updated at startup: a `join` is added where
+parallel paths meet. A graph whose paths meet inside a loop that can be entered at
+more than one step is left unchanged and listed as invalid until you add the
+`join` yourself.
+
+### Running a graph
+
+Choose **Run** on the graph's page, pick the graph as what a schedule or webhook
+runs under **Routines**, or call `POST /graphs/:id/runs` (plugin graphs:
+`POST /plugins/:plugin/graphs/:id/runs`) with a body of `{"input": {...}}`.
+
+An optional top-level `input` declares the fields **Run** asks for. Each has a
+`type` (`string`, `number`, `boolean`, or `json`) and optional `label`,
+`description`, `required`, and `default`. **Run** and the API reject missing
+required fields and wrong types; routines only fill in defaults. An optional
+top-level `output` names the state key shown as the result when a run finishes.
+
+Steps read the run's `input` with `{{path}}` templates. A routine's run gets:
 
 - `input.prompt`: the routine's **Seed prompt**, when it has one.
 - `input.body`: the JSON body of the request, only when a webhook receives one.
   A schedule coming due and **Run now** have no body.
 - `input.trigger`: the routine's `id`, `name`, `reason`, and `scheduledAt`.
 
-To run the example on a schedule, give the routine a seed prompt holding the
+To run the `triage-feedback` example on a schedule, give the routine a seed prompt holding the
 text to judge and use `{{input.prompt}}` in place of `{{input.body.text}}`. A
 `decide` step whose `state` template resolves to nothing fails the run; omit `state` to judge
 the whole run state instead.

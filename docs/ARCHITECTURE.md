@@ -706,7 +706,8 @@ state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes or
   allowing loops and exclusive `branch` reconvergence; an idempotent startup
   migration upgrades older saved files under `graphsDir` by inserting `join`
   nodes, plugin graphs migrate in memory on load, and pinned specs on existing
-  runs keep working unchanged). Each `join` (and an internal `<id>.gate` in
+  runs keep working unchanged; a merge inside a loop with several entry nodes is
+  not migrated, because where its `join` belongs would depend on edge order). Each `join` (and an internal `<id>.gate` in
   front of each `human` node, keeping the `human` node itself non-deferred so
   pre-existing checkpoints keep their channel type) compiles to a deferred
   LangGraph barrier with arrival tracking in `_join_arrivals` so chained
@@ -724,7 +725,7 @@ state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes or
   `finally` so paused items don't stall siblings. `attach` merges results onto
   plain-object items (`{ ...item, [attach]: value }`) to avoid nested
   `{ item, value }` chains, and `onError: "collect"` records item failures while
-  rethrowing `isGraphInterrupt` and abort errors. A `partition` node splits a list
+  rethrowing `isGraphInterrupt` and any error once the run itself is aborted. A `partition` node splits a list
   deterministically into ordered named buckets using the same single-or-AND
   `when` condition list as `branch`, initializing every declared bucket to `[]`.
 - **The agent node** runs the assistant (or, with `agentId`, that agent definition as its
@@ -783,9 +784,10 @@ state, with no expressions, so a graph without `llm`/`agent`/`decide` nodes or
   (`apps/web/src/projection/graph-run.ts`) folds two sources by task id:
   checkpoint history, and the live root `tasks` chunks. History is needed
   because the server evicts a run's events shortly after the run ends. Internal
-  `foreach` tasks (`<id>.item`, `<id>.collect`) roll up into their owning node
+  `foreach` tasks (`<id>.item`, `<id>.collect`, `<id>.hold`) roll up into their owning node
   with per-item status and progress (recovering item indexes from `task.path` on
-  reload), `join` holds are hidden from run counts, and `_`-prefixed internal
+  reload), `join` holds are hidden from run counts, `human` gates (`<id>.gate`)
+  are hidden, and `_`-prefixed internal
   channels are hidden from node input/result inspectors. The topology is drawn
   with React Flow from the run's own spec (`GET /threads/:id/graph`), not from
   `getGraph()`. Branch edges come from `cases`/`default`, and the edge a run took
