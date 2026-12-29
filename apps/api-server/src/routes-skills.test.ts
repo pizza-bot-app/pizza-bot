@@ -107,6 +107,33 @@ describe("skill routes", () => {
     expect(reloaded).toBe(false);
   });
 
+  it("preserves an existing folder without SKILL.md when overriding a built-in skill", async () => {
+    const { app, skillsDir, host } = await fixture(async (id) => ({
+      id,
+      ...bundle,
+      files: [],
+      source: "builtin",
+    }));
+    const dir = join(skillsDir, "notes");
+    await mkdir(dir);
+    await writeFile(join(dir, "draft.txt"), "draft");
+    let reloaded = false;
+    host.reloadSkills = async () => {
+      reloaded = true;
+    };
+
+    const response = await app.request("/skills/notes", {
+      method: "PATCH",
+      body: JSON.stringify(bundle),
+    });
+
+    expect.soft(response.status).toBe(409);
+    expect(await readdir(dir)).toEqual(["draft.txt"]);
+    expect(await readFile(join(dir, "draft.txt"), "utf8")).toBe("draft");
+    expect(await response.json()).toMatchObject({ error: "already_exists", detail: expect.stringContaining("notes") });
+    expect(reloaded).toBe(false);
+  });
+
   it("rejects oversized requests before parsing multipart data", async () => {
     const { app } = await fixture();
     const response = await app.request("/skills/import", {

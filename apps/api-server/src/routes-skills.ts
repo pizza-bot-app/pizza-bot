@@ -294,7 +294,7 @@ export function skillRoutes(host: AgentHost): Hono {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         return {
           error: "already_exists",
-          detail: `The path "skills/${id}" already exists. Choose a different skill ID.`,
+          detail: `The path "skills/${id}" already exists. Move or rename it, or choose a different skill ID.`,
         };
       }
       await writeSkill(dir, id, parsed);
