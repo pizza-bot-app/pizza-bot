@@ -97,7 +97,7 @@ export function ActivityRail({
             </section>
           )}
           {verdicts.length > 0 && <ApprovalsSection verdicts={verdicts} ledger={ledger} />}
-          {ledger.entries.length > 0 && <EvidenceSection ledger={ledger} />}
+          {ledger.entries.length > 0 && <EvidenceSection ledger={ledger} verdicts={verdicts} />}
         </div>
       ) : (
         <div className="activity-rail-empty">No delegated work yet.</div>
@@ -267,9 +267,20 @@ function VerdictQuote({ span, links }: { span: ApprovalVerdictSpan; links: Groun
   );
 }
 
-export function EvidenceSection({ ledger }: { ledger: EvidenceLedger }) {
-  const cited = ledger.entries.filter((entry) => ledger.citedIds.has(entry.id));
-  const rest = ledger.entries.filter((entry) => !ledger.citedIds.has(entry.id));
+/** Entries a pending card or an approved action cites come first; only the latter survive a reload. */
+export function EvidenceSection({
+  ledger,
+  verdicts = [],
+}: {
+  ledger: EvidenceLedger;
+  verdicts?: readonly ApprovalVerdict[];
+}) {
+  const citedIds = new Set([
+    ...ledger.citedIds,
+    ...verdicts.flatMap((verdict) => verdict.spans.flatMap((span) => span.cites.map((cite) => cite.evidenceId))),
+  ]);
+  const cited = ledger.entries.filter((entry) => citedIds.has(entry.id));
+  const rest = ledger.entries.filter((entry) => !citedIds.has(entry.id));
   return (
     <section className="rail-section">
       <div className="rail-section-head">
@@ -282,7 +293,7 @@ export function EvidenceSection({ ledger }: { ledger: EvidenceLedger }) {
             key={entry.id}
             entry={entry}
             ledger={ledger}
-            cited={ledger.citedIds.has(entry.id)}
+            cited={citedIds.has(entry.id)}
           />
         ))}
       </ul>

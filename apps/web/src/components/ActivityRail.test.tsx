@@ -139,6 +139,18 @@ describe("ActivityRail evidence", () => {
     expect(html).toContain("1 cited");
   });
 
+  it("keeps a source marked as cited from the approval record once no card is pending", () => {
+    const html = renderToStaticMarkup(
+      <EvidenceSection
+        ledger={ledger([entry({ id: "ev_2", breadcrumb: "calendar_list" }), entry({ id: "ev_1", breadcrumb: "mail_search" })])}
+        verdicts={[verdict()]}
+      />,
+    );
+
+    expect(html.indexOf("mail_search")).toBeLessThan(html.indexOf("calendar_list"));
+    expect(html).toContain("1 cited");
+  });
+
   it("shows each source collapsed, as an excerpt rather than a body", () => {
     const html = renderToStaticMarkup(<EvidenceSection ledger={ledger([entry()])} />);
 

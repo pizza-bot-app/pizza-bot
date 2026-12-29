@@ -825,11 +825,11 @@ button.sidebar-folder-row:hover,
    shares its look with unresolved: both mean no verdict was reached, not a poor one. */
 .grounding-unchecked,
 .grounding-unresolved { text-decoration-color: var(--dim); text-decoration-style: dotted; }
-/* A figure no citation covers is not cited text, so it gets no span box — but it is the one
-   piece of uncited prose that must not read as ordinary wording. */
+/* Every underline marks a cited claim, so a figure nothing cites is tinted instead: it must
+   not read as ordinary wording, nor as a citation that was left unsettled. */
 .grounding-unbacked {
-  text-decoration: underline dotted var(--warning);
-  text-decoration-thickness: 2px; text-underline-offset: 2px; text-decoration-skip-ink: none;
+  padding: 0 2px; border-radius: 3px;
+  background: color-mix(in oklch, var(--warning) 28%, transparent);
 }
 /* A decoration a reviewer has to squint at cannot carry "this was never checked", and the
    absence of a verdict is not an accusation, so the chip stays neutral and says it in words. */
