@@ -1,6 +1,6 @@
 Third-Party Notices: smolvm sandbox
 
-This directory holds smolvm 1.37.7 (https://github.com/smol-machines/smolvm),
+This directory holds smolvm 1.46.1 (https://github.com/smol-machines/smolvm),
 which Pizza Bot OSS runs as a separate process to give the agent's `execute`
 tool a microVM sandbox. It is used only when PIZZA_SANDBOX=smolvm. The
 components below ship as built by the upstream projects in the smolvm release
@@ -12,18 +12,20 @@ Component                  License                        Source
 -------------------------  -----------------------------  ------------------------------------------
 smolvm (smolvm-bin)        Apache-2.0                     https://github.com/smol-machines/smolvm
 libkrun (lib/libkrun)      Apache-2.0                     https://github.com/smol-machines/libkrun
-                                                          (commit 7641156ec061e9ce330ec262998111b2c9284ff3)
+                                                          (commit efff45d6d2785606c165482982e6f7a23d421630)
 libkrunfw (lib/libkrunfw)  LGPL-2.1-only (the library)    https://github.com/smol-machines/libkrunfw
-                                                          (commit 216959180aca9b7c56125d48a121ae91f0b77d03)
-  Linux kernel 6.18.60     GPL-2.0-only WITH              https://www.kernel.org/ (build config and
+                                                          (commit 0183e7ed19c0da6c6814ff293ec257611fdb45d9)
+  Linux kernel 6.18.67     GPL-2.0-only WITH              https://www.kernel.org/ (build config and
   built into libkrunfw     Linux-syscall-note             patches: the libkrunfw commit above)
 MoltenVK (lib/libMoltenVK) Apache-2.0                     https://github.com/KhronosGroup/MoltenVK
 libepoxy                   MIT                            https://github.com/anholt/libepoxy
-virglrenderer              MIT                            https://gitlab.freedesktop.org/slp/virglrenderer
+virglrenderer              MIT                            macOS: https://gitlab.freedesktop.org/slp/virglrenderer
                                                           (tag 0.10.4e-krunkit, with smolvm's patches)
+                                                          Linux: https://gitlab.freedesktop.org/virgl/virglrenderer
+                                                          (release 1.3.0, with smolvm's patches)
 Guest userland             Per package; see below         https://alpinelinux.org/
   (agent-rootfs.tar.gz)
-  BusyBox 1.37.0-r31       GPL-2.0-only                   https://busybox.net/
+  BusyBox 1.37.0-r35       GPL-2.0-only                   https://busybox.net/
   GNU tar 1.35-r5          GPL-3.0-or-later               https://www.gnu.org/software/tar/
   crun 1.31                GPL-2.0-or-later               https://github.com/containers/crun
   (usr/share/smolvm/crun)                                 (with the patch beside it in the rootfs)
@@ -31,6 +33,8 @@ Guest userland             Per package; see below         https://alpinelinux.or
   driver and its libraries Per library (MIT, BSD-3-Clause, https://gitlab.freedesktop.org/ (libxcb,
   (usr/local/lib/          Zlib)                          libdrm, wayland), https://libexpat.github.io/,
   smolvm-vulkan)                                          https://github.com/facebook/zstd, https://zlib.net/
+  Vulkan loader 1.4.304.0  Apache-2.0                     https://github.com/KhronosGroup/Vulkan-Loader
+  crane 0.22.1             Apache-2.0                     https://github.com/google/go-containerregistry
   CUDA API shim            Apache-2.0                     https://github.com/smol-machines/smolvm
   (usr/local/lib/smolvm-cuda; smolvm's own crates that forward CUDA calls to the host)
 
@@ -47,9 +51,9 @@ License version 2, GNU tar under version 3, and libkrunfw under the GNU Lesser
 General Public License version 2.1. The complete corresponding source for the
 versions shipped here is available from:
 
-  Linux 6.18.60         https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.60.tar.xz
+  Linux 6.18.67         https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.67.tar.xz
   libkrunfw build       https://github.com/smol-machines/libkrunfw at commit
-                        216959180aca9b7c56125d48a121ae91f0b77d03 (kernel config
+                        0183e7ed19c0da6c6814ff293ec257611fdb45d9 (kernel config
                         and patches applied to the kernel above)
   BusyBox 1.37.0        https://busybox.net/downloads/busybox-1.37.0.tar.bz2
                         (Alpine's patches: https://git.alpinelinux.org/aports/
@@ -69,7 +73,7 @@ of the Pizza Bot OSS application.
 
 
 ================================================================================
-Apache License, Version 2.0 (smolvm, libkrun, MoltenVK)
+Apache License, Version 2.0 (smolvm, libkrun, MoltenVK, Vulkan loader, crane)
 
 
                                  Apache License

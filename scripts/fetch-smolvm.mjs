@@ -19,25 +19,25 @@ const TAR =
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export const SMOLVM_VERSION = "1.37.7";
+export const SMOLVM_VERSION = "1.46.1";
 
 /** Digests from the release's `checksums.sha256`; smolvm has no Intel macOS build. */
 export const SMOLVM_RELEASES = {
   "darwin-arm64": {
     asset: `smolvm-${SMOLVM_VERSION}-darwin-arm64.tar.gz`,
-    sha256: "441c466b07543f605ea4aa70e2090d8a5a0de56e89a37ad9714952d1e25fe50c",
+    sha256: "a8edeec29e811282b9a62969f6fbdedb0e677bdf38afa77ba820bdfe5c575fb2",
   },
   "linux-x64": {
     asset: `smolvm-${SMOLVM_VERSION}-linux-x86_64.tar.gz`,
-    sha256: "be1fc77abb10e8af9b54b72baf643aa26f2029d55581cd69e6f625c9562b6248",
+    sha256: "76cea4dd8d50bbdf2cf05a94fc9a27ff86a3a4ca88c7267358f42a37f44e9996",
   },
   "linux-arm64": {
     asset: `smolvm-${SMOLVM_VERSION}-linux-arm64.tar.gz`,
-    sha256: "212ca904eebd955a48702661746a4c1099578034ee66fa622d6fb12e353f2c22",
+    sha256: "f9328c883d7339db176b7a1ae1ff8cbb717c54272f84c11dc6c851ab771cb7a5",
   },
   "win32-x64": {
     asset: `smolvm-${SMOLVM_VERSION}-windows-x86_64.zip`,
-    sha256: "fb696d43e92e60be7199a84b8afab669ab89c53be5908fd34f74f079b4b4a897",
+    sha256: "753dc3f530495b0c59555dadc80d5071e61c855329d294a3f84eaee428dcbaf0",
   },
 };
 
