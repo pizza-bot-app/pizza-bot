@@ -134,6 +134,24 @@ describe("skill routes", () => {
     expect(reloaded).toBe(false);
   });
 
+  it("leaves no files behind when a new skill cannot be written", async () => {
+    const { app, skillsDir } = await fixture();
+    const create = (files: { path: string; content: string }[]) =>
+      app.request("/skills", {
+        method: "POST",
+        body: JSON.stringify({ id: "notes", ...bundle, files }),
+      });
+
+    const failed = await create([
+      { path: "a", content: "file" },
+      { path: "a/b", content: "nested under a file" },
+    ]);
+
+    expect(failed.status).toBe(500);
+    expect(await readdir(skillsDir)).toEqual([]);
+    expect((await create([])).status).toBe(201);
+  });
+
   it("rejects oversized requests before parsing multipart data", async () => {
     const { app } = await fixture();
     const response = await app.request("/skills/import", {

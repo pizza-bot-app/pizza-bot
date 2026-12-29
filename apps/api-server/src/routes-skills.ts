@@ -297,7 +297,12 @@ export function skillRoutes(host: AgentHost): Hono {
           detail: `The path "skills/${id}" already exists. Move or rename it, or choose a different skill ID.`,
         };
       }
-      await writeSkill(dir, id, parsed);
+      try {
+        await writeSkill(dir, id, parsed);
+      } catch (error) {
+        await rm(dir, { recursive: true, force: true });
+        throw error;
+      }
       return undefined;
     },
     write: async (skillsDir, id, parsed) => {
