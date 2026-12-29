@@ -7,6 +7,7 @@ function renderSettings(
   maxSubagentToolCalls: number,
   groundingJudge = "off",
   models: Array<{ id: string; displayName: string; provider: string }> = [],
+  decisionModels: Array<{ id: string; displayName: string; provider: string }> = [],
 ): string {
   return renderToStaticMarkup(
     <SettingsModule
@@ -20,7 +21,7 @@ function renderSettings(
       onPersonaChange={vi.fn()}
       onPersonaSave={vi.fn()}
       providers={[]}
-      models={{ models } as never}
+      models={{ models, decisionModels } as never}
       allModels={{ models: [] } as never}
       defaultModel={null}
       onProviderSave={async () => undefined}
@@ -108,6 +109,20 @@ describe("SettingsModule claim checking", () => {
     expect(html).toContain('<option value="off" selected="">Off</option>');
     expect(html).toContain('<option value="auto">Automatic (small model)</option>');
     expect(html).toContain('<option value="anthropic:claude-haiku-4-5">Claude Haiku 4.5</option>');
+  });
+
+  it("groups decision models apart from chat models, and lists a saved one once", () => {
+    const html = renderSettings(
+      40,
+      80,
+      "llamacpp:lev",
+      [{ id: "anthropic:claude-haiku-4-5", displayName: "Claude Haiku 4.5", provider: "anthropic" }],
+      [{ id: "llamacpp:lev", displayName: "lev", provider: "llamacpp" }],
+    );
+
+    expect(html).toContain('<optgroup label="Decision models"><option value="llamacpp:lev" selected="">lev</option></optgroup>');
+    expect(html).toContain('<optgroup label="Chat models"><option value="anthropic:claude-haiku-4-5">');
+    expect(html.match(/value="llamacpp:lev"/g)).toHaveLength(1);
   });
 
   it("keeps a saved judge selectable when its provider no longer lists it", () => {

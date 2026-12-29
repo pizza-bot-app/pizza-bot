@@ -1,7 +1,7 @@
 /** A judge model double: answers each item of a judge prompt with `decide`, counting calls. */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import type { JudgeItem, JudgeVerdict } from "@pizza-bot/core";
-import type { JudgeModel } from "./grounding-judge.js";
+import type { DecisionAnswer, JudgeItem, JudgeVerdict } from "@pizza-bot/core";
+import type { DecisionJudge, JudgeModel } from "./grounding-judge.js";
 
 export type Decide = (claim: string, lines: JudgeItem["lines"]) => { verdict: JudgeVerdict; lines: string[] };
 
@@ -41,3 +41,28 @@ export const supportAll: Decide = (_claim, lines) => ({
   verdict: "supported",
   lines: lines.map((line) => line.label),
 });
+
+/** A decision model double: answers each claim with `answer`, tracking calls and how many overlap. */
+export function fakeDecisionJudge(
+  answer: (claim: string) => DecisionAnswer,
+  resolveFallback?: () => Promise<JudgeModel | undefined>,
+): DecisionJudge & { calls: number; peak: number } {
+  let active = 0;
+  const judge = {
+    id: "test:decider",
+    calls: 0,
+    peak: 0,
+    ...(resolveFallback ? { resolveFallback } : {}),
+    decisions: {
+      model: "decider",
+      decide: async ({ state }: { state: unknown }) => {
+        judge.calls += 1;
+        judge.peak = Math.max(judge.peak, ++active);
+        await new Promise((resolve) => setImmediate(resolve));
+        active -= 1;
+        return { model: "decider", answers: { supported: answer((state as { claim: string }).claim) } };
+      },
+    },
+  };
+  return judge;
+}

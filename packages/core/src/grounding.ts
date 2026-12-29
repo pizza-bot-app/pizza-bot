@@ -66,7 +66,12 @@ export type JudgeVerdict = "supported" | "unsupported" | "unclear";
  * cited lines it says support the claim, not yet checked.
  */
 export type JudgeOutcome =
-  | { verdict: JudgeVerdict; lines: string[] }
+  | {
+      verdict: JudgeVerdict;
+      lines: string[];
+      /** The model that answered, when it is not the one configured. */
+      judge?: string;
+    }
   | { failed: true };
 
 /** One judging pass, keyed by {@link judgeKey}. */
@@ -371,12 +376,13 @@ export function auditGroundingSpans(
     const settled = settle(span, cited);
     if (settled || !cited) return { ...identity, tier: tierOfGap(settled), ...(settled ? { gap: settled } : {}) };
     if (!results) return { ...identity, tier: "inconclusive", gap: { reason: "unjudged" } };
-    const { gap, support } = judged(span, cited, results.outcomes.get(judgeKey(span)));
+    const outcome = results.outcomes.get(judgeKey(span));
+    const { gap, support } = judged(span, cited, outcome);
     return {
       ...identity,
       tier: tierOfGap(gap),
       ...(gap ? { gap } : {}),
-      judge: results.judge,
+      judge: (outcome && "judge" in outcome ? outcome.judge : undefined) ?? results.judge,
       ...(support ? { support } : {}),
     };
   });

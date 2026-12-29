@@ -34,6 +34,7 @@ import {
   type GraphSpec,
   type ToolCatalog,
   pickJudgeModel,
+  smallModelBeside,
 } from "@pizza-bot/core";
 import { createBuiltinProvider, registerBuiltinProviders, UnavailableChatModel } from "@pizza-bot/inference-providers";
 import {
@@ -123,7 +124,7 @@ import { SystemMessage, HumanMessage, type AIMessage } from "@langchain/core/mes
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { GraphManager } from "./graph-manager.js";
 import { isValidVapidSubject, PushNotifier, type PushSend } from "./push-notifications.js";
-import { GroundingJudge, type JudgeModel } from "./grounding-judge.js";
+import { GroundingJudge, type DecisionJudge, type JudgeModel } from "./grounding-judge.js";
 import {
   buildAgentGeneratorPrompt,
   buildSkillGeneratorPrompt,
@@ -903,15 +904,26 @@ export class AgentHost {
     }
   }
 
-  private async resolveJudgeModel(): Promise<JudgeModel | undefined> {
+  private async resolveJudgeModel(): Promise<JudgeModel | DecisionJudge | undefined> {
     await this.warmup;
     const graphs = this.graphs;
     if (!graphs) return undefined;
     const setting = this.settings.get().groundingJudge;
     if (setting === "off") return undefined;
-    const available = setting === "auto" ? (await graphs.listModelCatalog()).models.map((m) => m.id) : [];
-    const id = pickJudgeModel(setting, graphs.defaultModelId(), available);
+    const chatModelIds = async () => (await graphs.listModelCatalog()).models.map((m) => m.id);
+    const id = pickJudgeModel(setting, graphs.defaultModelId(), setting === "auto" ? await chatModelIds() : []);
     if (!id) return undefined;
+    if (setting !== "auto" && (await graphs.decisionModels()).some((m) => `${m.provider}:${m.id}` === id)) {
+      return {
+        id,
+        decisions: await graphs.decisionModel(id),
+        // Same provider only: the user chose where cited sources may be sent.
+        resolveFallback: async () => {
+          const fallback = smallModelBeside(id, await chatModelIds());
+          return fallback ? { id: fallback, model: await graphs.buildModel(fallback) } : undefined;
+        },
+      };
+    }
     // Built per read so a reconfigured provider's credentials take effect at once.
     return { id, model: await graphs.buildModel(id) };
   }
@@ -1372,9 +1384,9 @@ export class AgentHost {
     return this.graphs!.listModelCatalog(refresh);
   }
 
-  async listDecisionModels(): Promise<ModelDescriptor[]> {
+  async listDecisionModels(refresh = false): Promise<ModelDescriptor[]> {
     await this.warmup;
-    return this.graphs!.decisionModels();
+    return this.graphs!.decisionModels(refresh);
   }
 
   async listProviders(): Promise<ProviderInfo[]> {

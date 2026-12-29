@@ -93,12 +93,18 @@ export function statusRoutes(host: AgentHost): Hono {
 
   app.get("/models", async (c) => {
     const refresh = c.req.query("refresh") === "true";
-    const [catalog, providerRows] = await Promise.all([
+    const [catalog, providerRows, decisionModels] = await Promise.all([
       host.listModelCatalog(refresh),
       host.listProviders(),
+      host.listDecisionModels(refresh),
     ]);
     return c.json({
       models: catalog.models,
+      decisionModels: decisionModels.map(({ id, provider, displayName }) => ({
+        id: `${provider}:${id}`,
+        displayName,
+        provider,
+      })),
       providers: catalog.providers,
       providerLabels: Object.fromEntries(providerRows.map((provider) => [provider.id, provider.label])),
       default: host.modelId,

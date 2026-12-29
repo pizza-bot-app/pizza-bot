@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openAppDatabase, type AppDatabase } from "@pizza-bot/storage";
 import { JUDGE_BATCH, numberEvidenceLines, type ThreadState } from "@pizza-bot/core";
-import { GroundingJudge, type JudgeModel } from "./grounding-judge.js";
-import { fakeJudge, supportAll } from "./grounding-judge.test-support.js";
+import { GroundingJudge, type DecisionJudge, type JudgeModel } from "./grounding-judge.js";
+import { fakeDecisionJudge, fakeJudge, supportAll } from "./grounding-judge.test-support.js";
 
 const THREAD = "t1";
 const LEDGER = "Plan: Standard. Renewal: 2027-03-04. Two free swaps per year.";
@@ -35,7 +35,7 @@ describe("GroundingJudge", () => {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
-  const judgeWith = (resolveJudge: () => Promise<JudgeModel | undefined>) =>
+  const judgeWith = (resolveJudge: () => Promise<JudgeModel | DecisionJudge | undefined>) =>
     new GroundingJudge({ evidence: app.evidence, resolveJudge });
 
   const args = (...claims: string[]) => ({
@@ -133,5 +133,80 @@ describe("GroundingJudge", () => {
     const audits = await judge.auditInterrupt(THREAD, state, "approval-1");
     expect(audits?.map((audit) => audit.spans.map((s) => s.tier))).toEqual([["verifiable"], []]);
     expect(await judge.auditInterrupt(THREAD, state, "approval-gone")).toBeUndefined();
+  });
+
+  describe("with a decision model", () => {
+    const noul = (value: number) => ({ type: "noul" as const, noul: value });
+    const refusal = { type: "refusal" as const };
+
+    it("scores each claim on its own and grades by margin", async () => {
+      const scores: Record<string, number> = { "Renews in 2027.": 0.9, "Plan is Premium.": 0.1, "Two free swaps.": 0.6 };
+      const decider = fakeDecisionJudge((claim) => noul(scores[claim]!));
+      const { judge, spans } = await judgeWith(async () => decider).audit(THREAD, args(...Object.keys(scores)));
+
+      expect(judge).toBe("test:decider");
+      expect(spans.map((span) => [span.tier, span.gap?.reason, span.judge])).toEqual([
+        ["verifiable", undefined, "test:decider"],
+        ["asserted", "refuted", "test:decider"],
+        ["inconclusive", "unclear", "test:decider"],
+      ]);
+      expect(spans[0]?.support).toHaveLength(3);
+      expect(decider.calls).toBe(3);
+    });
+
+    it("does not trust a high score when the cited lines miss a number the claim states", async () => {
+      const { spans } = await judgeWith(async () => fakeDecisionJudge(() => noul(0.99))).audit(THREAD, args("You have 9 free swaps."));
+      expect(spans[0]?.tier).not.toBe("verifiable");
+    });
+
+    it("sends only the claims it could not score to the fallback, in one call, and records who graded", async () => {
+      const chat = fakeJudge(supportAll, "test:small");
+      const resolveFallback = vi.fn(async () => chat);
+      const decider = fakeDecisionJudge((claim) => (claim.startsWith("Renews") ? noul(0.9) : refusal), resolveFallback);
+      const judge = judgeWith(async () => decider);
+      const claims = args("Renews in 2027.", "Two free swaps.", "Plan is Standard.");
+      const { spans } = await judge.audit(THREAD, claims);
+
+      expect(spans.map((span) => [span.tier, span.judge])).toEqual([
+        ["verifiable", "test:decider"],
+        ["verifiable", "test:small"],
+        ["verifiable", "test:small"],
+      ]);
+      expect(chat.calls).toBe(1);
+      expect((await judge.audit(THREAD, claims)).spans).toEqual(spans);
+      expect([decider.calls, chat.calls]).toEqual([3, 1]);
+    });
+
+    it("never asks for the fallback over a claim the model scored, even an unclear one", async () => {
+      const resolveFallback = vi.fn(async () => fakeJudge(supportAll));
+      await judgeWith(async () => fakeDecisionJudge(() => noul(0.5), resolveFallback)).audit(THREAD, args("Two free swaps."));
+      expect(resolveFallback).not.toHaveBeenCalled();
+    });
+
+    it("leaves a claim unchecked when neither model can grade it, and asks again next time", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const decider = fakeDecisionJudge(
+        () => {
+          throw new Error("down");
+        },
+        async () => undefined,
+      );
+      const judge = judgeWith(async () => decider);
+      expect((await judge.audit(THREAD, args("Two free swaps."))).spans[0]).toMatchObject({
+        tier: "inconclusive",
+        gap: { reason: "judge-error" },
+      });
+      await judge.audit(THREAD, args("Two free swaps."));
+      expect(decider.calls).toBe(2);
+      error.mockRestore();
+    });
+
+    it("bounds how many claims are in flight", async () => {
+      const decider = fakeDecisionJudge(() => noul(0.9));
+      const claims = Array.from({ length: 11 }, (_, i) => `Claim ${String.fromCharCode(97 + i)} renews in 2027.`);
+      await judgeWith(async () => decider).audit(THREAD, args(...claims));
+      expect(decider.calls).toBe(11);
+      expect(decider.peak).toBe(4);
+    });
   });
 });

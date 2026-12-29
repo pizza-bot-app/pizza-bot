@@ -297,6 +297,10 @@ export function SettingsModule({
   runningCount,
 }: SettingsModuleProps) {
   const isMobile = useIsMobile();
+  const judgeGroups = [
+    { label: L.groundingJudgeDecisionModels, options: models.decisionModels ?? [] },
+    { label: L.groundingJudgeChatModels, options: models.models },
+  ].filter(({ options }) => options.length > 0);
   const [providerId, setProviderId] = useState<string | null>(null);
   const selectedProviderId = providers.some((provider) => provider.id === providerId)
     ? providerId
@@ -503,14 +507,18 @@ export function SettingsModule({
                   >
                     <option value="off">{L.groundingJudgeOff}</option>
                     <option value="auto">{L.groundingJudgeAuto}</option>
-                    {models.models.map((model) => (
-                      <option key={model.id} value={model.id}>
-                        {model.displayName}
-                      </option>
+                    {judgeGroups.map(({ label, options }) => (
+                      <optgroup key={label} label={label}>
+                        {options.map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.displayName}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                     {groundingJudge !== "off" &&
                       groundingJudge !== "auto" &&
-                      !models.models.some((model) => model.id === groundingJudge) && (
+                      !judgeGroups.some(({ options }) => options.some((model) => model.id === groundingJudge)) && (
                         <option value={groundingJudge}>{groundingJudge}</option>
                       )}
                   </select>

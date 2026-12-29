@@ -165,8 +165,8 @@ export class GraphManager {
     return this.models.resolveDecisionModel(qualified);
   }
 
-  async decisionModels(): Promise<ModelDescriptor[]> {
-    return (await this.models.listDecisionCatalog()).models;
+  async decisionModels(refresh = false): Promise<ModelDescriptor[]> {
+    return (await this.models.listDecisionCatalog({ refresh })).models;
   }
 
   private depsForModel(deps: RuntimeDeps, model: BaseChatModel): RuntimeDeps {

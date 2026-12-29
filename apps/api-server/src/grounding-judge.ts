@@ -9,6 +9,8 @@ import {
   JUDGE_BATCH,
   JUDGE_RESPONSE_SCHEMA,
   JUDGE_SYSTEM_PROMPT,
+  decisionJudgeRequest,
+  parseDecisionJudgement,
   auditGroundingSpans,
   citedEvidenceIds,
   judgeItems,
@@ -18,6 +20,7 @@ import {
   pendingJudgements,
   type ApprovalVerdictSpan,
   type CitedSource,
+  type DecisionModel,
   type JudgeOutcome,
   type PendingJudgement,
   type ThreadState,
@@ -30,10 +33,18 @@ export interface JudgeModel {
   model: BaseChatModel;
 }
 
+/** Scores claims one at a time instead of answering in text. */
+export interface DecisionJudge {
+  id: string;
+  decisions: DecisionModel;
+  /** Grades the claims the decision model errors on or refuses; asked for only then. */
+  resolveFallback?: () => Promise<JudgeModel | undefined>;
+}
+
 export interface GroundingJudgeDeps {
   evidence?: EvidenceStore | undefined;
   /** The configured judge; `undefined` when claim checking is off. */
-  resolveJudge: () => Promise<JudgeModel | undefined>;
+  resolveJudge: () => Promise<JudgeModel | DecisionJudge | undefined>;
   timeoutMs?: number;
 }
 
@@ -45,6 +56,8 @@ export interface GroundingAudit {
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_CACHED = 2_000;
+/** A local decision model answers in sequence, so more in flight would only time out in its queue. */
+const DECISION_CONCURRENCY = 4;
 const FAILED: JudgeOutcome = { failed: true };
 
 export class GroundingJudge {
@@ -55,7 +68,7 @@ export class GroundingJudge {
   /** Grades one action's arguments against this thread's ledger. Never throws. */
   async audit(threadId: string, args: unknown): Promise<GroundingAudit> {
     const { sources, identities } = this.citedSources(threadId, args);
-    let judge: JudgeModel | undefined;
+    let judge: JudgeModel | DecisionJudge | undefined;
     let unavailable = false;
     try {
       judge = await this.deps.resolveJudge();
@@ -120,7 +133,7 @@ export class GroundingJudge {
   }
 
   private async judge(
-    judge: JudgeModel,
+    judge: JudgeModel | DecisionJudge,
     pending: readonly PendingJudgement[],
   ): Promise<Map<string, JudgeOutcome>> {
     const outcomes = new Map<string, Promise<JudgeOutcome>>();
@@ -130,24 +143,84 @@ export class GroundingJudge {
       if (cached) outcomes.set(item.key, cached);
       else uncached.push(item);
     }
-    for (let start = 0; start < uncached.length; start += JUDGE_BATCH) {
-      const batch = uncached.slice(start, start + JUDGE_BATCH);
-      const call = this.call(judge, batch);
-      for (const item of batch) {
-        const key = cacheKey(judge, item);
-        const outcome = call.then((settled) => settled.get(item.key) ?? FAILED);
-        outcomes.set(item.key, outcome);
-        this.remember(key, outcome);
-        // A failure is retried on the next read rather than pinned for the session.
-        void outcome.then((settled) => {
-          if ("failed" in settled && this.cache.get(key) === outcome) this.cache.delete(key);
-        });
-      }
+    const asked = "decisions" in judge ? this.decide(judge, uncached) : this.ask(judge, uncached);
+    for (const [index, item] of uncached.entries()) {
+      const key = cacheKey(judge, item);
+      const outcome = asked[index]!;
+      outcomes.set(item.key, outcome);
+      this.remember(key, outcome);
+      // A failure is retried on the next read rather than pinned for the session.
+      void outcome.then((settled) => {
+        if ("failed" in settled && this.cache.get(key) === outcome) this.cache.delete(key);
+      });
     }
     const settled = await Promise.all(
       [...outcomes].map(async ([key, outcome]) => [key, await outcome] as const),
     );
     return new Map(settled);
+  }
+
+  /** One outcome per item, in order; every promise resolves, a failed call to a failed outcome. */
+  private ask(judge: JudgeModel, items: readonly PendingJudgement[]): Promise<JudgeOutcome>[] {
+    const asked: Promise<JudgeOutcome>[] = [];
+    for (let start = 0; start < items.length; start += JUDGE_BATCH) {
+      const batch = items.slice(start, start + JUDGE_BATCH);
+      const call = this.call(judge, batch);
+      for (const item of batch) asked.push(call.then((settled) => settled.get(item.key) ?? FAILED));
+    }
+    return asked;
+  }
+
+  private decide(judge: DecisionJudge, items: readonly PendingJudgement[]): Promise<JudgeOutcome>[] {
+    const lanes: Promise<unknown>[] = Array.from({ length: DECISION_CONCURRENCY }, () => Promise.resolve());
+    const decided = items.map((item, index) => {
+      const lane = index % DECISION_CONCURRENCY;
+      const outcome = lanes[lane]!.then(() => this.decideOne(judge, item));
+      lanes[lane] = outcome;
+      return outcome;
+    });
+    // The fallback is asked once for every failure together, so an outage costs one call per batch.
+    const recovered = Promise.all(decided).then((outcomes) =>
+      this.fallBack(judge, items.filter((_, index) => "failed" in outcomes[index]!)),
+    );
+    return decided.map(async (outcome, index) => {
+      const settled = await outcome;
+      return "failed" in settled ? ((await recovered).get(items[index]!.key) ?? FAILED) : settled;
+    });
+  }
+
+  private async decideOne(judge: DecisionJudge, item: PendingJudgement): Promise<JudgeOutcome> {
+    try {
+      const result = await judge.decisions.decide(decisionJudgeRequest(item), {
+        signal: AbortSignal.timeout(this.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      });
+      return parseDecisionJudgement(result, item);
+    } catch (err) {
+      console.error(`[grounding] decision model ${judge.id} failed:`, err);
+      return FAILED;
+    }
+  }
+
+  private async fallBack(
+    judge: DecisionJudge,
+    failed: readonly PendingJudgement[],
+  ): Promise<Map<string, JudgeOutcome>> {
+    if (failed.length === 0) return new Map();
+    let fallback: JudgeModel | undefined;
+    try {
+      fallback = await judge.resolveFallback?.();
+    } catch (err) {
+      console.error(`[grounding] no fallback for decision model ${judge.id}:`, err);
+    }
+    if (!fallback) return new Map();
+    const { id } = fallback;
+    const outcomes = await Promise.all(this.ask(fallback, failed));
+    return new Map(
+      failed.map((item, index) => {
+        const outcome = outcomes[index]!;
+        return [item.key, "failed" in outcome ? outcome : { ...outcome, judge: id }];
+      }),
+    );
   }
 
   private async call(
@@ -178,6 +251,6 @@ export class GroundingJudge {
   }
 }
 
-function cacheKey(judge: JudgeModel, item: PendingJudgement): string {
+function cacheKey(judge: { id: string }, item: PendingJudgement): string {
   return `${judge.id}\u0000${item.key}`;
 }

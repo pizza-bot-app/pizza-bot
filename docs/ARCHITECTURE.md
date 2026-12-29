@@ -1285,7 +1285,13 @@ checked against the cited lines before it is believed:
    output with a verdict and, for `supported`, the labels of the lines that establish
    it. A `supported` verdict counts only if those lines are among the cited ones and,
    together, state every number the claim does; otherwise the span
-   is `inconclusive` (`unverified-support`). Grading starts when a run pauses on an
+   is `inconclusive` (`unverified-support`). A **decision model** chosen as the judge
+   is instead asked one `noul` question per claim, at most four at a time: a
+   probability of at least 0.75 reads as supported, at most 0.25 as unsupported, and
+   anything between as `unclear`. It names no lines, so its support is every line the
+   claim cites, held to the same number check. Claims it errors on or refuses go to
+   the small chat model of the same provider, if there is one, and the span records
+   the model that graded it. Grading starts when a run pauses on an
    interrupt, the card reads it from
    `GET /threads/:id/interrupts/:interrupt_id/grounding`, and the approval record
    (`approval-audit.ts`) reuses the same cached judgement for the text that ships.
@@ -1324,8 +1330,12 @@ No percentage is displayed, because none is calibrated. The decisions behind it:
   per claim, which a small model does about as well as the orchestrating one.
   `auto` picks the newest small tier from the default model's provider
   (`pickJudgeModel`), skipping nano-class and sub-4B local models, which grade
-  false claims with near-certain confidence. Nothing is graded green until a user
+  false claims with near-certain confidence. It never picks a decision model, because
+  how far a score can be trusted varies by model. Nothing is graded green until a user
   turns checking on, since it sends cited sources to the judge's provider.
+- **The fallback stays with the provider the user chose.** Choosing a judge is
+  choosing where cited sources are sent, so a failed decision model never moves them
+  to another provider. An `unclear` score is an answer, not a failure, and stays unsettled.
 - **Every failure is unsettled, never green.** No judge configured, a timeout, a
   malformed or missing answer, or a model that cannot be built all yield
   `inconclusive`; a failed judgement is not cached, so the next read asks again.

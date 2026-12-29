@@ -125,8 +125,8 @@ numbered line by line. When the agent drafts `send_reply`, it quotes each claim
 in `body` and names the evidence lines that support it. The approval card marks
 each claim, and clicking one shows the lines it cites. A claim citing lines that
 don't exist, or a figure those lines don't state, is marked red. Turn on
-Settings → Claim checking to have a model grade the rest. An argument the tool's
-schema doesn't have is ignored.
+Settings → Claim checking to have a model grade the rest, either a chat model or
+a decision model. An argument the tool's schema doesn't have is ignored.
 
 ### Write the description for two readers
 

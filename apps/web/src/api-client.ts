@@ -1296,6 +1296,8 @@ export interface ModelsInfo {
     provider: string;
     contextWindow?: number;
   }>;
+  /** Models that score questions instead of chatting; absent from every chat picker. */
+  decisionModels?: Array<{ id: string; displayName: string; provider: string }>;
   providers?: ModelCatalogStatus[];
   /** Display names keyed by provider id. */
   providerLabels?: Record<string, string>;
