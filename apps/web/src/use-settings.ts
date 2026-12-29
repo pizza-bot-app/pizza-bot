@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type ApiClient } from "@/api-client";
-import type { AppSettings, ThemePalette, ThemePreference } from "@pizza-bot/core";
+import type { AppSettings, GroundingJudgeSetting, ThemePalette, ThemePreference } from "@pizza-bot/core";
 import { DEFAULT_SETTINGS, isThemePalette } from "@pizza-bot/core";
 import type { ModelFavorites } from "./model-options.js";
 import { useAppToast } from "./components/AppToast.js";
@@ -50,6 +50,8 @@ export interface UseSettingsResult {
     maxToolCalls: number;
     maxSubagentToolCalls: number;
     setToolCallLimit: (key: ToolCallLimitKey, value: number) => void;
+    groundingJudge: GroundingJudgeSetting;
+    setGroundingJudge: (value: GroundingJudgeSetting) => void;
   };
   favoriteModels: ModelFavorites;
 }
@@ -301,6 +303,16 @@ export function useSettings(client: ApiClient): UseSettingsResult {
     [client, toast],
   );
 
+  const setGroundingJudge = useCallback(
+    (value: GroundingJudgeSetting) => {
+      writeSetting("groundingJudge", value, {
+        onFailed: (err) =>
+          toast({ title: "Couldn't save claim checking", description: errorMessage(err), tone: "error" }),
+      });
+    },
+    [toast, writeSetting],
+  );
+
   const savedPersonaRef = useRef(settings.customPromptAddendum);
   savedPersonaRef.current = settings.customPromptAddendum;
   const savePersona = useCallback(() => {
@@ -332,6 +344,8 @@ export function useSettings(client: ApiClient): UseSettingsResult {
         maxToolCalls: settings.maxToolCalls,
         maxSubagentToolCalls: settings.maxSubagentToolCalls,
         setToolCallLimit,
+        groundingJudge: settings.groundingJudge,
+        setGroundingJudge,
       },
       favoriteModels: { ids: settings.favoriteModels, toggle: toggleFavoriteModel },
     }),
@@ -341,6 +355,7 @@ export function useSettings(client: ApiClient): UseSettingsResult {
       settings.enableMemories,
       settings.maxToolCalls,
       settings.maxSubagentToolCalls,
+      settings.groundingJudge,
       resolved,
       setPreference,
       setPalette,
@@ -352,6 +367,7 @@ export function useSettings(client: ApiClient): UseSettingsResult {
       setToolCallLimit,
       settings.favoriteModels,
       toggleFavoriteModel,
+      setGroundingJudge,
     ],
   );
 }

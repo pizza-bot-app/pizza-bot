@@ -27,6 +27,7 @@ import { statusRoutes } from "./routes-status.js";
 import { toolsRoutes } from "./routes-tools.js";
 import { runsRoutes } from "./routes-runs.js";
 import { attachmentRoutes } from "./routes-attachments.js";
+import { evidenceRoutes } from "./routes-evidence.js";
 import { folderRoutes } from "./routes-folders.js";
 import { todoRoutes } from "./routes-todos.js";
 import { logRoutes } from "./routes-logs.js";
@@ -273,6 +274,7 @@ export function buildApp(
   app.route("/", lifecycleRoutes(host));
   app.route("/", providerRoutes(host));
   app.route("/", attachmentRoutes(host));
+  app.route("/", evidenceRoutes(host));
   if (logging.dataRoot) app.route("/", logRoutes(logging.dataRoot));
   return app;
 }

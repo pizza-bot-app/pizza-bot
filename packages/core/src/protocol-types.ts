@@ -81,6 +81,56 @@ export interface ThreadStateValues {
 export const HITL_DECISIONS = ["approve", "edit", "reject", "respond"] as const;
 export type HitlDecision = (typeof HITL_DECISIONS)[number];
 
+export interface InterruptAction {
+  toolName: string;
+  args: unknown;
+  allowedDecisions: HitlDecision[];
+}
+
+/**
+ * Normalizes DeepAgents' batched `actionRequests` shape. A batch resumes
+ * atomically, with one decision per action; each action keeps its own tool's
+ * review config, and `allowedDecisions` is the first one's.
+ */
+export function parseInterruptActions(value: unknown): {
+  actions: InterruptAction[];
+  allowedDecisions: HitlDecision[];
+} {
+  const v = (value ?? {}) as Record<string, unknown>;
+  const rawActions = Array.isArray(v.actionRequests) ? v.actionRequests : [];
+  const reviewConfigs = Array.isArray(v.reviewConfigs) ? v.reviewConfigs : [];
+  const review = (reviewConfigs[0] ?? {}) as { allowedDecisions?: unknown };
+  const fallback = (v.action ?? v) as Record<string, unknown>;
+
+  const allowedDecisions: HitlDecision[] = Array.isArray(review.allowedDecisions)
+    ? (review.allowedDecisions as HitlDecision[])
+    : Array.isArray(v.allowedDecisions)
+      ? (v.allowedDecisions as HitlDecision[])
+      : ["approve", "edit", "reject"];
+  const byTool = new Map<string, HitlDecision[]>();
+  for (const config of reviewConfigs as Array<{ actionName?: unknown; allowedDecisions?: unknown }>) {
+    if (typeof config?.actionName === "string" && Array.isArray(config.allowedDecisions)) {
+      byTool.set(config.actionName, config.allowedDecisions as HitlDecision[]);
+    }
+  }
+  const action = (toolName: string, args: unknown): InterruptAction => ({
+    toolName,
+    args,
+    allowedDecisions: byTool.get(toolName) ?? allowedDecisions,
+  });
+
+  const actions: InterruptAction[] =
+    rawActions.length > 0
+      ? rawActions.map((a) => {
+          const request = (a ?? {}) as { name?: string; args?: unknown };
+          return action(String(request.name ?? "unknown"), request.args ?? {});
+        })
+      : // Also accept a direct single-action interrupt payload.
+        [action(String(fallback.name ?? fallback.tool ?? "unknown"), fallback.args ?? fallback.input ?? {})];
+
+  return { actions, allowedDecisions };
+}
+
 export interface ResumeCommand {
   interruptId: string;
   decisions: Array<{

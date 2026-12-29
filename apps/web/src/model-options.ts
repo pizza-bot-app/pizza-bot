@@ -68,11 +68,12 @@ export function configuredModels(models: ModelsInfo, providers: ProviderView[]):
       .map((provider) => provider.id),
   );
   const available = models.models.filter((model) => configuredProviderIds.has(model.provider));
+  const decisionModels = models.decisionModels?.filter((model) => configuredProviderIds.has(model.provider));
   const defaultModel = available.some((model) => model.id === models.default)
     ? models.default
     : available[0]?.id ?? "";
 
-  return { ...models, models: available, default: defaultModel };
+  return { ...models, models: available, ...(decisionModels ? { decisionModels } : {}), default: defaultModel };
 }
 
 export function availableModels(
@@ -87,11 +88,12 @@ export function availableModels(
       .map((provider) => provider.name),
   );
   const available = models.models.filter((model) => connectedProviderIds.has(model.provider));
+  const decisionModels = models.decisionModels?.filter((model) => connectedProviderIds.has(model.provider));
   const defaultModel = available.some((model) => model.id === models.default)
     ? models.default
     : available[0]?.id ?? "";
 
-  return { ...models, models: available, default: defaultModel };
+  return { ...models, models: available, ...(decisionModels ? { decisionModels } : {}), default: defaultModel };
 }
 
 export function reconcileSelectedModel(selected: string, models: ModelsInfo): string {

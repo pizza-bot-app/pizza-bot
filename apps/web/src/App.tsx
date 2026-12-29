@@ -17,6 +17,7 @@ import {
   useRunningThreadIds,
   useThreadMeta,
 } from "./use-thread-slice.js";
+import { EvidenceProvider } from "./use-evidence.js";
 import { protocolStreamStore } from "./protocol-stream-store.js";
 import { resolveApiBase, resolveApiHeaders } from "./api-config.js";
 import { useAgentsAdmin, useGraphs, useSkillsAdmin, useMcpServersAdmin, useMemoriesAdmin, useModels, usePluginsAdmin, useProvidersAdmin, useStatus, useTodos, useTriggers } from "./use-app-data.js";
@@ -1003,6 +1004,8 @@ export function App() {
                 maxToolCalls={agentSettings.maxToolCalls}
                 maxSubagentToolCalls={agentSettings.maxSubagentToolCalls}
                 onToolCallLimitChange={agentSettings.setToolCallLimit}
+                groundingJudge={agentSettings.groundingJudge}
+                onGroundingJudgeChange={agentSettings.setGroundingJudge}
                 notificationsAvailable={desktopNotifications !== undefined}
                 notifyOnRunCompletion={
                   desktopNotifications?.notifyOnRunCompletion ?? true
@@ -1073,6 +1076,12 @@ export function App() {
                 />
               }
               detail={
+                <EvidenceProvider
+                  threadId={activeThreadId}
+                  client={client}
+                  revision={status}
+                  onSelect={() => setShowRail(true)}
+                >
                 <div className={panesClass(railVisible)}>
                   <section className="chat-pane">
                     {activeThreadId && activeTodo && (
@@ -1225,11 +1234,14 @@ export function App() {
                         delegations={delegations}
                         isRunning={isRunning}
                         threadId={activeThreadId}
+                        client={client}
+                        revision={status}
                         onClose={() => setShowRail(false)}
                       />
                     </aside>
                   )}
                 </div>
+                </EvidenceProvider>
               }
             />
           )}

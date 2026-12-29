@@ -194,6 +194,17 @@ describe("api-server: health probe", () => {
     });
   });
 
+  it("GET /models lists decision models apart from chat models, by qualified id", async () => {
+    const host = fakeHost();
+    Object.assign(host, {
+      listDecisionModels: async () => [{ id: "lev", provider: "llamacpp", displayName: "lev" }],
+      providerConfigs: { getConfig: () => undefined, getAutomaticModel: () => undefined },
+    });
+    const body = (await (await buildApp(host).request("/models")).json()) as Record<string, Array<{ id: string }>>;
+    expect(body.decisionModels).toEqual([{ id: "llamacpp:lev", provider: "llamacpp", displayName: "lev" }]);
+    expect(body.models!.map((model) => model.id)).not.toContain("llamacpp:lev");
+  });
+
   it("GET /status counts a server serving only decision models as connected, but not as chat", async () => {
     const host = fakeHost();
     Object.assign(host, {

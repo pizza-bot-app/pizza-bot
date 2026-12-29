@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   Sun,
 } from "lucide-react";
+import type { GroundingJudgeSetting } from "@pizza-bot/core";
 import type { ProviderView, ModelsInfo, StatusInfo } from "@/api-client";
 import { ModuleHeader } from "../ModuleHeader.js";
 import { getProviderStatus, ProvidersSettings, type LoadFieldOptions } from "./ProvidersSettings.js";
@@ -58,6 +59,8 @@ export interface SettingsModuleProps {
   maxToolCalls: number;
   maxSubagentToolCalls: number;
   onToolCallLimitChange: (key: ToolCallLimitKey, value: number) => void;
+  groundingJudge: GroundingJudgeSetting;
+  onGroundingJudgeChange: (value: GroundingJudgeSetting) => void;
   notificationsAvailable: boolean;
   notifyOnRunCompletion: boolean;
   notifyOnActionRequired: boolean;
@@ -281,6 +284,8 @@ export function SettingsModule({
   maxToolCalls,
   maxSubagentToolCalls,
   onToolCallLimitChange,
+  groundingJudge,
+  onGroundingJudgeChange,
   notificationsAvailable,
   notifyOnRunCompletion,
   notifyOnActionRequired,
@@ -292,6 +297,10 @@ export function SettingsModule({
   runningCount,
 }: SettingsModuleProps) {
   const isMobile = useIsMobile();
+  const judgeGroups = [
+    { label: L.groundingJudgeDecisionModels, options: models.decisionModels ?? [] },
+    { label: L.groundingJudgeChatModels, options: models.models },
+  ].filter(({ options }) => options.length > 0);
   const [providerId, setProviderId] = useState<string | null>(null);
   const selectedProviderId = providers.some((provider) => provider.id === providerId)
     ? providerId
@@ -483,6 +492,37 @@ export function SettingsModule({
                   value={maxSubagentToolCalls}
                   onChange={(value) => onToolCallLimitChange("maxSubagentToolCalls", value)}
                 />
+                <div className="settings-row">
+                  <div className="settings-row-text">
+                    <label className="settings-row-label" htmlFor="grounding-judge">
+                      {L.groundingJudgeLabel}
+                    </label>
+                    <div className="settings-row-hint">{L.groundingJudgeHint}</div>
+                  </div>
+                  <select
+                    id="grounding-judge"
+                    className="field-input"
+                    value={groundingJudge}
+                    onChange={(e) => onGroundingJudgeChange(e.target.value)}
+                  >
+                    <option value="off">{L.groundingJudgeOff}</option>
+                    <option value="auto">{L.groundingJudgeAuto}</option>
+                    {judgeGroups.map(({ label, options }) => (
+                      <optgroup key={label} label={label}>
+                        {options.map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.displayName}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                    {groundingJudge !== "off" &&
+                      groundingJudge !== "auto" &&
+                      !judgeGroups.some(({ options }) => options.some((model) => model.id === groundingJudge)) && (
+                        <option value={groundingJudge}>{groundingJudge}</option>
+                      )}
+                  </select>
+                </div>
               </section>
 
               {!notificationsAvailable &&
