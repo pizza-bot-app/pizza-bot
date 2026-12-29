@@ -1,6 +1,7 @@
 /** The LangGraph standard runs wire the SDK's `StreamOrchestrator` speaks, over `RunManager`'s detached runs. */
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
+import type { ThreadState } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
 import { approvalAuditor, dispatchesAction } from "./approval-audit.js";
 import { RunBusyError, type RunEvent, type RunRecord } from "./run-manager.js";
@@ -36,9 +37,7 @@ export function runsRoutes(host: AgentHost): Hono {
     const refusal = graphRunRefusal(request, thread?.graphId);
     if (refusal) return c.json(refusal, 409);
     // The resume consumes the interrupt, so the drafted args must be read first.
-    const audited = dispatchesAction(resume)
-      ? { resume, state: await (await host.threadGraph(threadId)).getState(threadId) }
-      : undefined;
+    const audited = dispatchesAction(resume) ? { resume, state: await readPausedState(host, threadId) } : undefined;
     if (request.multitaskStrategy === "reject" && host.isThreadRunning(threadId)) {
       return c.json({ error: "busy", message: `Thread ${threadId} already has a run in progress.` }, 409);
     }
@@ -53,7 +52,9 @@ export function runsRoutes(host: AgentHost): Hono {
         ...(resume
           ? {
               onResumeAccepted: () => {
-                if (audited) void auditApproval({ threadId, runId: run.run_id, ...audited });
+                if (audited?.state) {
+                  void auditApproval({ threadId, runId: run.run_id, resume: audited.resume, state: audited.state });
+                }
                 return host.clearThreadAwaitingAction(threadId, resume);
               },
             }
@@ -153,6 +154,16 @@ export function runsRoutes(host: AgentHost): Hono {
   });
 
   return app;
+}
+
+/** An unreadable thread loses its audit, never the reviewer's decision. */
+async function readPausedState(host: AgentHost, threadId: string): Promise<ThreadState | undefined> {
+  try {
+    return await (await host.threadGraph(threadId)).getState(threadId);
+  } catch (err) {
+    console.error("[grounding] could not read the paused thread to audit its approval:", err);
+    return undefined;
+  }
 }
 
 function streamRun(

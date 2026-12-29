@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openAppDatabase, type AppDatabase } from "@pizza-bot/storage";
 import { numberEvidenceLines, type ThreadState } from "@pizza-bot/core";
-import { approvalAuditor } from "./approval-audit.js";
+import type { AgentHost } from "./agent-host.js";
 import { GroundingJudge, type JudgeModel } from "./grounding-judge.js";
 import { fakeJudge, supportAll, type Decide } from "./grounding-judge.test-support.js";
-import { dispatchProtocolCommand } from "./protocol-commands.js";
-import type { ProtocolRunManager } from "./protocol-run-manager.js";
+import { runsRoutes } from "./routes-runs.js";
+import { RunManager, type StreamRunFn } from "./run-manager.js";
 
 const THREAD = "t1";
 const BODY = "Your contract renews on March 4, 2027 and includes two free swaps.";
@@ -41,7 +41,7 @@ describe("approval verdict trail", () => {
 
   beforeEach(() => {
     evidenceDir = mkdtempSync(join(tmpdir(), "approval-audit-"));
-    app = openAppDatabase(":memory:", undefined, evidenceDir);
+    app = openAppDatabase(":memory:", undefined, undefined, evidenceDir);
     evidenceId = record(LEDGER);
   });
 
@@ -66,38 +66,46 @@ describe("approval verdict trail", () => {
     interrupts: [{ id: "approval-1", value }],
   });
 
-  /**
-   * Drives the real command dispatcher so the audit runs where a decision lands, then waits
-   * for the record the dispatcher deliberately does not wait for.
-   */
+  const accepts: StreamRunFn = async function* () {
+    yield { namespace: [], mode: "values", data: { messages: [] } };
+  };
+
+  /** Drives the real runs route, so the audit runs where a decision lands. */
   const respond = async (
     value: unknown,
-    resume: unknown,
+    resume: { interruptId: string; decisions: unknown[] },
     /** `null` is claim checking switched off. */
     judge: JudgeModel | null = fakeJudge(supportAll),
+    { streamRun = accepts, getState = vi.fn(async () => pausedState(value)) } = {},
   ) => {
-    const getState = vi.fn(async () => pausedState(value));
-    const runs = {
-      start: () => ({ runId: "run_resume", threadId: THREAD }),
-    } as unknown as ProtocolRunManager;
-    const audit = approvalAuditor({
-      verdicts: app.approvalVerdicts,
-      judge: new GroundingJudge({ evidence: app.evidence, resolveJudge: async () => judge ?? undefined }),
+    const runs = new RunManager(streamRun);
+    const groundingJudge = new GroundingJudge({ evidence: app.evidence, resolveJudge: async () => judge ?? undefined });
+    const audits: Promise<unknown>[] = [];
+    const audit = groundingJudge.audit.bind(groundingJudge);
+    vi.spyOn(groundingJudge, "audit").mockImplementation((...input) => {
+      const done = audit(...input);
+      audits.push(done);
+      return done;
     });
-    const recorded: Promise<void>[] = [];
-    const outcome = await dispatchProtocolCommand({
+    const host = {
       runs,
-      stateReader: { getState },
-      threadId: THREAD,
-      command: { id: 1, method: "input.respond", params: { response: resume } },
-      approvalAuditor: (input) => {
-        const done = audit(input);
-        recorded.push(done);
-        return done;
-      },
+      threadStore: { get: () => undefined },
+      threadGraph: async () => ({ getState }),
+      clearThreadAwaitingAction: async () => {},
+      approvalVerdicts: app.approvalVerdicts,
+      groundingJudge,
+    } as unknown as AgentHost;
+    const res = await runsRoutes(host).request(`/threads/${THREAD}/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: { resume: { [resume.interruptId]: { decisions: resume.decisions } } } }),
     });
-    await Promise.all(recorded);
-    return { outcome, getState };
+    const { run_id: runId } = (await res.json()) as { run_id: string };
+    await runs.whenIdle();
+    // The run never waits for the audit, so its record can land after the run ends.
+    await Promise.all(audits);
+    await new Promise((resolve) => setImmediate(resolve));
+    return { status: res.status, runId, getState };
   };
 
   const approve = { interruptId: "approval-1", decisions: [{ decision: "approve" }] };
@@ -112,14 +120,14 @@ describe("approval verdict trail", () => {
       ],
     };
 
-    const { outcome } = await respond(interruptValue(args), approve);
-    expect(outcome.kind).toBe("success");
+    const { status, runId } = await respond(interruptValue(args), approve);
+    expect(status).toBe(200);
 
     const [verdict, ...rest] = app.approvalVerdicts.listByThread(THREAD);
     expect(rest).toEqual([]);
     expect(verdict).toMatchObject({
       threadId: THREAD,
-      runId: "run_resume",
+      runId,
       interruptId: "approval-1",
       toolName: "mcp:mail:send",
       decision: "approve",
@@ -336,6 +344,31 @@ describe("approval verdict trail", () => {
       decisions: [{ decision: "approve" }],
     });
 
+    expect(app.approvalVerdicts.listByThread(THREAD)).toEqual([]);
+  });
+
+  it("leaves no record when the runtime refuses the answer", async () => {
+    await respond(interruptValue({ body: BODY }), approve, undefined, {
+      // eslint-disable-next-line require-yield
+      streamRun: async function* () {
+        throw new Error("no longer pending");
+      },
+    });
+
+    expect(app.approvalVerdicts.listByThread(THREAD)).toEqual([]);
+  });
+
+  it("still runs the approval when the paused state cannot be read", async () => {
+    const streamRun = vi.fn(accepts);
+    const { status } = await respond(interruptValue({ body: BODY }), approve, undefined, {
+      streamRun,
+      getState: vi.fn(async () => {
+        throw new Error("checkpoint unavailable");
+      }),
+    });
+
+    expect(status).toBe(200);
+    expect(streamRun).toHaveBeenCalledOnce();
     expect(app.approvalVerdicts.listByThread(THREAD)).toEqual([]);
   });
 });

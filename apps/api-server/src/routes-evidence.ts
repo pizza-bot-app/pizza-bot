@@ -28,10 +28,9 @@ export function evidenceRoutes(host: AgentHost): Hono {
   // Grading runs when the run pauses; a card that asks first waits on the same judgement.
   app.get("/threads/:thread_id/interrupts/:interrupt_id/grounding", async (c) => {
     const threadId = c.req.param("thread_id");
-    await host.whenReady();
     const audits = await host.groundingJudge.auditInterrupt(
       threadId,
-      await host.agent.getState(threadId),
+      await (await host.threadGraph(threadId)).getState(threadId),
       c.req.param("interrupt_id"),
     );
     if (!audits) return c.json({ error: "not_found" }, 404);

@@ -11,7 +11,7 @@ import {
 } from "@pizza-bot/core";
 import { MemorySaver } from "@langchain/langgraph";
 import { ChatAnthropic } from "@langchain/anthropic";
-import { AIMessage, AIMessageChunk } from "@langchain/core/messages";
+import { AIMessage, AIMessageChunk, type BaseMessage } from "@langchain/core/messages";
 import { ChatGenerationChunk } from "@langchain/core/outputs";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { tool } from "@langchain/core/tools";
@@ -21,6 +21,8 @@ class ScriptedModel extends BaseChatModel<Record<string, never>> {
   private i = 0;
   calls = 0;
   readonly boundToolSets: string[][] = [];
+  /** Each model call's prompt, so a test can assert what the model was shown. */
+  readonly prompts: BaseMessage[][] = [];
   constructor(
     private readonly script: AIMessage[],
     private readonly gate?: { at: number; entered: () => void; release: Promise<void> },
@@ -34,7 +36,8 @@ class ScriptedModel extends BaseChatModel<Record<string, never>> {
     this.boundToolSets.push(tools.map((item) => item.name));
     return this;
   }
-  async _generate() {
+  async _generate(messages: BaseMessage[]) {
+    this.prompts.push(messages);
     const step = this.i++;
     this.calls++;
     if (this.gate && step === this.gate.at) {
@@ -399,6 +402,83 @@ describe("streamRun tool surface", () => {
       tools.includes("filesystem-mcp-server__read_file") && tools.includes("read_file")
     )).toBe(true);
     expect(lastRootValues(chunks)?.messages?.at(-1)?.content).toBe("Delegation completed.");
+  });
+
+  it("records a citing agent's research and shows the model its evidence id", async () => {
+    const search = tool(() => "The renewal date is March 4th.", {
+      name: "mailer__search",
+      description: "search mail",
+      schema: z.object({ query: z.string() }),
+    });
+    // A JSON-schema tool, as an MCP server supplies: grounding injects into that shape.
+    const send = tool(() => "sent", {
+      name: "mailer__send",
+      description: "send mail",
+      schema: {
+        type: "object",
+        properties: { body: { type: "string" } },
+        required: ["body"],
+      },
+    });
+    const recorded: Array<{ threadId: string; runId: string; toolRef: string; body: string }> = [];
+    const model = new ScriptedModel([
+      delegate("task-1", "confirm the renewal"),
+      callTool("search-1", "mailer__search", { query: "renewal" }),
+      callTool("send-1", "mailer__send", {
+        body: "The renewal date is March 4th.",
+        _grounding: [{
+          arg: "body",
+          text: "The renewal date is March 4th.",
+          cites: [{ evidenceId: "ev_1", lines: [1] }],
+        }],
+      }),
+    ]);
+    const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+      model,
+      tools: { "mcp:mailer:search": search, "mcp:mailer:send": send },
+      catalog: { mailer: ["search", "send"] },
+      agents: agentCatalog(
+        "specialist",
+        "Handles delegated sends.",
+        "Search, then send what you found.",
+        ["mcp:mailer:search", "mcp:mailer:send"],
+        {
+          "mcp:mailer:send": { allowedDecisions: ["approve", "reject"], verifiedArgs: ["body"] },
+        },
+      ),
+      evidenceRecorder: async (entry) => {
+        recorded.push({
+          threadId: entry.threadId,
+          runId: entry.runId,
+          toolRef: entry.toolRef,
+          body: entry.body,
+        });
+        return { ...entry, id: `ev_${recorded.length}`, excerpt: entry.body, createdAt: "t" };
+      },
+      checkpointer: new MemorySaver(),
+    });
+
+    const threadId = newThread("grounding");
+    const chunks = await collect(agent.streamRun(say("confirm it"), { threadId, runId: "run_grounding" }));
+
+    // Only the research is evidence: the gated send is the action under review.
+    expect(recorded).toEqual([{
+      threadId,
+      runId: "run_grounding",
+      toolRef: "mcp:mailer:search",
+      body: "[1] The renewal date is March 4th.",
+    }]);
+
+    // Without the marker and line numbers in its own prompt the model has nothing it could cite.
+    const shown = model.prompts.flat().map((message) => String(message.content));
+    expect(shown.some((content) => content.includes("[evidence ev_1]\n[1] The renewal date is March 4th."))).toBe(true);
+
+    const { actionRequests } = rootInterrupts(chunks)[0]!.value as {
+      actionRequests: Array<{ args: Record<string, unknown> }>;
+    };
+    expect(actionRequests[0]!.args._grounding).toEqual([
+      { arg: "body", text: "The renewal date is March 4th.", cites: [{ evidenceId: "ev_1", lines: [1] }] },
+    ]);
   });
 
   it("bridges only the builtin filesystem tools into the eval sandbox, never a bound MCP tool", async () => {

@@ -897,7 +897,7 @@ export class AgentHost {
   /** A paused action is graded while it waits, so the reviewer's card opens already judged. */
   private async prewarmGrounding(threadId: string): Promise<void> {
     try {
-      this.groundingJudge.prewarm(threadId, await this.agent.getState(threadId));
+      this.groundingJudge.prewarm(threadId, await (await this.threadGraph(threadId)).getState(threadId));
     } catch (err) {
       console.error("[grounding] could not read the paused thread to grade it:", err);
     }
@@ -909,7 +909,7 @@ export class AgentHost {
     if (!graphs) return undefined;
     const setting = this.settings.get().groundingJudge;
     if (setting === "off") return undefined;
-    const available = setting === "auto" ? (await graphs.listModels()).map((m) => m.id) : [];
+    const available = setting === "auto" ? (await graphs.listModelCatalog()).models.map((m) => m.id) : [];
     const id = pickJudgeModel(setting, graphs.defaultModelId(), available);
     if (!id) return undefined;
     // Built per read so a reconfigured provider's credentials take effect at once.

@@ -18,7 +18,7 @@ describe("GroundingJudge", () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "grounding-judge-"));
-    app = openAppDatabase(":memory:", undefined, dir);
+    app = openAppDatabase(":memory:", undefined, undefined, dir);
     evidenceId = app.evidence!.record({
       threadId: THREAD,
       runId: "r1",
