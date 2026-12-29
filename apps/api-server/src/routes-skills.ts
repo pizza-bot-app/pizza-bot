@@ -167,14 +167,10 @@ function safeBundlePath(value: string): string | undefined {
 }
 
 async function writeSkill(
-  skillsDir: string,
+  dir: string,
   id: string,
   fields: SkillFields,
 ): Promise<void> {
-  const dir = join(skillsDir, id);
-  // Replacing the bundle removes sibling files omitted by the new definition.
-  await rm(dir, { recursive: true, force: true });
-  await mkdir(dir, { recursive: true });
   await writeFile(
     join(dir, SKILL_MD),
     composeSkillMd(id, fields.description, fields.body, fields.name),
@@ -289,7 +285,33 @@ export function skillRoutes(host: AgentHost): Hono {
       const target = await skillLinkTarget(skillsDir, id);
       return target ? linkedConflict(target) : undefined;
     },
-    write: (skillsDir, id, parsed) => writeSkill(skillsDir, id, parsed),
+    create: async (skillsDir, id, parsed) => {
+      const dir = join(skillsDir, id);
+      await mkdir(skillsDir, { recursive: true });
+      try {
+        await mkdir(dir, { recursive: false });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        return {
+          error: "already_exists",
+          detail: `The path "skills/${id}" already exists. Move or rename it, or choose a different skill ID.`,
+        };
+      }
+      try {
+        await writeSkill(dir, id, parsed);
+      } catch (error) {
+        await rm(dir, { recursive: true, force: true });
+        throw error;
+      }
+      return undefined;
+    },
+    write: async (skillsDir, id, parsed) => {
+      const dir = join(skillsDir, id);
+      // Replacing the bundle removes sibling files omitted by the new definition.
+      await rm(dir, { recursive: true, force: true });
+      await mkdir(dir, { recursive: true });
+      await writeSkill(dir, id, parsed);
+    },
     remove: async (skillsDir, id) => {
       const path = join(skillsDir, id);
       // Deleting a linked skill drops only the link; the target is the user's own folder.
