@@ -163,7 +163,7 @@ function VerdictCard({
         <span className="verdict-tool" title={verdict.toolName}>
           {label}
         </span>
-        <span className={`verdict-decision verdict-decision-${verdict.decision}`}>
+        <span className="verdict-decision">
           {DECISION_LABEL[verdict.decision]}
         </span>
       </div>

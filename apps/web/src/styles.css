@@ -674,12 +674,12 @@ button.sidebar-folder-row:hover,
   min-width: 0; font-size: 12px; font-weight: 600; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* Neutral for either decision: green is reserved for a claim that was checked. */
 .verdict-decision {
   margin-left: auto; flex: 0 0 auto; padding: 0 5px; border-radius: 999px;
   font-size: 10px; font-weight: 600; color: var(--text);
-  background: color-mix(in oklch, var(--ok) 18%, transparent);
+  background: color-mix(in oklch, var(--dim) 18%, transparent);
 }
-.verdict-decision-edit { background: color-mix(in oklch, var(--brand) 18%, transparent); }
 .verdict-note { font-size: 10.5px; color: var(--dim); padding: 0 0 4px; }
 .verdict-field { margin: 4px 0; }
 .verdict-field-label {
