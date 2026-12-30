@@ -20,6 +20,7 @@ import { HopscotchLangChainModelProvider } from "./providers/hopscotch.js";
 import { GmiCloudLangChainModelProvider } from "./providers/gmicloud.js";
 import { HaryAiLangChainModelProvider } from "./providers/haryai.js";
 import { Bf16LangChainModelProvider } from "./providers/bf16.js";
+import { NodecodeLangChainModelProvider } from "./providers/nodecode.js";
 import { LiteLLMLangChainModelProvider } from "./providers/litellm.js";
 import { OllamaLangChainModelProvider } from "./providers/ollama.js";
 import { LlamaAppLangChainModelProvider, LlamaCppLangChainModelProvider } from "./providers/llamacpp.js";
@@ -46,6 +47,7 @@ const FACTORIES: readonly ProviderFactory[] = [
   () => new GmiCloudLangChainModelProvider(),
   () => new HaryAiLangChainModelProvider(),
   () => new Bf16LangChainModelProvider(),
+  () => new NodecodeLangChainModelProvider(),
   () => new LiteLLMLangChainModelProvider(),
   () => new OllamaLangChainModelProvider(),
   () => new LlamaCppLangChainModelProvider(),
