@@ -36,7 +36,7 @@
     "@pizza-bot/plugin-sdk": "*",
     "@pizza-bot/runtime-langgraph": "*",
     "@pizza-bot/storage": "*",
-    "cron": "^4.4.2",
+    "cron": "^5.0.1",
     "hono": "^4.13.28",
     "web-push": "^4.0.0",
     "yauzl": "^3.4.0",
