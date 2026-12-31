@@ -7,7 +7,7 @@ This document describes the system as it is. It is the source of truth for
 package boundaries and interface contracts. When an external library's shape
 matters (DeepAgents exports or LangGraph stream-mode chunks), a conformance test
 pins it (§12) — so an upstream change breaks a test, not production. The
-AI Elements-derived components are vendored UI code rather than a conformance
+vendored shadcn primitives in `apps/web/src/components/ui` are not a conformance
 target.
 
 ---
@@ -912,8 +912,9 @@ answered with `orchestrator.respond({ decisions }, { interruptId })`. The store 
 the transport SDK and the pure `core` types (enforced by the eslint frontend
 layering guard). React binds to it from
 the OUTSIDE via a thin `useSyncExternalStore` hook (`use-thread-slice.ts`);
-`ChatFeed` renders through vendored AI Elements components. HITL and reasoning
-map to AI Elements' `Confirmation` and `Reasoning`; source parts render as
+`ChatFeed` renders through our own components in `components/chat`, which are
+derived from AI Elements and built on the vendored `components/ui`. HITL and
+reasoning map to `Confirmation` and `Reasoning`; source parts render as
 linked source annotations. The
 Activity panel renders observed subagent delegations and transcript drill-downs,
 not model-maintained progress state. `projection/delegations.ts` folds root

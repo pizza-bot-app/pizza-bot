@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { MessageAction } from "@/components/ai-elements/message";
+import { MessageAction } from "@/components/chat/message";
 import { useAppToast } from "./AppToast.js";
 
 export function CopyMessageAction({ text }: { text: string }) {

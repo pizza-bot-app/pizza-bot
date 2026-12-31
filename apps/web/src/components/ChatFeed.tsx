@@ -26,7 +26,7 @@ import {
   ConversationItem,
   ConversationScrollButton,
   useMessageScroller,
-} from "@/components/ai-elements/conversation";
+} from "@/components/chat/conversation";
 import {
   Message,
   MessageActions,
@@ -34,7 +34,7 @@ import {
   MessageFooter,
   MessageHeader,
   MessageResponse,
-} from "@/components/ai-elements/message";
+} from "@/components/chat/message";
 import {
   Attachment,
   AttachmentContent,
@@ -46,7 +46,7 @@ import {
   Reasoning,
   ReasoningContent,
   ReasoningTrigger,
-} from "@/components/ai-elements/reasoning";
+} from "@/components/chat/reasoning";
 import {
   Tool,
   ToolHeader,
@@ -54,14 +54,14 @@ import {
   ToolInput,
   ToolOutput,
   type ToolPart,
-} from "@/components/ai-elements/tool";
+} from "@/components/chat/tool";
 import {
   Confirmation,
   ConfirmationTitle,
   ConfirmationRequest,
   ConfirmationActions,
   ConfirmationAction,
-} from "@/components/ai-elements/confirmation";
+} from "@/components/chat/confirmation";
 import { PartErrorBoundary } from "@/components/PartErrorBoundary";
 import { Avatar } from "./Avatar.js";
 import { CopyMessageAction } from "./CopyMessageAction.js";
