@@ -175,10 +175,12 @@ export function ChatFeed({
               rawIndex !== null &&
               isForkableTurn(m) &&
               (m.role === "user" || hasSubstantiveContent || isEndOfAssistantGroup);
+            const isStreamingReply = streaming && m.role === "assistant" && !next;
             const partViews = m.parts.map((part, i) => (
               <PartErrorBoundary key={i}>
                 <PartView
                   part={part}
+                  isStreaming={isStreamingReply && i === m.parts.length - 1}
                   literalHtml={m.role === "user"}
                   client={client}
                   onDecision={onDecision}
@@ -188,7 +190,6 @@ export function ChatFeed({
               </PartErrorBoundary>
             ));
             const folded = foldCheckInPrompts && m.role === "user";
-            const isStreamingReply = streaming && m.role === "assistant" && !next;
             const copyText = folded || isStreamingReply ? null : copyTextAt(messages, index);
             return (
               <ConversationItem
@@ -320,6 +321,7 @@ function SearchTargetScroller({
 
 function PartView({
   part,
+  isStreaming,
   literalHtml,
   client,
   onDecision,
@@ -327,6 +329,7 @@ function PartView({
   registerSearchTarget,
 }: {
   part: UIPartLike;
+  isStreaming: boolean;
   literalHtml: boolean;
   client: ApiClient;
   onDecision?: DecisionHandler;
@@ -337,7 +340,7 @@ function PartView({
 
   if (part.type === "reasoning") {
     return (
-      <Reasoning>
+      <Reasoning isStreaming={isStreaming}>
         <ReasoningTrigger />
         <ReasoningContent>{part.text}</ReasoningContent>
       </Reasoning>
