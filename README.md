@@ -201,6 +201,7 @@ configuration persists only environment-variable references.
 
 | Provider | `<provider>` | Setup beyond an API key |
 | --- | --- | --- |
+| AI API (aiapi.network) | `wagent-aiapi-network` | Key in `AIAPI_NETWORK_API_KEY`. |
 | Amazon Bedrock | `bedrock` | AWS profile, AWS access keys, or a Bedrock API key. Region: the override, then `AWS_REGION`, then `us-west-2`. |
 | Anthropic | `anthropic` | Optional base URL; `x-api-key` or bearer authentication. |
 | Atlara | `atlara` | — |
