@@ -27,6 +27,7 @@
     "clsx": "^2.1.1",
     "cn": "^0.5.2",
     "eventsource-parser": "^3.1.0",
+    "katex": "^0.19.6",
     "lucide-react": "^1.83.0",
     "radix-ui": "^1.8.1",
     "shiki": "^4.8.3",

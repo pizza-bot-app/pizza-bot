@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import type { PluginConfig } from "streamdown";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { MermaidOptions, PluginConfig } from "streamdown";
 
 let cache: PluginConfig | undefined;
 let inFlight: Promise<PluginConfig | undefined> | undefined;
@@ -18,6 +18,8 @@ export function loadStreamdownPlugins(): Promise<PluginConfig | undefined> {
     import("@streamdown/code"),
     import("@streamdown/math"),
     import("@streamdown/mermaid"),
+    // Hides the MathML copy KaTeX emits for screen readers; without it math shows twice.
+    import("katex/dist/katex.min.css"),
   ])
     .then(([cjk, code, math, mermaid]) => {
       cache = {
@@ -58,4 +60,26 @@ export function useStreamdownPlugins(): PluginConfig | undefined {
   }, []);
 
   return plugins;
+}
+
+type DiagramTheme = "default" | "dark";
+
+export const MERMAID_OPTIONS: Record<DiagramTheme, MermaidOptions> = {
+  default: { config: { theme: "default" } },
+  dark: { config: { theme: "dark" } },
+};
+
+function subscribeToThemeClass(onChange: () => void): () => void {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributeFilter: ["class"] });
+  return () => observer.disconnect();
+}
+
+/** Streamdown ignores a changed Mermaid config, so also pass this as its `key` to redraw diagrams. */
+export function useDiagramTheme(): DiagramTheme {
+  return useSyncExternalStore(
+    subscribeToThemeClass,
+    () => (document.documentElement.classList.contains("light") ? "default" : "dark"),
+    () => "dark",
+  );
 }
