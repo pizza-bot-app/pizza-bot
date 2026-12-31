@@ -217,6 +217,7 @@ configuration persists only environment-variable references.
 | LLMTR | `llmtr` | — |
 | MartLLM (formerly UberLLM) | `uberllm` | Key in `UBERLLM_API_KEY`; the id is kept from the old name so saved settings keep working. |
 | Morse | `morse` | — |
+| Nodecode | `nodecode` | — |
 | Ollama | `ollama` | No key; optional host. Also serves decision models when the Ollama server supports them. |
 | OpenAI | `openai` | Optional base URL; Responses or Chat Completions. Also serves decision models (`gpt-6-luna`). |
 | OpenRouter | `openrouter` | Also serves decision models. |
