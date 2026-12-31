@@ -236,23 +236,17 @@ export class TriggerService {
     for (const trigger of triggers) {
       if (!trigger.cron) throw new Error(`cron trigger ${trigger.id} has no schedule`);
       const timezone = trigger.timezone ?? this.tz;
-      const job = new CronJob(
-        trigger.cron,
-        () => {
+      const job = CronJob.from({
+        cronTime: trigger.cron,
+        onTick: () => {
           const scheduledAt = cronTickIso(this.now());
           const occurrence = this.createOccurrence(trigger.id, "cron", { scheduledAt });
           this.launchOccurrence(occurrence.id);
         },
-        null,
-        false,
-        timezone,
-        null,
-        false,
-        null,
-        false,
-        true,
-        (error) => this.log(`cron ${trigger.id} failed: ${errorMessage(error)}`),
-      );
+        timeZone: timezone,
+        waitForCompletion: true,
+        errorHandler: (error) => this.log(`cron ${trigger.id} failed: ${errorMessage(error)}`),
+      });
       next.set(trigger.id, job);
     }
     return next;
