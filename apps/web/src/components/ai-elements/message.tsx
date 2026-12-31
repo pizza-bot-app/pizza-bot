@@ -31,7 +31,7 @@ import {
   useState,
 } from "react";
 import { Streamdown, defaultRehypePlugins } from "streamdown";
-import { useStreamdownPlugins } from "./streamdown-plugins.js";
+import { MERMAID_OPTIONS, useDiagramTheme, useStreamdownPlugins } from "./streamdown-plugins.js";
 
 const MessageRoleContext = createContext<UIMessage["role"]>("assistant");
 
@@ -359,13 +359,16 @@ const REHYPE_WITHOUT_RAW_HTML = Object.entries(defaultRehypePlugins)
 export const MessageResponse = memo(
   ({ className, literalHtml, ...props }: MessageResponseProps) => {
     const plugins = useStreamdownPlugins();
+    const diagramTheme = useDiagramTheme();
     return (
       <Streamdown
+        key={diagramTheme}
         className={cn(
           "chat-markdown size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
           className
         )}
         plugins={plugins}
+        mermaid={MERMAID_OPTIONS[diagramTheme]}
         {...(literalHtml ? { rehypePlugins: REHYPE_WITHOUT_RAW_HTML } : {})}
         {...props}
       />

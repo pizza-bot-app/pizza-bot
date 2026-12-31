@@ -26,7 +26,7 @@ import {
 } from "react";
 import { Streamdown } from "streamdown";
 
-import { useStreamdownPlugins } from "./streamdown-plugins.js";
+import { MERMAID_OPTIONS, useDiagramTheme, useStreamdownPlugins } from "./streamdown-plugins.js";
 
 interface ReasoningContextValue {
   isStreaming: boolean;
@@ -201,12 +201,13 @@ export type ReasoningContentProps = ComponentProps<
 export const ReasoningContent = memo(
   ({ className, children, ...props }: ReasoningContentProps) => {
     const plugins = useStreamdownPlugins();
+    const diagramTheme = useDiagramTheme();
     return (
       <TraceCollapsibleContent
         className={cn("chat-markdown text-sm", className)}
         {...props}
       >
-        <Streamdown plugins={plugins}>{children}</Streamdown>
+        <Streamdown key={diagramTheme} plugins={plugins} mermaid={MERMAID_OPTIONS[diagramTheme]}>{children}</Streamdown>
       </TraceCollapsibleContent>
     );
   }
