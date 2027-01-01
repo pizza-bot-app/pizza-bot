@@ -54,6 +54,13 @@ describe("setup status", () => {
     expect(await inference()).toMatchObject({ setupRequired: true, modelChosen: false, modelSeen: true });
   });
 
+  it("counts a model that appeared after startup once a conversation has used it", async () => {
+    expect(await inference()).toMatchObject({ modelSeen: false });
+    host!.threadStore.ensure({ threadId: "chat-1" });
+    await host!.close();
+    expect(await inference()).toMatchObject({ setupRequired: true, modelChosen: false, modelSeen: true });
+  });
+
   it("rejects a model test that names no model", async () => {
     host = await AgentHost.create({ dataRoot, pluginsDir });
     const response = await buildApp(host).request("/models/test", {

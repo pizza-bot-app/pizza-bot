@@ -90,6 +90,7 @@ function fakeHost(
       },
     },
     threadStore: {
+      list: () => [],
       get: (threadId: string) =>
         threadId === "work-thread"
           ? { threadId, background: true }
