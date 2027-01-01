@@ -23,10 +23,10 @@
   "devDependencies": {
     "@types/yauzl": "^3.4.0",
     "esbuild": "^0.28.2",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.18"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.2.0",
     "@langchain/core": "^1.5.5",
     "@langchain/langgraph-sdk": "~1.18.3",
     "@pizza-bot/core": "*",

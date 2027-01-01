@@ -14,8 +14,8 @@
     "clean": "rimraf dist .turbo tsconfig.tsbuildinfo"
   },
   "dependencies": {
-    "@aws-sdk/client-bedrock": "^3.1179.0",
-    "@aws-sdk/credential-providers": "^3.1179.0",
+    "@aws-sdk/client-bedrock": "^3.1198.0",
+    "@aws-sdk/credential-providers": "^3.1198.0",
     "@langchain/anthropic": "^1.6.9",
     "@langchain/aws": "^1.5.5",
     "@langchain/core": "^1.5.5",

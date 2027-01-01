@@ -25,8 +25,8 @@
     "@pizza-bot/core": "*",
     "@pizza-bot/logging": "*",
     "@pizza-bot/plugin-sdk": "*",
-    "eventsource-parser": "^3.1.0",
-    "tsx": "^4.23.15"
+    "eventsource-parser": "^3.1.2",
+    "tsx": "^4.23.18"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",
