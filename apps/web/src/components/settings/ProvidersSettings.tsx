@@ -241,7 +241,7 @@ function DefaultModelRow({
   );
 }
 
-function ProviderRow({
+export function ProviderRow({
   provider,
   models,
   catalog,
@@ -250,6 +250,7 @@ function ProviderRow({
   onLoadFieldOptions,
   onRetryModels,
   favoriteModels,
+  connectOnly = false,
 }: {
   provider: ProviderView;
   models: ModelsInfo["models"];
@@ -262,6 +263,8 @@ function ProviderRow({
   onLoadFieldOptions: LoadFieldOptions;
   onRetryModels: () => Promise<unknown>;
   favoriteModels: ModelFavorites;
+  /** First-run setup: only the fields needed to connect, without the model list or Remove. */
+  connectOnly?: boolean;
 }) {
   const notify = useAppToast();
   const methods = provider.authSchema ?? [];
@@ -383,10 +386,10 @@ function ProviderRow({
         provider.id,
         { method: method.id, values: out },
       );
-      notify({ title: `${provider.label} saved`, tone: "success" });
+      if (!connectOnly) notify({ title: `${provider.label} saved`, tone: "success" });
     } catch (e) {
       setError(errorMessage(e) ?? "Save failed");
-      notify({
+      if (!connectOnly) notify({
         title: `Could not save ${provider.label}`,
         description: errorMessage(e),
         tone: "error",
@@ -416,6 +419,23 @@ function ProviderRow({
     }
   };
 
+  const isPrimary = (field: ProviderAuthField) =>
+    !connectOnly || field.required || field.type === "password" || field.optionsSource === "dynamic";
+  const primaryFields = method.fields.filter(isPrimary);
+  const extraFields = method.fields.filter((field) => !isPrimary(field));
+  const renderField = (field: ProviderAuthField) => (
+    <FieldInput
+      key={field.key}
+      field={field}
+      options={dynamicOptions[field.key] ?? field.options ?? []}
+      value={values[field.key] ?? ""}
+      hasStored={field.type === "password" && secretHasStored.has(field.key)}
+      unavailable={field.type === "password" && unavailableSecrets.has(field.key)}
+      localSecretStore={localSecretStore}
+      onChange={(v) => setValues((prev) => ({ ...prev, [field.key]: v }))}
+    />
+  );
+
   return (
     <div className="settings-provider">
       <div className="settings-provider-head">
@@ -438,20 +458,15 @@ function ProviderRow({
         </label>
       )}
 
-      {method.fields.map((field) => (
-        <FieldInput
-          key={field.key}
-          field={field}
-          options={dynamicOptions[field.key] ?? field.options ?? []}
-          value={values[field.key] ?? ""}
-          hasStored={field.type === "password" && secretHasStored.has(field.key)}
-          unavailable={field.type === "password" && unavailableSecrets.has(field.key)}
-          localSecretStore={localSecretStore}
-          onChange={(v) => setValues((prev) => ({ ...prev, [field.key]: v }))}
-        />
-      ))}
+      {primaryFields.map(renderField)}
+      {extraFields.length > 0 && (
+        <details className="setup-more-options">
+          <summary>{L.setupMoreOptions}</summary>
+          {extraFields.map(renderField)}
+        </details>
+      )}
 
-      {(configured || provider.availableWithoutConfig) && (
+      {!connectOnly && (configured || provider.availableWithoutConfig) && (
         <ProviderModelsField
           providerId={provider.id}
           models={models}
@@ -479,13 +494,15 @@ function ProviderRow({
       {error && <div className="schedule-editor-error">{error}</div>}
 
       <div className="settings-provider-actions">
-        {configured && (
+        {configured && !connectOnly && (
           <button type="button" className="btn-secondary" onClick={() => void remove()} disabled={saving}>
             {L.providerRemove}
           </button>
         )}
         <button type="button" className="btn-primary" onClick={() => void save()} disabled={saving}>
-          {saving ? L.providerSaving : L.providerSave}
+          {connectOnly
+            ? saving ? L.setupConnecting : L.setupConnect
+            : saving ? L.providerSaving : L.providerSave}
         </button>
       </div>
     </div>

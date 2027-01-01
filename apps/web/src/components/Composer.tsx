@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 import type { PromptHistoryCycler } from "../use-prompt-history.js";
 import { reconcileSelectedModel, type ModelFavorites } from "../model-options.js";
 import { ModelCombobox } from "./ModelCombobox.js";
+import { L } from "../lexicon.js";
 import { useAttachmentSrc } from "../attachment-src.js";
 import { composerDraftStore } from "../composer-draft-store.js";
 
@@ -61,6 +62,7 @@ export function Composer({
   recipientName = "Pizza Bot",
   pinnedModel,
   header,
+  setup,
 }: {
   threadId: string;
   streaming?: boolean;
@@ -85,6 +87,8 @@ export function Composer({
   pinnedModel?: { id: string; setBy: string };
   /** Optional header strip docked inside the top of the composer card (e.g. To: picker). */
   header?: ReactNode;
+  /** Set while no model is connected; `blocked` when sending could not succeed. */
+  setup?: { blocked: boolean; onOpen: () => void };
 }) {
   const initialDraft = useRef(composerDraftStore.get(threadId)).current;
   const [text, setText] = useState(initialDraft.text);
@@ -171,7 +175,7 @@ export function Composer({
 
   // Do not submit while uploads are unresolved; the turn would omit their IDs.
   const sendDisabled =
-    uploading > 0 || (!text.trim() && attachments.length === 0);
+    setup?.blocked || uploading > 0 || (!text.trim() && attachments.length === 0);
 
   useEffect(() => {
     setModel((selected) => reconcileSelectedModel(selected || initialModel || "", models));
@@ -303,6 +307,14 @@ export function Composer({
               </li>
             ))}
           </ul>
+        )}
+        {setup && (
+          <div className="composer-setup" role="status">
+            <span>{L.setupNotice}</span>
+            <button type="button" className="btn-secondary" onClick={setup.onOpen}>
+              {L.setupNoticeAction}
+            </button>
+          </div>
         )}
         <form
           onSubmit={submit}

@@ -327,6 +327,11 @@ export class ApiClient {
     return this.json("list models", `/models${query.size > 0 ? `?${query}` : ""}`);
   }
 
+  /** Sends one short real request to the model; slow when a local server has to load it. */
+  async testModel(model: string): Promise<ModelTestResult> {
+    return this.json("test model", "/models/test", { method: "POST", body: { model } });
+  }
+
   async listTools(): Promise<ToolCatalogInfo> {
     return this.json("list tools", "/tools");
   }
@@ -959,6 +964,8 @@ export interface FolderInfo {
   createdAt: string;
 }
 
+export type ModelTestResult = { ok: true } | { ok: false; code: string; message: string };
+
 export interface StatusInfo {
   /** Absent from servers older than 2.0. */
   protocolVersion?: number;
@@ -967,6 +974,10 @@ export interface StatusInfo {
   contextWindow?: number;
   inference: {
     available: boolean;
+    /** No provider lists a model and none is pinned. Absent from servers older than 2.1. */
+    setupRequired?: boolean;
+    /** The default model was chosen rather than picked automatically. */
+    modelChosen?: boolean;
     connected: number;
     total: number;
     providers: Array<{

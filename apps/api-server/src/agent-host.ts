@@ -89,6 +89,7 @@ import {
   type McpConnectionEvent,
   type LoadedPlugins,
 } from "@pizza-bot/plugin-sdk";
+import { testModelConnection, type ModelTestResult } from "./model-test.js";
 import { McpHealthMonitor, type McpClientLike } from "./mcp-health-monitor.js";
 import {
   pluginNameSchema,
@@ -1331,6 +1332,18 @@ export class AgentHost {
   async listModelCatalog(refresh = false) {
     await this.warmup;
     return this.graphs!.listModelCatalog(refresh);
+  }
+
+  /** `PIZZA_MODEL` or the embedder chose the model, so there is no default to pick. */
+  get modelPinned(): boolean {
+    return this.explicitModelId !== null;
+  }
+
+  /** Sends one short real request, because a model can be listed with a key that cannot call it. */
+  async testModel(modelId: string, signal?: AbortSignal): Promise<ModelTestResult> {
+    await this.warmup;
+    const graphs = this.graphs!;
+    return testModelConnection(() => graphs.buildModel(modelId), signal);
   }
 
   async listDecisionModels(): Promise<ModelDescriptor[]> {

@@ -194,7 +194,9 @@ CLI development, desktop packages, and remote backends.
 ### Model providers
 
 A running api-server needs at least one model provider; HTTP clients do not.
-Configure providers in **Settings > Providers** and select a model with
+On a new install the web and desktop apps walk you through connecting one and test
+it with a short request. You can also
+configure providers in **Settings > Providers** and select a model with
 `PIZZA_MODEL=<provider>:<id>`, such as `bedrock:global.anthropic.claude-sonnet-5`.
 The desktop protects entered secrets with Electron `safeStorage`; server
 configuration persists only environment-variable references.

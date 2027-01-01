@@ -9,6 +9,13 @@ import {
 import { useAppToast } from "@/components/AppToast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ChatPane } from "./components/ChatPane.js";
+import { FirstRunSetup } from "./components/setup/FirstRunSetup.js";
+import {
+  composerSetup,
+  readSetupSkipped,
+  rememberSetupSkipped,
+  shouldOpenSetup,
+} from "./components/setup/setup-state.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { ActivityRail } from "./components/ActivityRail.js";
 import { VersionMismatchBanner } from "./components/VersionMismatchBanner.js";
@@ -711,6 +718,26 @@ export function App() {
     return () => window.removeEventListener("focus", refresh);
   }, [view, refreshProviders]);
 
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupSkipped, setSetupSkipped] = useState(readSetupSkipped);
+  const offerSetup = shouldOpenSetup({
+    inference: serverStatus?.inference,
+    providers: providersAdmin.providers,
+    threadCount: badgeThreads?.length,
+    skipped: setupSkipped,
+  });
+  // Latched: saving a provider partway through makes the offer false.
+  useEffect(() => {
+    if (offerSetup) setSetupOpen(true);
+  }, [offerSetup]);
+  const closeSetup = useCallback(() => {
+    rememberSetupSkipped();
+    setSetupSkipped(true);
+    setSetupOpen(false);
+  }, []);
+  const openSetup = useCallback(() => setSetupOpen(true), []);
+  const setupNotice = composerSetup(serverStatus?.inference, providersAdmin.providers);
+
   const [helpOpen, setHelpOpen] = useState(false);
   const openSettings = useCallback(() => setView("settings"), []);
   const openConnectionSettings = useCallback(() => {
@@ -1020,6 +1047,22 @@ export function App() {
                 runningCount={runningThreadIds.length}
               />
             </div>
+          ) : setupOpen ? (
+            <FirstRunSetup
+              providers={providersAdmin.providers}
+              allModels={models}
+              onSave={providersAdmin.save}
+              onLoadFieldOptions={providersAdmin.fieldOptions}
+              onRetryModels={retryModels}
+              onTestModel={(model) => client.testModel(model)}
+              onSetDefault={providersAdmin.setDefault}
+              favoriteModels={favoriteModels}
+              onSkip={closeSetup}
+              onStart={() => {
+                closeSetup();
+                if (!activeThreadId) onNewChat();
+              }}
+            />
           ) : (
             <MasterDetailLayout
               className="inbox-module"
@@ -1147,6 +1190,7 @@ export function App() {
                           initialModel={activeModelId}
                           favoriteModels={favoriteModels}
                           onOpenModelSettings={openModelSettings}
+                          {...(setupNotice ? { setup: { ...setupNotice, onOpen: openSetup } } : {})}
                           onModelChange={(modelId) => {
                             setSelectedThreadModels((prev) => {
                               if (prev.get(activeThreadId) === modelId) return prev;
