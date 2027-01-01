@@ -75,7 +75,6 @@ function subscribeToThemeClass(onChange: () => void): () => void {
   return () => observer.disconnect();
 }
 
-/** Streamdown ignores a changed Mermaid config, so also pass this as its `key` to redraw diagrams. */
 export function useDiagramTheme(): DiagramTheme {
   return useSyncExternalStore(
     subscribeToThemeClass,

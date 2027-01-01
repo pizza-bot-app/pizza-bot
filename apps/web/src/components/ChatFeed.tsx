@@ -191,6 +191,9 @@ export function ChatFeed({
             ));
             const folded = foldCheckInPrompts && m.role === "user";
             const copyText = folded || isStreamingReply ? null : copyTextAt(messages, index);
+            // Two deliberate departures from shadcn's example: no `scrollAnchor`, because a queued
+            // message would pull readers away from their place; and content-visibility stays off,
+            // because estimated heights make search jumps miss and its clipping cuts highlights.
             return (
               <ConversationItem
                 key={m.id}

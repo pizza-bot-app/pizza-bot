@@ -203,8 +203,9 @@ first line of documentation.
   decision, not a side effect of an upgrade.
 - `apps/web/src/components/ui` is vendored shadcn code. Keep each file exactly as
   the CLI writes it, plus its one-line provenance header, so a refresh is a file
-  swap (`npx shadcn@latest add <component> --dry-run --diff` in `apps/web` shows
-  drift). Put our changes in a component that wraps it or at the call site.
+  swap. `npm run ui:check` compares them with current upstream; it needs network
+  access and is not a CI check, because upstream changes would fail unrelated PRs.
+  Put our changes in a component that wraps it or at the call site.
   `components/chat` is ours: it follows shadcn's AI Elements examples on top of
   `ui`, and is edited like any other app code.
 - Don't add standalone design docs to `docs/` for routine work — fold durable
