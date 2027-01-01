@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderConfigView, ProviderView } from "@/api-client";
 import type { ProviderAuthMethod } from "@pizza-bot/core";
+import { availableModels } from "../../model-options.js";
 import {
   deleteStoredSecrets,
   getProviderStatus,
@@ -195,6 +196,54 @@ describe("getProviderStatus", () => {
         { name: "google", label: "Google", status: "unavailable", modelCount: 0 },
       ),
     ).toEqual({ label: "Unavailable", tone: "error" });
+  });
+
+  it("shows Unavailable for a stale listing error while connected health keeps cached models selectable", () => {
+    const staleCatalog = {
+      provider: "bedrock",
+      status: "error" as const,
+      modelCount: 1,
+      stale: true,
+      code: "network" as const,
+      message: "Amazon Bedrock model discovery could not reach its endpoint.",
+      retryable: true,
+    };
+    const health = {
+      name: "bedrock",
+      label: "Amazon Bedrock",
+      status: "connected" as const,
+      modelCount: 1,
+    };
+
+    expect(
+      getProviderStatus(
+        provider({
+          id: "bedrock",
+          label: "Amazon Bedrock",
+          config: { method: "aws-profile", values: {} },
+        }),
+        staleCatalog,
+        health,
+      ),
+    ).toEqual({ label: "Unavailable", tone: "error" });
+
+    const selectable = availableModels(
+      {
+        default: "bedrock:sonnet",
+        automatic: "bedrock:sonnet",
+        models: [
+          { id: "bedrock:sonnet", displayName: "Sonnet", provider: "bedrock" },
+          { id: "ollama:qwen", displayName: "Qwen", provider: "ollama" },
+        ],
+        providers: [staleCatalog],
+      },
+      [health, { name: "ollama", label: "Ollama", status: "connected", modelCount: 1 }],
+    );
+    expect(selectable.models.map((model) => model.id)).toEqual([
+      "bedrock:sonnet",
+      "ollama:qwen",
+    ]);
+    expect(selectable.default).toBe("bedrock:sonnet");
   });
 });
 

@@ -64,13 +64,15 @@ export function statusRoutes(host: AgentHost): Hono {
           : modelCount + decisionModelCount > 0;
       const configured =
         savedConfig || provider.availableWithoutConfig || activeViaEnv;
-      const hasLiveModels =
-        (modelCount > 0 && catalogStatus?.status !== "error") ||
-        decisionModelCount > 0;
+      // Keep providers serving cached last-known models connected through transient
+      // listing failures so pickers do not evict an open thread's model; Settings
+      // reads catalog status directly to surface the listing error.
+      const hasModels =
+        (modelCount > 0 && !missingCredentials) || decisionModelCount > 0;
       // A server running only a decision model is reachable, though it cannot chat.
       const status: InferenceProviderStatus["status"] = !configured
         ? "unconfigured"
-        : hasLiveModels
+        : hasModels
           ? "connected"
           : "unavailable";
       return {

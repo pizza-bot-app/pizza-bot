@@ -271,20 +271,20 @@ describe("api-server: health probe", () => {
     expect(await res.json()).toMatchObject({
       inference: {
         available: true,
-        connected: 1,
+        connected: 2,
         total: 6,
         providers: [
           // Ambient env credentials with live models
           { name: "google", status: "connected", modelCount: 1 },
           // No saved config and missing credentials
           { name: "anthropic", status: "unconfigured", modelCount: 0 },
-          // Ambient env credentials rejected by upstream
+          // Ambient env credentials rejected by upstream with no models
           { name: "openai", status: "unavailable", modelCount: 0 },
           // Saved config whose secret env ref is missing
           { name: "openrouter", status: "unavailable", modelCount: 0 },
-          // Saved config with only stale cached models during an error
-          { name: "bedrock", status: "unavailable", modelCount: 1 },
-          // availableWithoutConfig provider that is unreachable
+          // Saved config serving cached last-known models during a transient listing error
+          { name: "bedrock", status: "connected", modelCount: 1 },
+          // availableWithoutConfig provider that is unreachable with no models
           { name: "ollama", status: "unavailable", modelCount: 0 },
         ],
       },
