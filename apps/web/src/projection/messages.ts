@@ -1,5 +1,5 @@
 /** Pure checkpoint and stream projections into UI message parts. */
-import type { HitlDecision, ResumeCommand } from "@pizza-bot/core";
+import type { HitlDecision, QuestionChoices, ResumeCommand } from "@pizza-bot/core";
 import type { UIMessageLike, UIPartLike } from "./adapter.js";
 
 export function buildResumeCommand(
@@ -44,6 +44,28 @@ export function questionText(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined;
   const question = (input as { question?: unknown }).question;
   return typeof question === "string" && question.trim() ? question : undefined;
+}
+
+/** The user's answer to one question: labels of its picked choices, and their own words. */
+export interface QuestionAnswer {
+  picked?: readonly string[];
+  text?: string;
+}
+
+export function isAnswered(answer: QuestionAnswer | undefined): boolean {
+  return Boolean(answer?.picked?.length || answer?.text?.trim());
+}
+
+/** A single-choice question takes one choice or a typed answer, so each replaces the other. */
+export function toggleChoice(answer: QuestionAnswer | undefined, offered: QuestionChoices, choice: string): QuestionAnswer {
+  if (!offered.multiple) return { picked: [choice] };
+  const picked = new Set(answer?.picked);
+  if (!picked.delete(choice)) picked.add(choice);
+  return { ...answer, picked: offered.choices.filter((label) => picked.has(label)) };
+}
+
+export function typeAnswer(answer: QuestionAnswer | undefined, offered: QuestionChoices | undefined, text: string): QuestionAnswer {
+  return offered?.multiple ? { ...answer, text } : { text };
 }
 
 /**
@@ -102,7 +124,7 @@ export function buildBatchResumeCommand(
   editedArgs?: unknown,
   editedName?: string,
   message?: string,
-  answers?: ReadonlyArray<string | undefined>,
+  answers?: ReadonlyArray<QuestionAnswer | undefined>,
 ): ResumeCommand {
   const one = buildResumeCommand(interruptId, decision, editedArgs, editedName, message).decisions[0]!;
   const list = actions.length > 0 ? actions : [{ allowedDecisions: [] }];
@@ -110,8 +132,12 @@ export function buildBatchResumeCommand(
     interruptId,
     decisions: list.map((action, i) => {
       if (!isQuestionAction(action)) return { ...one };
-      const answer = answers?.[i]?.trim() || (decision === "respond" ? message : undefined);
-      return { decision: "respond" as const, message: answer || DISMISSED_ANSWER };
+      const { picked = [], text } = answers?.[i] ?? {};
+      const typed = text?.trim();
+      if (picked.length > 0) {
+        return { decision: "respond" as const, picked: [...picked], ...(typed ? { message: typed } : {}) };
+      }
+      return { decision: "respond" as const, message: typed || (decision === "respond" && message) || DISMISSED_ANSWER };
     }),
   };
 }

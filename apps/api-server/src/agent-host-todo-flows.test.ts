@@ -217,6 +217,41 @@ describe("Todo flows through the host", () => {
     expect(messages.at(-1)?.content).toBe("Booked in Lisbon.");
   });
 
+  it("lists a conversation the assistant paused with ask_user as waiting, and keeps a refused pick waiting", async () => {
+    model.scripts.set("You are Pizza Bot", [
+      { calls: [{ name: "ask_user", args: { question: "Which city?", choices: ["Lisbon", "Porto"] } }] },
+      { text: "Booked in Lisbon." },
+    ]);
+    const thread = "chat-ask-user-choices";
+    (host as unknown as { graphs: { buildDefaultModel: () => Promise<BaseChatModel> } }).graphs.buildDefaultModel = async () => model;
+    // A model other than the default compiles the assistant on the routed model; the default one is prebuilt.
+    host.runs.start(
+      thread,
+      { messages: [{ id: "m1", role: "user", parts: [{ type: "text", text: "Book me a hotel." }] }] },
+      { configurable: { model: "routed:test" } },
+    );
+    await vi.waitFor(() => expect(host.threadStore.get(thread)).toMatchObject({ awaitingAction: true, unread: true }), {
+      timeout: 10_000,
+    });
+
+    const graph = await host.threadGraph(thread);
+    const [interrupt] = (await graph.getState(thread)).interrupts ?? [];
+    expect(interrupt?.value).toMatchObject({ actionRequests: [{ name: "ask_user", args: { question: "Which city?" } }] });
+    const resume = { interruptId: interrupt!.id, decisions: [{ decision: "respond" as const, picked: ["Lisbon"] }] };
+    const refused = { ...resume, decisions: [{ decision: "respond" as const, picked: ["Madrid"] }] };
+    const { run_id } = host.runs.start(thread, { command: refused }, { onResumeAccepted: () => host.clearThreadAwaitingAction(thread, refused) });
+    await settled(thread);
+    expect(host.runs.get(thread, run_id)?.status).toBe("error");
+    expect((await graph.getState(thread)).awaitingInput).toBe(true);
+    expect(host.threadStore.get(thread)?.awaitingAction).toBe(true);
+    host.runs.start(thread, { command: resume }, { onResumeAccepted: () => host.clearThreadAwaitingAction(thread, resume) });
+    await settled(thread);
+    await vi.waitFor(() => expect(host.threadStore.get(thread)?.awaitingAction).toBe(false), { timeout: 10_000 });
+    const messages = (await messagesOf(thread)) as Array<{ name?: string; content?: unknown }>;
+    expect(messages.find((m) => m.name === "ask_user")?.content).toBe("Lisbon");
+    expect(messages.at(-1)?.content).toBe("Booked in Lisbon.");
+  });
+
   it("records a check-in the app closed on as cut off, and delivers its wake again after a restart", async () => {
     model.scripts.set(RESEARCHER, ["hang"]);
     const todo = host.todoService.create({ title: "Renew the passport" });

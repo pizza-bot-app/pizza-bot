@@ -89,6 +89,8 @@ export interface ResumeCommand {
     /** Must match the interrupted tool name for `edit` decisions. */
     editedName?: string;
     message?: string;
+    /** Labels picked from an `ask_user` question's `choices`; `message` then holds a typed "other" answer. */
+    picked?: string[];
   }>;
 }
 

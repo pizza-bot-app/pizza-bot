@@ -50,6 +50,27 @@ describe("graph run markdown", () => {
     expect(html).not.toContain("Approve");
   });
 
+  it("offers an agent node's choices as buttons beside an other answer", () => {
+    const html = renderToStaticMarkup(
+      <RequestCard
+        threadId="thread_graph_1"
+        nodeLabel="Research"
+        request={{
+          kind: "approval",
+          interruptId: "int-ask",
+          nodeId: "research",
+          value: {
+            actionRequests: [{ name: "ask_user", args: { question: "Which quarter?", choices: ["Q1", "Q2"] } }],
+            reviewConfigs: [{ actionName: "ask_user", allowedDecisions: ["respond"] }],
+          },
+        }}
+      />,
+    );
+    expect(html).toContain('role="group" aria-label="Which quarter?"');
+    expect(html).toMatch(/<button[^>]*>Q2<\/button>/);
+    expect(html).toContain('aria-label="Other answer"');
+  });
+
   it("tells the user Enter sends and Shift+Enter adds a line", () => {
     const html = renderToStaticMarkup(
       <RequestCard

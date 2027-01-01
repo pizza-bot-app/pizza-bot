@@ -1,23 +1,28 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CircleStop, Loader2 } from "lucide-react";
-import type { GraphNodeSpec, GraphSpec } from "@pizza-bot/core";
+import { questionChoices, type GraphNodeSpec, type GraphSpec } from "@pizza-bot/core";
 import {
   agentNodeNamespace,
   graphLayout,
   graphRequests,
+  isAnswered,
   isQuestionAction,
   parseInterruptActions,
   questionText,
   resolveForeachItemLabel,
   traversedEdges,
+  typeAnswer,
   type GraphForeachItemRun,
   type GraphNodeRun,
   type GraphRequest,
+  type QuestionAnswer,
 } from "@/projection";
 import type { ApiClient } from "../../api-client.js";
 import { graphRunStore, type GraphRunSnapshot } from "../../graph-run-store.js";
 import { useAgentTranscript, useGraphRun } from "../../use-graph-run.js";
 import { ChatHeader } from "../ChatHeader.js";
+import { ChoiceList, QuestionChoicePicker } from "../ChoicePicker.js";
+import { L } from "../../lexicon.js";
 import { outputText, SubagentTranscript } from "../ActivityRail.js";
 import { MessageResponse } from "@/components/chat/message";
 import { GraphCanvas } from "./GraphCanvas.js";
@@ -245,22 +250,16 @@ function ChoiceRequest({
         {request.prompt}
       </MessageResponse>
       {request.choices.length === 0 ? (
-        <p className="graph-choices-empty">Nothing to pick from.</p>
+        <p className="choice-empty">Nothing to pick from.</p>
       ) : (
-        <fieldset className="graph-choices" disabled={busy}>
-          <legend className="sr-only">{request.multiple ? "Pick any" : "Pick one"}</legend>
-          {request.choices.map((label, index) => (
-            <label key={index} className="graph-choice">
-              <input
-                type={request.multiple ? "checkbox" : "radio"}
-                name={`choice-${request.interruptId}`}
-                checked={picked.includes(index)}
-                onChange={() => toggle(index)}
-              />
-              <span>{label}</span>
-            </label>
-          ))}
-        </fieldset>
+        <ChoiceList
+          legend={request.multiple ? "Pick any" : "Pick one"}
+          choices={request.choices}
+          multiple={request.multiple === true}
+          picked={picked}
+          disabled={busy}
+          onToggle={toggle}
+        />
       )}
       <textarea
         className="graph-request-input"
@@ -294,7 +293,9 @@ export function RequestCard({
   nodeLabel: string | undefined;
 }) {
   const [answer, setAnswer] = useState("");
-  const [answers, setAnswers] = useState<string[]>([]);
+  const [answers, setAnswers] = useState<QuestionAnswer[]>([]);
+  const setAnswerAt = (index: number, value: QuestionAnswer) =>
+    setAnswers((prev) => Object.assign([...prev], { [index]: value }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const act = async (action: () => Promise<void>) => {
@@ -359,36 +360,54 @@ export function RequestCard({
   const { actions } = parseInterruptActions(request.value);
   const interrupt = { id: request.interruptId, value: request.value };
   const approvals = actions.filter((action) => !isQuestionAction(action));
-  const answered = actions.every((action, index) => !isQuestionAction(action) || answers[index]?.trim());
+  const answered = actions.every((action, index) => !isQuestionAction(action) || isAnswered(answers[index]));
   const approvalOwner = `${nodeLabel ?? "An agent"}${request.itemLabel ? ` · ${request.itemLabel}` : ""}`;
   return (
     <div className="graph-request">
       <div className="graph-request-head">
         {approvalOwner} {approvals.length > 0 ? "asks to run" : "needs your answer"}
       </div>
-      {actions.map((action, index) =>
-        isQuestionAction(action) ? (
+      {actions.map((action, index) => {
+        if (!isQuestionAction(action)) {
+          return (
+            <div key={index} className="graph-request-action">
+              <code>{action.toolName}</code>
+              <pre>{outputText(action.args)}</pre>
+            </div>
+          );
+        }
+        const offered = questionChoices(action.args);
+        const question = questionText(action.args) ?? outputText(action.args);
+        return (
           <Fragment key={index}>
             <MessageResponse className="graph-request-prompt graph-markdown" literalHtml>
-              {questionText(action.args) ?? outputText(action.args)}
+              {question}
             </MessageResponse>
+            {offered && (
+              <QuestionChoicePicker
+                question={question ?? L.agentQuestion}
+                offered={offered}
+                answer={answers[index]}
+                disabled={busy}
+                onChange={(answer) => setAnswerAt(index, answer)}
+                {...(actions.length === 1
+                  ? { onAnswer: (answer) => void act(() => graphRunStore.decide(threadId, interrupt, "respond", [answer])) }
+                  : {})}
+              />
+            )}
             <textarea
               className="graph-request-input"
-              aria-label="Your answer"
+              aria-label={offered ? L.agentQuestionOther : L.agentQuestionPlaceholder}
+              {...(offered ? { placeholder: L.agentQuestionOther } : {})}
               data-answer-field=""
-              rows={3}
-              value={answers[index] ?? ""}
+              rows={offered ? 1 : 3}
+              value={answers[index]?.text ?? ""}
               disabled={busy}
-              onChange={(event) => setAnswers((prev) => Object.assign([...prev], { [index]: event.target.value }))}
+              onChange={(event) => setAnswerAt(index, typeAnswer(answers[index], offered, event.target.value))}
             />
           </Fragment>
-        ) : (
-          <div key={index} className="graph-request-action">
-            <code>{action.toolName}</code>
-            <pre>{outputText(action.args)}</pre>
-          </div>
-        ),
-      )}
+        );
+      })}
       {error && <div className="graph-request-error">{error}</div>}
       <div className="graph-request-actions">
         {approvals.length === 0 ? (
