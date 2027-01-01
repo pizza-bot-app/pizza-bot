@@ -43,6 +43,7 @@ export function ConfirmationDialog({
           }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing || busy) return;
+            if (event.target instanceof HTMLElement && event.target.closest(".sidebar-modal-close")) return;
             event.preventDefault();
             event.stopPropagation();
             onConfirm();
