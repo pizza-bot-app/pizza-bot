@@ -226,6 +226,7 @@ configuration persists only environment-variable references.
 | Requesty | `requesty` | Optional base URL, such as `https://router.eu.requesty.ai/v1` for the EU. |
 | Scrokroad | `scrokroad` | — |
 | TrustedRouter | `trustedrouter` | Privacy presets such as `trustedrouter/zdr`, or `{"min_privacy": 2}` in **Advanced request JSON**. |
+| Voight | `voight` | — |
 
 OpenAI, OpenRouter, and the OpenAI-compatible gateways accept **Advanced request
 JSON** merged into every request, such as `{"service_tier": "flex"}`.
