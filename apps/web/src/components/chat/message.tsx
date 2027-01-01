@@ -30,8 +30,8 @@ import {
   useMemo,
   useState,
 } from "react";
-import { Streamdown, defaultRehypePlugins } from "streamdown";
-import { MERMAID_OPTIONS, useDiagramTheme, useStreamdownPlugins } from "./streamdown-plugins.js";
+import { defaultRehypePlugins } from "streamdown";
+import { Markdown, type MarkdownProps } from "./markdown.js";
 
 const MessageRoleContext = createContext<UIMessage["role"]>("assistant");
 
@@ -347,7 +347,7 @@ export const MessageBranchPage = ({
   );
 };
 
-export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
+export type MessageResponseProps = MarkdownProps & {
   /** Shows HTML as the text it is, e.g. a `<todo-record>` delimiter in a check-in prompt. */
   literalHtml?: boolean;
 };
@@ -357,23 +357,16 @@ const REHYPE_WITHOUT_RAW_HTML = Object.entries(defaultRehypePlugins)
   .map(([, plugin]) => plugin);
 
 export const MessageResponse = memo(
-  ({ className, literalHtml, ...props }: MessageResponseProps) => {
-    const plugins = useStreamdownPlugins();
-    const diagramTheme = useDiagramTheme();
-    return (
-      <Streamdown
-        key={diagramTheme}
-        className={cn(
-          "chat-markdown size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
-          className
-        )}
-        plugins={plugins}
-        mermaid={MERMAID_OPTIONS[diagramTheme]}
-        {...(literalHtml ? { rehypePlugins: REHYPE_WITHOUT_RAW_HTML } : {})}
-        {...props}
-      />
-    );
-  },
+  ({ className, literalHtml, ...props }: MessageResponseProps) => (
+    <Markdown
+      className={cn(
+        "chat-markdown size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+        className
+      )}
+      {...(literalHtml ? { rehypePlugins: REHYPE_WITHOUT_RAW_HTML } : {})}
+      {...props}
+    />
+  ),
   (prevProps, nextProps) =>
     prevProps.children === nextProps.children &&
     nextProps.isAnimating === prevProps.isAnimating &&
@@ -381,21 +374,3 @@ export const MessageResponse = memo(
 );
 
 MessageResponse.displayName = "MessageResponse";
-
-export type MessageToolbarProps = ComponentProps<"div">;
-
-export const MessageToolbar = ({
-  className,
-  children,
-  ...props
-}: MessageToolbarProps) => (
-  <div
-    className={cn(
-      "mt-2 flex w-full items-center justify-between gap-4",
-      className
-    )}
-    {...props}
-  >
-    {children}
-  </div>
-);

@@ -114,6 +114,8 @@ export interface ChatFeedProps {
   foldCheckInPrompts?: boolean;
   /** Withholds the copy action from the reply still being written. */
   streaming?: boolean;
+  /** The run was started elsewhere, or before a reload, so its thinking can't be timed. */
+  joinedRun?: boolean;
 }
 
 export function ChatFeed({
@@ -129,10 +131,20 @@ export function ChatFeed({
   onSurfacePointerDown,
   foldCheckInPrompts = false,
   streaming = false,
+  joinedRun = false,
 }: ChatFeedProps) {
   const assistantName = assistant?.name ?? "Pizza Bot";
   // An agent without an avatar shows its initials; only the default assistant is 🍕.
   const assistantAvatar = assistant ? assistant.avatar || undefined : "🍕";
+  const last = messages.at(-1);
+  const lastReplyId = last?.role === "assistant" ? last.id : undefined;
+  const [run, setRun] = useState<{ streaming: boolean; previousReplyId?: string; openedOnReplyId?: string }>(
+    () => ({ streaming, ...(streaming && lastReplyId ? { openedOnReplyId: lastReplyId } : {}) }),
+  );
+  if (run.streaming !== streaming) {
+    // A run starts streaming before its user message arrives, while the previous reply is still last.
+    setRun({ streaming, ...(streaming && lastReplyId ? { previousReplyId: lastReplyId } : {}) });
+  }
   const searchTargetsRef = useRef(new Map<string, HTMLElement>());
   const registerSearchTarget = useCallback((messageId: string, element: HTMLElement | null) => {
     if (element) searchTargetsRef.current.set(messageId, element);
@@ -180,7 +192,10 @@ export function ChatFeed({
               <PartErrorBoundary key={i}>
                 <PartView
                   part={part}
-                  isStreaming={isStreamingReply && i === m.parts.length - 1}
+                  isStreaming={
+                    isStreamingReply && m.id !== run.previousReplyId && i === m.parts.length - 1
+                  }
+                  timed={!joinedRun && m.id !== run.openedOnReplyId}
                   literalHtml={m.role === "user"}
                   client={client}
                   onDecision={onDecision}
@@ -191,6 +206,9 @@ export function ChatFeed({
             ));
             const folded = foldCheckInPrompts && m.role === "user";
             const copyText = folded || isStreamingReply ? null : copyTextAt(messages, index);
+            // Two deliberate departures from shadcn's example: no `scrollAnchor`, because a queued
+            // message would pull readers away from their place; and content-visibility stays off,
+            // because estimated heights make search jumps miss and its clipping cuts highlights.
             return (
               <ConversationItem
                 key={m.id}
@@ -322,6 +340,7 @@ function SearchTargetScroller({
 function PartView({
   part,
   isStreaming,
+  timed,
   literalHtml,
   client,
   onDecision,
@@ -330,6 +349,7 @@ function PartView({
 }: {
   part: UIPartLike;
   isStreaming: boolean;
+  timed: boolean;
   literalHtml: boolean;
   client: ApiClient;
   onDecision?: DecisionHandler;
@@ -340,7 +360,7 @@ function PartView({
 
   if (part.type === "reasoning") {
     return (
-      <Reasoning isStreaming={isStreaming}>
+      <Reasoning isStreaming={isStreaming} timed={timed}>
         <ReasoningTrigger />
         <ReasoningContent>{part.text}</ReasoningContent>
       </Reasoning>

@@ -24,9 +24,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { Streamdown } from "streamdown";
 
-import { MERMAID_OPTIONS, useDiagramTheme, useStreamdownPlugins } from "./streamdown-plugins.js";
+import { Markdown } from "./markdown.js";
 
 interface ReasoningContextValue {
   isStreaming: boolean;
@@ -50,6 +49,8 @@ export type ReasoningProps = Omit<
   "open" | "onOpenChange"
 > & {
   isStreaming?: boolean;
+  /** `false` when thinking was under way before this mounted, so its start is unknown. */
+  timed?: boolean;
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -63,6 +64,7 @@ export const Reasoning = memo(
   ({
     className,
     isStreaming = false,
+    timed = true,
     open,
     defaultOpen,
     onOpenChange,
@@ -91,14 +93,14 @@ export const Reasoning = memo(
     useEffect(() => {
       if (isStreaming) {
         hasEverStreamedRef.current = true;
-        if (startTimeRef.current === null) {
+        if (timed && startTimeRef.current === null) {
           startTimeRef.current = Date.now();
         }
       } else if (startTimeRef.current !== null) {
         setDuration(Math.ceil((Date.now() - startTimeRef.current) / MS_IN_S));
         startTimeRef.current = null;
       }
-    }, [isStreaming, setDuration]);
+    }, [isStreaming, timed, setDuration]);
 
     useEffect(() => {
       if (isStreaming && !isOpen && !isExplicitlyClosed && !userToggled) {
@@ -163,8 +165,9 @@ const defaultGetThinkingMessage = (isStreaming: boolean, duration?: number) => {
   if (isStreaming || duration === 0) {
     return "Thinking…";
   }
+  // Only timed while streaming, so a reopened chat has no duration to report.
   if (duration === undefined) {
-    return "Thought for a few seconds";
+    return "Thoughts";
   }
   return `Thought for ${duration} ${duration === 1 ? "second" : "seconds"}`;
 };
@@ -202,18 +205,14 @@ export type ReasoningContentProps = ComponentProps<
 };
 
 export const ReasoningContent = memo(
-  ({ className, children, ...props }: ReasoningContentProps) => {
-    const plugins = useStreamdownPlugins();
-    const diagramTheme = useDiagramTheme();
-    return (
-      <TraceCollapsibleContent
-        className={cn("chat-markdown text-sm", className)}
-        {...props}
-      >
-        <Streamdown key={diagramTheme} plugins={plugins} mermaid={MERMAID_OPTIONS[diagramTheme]}>{children}</Streamdown>
-      </TraceCollapsibleContent>
-    );
-  }
+  ({ className, children, ...props }: ReasoningContentProps) => (
+    <TraceCollapsibleContent
+      className={cn("chat-markdown text-sm", className)}
+      {...props}
+    >
+      <Markdown>{children}</Markdown>
+    </TraceCollapsibleContent>
+  )
 );
 
 Reasoning.displayName = "Reasoning";
