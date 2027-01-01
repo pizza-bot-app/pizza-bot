@@ -31,9 +31,13 @@ export function todoRow(item: InboxTodoItem): ThreadInfo {
 
 export type InboxFilter = "all" | "waiting" | "unfiled" | `folder:${string}`;
 
-/** Auto-expand once custom folders exist; stay compact when none exist until toggled. */
-export function resolveFoldersExpanded(userExpanded: boolean | null, folderCount: number): boolean {
-  return userExpanded ?? folderCount > 0;
+/** Auto-expand once custom folders exist or a folder-scoped filter is active; stay compact otherwise until toggled. */
+export function resolveFoldersExpanded(
+  userExpanded: boolean | null,
+  folderCount: number,
+  filter: InboxFilter = "waiting",
+): boolean {
+  return userExpanded ?? (folderCount > 0 || filter === "unfiled" || filter.startsWith("folder:"));
 }
 
 /** Collapsing folders clears only folder-scoped filters; Waiting and All stay put. */

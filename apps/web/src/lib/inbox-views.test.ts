@@ -135,10 +135,16 @@ describe("todo rows", () => {
 
 describe("folder section state & empty messages", () => {
   it("starts collapsed when no custom folders exist and expanded once folders exist, while honoring explicit toggles", () => {
-    expect(resolveFoldersExpanded(null, 0)).toBe(false);
-    expect(resolveFoldersExpanded(null, 2)).toBe(true);
-    expect(resolveFoldersExpanded(true, 0)).toBe(true);
-    expect(resolveFoldersExpanded(false, 2)).toBe(false);
+    expect(resolveFoldersExpanded(null, 0, "waiting")).toBe(false);
+    expect(resolveFoldersExpanded(null, 0, "all")).toBe(false);
+    expect(resolveFoldersExpanded(null, 2, "waiting")).toBe(true);
+    expect(resolveFoldersExpanded(true, 0, "waiting")).toBe(true);
+    expect(resolveFoldersExpanded(false, 2, "waiting")).toBe(false);
+  });
+
+  it("stays expanded when a folder-scoped filter is active even if custom folder count drops to zero", () => {
+    expect(resolveFoldersExpanded(null, 0, "unfiled")).toBe(true);
+    expect(resolveFoldersExpanded(null, 0, "folder:work")).toBe(true);
   });
 
   it("never resets Waiting or All when collapsing folders, and falls back to All from folder filters", () => {

@@ -3,8 +3,15 @@ import { describe, expect, it } from "vitest";
 import type { ApiClient } from "@/api-client";
 import type { UIMessageLike, UIPartLike } from "@/projection";
 import { questionText } from "@/projection";
+import { Conversation, ConversationContent } from "@/components/chat/conversation";
 import { AppToastProvider } from "./AppToast.js";
-import { ChatFeed, InterruptConfirmation, pendingAssistantTurn, type ChatFeedProps } from "./ChatFeed.js";
+import {
+  ChatFeed,
+  InterruptConfirmation,
+  PendingAssistantItem,
+  pendingAssistantTurn,
+  type ChatFeedProps,
+} from "./ChatFeed.js";
 
 type ApprovalPart = Extract<UIPartLike, { type: `tool-${string}` }>;
 
@@ -290,7 +297,51 @@ describe("pending thinking indicator", () => {
   it("shows the pending indicator instead of the empty state when streaming before the first message arrives", () => {
     const html = renderFeed([], { streaming: true });
     expect(html).toContain('data-testid="chat-thinking-indicator"');
+    expect(html).toContain('class="message-author-name"');
     expect(html).not.toContain("Ask Pizza Bot something");
+  });
+
+  it("omits a duplicate assistant header and tightens spacing when trailing an existing assistant message", () => {
+    const resumedMessages: UIMessageLike[] = [
+      userMessage,
+      {
+        id: "h_1",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-ask_user",
+            toolCallId: "q1",
+            state: "output-available",
+            input: { question: "Pepperoni or margherita?" },
+            output: "Margherita",
+          },
+        ],
+      },
+    ];
+    expect(pendingAssistantTurn(resumedMessages, true, "h_1")).toBe("trailing");
+
+    const continuedHtml = renderToStaticMarkup(
+      <Conversation>
+        <ConversationContent>
+          <PendingAssistantItem assistantName="Pizza Bot" assistantAvatar="🍕" showAuthor={false} />
+        </ConversationContent>
+      </Conversation>,
+    );
+    expect(continuedHtml).toContain('data-testid="chat-thinking-indicator"');
+    expect(continuedHtml).toContain("Thinking…");
+    expect(continuedHtml).toContain("-mt-3");
+    expect(continuedHtml).not.toContain("message-author-name");
+
+    const freshHtml = renderToStaticMarkup(
+      <Conversation>
+        <ConversationContent>
+          <PendingAssistantItem assistantName="Pizza Bot" assistantAvatar="🍕" showAuthor={true} />
+        </ConversationContent>
+      </Conversation>,
+    );
+    expect(freshHtml).toContain('data-testid="chat-thinking-indicator"');
+    expect(freshHtml).toContain('class="message-author-name"');
+    expect(freshHtml).not.toContain("-mt-3");
   });
 
   it("does not render when not streaming or once assistant content, reasoning, tool, or interrupt renders", () => {

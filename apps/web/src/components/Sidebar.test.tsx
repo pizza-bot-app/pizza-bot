@@ -32,4 +32,31 @@ describe("Sidebar folders header", () => {
     expect(html).toContain('aria-label="Create folder"');
     expect(html).not.toContain('id="sidebar-folder-list"');
   });
+
+  it("keeps the Folders section expanded with Unfiled highlighted when unfiled is active and no custom folders exist", () => {
+    const html = renderToStaticMarkup(
+      <HotkeyProvider>
+        <AppToastProvider>
+          <Sidebar
+            client={{} as ApiClient}
+            openedThreads={new Set()}
+            activeThreadId={null}
+            initialFilter="unfiled"
+            onSelect={vi.fn()}
+            onNewChat={vi.fn()}
+            onOpenThread={vi.fn()}
+            onDeleted={vi.fn()}
+          />
+        </AppToastProvider>
+      </HotkeyProvider>,
+    );
+
+    expect(html).toContain('class="sidebar-folders"');
+    expect(html).not.toContain('class="sidebar-folders collapsed"');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('id="sidebar-folder-list"');
+    expect(html).toContain('class="sidebar-folder-row active"');
+    expect(html).toContain('aria-current="true"');
+    expect(html).toContain("No unfiled conversations");
+  });
 });

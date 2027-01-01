@@ -127,6 +127,44 @@ function PendingThinkingIndicator() {
   );
 }
 
+/** Trailing pending indicator item; omits the header when continuing an assistant group. */
+export function PendingAssistantItem({
+  assistantName,
+  assistantAvatar,
+  showAuthor,
+}: {
+  assistantName: string;
+  assistantAvatar?: string;
+  showAuthor: boolean;
+}) {
+  return (
+    <ConversationItem
+      messageId="__pending-assistant__"
+      className={
+        showAuthor
+          ? "[content-visibility:visible]"
+          : "[content-visibility:visible] -mt-3"
+      }
+    >
+      <Message from="assistant">
+        {showAuthor && (
+          <MessageHeader className="gap-2 px-0">
+            <Avatar
+              label={assistantName}
+              {...(assistantAvatar ? { avatar: assistantAvatar } : {})}
+              size={20}
+            />
+            <span className="message-author-name">{assistantName}</span>
+          </MessageHeader>
+        )}
+        <MessageContent>
+          <PendingThinkingIndicator />
+        </MessageContent>
+      </Message>
+    </ConversationItem>
+  );
+}
+
 export type DecisionHandler = (
   interruptId: string,
   decision: HitlDecision,
@@ -190,6 +228,7 @@ export function ChatFeed({
     else searchTargetsRef.current.delete(messageId);
   }, []);
   const pendingTurn = pendingAssistantTurn(messages, streaming, run.previousReplyId);
+  const showPendingAuthor = last?.role !== "assistant";
 
   return (
     <Conversation
@@ -310,25 +349,12 @@ export function ChatFeed({
               );
             })}
             {pendingTurn === "trailing" && (
-              <ConversationItem
+              <PendingAssistantItem
                 key="__pending-assistant__"
-                messageId="__pending-assistant__"
-                className="[content-visibility:visible]"
-              >
-                <Message from="assistant">
-                  <MessageHeader className="gap-2 px-0">
-                    <Avatar
-                      label={assistantName}
-                      {...(assistantAvatar ? { avatar: assistantAvatar } : {})}
-                      size={20}
-                    />
-                    <span className="message-author-name">{assistantName}</span>
-                  </MessageHeader>
-                  <MessageContent>
-                    <PendingThinkingIndicator />
-                  </MessageContent>
-                </Message>
-              </ConversationItem>
+                assistantName={assistantName}
+                {...(assistantAvatar ? { assistantAvatar } : {})}
+                showAuthor={showPendingAuthor}
+              />
             )}
           </>
         )}

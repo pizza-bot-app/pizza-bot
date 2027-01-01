@@ -106,6 +106,7 @@ export interface SidebarProps {
   revealToken?: number;
   listRef?: React.RefObject<HTMLDivElement | null>;
   onFocusComposer?: () => void;
+  initialFilter?: InboxFilter;
 }
 
 type Filter = InboxFilter;
@@ -134,6 +135,7 @@ export function Sidebar({
   revealToken = 0,
   listRef,
   onFocusComposer,
+  initialFilter = "waiting",
 }: SidebarProps) {
   const notify = useAppToast();
   const localKnown = useKnownThreadIds();
@@ -144,7 +146,7 @@ export function Sidebar({
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
-  const [filter, setFilter] = useState<Filter>("waiting");
+  const [filter, setFilter] = useState<Filter>(initialFilter);
   const [foldersExpanded, setFoldersExpanded] = useState<boolean | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () => new Set<string>(["Last Week", "This Month", "Older"]),
@@ -439,7 +441,7 @@ export function Sidebar({
     () => listedRows.filter(isUnfiled).length,
     [listedRows],
   );
-  const foldersOpen = resolveFoldersExpanded(foldersExpanded, folders.length);
+  const foldersOpen = resolveFoldersExpanded(foldersExpanded, folders.length, filter);
   const toggleFolders = useCallback(() => {
     if (foldersOpen) {
       setFilter((current) => filterAfterCollapsingFolders(current));
