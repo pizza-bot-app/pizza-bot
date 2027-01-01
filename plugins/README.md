@@ -99,8 +99,7 @@ zipped as-is when starting a plugin.
 
 `google-workspace` gives Pizza Bot Gmail and Google Calendar access through a
 local stdio MCP server built on the official `@googleapis/gmail` and
-`@googleapis/calendar` clients, and a `google-workspace` agent that mounts its
-`email` and `calendar` skills. Gmail is
+`@googleapis/calendar` clients, and a `google-workspace` agent. Gmail is
 search, read, and draft-only: the server has no send, delete, or modify tools,
 though the `gmail.compose` scope Google grants would permit sending. Use
 `--read-only` to withhold it.

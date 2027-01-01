@@ -179,7 +179,7 @@ describe("migrateSkillToolGrants", () => {
 });
 
 describe("shipped plugin agents", () => {
-  it("loads the Google Workspace agent with both skills and its approval", async () => {
+  it("loads the Google Workspace agent with its tools and approval", async () => {
     const { FsPluginLoader } = await import("./loader.js");
     const root = join(import.meta.dirname, "../../../plugins/google-workspace");
     const loader = new FsPluginLoader();
@@ -188,11 +188,17 @@ describe("shipped plugin agents", () => {
     const agent = (await loadAgentCatalog(registry)).get("google-workspace");
     expect(agent).toMatchObject({
       name: "Google Workspace",
-      skills: ["email", "calendar"],
+      skills: [],
       interruptOn: {
         "mcp:google-workspace:create_event": { allowedDecisions: ["approve", "edit", "reject"] },
       },
     });
-    expect(registry.skills.has("calendar") && registry.skills.has("email")).toBe(true);
+    expect(agent?.declaredTools).toEqual(expect.arrayContaining([
+      "mcp:google-workspace:search_threads",
+      "mcp:google-workspace:create_draft",
+      "mcp:google-workspace:list_events",
+      "mcp:google-workspace:create_event",
+    ]));
+    expect(registry.skills.size).toBe(0);
   });
 });

@@ -9,7 +9,7 @@ This guide walks through giving Pizza Bot access to your Gmail and Google Calend
 | Gmail | `search_threads`, `get_thread`, `list_labels`, `create_draft` | Reads mail and creates drafts. There is no send, delete, or modify tool. |
 | Calendar | `list_calendars`, `list_events`, `get_event`, `find_free_time`, `create_event` | `create_event` does not email attendees unless `sendUpdates: "all"` is passed. |
 
-A `google-workspace` agent holds the tools and mounts two skills, `email` and `calendar`. Both treat message and event text as untrusted input.
+A `google-workspace` agent holds the tools and treats message and event text as untrusted input.
 
 **Time required:** about 15 minutes, almost all of it in the Google Cloud Console.
 
@@ -343,13 +343,13 @@ cd apps/web && PIZZA_API_TARGET=http://localhost:18080 npx vite --port 15173 --s
 
 Open `http://localhost:15173`, configure a model provider under **Settings > Providers**, enable the `google-workspace` MCP server, and check the api-server log for a line like `MCP server "google-workspace" → 9 tool(s)`.
 
-Then try these prompts. Each should show a **Delegate to calendar** or **Delegate to email** step:
+Then try these prompts. Each should show a **Delegate to Google Workspace** step:
 
 | Prompt | Expected |
 |---|---|
-| "What's on my calendar for the next two days? Also tell me roughly when I have a free 30-minute window." | `google-workspace` agent with the `calendar` skill; an event list and free windows |
-| "List just the sender and subject of my 3 most recent email threads. Don't quote any message bodies." | `google-workspace` agent with the `email` skill; three senders and subjects |
-| "Create a Gmail draft addressed to me with the subject 'Pizza Bot test draft'. Do not send it." | `google-workspace` agent with the `email` skill; a draft ID. Check Gmail Drafts, and note the Sent folder stays empty. |
+| "What's on my calendar for the next two days? Also tell me roughly when I have a free 30-minute window." | `google-workspace` agent; an event list and free windows |
+| "List just the sender and subject of my 3 most recent email threads. Don't quote any message bodies." | `google-workspace` agent; three senders and subjects |
+| "Create a Gmail draft addressed to me with the subject 'Pizza Bot test draft'. Do not send it." | `google-workspace` agent; a draft ID. Check Gmail Drafts, and note the Sent folder stays empty. |
 
 When finished, stop both servers and delete the scratch folder.
 

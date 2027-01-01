@@ -15,16 +15,32 @@ import {
 } from "./skill-catalog.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const WORKSPACE_ROOT = resolve(__dirname, "../../../plugins/google-workspace");
-const MANIFEST = resolve(WORKSPACE_ROOT, ".claude-plugin/plugin.json");
 const BUILTIN_SKILLS_DIR = resolve(__dirname, "../../../skills");
 
 describe("loadSkillCatalog", () => {
   it("reads a plugin-shipped skill into a catalog entry with parsed metadata", async () => {
+    const pluginRoot = await mkdtemp(join(tmpdir(), "skill-plugin-"));
+    await mkdir(join(pluginRoot, ".claude-plugin"), { recursive: true });
+    await mkdir(join(pluginRoot, "skills", "calendar"), { recursive: true });
+    await writeFile(
+      join(pluginRoot, ".claude-plugin", "plugin.json"),
+      JSON.stringify({
+        apiVersion: "pizza-bot/v1",
+        name: "calendar-plugin",
+        version: "1.0.0",
+        capabilities: { required: ["skills/v1"] },
+        skills: "./skills/",
+      }),
+    );
+    await writeFile(
+      join(pluginRoot, "skills", "calendar", "SKILL.md"),
+      "---\nname: calendar\ndescription: Look up the user's calendar schedule.\n---\n\n# Calendar\n",
+    );
+
     const loader = new FsPluginLoader();
     const reg = new ContributionRegistry();
-    const manifest = await loader.readManifest(MANIFEST);
-    await loader.load(manifest, WORKSPACE_ROOT, reg);
+    const manifest = await loader.readManifest(join(pluginRoot, ".claude-plugin", "plugin.json"));
+    await loader.load(manifest, pluginRoot, reg);
 
     const catalog = await loadSkillCatalog(reg);
     const skill = catalog.get("calendar");
@@ -32,7 +48,7 @@ describe("loadSkillCatalog", () => {
     expect(skill!.name).toBe("calendar");
     expect(skill!.description).toMatch(/calendar/i);
     expect(skill!.source).toBe("plugin");
-    expect(skill!.pluginName).toBe("google-workspace");
+    expect(skill!.pluginName).toBe("calendar-plugin");
 
     const skillMd = skill!.files.find((f) => f.path === "/skills/calendar/SKILL.md");
     expect(skillMd).toBeDefined();
