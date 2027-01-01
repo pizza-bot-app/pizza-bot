@@ -50,31 +50,110 @@ export interface ProvidersSettingsProps {
   providerStatuses?: StatusInfo["inference"]["providers"];
 }
 
+export interface ProviderStatus {
+  label: string;
+  tone: "configured" | "available" | "unconfigured" | "unavailable" | "error";
+}
+
+export interface ProviderSummaryEntry {
+  provider: ProviderView;
+  catalog?: ModelCatalogStatus;
+  health?: StatusInfo["inference"]["providers"][number];
+  status: ProviderStatus;
+  modelCount: number;
+}
+
 export function getProviderStatus(
   provider: ProviderView,
   catalog?: ModelCatalogStatus,
   health?: StatusInfo["inference"]["providers"][number],
-): {
-  label: string;
-  tone: "configured" | "available" | "unconfigured" | "unavailable" | "error";
-} {
+): ProviderStatus {
   if (providerHasUnavailableSecret(provider)) {
     return { label: L.providerNeedsAttentionBadge, tone: "error" };
   }
-  if (catalog?.status === "error" && (provider.config || provider.availableWithoutConfig)) {
-    return {
-      label: L.providerUnavailableBadge,
-      tone: provider.config ? "error" : "unavailable",
-    };
+  const envActive =
+    health?.status === "connected" ||
+    (catalog !== undefined &&
+      (catalog.status === "ready" ||
+        catalog.status === "degraded" ||
+        (catalog.status === "error" && catalog.code !== "credentials")));
+  if (catalog?.status === "error") {
+    if (provider.config) {
+      return { label: L.providerUnavailableBadge, tone: "error" };
+    }
+    if (provider.availableWithoutConfig) {
+      return { label: L.providerUnavailableBadge, tone: "unavailable" };
+    }
+    if (catalog.code !== "credentials") {
+      return { label: L.providerUnavailableBadge, tone: "error" };
+    }
   }
-  if (health?.status === "unavailable") {
+  if (
+    health?.status === "unavailable" &&
+    (provider.config || provider.availableWithoutConfig || envActive)
+  ) {
     return { label: L.providerUnavailableBadge, tone: "unavailable" };
   }
   if (provider.config) return { label: L.providerConfiguredBadge, tone: "configured" };
-  if (provider.availableWithoutConfig) {
+  if (provider.availableWithoutConfig || envActive) {
     return { label: L.providerAvailableBadge, tone: "available" };
   }
   return { label: L.providerNotConfiguredBadge, tone: "unconfigured" };
+}
+
+export function isActiveProvider(
+  provider: ProviderView,
+  status: ProviderStatus,
+): boolean {
+  return (
+    provider.config !== undefined ||
+    status.tone === "configured" ||
+    status.tone === "available" ||
+    status.tone === "error"
+  );
+}
+
+export function groupProviders(
+  providers: readonly ProviderView[],
+  allModels: ModelsInfo,
+  providerStatuses?: StatusInfo["inference"]["providers"],
+  query = "",
+): { active: ProviderSummaryEntry[]; more: ProviderSummaryEntry[] } {
+  const normalized = query.trim().toLowerCase();
+  const catalogByProvider = new Map(
+    (allModels.providers ?? []).map((catalog) => [catalog.provider, catalog]),
+  );
+  const healthByProvider = new Map(
+    (providerStatuses ?? []).map((status) => [status.name, status]),
+  );
+  const modelCounts = new Map<string, number>();
+  for (const model of allModels.models) {
+    modelCounts.set(model.provider, (modelCounts.get(model.provider) ?? 0) + 1);
+  }
+
+  const active: ProviderSummaryEntry[] = [];
+  const more: ProviderSummaryEntry[] = [];
+  for (const provider of providers) {
+    if (
+      normalized &&
+      !`${provider.label} ${provider.id}`.toLowerCase().includes(normalized)
+    ) {
+      continue;
+    }
+    const catalog = catalogByProvider.get(provider.id);
+    const health = healthByProvider.get(provider.id);
+    const status = getProviderStatus(provider, catalog, health);
+    const entry: ProviderSummaryEntry = {
+      provider,
+      catalog,
+      health,
+      status,
+      modelCount: modelCounts.get(provider.id) ?? 0,
+    };
+    if (isActiveProvider(provider, status)) active.push(entry);
+    else more.push(entry);
+  }
+  return { active, more };
 }
 
 export function ProvidersSettings({
@@ -94,10 +173,18 @@ export function ProvidersSettings({
 }: ProvidersSettingsProps) {
   const isMobile = useIsMobile();
   const [activePanel, setActivePanel] = useState<HTMLDivElement | null>(null);
+  const [providerQuery, setProviderQuery] = useState("");
   useSwipeBack(activePanel, {
     enabled: isMobile && selectedProviderId !== null,
     onBack: () => onSelectProvider(null),
   });
+
+  const { active: activeProviders, more: moreProviders } = useMemo(
+    () => groupProviders(providers, allModels, providerStatuses, providerQuery),
+    [providers, allModels, providerStatuses, providerQuery],
+  );
+  const normalizedQuery = providerQuery.trim();
+  const showGroupHeadings = activeProviders.length > 0;
 
   return (
     <section className="settings-group settings-provider-group">
@@ -110,17 +197,70 @@ export function ProvidersSettings({
           onSetDefault={onSetDefault}
           favoriteModels={favoriteModels}
         />
-        <div className="settings-provider-overview">
-          {providers.map((provider) => (
-            <ProviderSummary
-              key={provider.id}
-              provider={provider}
-              catalog={allModels.providers?.find((catalog) => catalog.provider === provider.id)}
-              modelCount={allModels.models.filter((model) => model.provider === provider.id).length}
-              health={providerStatuses?.find((status) => status.name === provider.id)}
-              onSelect={() => onSelectProvider(provider.id)}
+        {providers.length > 0 && (
+          <div className="sidebar-search-wrap settings-provider-search">
+            <Search size={15} className="sidebar-search-icon" />
+            <input
+              className="sidebar-search"
+              aria-label={L.providerSearchLabel}
+              placeholder={L.providerSearchPlaceholder}
+              value={providerQuery}
+              onChange={(event) => setProviderQuery(event.target.value)}
             />
-          ))}
+            {providerQuery && (
+              <button
+                type="button"
+                className="sidebar-search-clear"
+                aria-label={L.providerSearchClear}
+                onClick={() => setProviderQuery("")}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        )}
+        <div className="settings-provider-sections">
+          {activeProviders.length > 0 && (
+            <div className="settings-provider-section" role="group" aria-label={L.providersActiveGroup}>
+              <h3 className="settings-provider-section-title">{L.providersActiveGroup}</h3>
+              <div className="settings-provider-overview">
+                {activeProviders.map((entry) => (
+                  <ProviderSummary
+                    key={entry.provider.id}
+                    provider={entry.provider}
+                    status={entry.status}
+                    modelCount={entry.modelCount}
+                    onSelect={() => onSelectProvider(entry.provider.id)}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+          {moreProviders.length > 0 && (
+            <div
+              className="settings-provider-section"
+              role={showGroupHeadings ? "group" : undefined}
+              aria-label={showGroupHeadings ? L.providersMoreGroup : undefined}
+            >
+              {showGroupHeadings && (
+                <h3 className="settings-provider-section-title">{L.providersMoreGroup}</h3>
+              )}
+              <div className="settings-provider-overview">
+                {moreProviders.map((entry) => (
+                  <ProviderSummary
+                    key={entry.provider.id}
+                    provider={entry.provider}
+                    status={entry.status}
+                    modelCount={entry.modelCount}
+                    onSelect={() => onSelectProvider(entry.provider.id)}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+          {normalizedQuery && activeProviders.length === 0 && moreProviders.length === 0 && (
+            <div className="settings-provider-empty">{L.providerSearchEmpty}</div>
+          )}
         </div>
       </div>
 
@@ -141,6 +281,7 @@ export function ProvidersSettings({
             provider={p}
             models={allModels.models.filter((model) => model.provider === p.id)}
             catalog={allModels.providers?.find((catalog) => catalog.provider === p.id)}
+            health={providerStatuses?.find((status) => status.name === p.id)}
             onSave={onSave}
             onRemove={onRemove}
             onLoadFieldOptions={onLoadFieldOptions}
@@ -155,18 +296,16 @@ export function ProvidersSettings({
 
 function ProviderSummary({
   provider,
-  catalog,
+  status,
   modelCount,
-  health,
   onSelect,
 }: {
   provider: ProviderView;
-  catalog?: ModelCatalogStatus;
+  status: ProviderStatus;
   modelCount: number;
-  health?: StatusInfo["inference"]["providers"][number];
   onSelect: () => void;
 }) {
-  const status = getProviderStatus(provider, catalog, health);
+  const showModelCount = modelCount > 0 || status.tone !== "unconfigured";
   const modelSummary = `${modelCount} model${modelCount === 1 ? "" : "s"}`;
 
   return (
@@ -176,7 +315,7 @@ function ProviderSummary({
           <span className="settings-provider-name">{provider.label}</span>
           <span className={`provenance-badge ${status.tone}`}>{status.label}</span>
         </span>
-        <span className="settings-row-hint">{modelSummary}</span>
+        {showModelCount && <span className="settings-row-hint">{modelSummary}</span>}
       </span>
       <ChevronRight size={17} aria-hidden="true" />
     </button>
@@ -245,6 +384,7 @@ function ProviderRow({
   provider,
   models,
   catalog,
+  health,
   onSave,
   onRemove,
   onLoadFieldOptions,
@@ -254,6 +394,7 @@ function ProviderRow({
   provider: ProviderView;
   models: ModelsInfo["models"];
   catalog?: ModelCatalogStatus;
+  health?: StatusInfo["inference"]["providers"][number];
   onSave: (
     id: string,
     config: { method: string; values: Record<string, string> },
@@ -266,7 +407,7 @@ function ProviderRow({
   const notify = useAppToast();
   const methods = provider.authSchema ?? [];
   const configured = provider.config !== undefined;
-  const status = getProviderStatus(provider, catalog);
+  const status = getProviderStatus(provider, catalog, health);
 
   const serverMethodId = provider.config?.method ?? methods[0]?.id ?? "";
   const [methodId, setMethodId] = useState(serverMethodId);
@@ -420,7 +561,7 @@ function ProviderRow({
     <div className="settings-provider">
       <div className="settings-provider-head">
         <span className="settings-provider-name">{provider.label}</span>
-        {(configured || status.tone === "error") && (
+        {status.tone !== "unconfigured" && (
           <span className={`provenance-badge ${status.tone}`}>{status.label}</span>
         )}
       </div>
@@ -451,7 +592,7 @@ function ProviderRow({
         />
       ))}
 
-      {(configured || provider.availableWithoutConfig) && (
+      {(configured || provider.availableWithoutConfig || status.tone !== "unconfigured") && (
         <ProviderModelsField
           providerId={provider.id}
           models={models}

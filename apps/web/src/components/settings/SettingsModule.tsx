@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Check,
   KeyRound,
@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { ProviderView, ModelsInfo, StatusInfo } from "@/api-client";
 import { ModuleHeader } from "../ModuleHeader.js";
-import { getProviderStatus, ProvidersSettings, type LoadFieldOptions } from "./ProvidersSettings.js";
+import { groupProviders, ProvidersSettings, type LoadFieldOptions } from "./ProvidersSettings.js";
 import { L } from "../../lexicon.js";
 import type { ModelFavorites } from "../../model-options.js";
 import { applyPalette, type ThemePalette, type ThemePreference } from "../../theme-storage.js";
@@ -313,6 +313,10 @@ export function SettingsModule({
         { id: "connection" as const, label: L.settingsConnectionCategory, icon: Server },
       ]
     : SETTINGS_CATEGORIES;
+  const groupedProviders = useMemo(
+    () => groupProviders(providers, allModels, providerStatuses),
+    [providers, allModels, providerStatuses],
+  );
 
   return (
     <div
@@ -326,68 +330,84 @@ export function SettingsModule({
       <div className="module-body settings-module-body">
         <nav className="settings-nav" aria-label={L.settingsCategoriesLabel}>
           {categories.map(({ id, label, icon: Icon }) => (
-            <button
-              type="button"
-              key={id}
-              className={`settings-nav-item${category === id ? " active" : ""}`}
-              aria-current={
-                category === id && (id !== "providers" || selectedProviderId === null)
-                  ? "page"
-                  : undefined
-              }
-              aria-expanded={id === "providers" ? category === "providers" : undefined}
-              onClick={() => {
-                if (id === "providers") showProviders(null);
-                else onCategoryChange(id);
-              }}
-            >
-              <Icon size={17} />
-              <span>{label}</span>
-            </button>
-          ))}
-          {category === "providers" && (
-            <div
-              className="settings-provider-nav"
-              role="group"
-              aria-label={L.providerNavigationLabel}
-            >
+            <Fragment key={id}>
               <button
                 type="button"
-                className={`settings-provider-nav-item${selectedProviderId === null ? " active" : ""}`}
-                aria-current={selectedProviderId === null ? "page" : undefined}
-                onClick={() => setProviderId(null)}
+                className={`settings-nav-item${category === id ? " active" : ""}`}
+                aria-current={
+                  category === id && (id !== "providers" || selectedProviderId === null)
+                    ? "page"
+                    : undefined
+                }
+                aria-expanded={id === "providers" ? category === "providers" : undefined}
+                onClick={() => {
+                  if (id === "providers") showProviders(null);
+                  else onCategoryChange(id);
+                }}
               >
-                <LayoutGrid size={14} />
-                <span>{L.providerOverview}</span>
+                <Icon size={17} />
+                <span>{label}</span>
               </button>
-              {providers.map((provider) => {
-                const status = getProviderStatus(
-                  provider,
-                  allModels.providers?.find((catalog) => catalog.provider === provider.id),
-                  providerStatuses?.find((candidate) => candidate.name === provider.id),
-                );
-                return (
+              {id === "providers" && category === "providers" && (
+                <div
+                  className="settings-provider-nav"
+                  role="group"
+                  aria-label={L.providerNavigationLabel}
+                >
                   <button
                     type="button"
-                    key={provider.id}
-                    className={`settings-provider-nav-item${
-                      selectedProviderId === provider.id ? " active" : ""
-                    }`}
-                    aria-current={selectedProviderId === provider.id ? "page" : undefined}
-                    onClick={() => setProviderId(provider.id)}
-                    title={`${provider.label}: ${status.label}`}
-                    aria-label={`${provider.label}: ${status.label}`}
+                    className={`settings-provider-nav-item${selectedProviderId === null ? " active" : ""}`}
+                    aria-current={selectedProviderId === null ? "page" : undefined}
+                    onClick={() => setProviderId(null)}
                   >
-                    <span
-                      className={`settings-provider-status-dot ${status.tone}`}
-                      aria-hidden="true"
-                    />
-                    <span>{provider.label}</span>
+                    <LayoutGrid size={14} />
+                    <span>{L.providerOverview}</span>
                   </button>
-                );
-              })}
-            </div>
-          )}
+                  {groupedProviders.active.map(({ provider, status }) => (
+                    <button
+                      type="button"
+                      key={provider.id}
+                      className={`settings-provider-nav-item${
+                        selectedProviderId === provider.id ? " active" : ""
+                      }`}
+                      aria-current={selectedProviderId === provider.id ? "page" : undefined}
+                      onClick={() => setProviderId(provider.id)}
+                      title={`${provider.label}: ${status.label}`}
+                      aria-label={`${provider.label}: ${status.label}`}
+                    >
+                      <span
+                        className={`settings-provider-status-dot ${status.tone}`}
+                        aria-hidden="true"
+                      />
+                      <span>{provider.label}</span>
+                    </button>
+                  ))}
+                  {groupedProviders.active.length > 0 && groupedProviders.more.length > 0 && (
+                    <div className="settings-provider-nav-divider" aria-hidden="true" />
+                  )}
+                  {groupedProviders.more.map(({ provider, status }) => (
+                    <button
+                      type="button"
+                      key={provider.id}
+                      className={`settings-provider-nav-item${
+                        selectedProviderId === provider.id ? " active" : ""
+                      }`}
+                      aria-current={selectedProviderId === provider.id ? "page" : undefined}
+                      onClick={() => setProviderId(provider.id)}
+                      title={`${provider.label}: ${status.label}`}
+                      aria-label={`${provider.label}: ${status.label}`}
+                    >
+                      <span
+                        className={`settings-provider-status-dot ${status.tone}`}
+                        aria-hidden="true"
+                      />
+                      <span>{provider.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Fragment>
+          ))}
         </nav>
         <div className="settings-body">
           {category === "general" ? (

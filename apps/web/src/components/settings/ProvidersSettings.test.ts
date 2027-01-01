@@ -6,6 +6,8 @@ import type { ProviderAuthMethod } from "@pizza-bot/core";
 import {
   deleteStoredSecrets,
   getProviderStatus,
+  groupProviders,
+  isActiveProvider,
   FieldInput,
   syncedMethodId,
   syncedValues,
@@ -132,6 +134,125 @@ describe("getProviderStatus", () => {
         { name: "ollama", label: "Ollama", status: "unavailable", modelCount: 0 },
       ),
     ).toEqual({ label: "Unavailable", tone: "unavailable" });
+  });
+
+  it("marks unconfigured providers as Not configured even when catalog reports missing credentials", () => {
+    expect(
+      getProviderStatus(
+        provider({ id: "anthropic", label: "Anthropic" }),
+        {
+          provider: "anthropic",
+          status: "error",
+          modelCount: 0,
+          stale: false,
+          code: "credentials",
+          message: "Anthropic credentials are not available to the server.",
+          retryable: false,
+        },
+        { name: "anthropic", label: "Anthropic", status: "unconfigured", modelCount: 0 },
+      ),
+    ).toEqual({ label: "Not configured", tone: "unconfigured" });
+  });
+
+  it("does not mark unconfigured providers Unavailable when given a legacy unavailable health entry", () => {
+    expect(
+      getProviderStatus(
+        provider({ id: "anthropic", label: "Anthropic" }),
+        undefined,
+        { name: "anthropic", label: "Anthropic", status: "unavailable", modelCount: 0 },
+      ),
+    ).toEqual({ label: "Not configured", tone: "unconfigured" });
+  });
+
+  it("marks ambient-env providers with live models as Available", () => {
+    expect(
+      getProviderStatus(
+        provider({ id: "google", label: "Google" }),
+        {
+          provider: "google",
+          status: "ready",
+          modelCount: 19,
+          stale: false,
+        },
+        { name: "google", label: "Google", status: "connected", modelCount: 19 },
+      ),
+    ).toEqual({ label: "Available", tone: "available" });
+  });
+
+  it("marks ambient-env providers whose credentials failed upstream as Unavailable", () => {
+    expect(
+      getProviderStatus(
+        provider({ id: "google", label: "Google" }),
+        {
+          provider: "google",
+          status: "error",
+          modelCount: 0,
+          stale: false,
+          code: "authentication",
+          message: "Google rejected the configured credentials.",
+          retryable: false,
+        },
+        { name: "google", label: "Google", status: "unavailable", modelCount: 0 },
+      ),
+    ).toEqual({ label: "Unavailable", tone: "error" });
+  });
+});
+
+describe("groupProviders", () => {
+  const providers: ProviderView[] = [
+    provider({ id: "bedrock", label: "Amazon Bedrock" }),
+    provider({ id: "anthropic", label: "Anthropic", config: { method: "api-key", values: {} } }),
+    provider({ id: "google", label: "Google" }),
+    provider({ id: "ollama", label: "Ollama", availableWithoutConfig: true }),
+  ];
+
+  it("places configured and env-available providers ahead of unconfigured and unreachable ones", () => {
+    const grouped = groupProviders(
+      providers,
+      {
+        default: "google:gemini",
+        automatic: null,
+        models: [
+          { id: "anthropic:claude", displayName: "Claude", provider: "anthropic" },
+          { id: "google:gemini", displayName: "Gemini", provider: "google" },
+        ],
+        providers: [
+          { provider: "bedrock", status: "error", modelCount: 0, stale: false, code: "credentials", message: "No creds", retryable: false },
+          { provider: "anthropic", status: "ready", modelCount: 1, stale: false },
+          { provider: "google", status: "ready", modelCount: 1, stale: false },
+          { provider: "ollama", status: "error", modelCount: 0, stale: false, code: "network", message: "Offline", retryable: true },
+        ],
+      },
+      [
+        { name: "bedrock", label: "Amazon Bedrock", status: "unconfigured", modelCount: 0 },
+        { name: "anthropic", label: "Anthropic", status: "connected", modelCount: 1 },
+        { name: "google", label: "Google", status: "connected", modelCount: 1 },
+        { name: "ollama", label: "Ollama", status: "unavailable", modelCount: 0 },
+      ],
+    );
+
+    expect(grouped.active.map((entry) => [entry.provider.id, entry.status.label])).toEqual([
+      ["anthropic", "Configured"],
+      ["google", "Available"],
+    ]);
+    expect(grouped.more.map((entry) => [entry.provider.id, entry.status.label])).toEqual([
+      ["bedrock", "Not configured"],
+      ["ollama", "Unavailable"],
+    ]);
+    expect(isActiveProvider(providers[1]!, grouped.active[0]!.status)).toBe(true);
+    expect(isActiveProvider(providers[3]!, grouped.more[1]!.status)).toBe(false);
+  });
+
+  it("filters providers by label or id case-insensitively", () => {
+    const grouped = groupProviders(
+      providers,
+      { default: "", automatic: null, models: [] },
+      undefined,
+      "BED",
+    );
+
+    expect(grouped.active).toEqual([]);
+    expect(grouped.more.map((entry) => entry.provider.id)).toEqual(["bedrock"]);
   });
 });
 
