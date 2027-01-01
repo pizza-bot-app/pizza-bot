@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { redactDiagnosticText } from "@pizza-bot/logging";
 import { buildApp } from "./index.js";
 import { AgentHost } from "./agent-host.js";
 
@@ -47,10 +48,10 @@ describe("provider routes", () => {
     for (const d of [dataRoot, pluginsDir]) rmSync(d, { recursive: true, force: true });
   });
 
-  const put = (id: string, body: unknown) =>
-    app.request(`/providers/${id}`, {
+  const put = (id: string, body: unknown, headers: Record<string, string> = {}, target = app) =>
+    target.request(`/providers/${id}`, {
       method: "PUT",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
     });
 
@@ -291,6 +292,163 @@ describe("provider routes", () => {
     expect(res.status).toBe(400);
     expect(host.providerConfigs.getConfig("anthropic")).toBeUndefined();
     expect(configureProvider).not.toHaveBeenCalled();
+  });
+
+  describe("pasted keys", () => {
+    const LOCAL = { origin: "http://localhost:5173" };
+    const KEY = "synthetic-pasted-key";
+    const NAME = "PIZZA_SECRET_ANTHROPIC_APIKEY";
+    const paste = (values: Record<string, string>, headers: Record<string, string> = LOCAL) =>
+      put("anthropic", { method: "api-key", values }, headers);
+    const keyFile = () => readFileSync(join(dataRoot, "provider-keys.json"), "utf8");
+
+    beforeEach(() => vi.stubEnv(NAME, undefined));
+
+    it("works at once, stays out of SQLite and responses, and survives a restart", async () => {
+      const configure = vi.spyOn(host, "configureProvider");
+      const res = await paste({ apiKey: ` ${KEY}\n` });
+      expect(res.status).toBe(200);
+      expect(await res.text()).not.toContain(KEY);
+      expect(configure).toHaveBeenCalledOnce();
+      expect(process.env[NAME]).toBe(KEY);
+      expect(host.providerConfigs.getConfig("anthropic")?.values.apiKey).toBe(`\${${NAME}}`);
+      expect(JSON.stringify(await list())).not.toContain(KEY);
+      expect(keyFile()).toContain(KEY);
+      expect(redactDiagnosticText(`failed with ${KEY}`)).not.toContain(KEY);
+
+      await host.close();
+      vi.stubEnv(NAME, undefined);
+      host = await AgentHost.create({ dataRoot, pluginsDir });
+      app = buildApp(host);
+      expect((await list()).find((p) => p.id === "anthropic")!.config?.values.apiKey).toEqual({
+        hasValue: true,
+        available: true,
+      });
+    });
+
+    it("is deleted with the provider, or when a reference replaces it", async () => {
+      await paste({ apiKey: KEY });
+      await paste({ apiKey: "${ANTHROPIC_API_KEY}" });
+      expect(keyFile()).not.toContain(KEY);
+      expect(process.env[NAME]).toBeUndefined();
+
+      await paste({ apiKey: KEY });
+      await app.request("/providers/anthropic", { method: "DELETE" });
+      expect(keyFile()).not.toContain(KEY);
+      expect(process.env[NAME]).toBeUndefined();
+    });
+
+    it("is deleted when the provider switches to another sign-in method", async () => {
+      vi.stubEnv("PIZZA_SECRET_BEDROCK_APIKEY", undefined);
+      const saved = await put(
+        "bedrock",
+        { method: "bedrock-api-key", values: { apiKey: KEY, region: "us-east-1" } },
+        LOCAL,
+      );
+      expect(saved.status).toBe(200);
+      expect(keyFile()).toContain(KEY);
+      const switched = await put("bedrock", { method: "aws-profile", values: { profile: "staging" } });
+      expect(switched.status).toBe(200);
+      expect(keyFile()).not.toContain(KEY);
+    });
+
+    it("restores the previous key when the new settings are refused", async () => {
+      await paste({ apiKey: KEY });
+      vi.spyOn(host, "configureProvider").mockRejectedValueOnce(new Error("refused second-synthetic-key"));
+      const res = await paste({ apiKey: "second-synthetic-key" });
+      expect(res.status).toBe(400);
+      expect(await res.text()).not.toContain("second-synthetic-key");
+      expect(process.env[NAME]).toBe(KEY);
+      expect(keyFile()).toContain(KEY);
+      expect(keyFile()).not.toContain("second-synthetic-key");
+    });
+
+    it("must be entered again when the address it is sent to changes", async () => {
+      for (const apiKey of [KEY, "${ANTHROPIC_API_KEY}"]) {
+        expect((await paste({ apiKey, baseUrl: "https://one.example" })).status).toBe(200);
+        expect((await paste({ apiKey: "__unchanged__", baseUrl: "https://one.example" })).status).toBe(200);
+        for (const baseUrl of ["https://two.example", ""]) {
+          const res = await paste({ apiKey: "__unchanged__", baseUrl });
+          expect(res.status).toBe(400);
+          expect(await res.text()).toContain("Enter the key again");
+        }
+        expect(host.providerConfigs.getConfig("anthropic")?.values.baseUrl).toBe("https://one.example");
+      }
+    });
+
+    it.each([
+      ["openai", ""],
+      ["openai", "${UNSET_KEY}"],
+      ["anthropic", "${UNSET_KEY}"],
+      ["requesty", "${UNSET_KEY}"],
+    ])("is not reused by %s when saved with the key %j and a new address", async (id, apiKey) => {
+      vi.stubEnv("UNSET_KEY", undefined);
+      vi.stubEnv(`PIZZA_SECRET_${id.toUpperCase()}_APIKEY`, undefined);
+      const sent: string[] = [];
+      vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+        sent.push(`${String(url)} ${JSON.stringify([...new Headers(init?.headers)])}`);
+        return Response.json({ data: [] });
+      });
+      try {
+        // Providers keep the fetch they were created with.
+        await host.close();
+        host = await AgentHost.create({ dataRoot, pluginsDir });
+        app = buildApp(host);
+        const first = { method: "api-key", values: { apiKey: KEY, baseUrl: "https://one.example/v1" } };
+        expect((await put(id, first, LOCAL)).status).toBe(200);
+        await app.request("/models?refresh=true");
+        expect(sent.some((request) => request.includes("one.example") && request.includes(KEY))).toBe(true);
+        await put(id, { method: "api-key", values: { apiKey, baseUrl: "https://two.example/v1" } }, LOCAL);
+        await app.request("/models?refresh=true");
+        expect(sent.filter((request) => request.includes("two.example") && request.includes(KEY))).toEqual([]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("cannot be sent elsewhere by naming it", async () => {
+      await paste({ apiKey: KEY });
+      const attempts = [
+        { apiKey: `\${${NAME}}`, baseUrl: "https://two.example" },
+        { apiKey: "other-key", baseUrl: `https://two.example/\${${NAME}}` },
+        { apiKey: `\${${NAME.toLowerCase()}}`, baseUrl: "https://two.example" },
+        { apiKey: "other-key", baseUrl: `https://two.example/\${${NAME.toLowerCase()}}` },
+      ];
+      for (const values of attempts) expect((await paste(values)).status).toBe(400);
+    });
+
+    it("is accepted only over HTTPS or from this machine", async () => {
+      const remote = buildApp(host, {
+        allowedOrigins: ["http://pizza.example", "https://pizza.example", "app://pizza-bot", LOCAL.origin],
+      });
+      const send = async (headers: Record<string, string>, base = "http://localhost") =>
+        (
+          await remote.request(`${base}/providers/anthropic`, {
+            method: "PUT",
+            headers: { "content-type": "application/json", ...headers },
+            body: JSON.stringify({ method: "api-key", values: { apiKey: KEY } }),
+          })
+        ).status;
+      expect(await send({ origin: "http://pizza.example" })).toBe(400);
+      expect(await send(LOCAL, "http://192.0.2.10:8080")).toBe(400);
+      expect(await send({})).toBe(400);
+      expect(host.providerConfigs.getConfig("anthropic")).toBeUndefined();
+
+      expect(await send({ origin: "https://pizza.example" }, "http://pizza.example")).toBe(200);
+      expect(await send({ origin: "app://pizza-bot" }, "http://pizza.example")).toBe(200);
+      expect(await send({ "x-forwarded-proto": "https" }, "http://pizza.example")).toBe(200);
+      expect(await send(LOCAL)).toBe(200);
+    });
+
+    it.each(["desktop", "off"] as const)("is refused with key storage set to %s", async (keyStorage) => {
+      const target = buildApp(host, { keyStorage });
+      const res = await put("anthropic", { method: "api-key", values: { apiKey: KEY } }, LOCAL, target);
+      expect(res.status).toBe(400);
+      const listed = (await (await target.request("/providers")).json()) as {
+        providers: Array<{ acceptsKeys: boolean }>;
+      };
+      expect(listed.providers.every((p) => !p.acceptsKeys)).toBe(true);
+    });
   });
 
   it("accepts an env-reference secret value", async () => {

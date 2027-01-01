@@ -14,7 +14,8 @@ import type {
   ProviderAuthMethod,
   ProviderFieldOption,
 } from "@pizza-bot/core";
-import { isEnvReference } from "@pizza-bot/core";
+import { isEnvReference, storedKeyName } from "@pizza-bot/core";
+import { keyEntryFor, type KeyEntry } from "../../key-entry.js";
 import { L } from "../../lexicon.js";
 import type { ModelFavorites } from "../../model-options.js";
 import { DetailHeader } from "../DetailHeader.js";
@@ -29,8 +30,7 @@ export type LoadFieldOptions = (
   fieldKey: string,
 ) => Promise<ProviderFieldOptionsView>;
 
-// Secret inputs never receive stored values. Desktop stores raw keys in the OS
-// keychain; browser mode accepts only an environment-variable reference.
+// Secret inputs never receive stored values.
 export interface ProvidersSettingsProps {
   providers: ProviderView[];
   models: ModelsInfo;
@@ -241,7 +241,7 @@ function DefaultModelRow({
   );
 }
 
-function ProviderRow({
+export function ProviderRow({
   provider,
   models,
   catalog,
@@ -250,6 +250,7 @@ function ProviderRow({
   onLoadFieldOptions,
   onRetryModels,
   favoriteModels,
+  connectOnly = false,
 }: {
   provider: ProviderView;
   models: ModelsInfo["models"];
@@ -262,6 +263,8 @@ function ProviderRow({
   onLoadFieldOptions: LoadFieldOptions;
   onRetryModels: () => Promise<unknown>;
   favoriteModels: ModelFavorites;
+  /** First-run setup: only the fields needed to connect, without the model list or Remove. */
+  connectOnly?: boolean;
 }) {
   const notify = useAppToast();
   const methods = provider.authSchema ?? [];
@@ -292,7 +295,8 @@ function ProviderRow({
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modelQuery, setModelQuery] = useState("");
-  const localSecretStore = isDesktop();
+  const keyEntry = keyEntryFor(provider);
+  const localSecretStore = keyEntry === "desktop";
 
   const [dynamicOptions, setDynamicOptions] = useState<
     Record<string, readonly ProviderFieldOption[]>
@@ -361,7 +365,7 @@ function ProviderRow({
       const referenceError = secretReferenceValidationError(
         method,
         values,
-        localSecretStore,
+        keyEntry,
       );
       if (referenceError) throw new Error(referenceError);
 
@@ -383,10 +387,17 @@ function ProviderRow({
         provider.id,
         { method: method.id, values: out },
       );
-      notify({ title: `${provider.label} saved`, tone: "success" });
+      // A saved key does not stay in the page.
+      setValues((prev) => ({
+        ...prev,
+        ...Object.fromEntries(
+          method.fields.filter((field) => field.type === "password").map((field) => [field.key, ""]),
+        ),
+      }));
+      if (!connectOnly) notify({ title: `${provider.label} saved`, tone: "success" });
     } catch (e) {
       setError(errorMessage(e) ?? "Save failed");
-      notify({
+      if (!connectOnly) notify({
         title: `Could not save ${provider.label}`,
         description: errorMessage(e),
         tone: "error",
@@ -416,6 +427,23 @@ function ProviderRow({
     }
   };
 
+  const isPrimary = (field: ProviderAuthField) =>
+    !connectOnly || field.required || field.type === "password" || field.optionsSource === "dynamic";
+  const primaryFields = method.fields.filter(isPrimary);
+  const extraFields = method.fields.filter((field) => !isPrimary(field));
+  const renderField = (field: ProviderAuthField) => (
+    <FieldInput
+      key={field.key}
+      field={field}
+      options={dynamicOptions[field.key] ?? field.options ?? []}
+      value={values[field.key] ?? ""}
+      hasStored={field.type === "password" && secretHasStored.has(field.key)}
+      unavailable={field.type === "password" && unavailableSecrets.has(field.key)}
+      keyEntry={keyEntry}
+      onChange={(v) => setValues((prev) => ({ ...prev, [field.key]: v }))}
+    />
+  );
+
   return (
     <div className="settings-provider">
       <div className="settings-provider-head">
@@ -438,20 +466,15 @@ function ProviderRow({
         </label>
       )}
 
-      {method.fields.map((field) => (
-        <FieldInput
-          key={field.key}
-          field={field}
-          options={dynamicOptions[field.key] ?? field.options ?? []}
-          value={values[field.key] ?? ""}
-          hasStored={field.type === "password" && secretHasStored.has(field.key)}
-          unavailable={field.type === "password" && unavailableSecrets.has(field.key)}
-          localSecretStore={localSecretStore}
-          onChange={(v) => setValues((prev) => ({ ...prev, [field.key]: v }))}
-        />
-      ))}
+      {primaryFields.map(renderField)}
+      {extraFields.length > 0 && (
+        <details className="setup-more-options">
+          <summary>{L.setupMoreOptions}</summary>
+          {extraFields.map(renderField)}
+        </details>
+      )}
 
-      {(configured || provider.availableWithoutConfig) && (
+      {!connectOnly && (configured || provider.availableWithoutConfig) && (
         <ProviderModelsField
           providerId={provider.id}
           models={models}
@@ -479,13 +502,15 @@ function ProviderRow({
       {error && <div className="schedule-editor-error">{error}</div>}
 
       <div className="settings-provider-actions">
-        {configured && (
+        {configured && !connectOnly && (
           <button type="button" className="btn-secondary" onClick={() => void remove()} disabled={saving}>
             {L.providerRemove}
           </button>
         )}
         <button type="button" className="btn-primary" onClick={() => void save()} disabled={saving}>
-          {saving ? L.providerSaving : L.providerSave}
+          {connectOnly
+            ? saving ? L.setupConnecting : L.setupConnect
+            : saving ? L.providerSaving : L.providerSave}
         </button>
       </div>
     </div>
@@ -614,13 +639,20 @@ function ProviderModelsField({
   );
 }
 
+const SECRET_HINTS: Record<KeyEntry, string> = {
+  desktop: L.secretKeychainHint,
+  server: L.secretServerHint,
+  insecure: L.secretInsecureHint,
+  reference: L.secretRefHint,
+};
+
 export function FieldInput({
   field,
   options,
   value,
   hasStored,
   unavailable,
-  localSecretStore,
+  keyEntry,
   onChange,
 }: {
   field: ProviderAuthField;
@@ -628,9 +660,10 @@ export function FieldInput({
   value: string;
   hasStored: boolean;
   unavailable: boolean;
-  localSecretStore: boolean;
+  keyEntry: KeyEntry;
   onChange: (value: string) => void;
 }) {
+  const takesKey = keyEntry === "desktop" || keyEntry === "server";
   return (
     <label className="field">
       <span className="field-label">
@@ -657,17 +690,18 @@ export function FieldInput({
       ) : (
         <input
           className="field-input"
-          type={field.type === "password" && localSecretStore ? "password" : "text"}
+          type={field.type === "password" && takesKey && !value.startsWith("${") ? "password" : "text"}
+          {...(field.type === "password" ? { autoComplete: "new-password", spellCheck: false } : {})}
           value={value}
           placeholder={
             field.type === "password"
               ? unavailable
-                ? localSecretStore
+                ? takesKey
                   ? L.secretUnavailablePlaceholder
                   : L.secretEnvUnavailablePlaceholder
                 : hasStored
                   ? L.secretStoredPlaceholder
-                  : localSecretStore
+                  : takesKey
                     ? field.default ?? ""
                     : L.secretRefPlaceholder
               : field.default ?? ""
@@ -680,27 +714,23 @@ export function FieldInput({
       {field.type === "password" && (
         <span className={`field-hint${unavailable ? " error" : ""}`}>
           {unavailable
-            ? localSecretStore
+            ? keyEntry === "desktop"
               ? L.secretUnavailableHint
-              : L.secretEnvUnavailableHint
-            : localSecretStore
-              ? L.secretKeychainHint
-              : L.secretRefHint}
+              : keyEntry === "server"
+                ? L.secretServerUnavailableHint
+                : L.secretEnvUnavailableHint
+            : SECRET_HINTS[keyEntry]}
         </span>
       )}
     </label>
   );
 }
 
-function isDesktop(): boolean {
-  return typeof window !== "undefined" && window.__PIZZA_SECRETS__ !== undefined;
-}
-
 async function materializeSecret(providerId: string, fieldKey: string, typed: string): Promise<string> {
   const bridge = typeof window !== "undefined" ? window.__PIZZA_SECRETS__ : undefined;
   if (!bridge) return typed;
   // Only the generated reference leaves the desktop shell.
-  const name = envRefName(providerId, fieldKey);
+  const name = storedKeyName(providerId, fieldKey);
   await bridge.set(name, typed);
   return `\${${name}}`;
 }
@@ -712,14 +742,9 @@ export async function deleteStoredSecrets(provider: Pick<ProviderView, "id" | "a
   const names = (provider.authSchema ?? [])
     .flatMap((method) => method.fields)
     .filter((field) => field.type === "password")
-    .map((field) => envRefName(provider.id, field.key));
+    .map((field) => storedKeyName(provider.id, field.key));
   const stored = new Set(await bridge.list());
   for (const name of new Set(names)) if (stored.has(name)) await bridge.delete(name);
-}
-
-function envRefName(providerId: string, fieldKey: string): string {
-  const sanitize = (s: string) => s.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
-  return `PIZZA_SECRET_${sanitize(providerId)}_${sanitize(fieldKey)}`;
 }
 
 /** The server's auth method wins unless the user has switched methods locally. */
@@ -775,20 +800,18 @@ export function secretKeysWithStoredValue(
   return keys;
 }
 
-/**
- * Without a desktop secret store the server accepts only an `${ENV_REF}`, so a
- * pasted credential is rejected on save. Say so before it makes that round trip.
- */
+/** Stops a key before it is sent where it would be rejected or could be intercepted. */
 export function secretReferenceValidationError(
   method: ProviderAuthMethod | undefined,
   values: Readonly<Record<string, string>>,
-  localSecretStore: boolean,
+  keyEntry: KeyEntry,
 ): string | undefined {
-  if (localSecretStore) return undefined;
+  if (keyEntry === "desktop" || keyEntry === "server") return undefined;
   const literal = method?.fields.find((field) => {
     const typed = values[field.key]?.trim();
     return field.type === "password" && !!typed && !isEnvReference(typed);
   });
+  if (literal && keyEntry === "insecure") return L.secretInsecureHint;
   return literal
     ? `${literal.label} must reference an environment variable, like \${MY_API_KEY} — not the value itself.`
     : undefined;

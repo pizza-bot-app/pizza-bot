@@ -170,6 +170,21 @@ describe("useStatus polling", () => {
     expect(getStatus).toHaveBeenCalledTimes(3);
   });
 
+  it("retries quickly until the server is first reached, then keeps the steady cadence", async () => {
+    const getStatus = vi.fn<() => Promise<StatusInfo | undefined>>()
+      .mockRejectedValueOnce(new Error("starting"))
+      .mockResolvedValueOnce(statusWithMcp([]))
+      .mockRejectedValue(new Error("down"));
+
+    useStatus({ getStatus } as unknown as ApiClient, 100, 10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(getStatus).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(getStatus).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(getStatus).toHaveBeenCalledTimes(3);
+  });
+
   it("does not start another poll while the current request is unresolved", async () => {
     const pending = deferred<StatusInfo | undefined>();
     const getStatus = vi.fn(() => pending.promise);
@@ -221,6 +236,29 @@ describe("useStatus polling", () => {
       status: current,
       reachable: true,
     });
+  });
+});
+
+describe("unpolled data", () => {
+  it("retries a failed first load until it succeeds", async () => {
+    vi.useFakeTimers();
+    try {
+      const listProviders = vi.fn<() => Promise<ProviderView[]>>()
+        .mockRejectedValueOnce(new Error("starting"))
+        .mockRejectedValueOnce(new Error("starting"))
+        .mockResolvedValue([]);
+      useProvidersAdmin({ listProviders, getDefaultModel: async () => null } as unknown as ApiClient);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(listProviders).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(listProviders).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(listProviders).toHaveBeenCalledTimes(3);
+    } finally {
+      react.cleanups.splice(0).forEach((cleanup) => cleanup());
+      vi.useRealTimers();
+    }
   });
 });
 

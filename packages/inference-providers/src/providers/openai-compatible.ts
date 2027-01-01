@@ -93,6 +93,8 @@ export class OpenAiCompatibleProvider implements ModelProvider {
   private readonly modelsDev: ModelsDevCatalogLoader;
   private readonly learnedMaxTokens = new Map<string, number>();
   private readonly descriptors = new Map<string, ModelDescriptor>();
+  /** All a save without a key falls back to; reusing the last saved key could send it to a new address. */
+  private readonly defaultApiKey: string | undefined;
   private apiKey: string | undefined;
   private baseUrl: string | undefined;
   private maxTokens: number;
@@ -121,12 +123,14 @@ export class OpenAiCompatibleProvider implements ModelProvider {
       type: "text",
       required: false,
       default: spec.defaultBaseUrl,
+      receivesSecrets: true,
     };
     this.authSchema = [{
       id: "api-key",
       label: "API key",
       fields: [apiKeyField, maxTokensField, baseUrlField, REQUEST_OVERRIDES_FIELD],
     }];
+    this.defaultApiKey = opts.apiKey;
     this.apiKey = opts.apiKey;
     this.baseUrl = opts.baseUrl;
     this.configured = opts.apiKey !== undefined || opts.baseUrl !== undefined;
@@ -166,8 +170,8 @@ export class OpenAiCompatibleProvider implements ModelProvider {
     // Parse before mutating so a rejected save leaves the live provider untouched.
     const requestOverrides = parseRequestOverrides(cfg.values.requestOverrides);
     const key = cfg.values.apiKey?.trim();
-    // A blank key on a keyless-capable gateway means "go keyless", not "keep the old key".
-    if (key || this.spec.keyOptional) this.apiKey = key || undefined;
+    // A blank key on a keyless-capable gateway means "go keyless".
+    this.apiKey = key || (this.spec.keyOptional ? undefined : this.defaultApiKey);
     this.maxTokens = positiveInteger(cfg.values.maxTokens) ?? DEFAULT_MAX_TOKENS;
     this.baseUrl = cfg.values.baseUrl?.trim() || undefined;
     this.requestOverrides = requestOverrides;

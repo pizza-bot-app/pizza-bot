@@ -88,7 +88,7 @@ const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
     label: "API key",
     fields: [
       { key: "apiKey", label: "API key", type: "password", required: false },
-      { key: "baseUrl", label: "Base URL", type: "text", required: false },
+      { key: "baseUrl", label: "Base URL", type: "text", required: false, receivesSecrets: true },
       {
         key: "apiMode",
         label: "API",
@@ -150,6 +150,8 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
   private readonly modelsDev: ModelsDevCatalogLoader;
   private readonly learnedMaxTokens = new Map<string, number>();
   private readonly descriptors = new Map<string, ModelDescriptor>();
+  /** All a save without a key falls back to; reusing the last saved key could send it to a new address. */
+  private readonly defaultApiKey: string | undefined;
   private apiKey: string | undefined;
   private baseUrl: string | undefined;
   private maxTokens: number;
@@ -161,6 +163,7 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
     this.models = opts.models;
     this.fetchFn = opts.fetch ?? fetch;
     this.modelsDev = resolveModelsDevCatalog(opts.modelsDev, opts.modelsDevFetch);
+    this.defaultApiKey = opts.apiKey;
     this.apiKey = opts.apiKey;
     this.baseUrl = opts.baseUrl;
     this.maxTokens = positiveInteger(opts.maxTokens) ?? DEFAULT_MAX_TOKENS;
@@ -173,7 +176,7 @@ export class OpenAiLangChainModelProvider implements ModelProvider {
 
   configure(cfg: ResolvedProviderConfig): void {
     const requestOverrides = parseRequestOverrides(cfg.values.requestOverrides);
-    const apiKey = cfg.values.apiKey?.trim() || this.apiKey;
+    const apiKey = cfg.values.apiKey?.trim() || this.defaultApiKey;
     const baseUrl = cfg.values.baseUrl?.trim() || undefined;
     // Only a custom endpoint may go keyless; api.openai.com without a key is a
     // config that could never run, so reject it while the user can still fix it.

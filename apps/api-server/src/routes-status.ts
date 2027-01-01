@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { PROTOCOL_VERSION } from "@pizza-bot/core";
 import type { AgentHost } from "./agent-host.js";
+import { readJsonObject } from "./request-body.js";
 
 interface McpServerStatus {
   name: string;
@@ -76,6 +77,11 @@ export function statusRoutes(host: AgentHost): Hono {
       ...(contextWindow ? { contextWindow } : {}),
       inference: {
         available: chatAvailable,
+        setupRequired: catalog.models.length === 0 && !host.modelPinned,
+        modelChosen: host.modelPinned || host.providerConfigs.getDefaultModel() !== undefined,
+        // The automatic model is recorded at startup, so one that appeared later shows only in its conversations.
+        modelSeen:
+          host.providerConfigs.getAutomaticModel() !== undefined || host.threadStore.list(1).length > 0,
         connected: connectedProviders,
         total: providers.length,
         providers,
@@ -104,6 +110,14 @@ export function statusRoutes(host: AgentHost): Hono {
       default: host.modelId,
       automatic: host.providerConfigs.getAutomaticModel() ?? null,
     });
+  });
+
+  app.post("/models/test", async (c) => {
+    const { model } = (await readJsonObject(c)) as { model?: unknown };
+    if (typeof model !== "string" || !model) {
+      return c.json({ error: "Body must be { model: string }." }, 400);
+    }
+    return c.json(await host.testModel(model, c.req.raw.signal));
   });
 
   return app;

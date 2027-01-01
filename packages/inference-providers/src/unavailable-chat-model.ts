@@ -18,6 +18,11 @@ export class UnavailableChatModel extends BaseChatModel {
     return "unavailable";
   }
 
+  /** Agents bind tools before the first call; without this they fail there and hide `detail`. */
+  override bindTools(): this {
+    return this;
+  }
+
   async _generate(_messages: BaseMessage[]): Promise<ChatResult> {
     throw new Error(this.detail);
   }

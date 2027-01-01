@@ -209,7 +209,7 @@ describe("secretReferenceValidationError", () => {
 
   it("rejects a pasted credential before the server does", () => {
     expect(
-      secretReferenceValidationError(method, { apiKey: "AQ.some-real-key" }, false),
+      secretReferenceValidationError(method, { apiKey: "AQ.some-real-key" }, "reference"),
     ).toBe(
       "Google API key must reference an environment variable, like ${MY_API_KEY} — not the value itself.",
     );
@@ -217,22 +217,28 @@ describe("secretReferenceValidationError", () => {
 
   it("accepts an environment reference", () => {
     expect(
-      secretReferenceValidationError(method, { apiKey: "${GOOGLE_API_KEY}" }, false),
+      secretReferenceValidationError(method, { apiKey: "${GOOGLE_API_KEY}" }, "reference"),
     ).toBeUndefined();
   });
 
   it("leaves a blank field to the stored-secret path", () => {
-    expect(secretReferenceValidationError(method, { apiKey: "  " }, false)).toBeUndefined();
+    expect(secretReferenceValidationError(method, { apiKey: "  " }, "reference")).toBeUndefined();
   });
 
   it("stays out of the way when the desktop store takes raw values", () => {
     expect(
-      secretReferenceValidationError(method, { apiKey: "AQ.some-real-key" }, true),
+      secretReferenceValidationError(method, { apiKey: "AQ.some-real-key" }, "desktop"),
     ).toBeUndefined();
   });
 
   it("ignores non-secret fields", () => {
-    expect(secretReferenceValidationError(method, { platform: "auto" }, false)).toBeUndefined();
+    expect(secretReferenceValidationError(method, { platform: "auto" }, "reference")).toBeUndefined();
+  });
+
+  it("lets a key through only when it travels privately", () => {
+    expect(secretReferenceValidationError(method, { apiKey: "synthetic-key" }, "server")).toBeUndefined();
+    expect(secretReferenceValidationError(method, { apiKey: "synthetic-key" }, "insecure")).toContain("HTTPS");
+    expect(secretReferenceValidationError(method, { apiKey: "${GOOGLE_API_KEY}" }, "insecure")).toBeUndefined();
   });
 });
 
@@ -245,12 +251,33 @@ describe("FieldInput", () => {
         value: "",
         hasStored: false,
         unavailable: false,
-        localSecretStore: false,
+        keyEntry: "reference",
         onChange: () => undefined,
       }),
     );
 
     expect(html).toContain('<span class="field-hint">Needed for Gemini 4.</span>');
+  });
+});
+
+describe("FieldInput secrets", () => {
+  const render = (value: string, keyEntry: "server" | "reference") =>
+    renderToStaticMarkup(
+      createElement(FieldInput, {
+        field: { key: "apiKey", label: "API key", type: "password", required: true },
+        options: [],
+        value,
+        hasStored: false,
+        unavailable: false,
+        keyEntry,
+        onChange: () => undefined,
+      }),
+    );
+
+  it("masks a key but shows an environment reference", () => {
+    expect(render("synthetic-key", "server")).toContain('type="password"');
+    expect(render("${MY_KEY}", "server")).toContain('type="text"');
+    expect(render("", "reference")).toContain('type="text"');
   });
 });
 

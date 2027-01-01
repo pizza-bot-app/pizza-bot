@@ -17,6 +17,9 @@ import type {
 } from "@/api-client";
 import type { GraphSpec, Todo, TodoAssignment, TodoCreateInput, TodoPatch, TriggerDef } from "@pizza-bot/core";
 
+const LOAD_RETRY_MS = 1_000;
+const MAX_LOAD_RETRY_MS = 30_000;
+
 function useAdminData<D>(
   load: () => Promise<D>,
   initial: D,
@@ -48,6 +51,8 @@ function useAdminData<D>(
     }
     let alive = true;
     setLoading(true);
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryDelay = LOAD_RETRY_MS;
     const tick = () => {
       const request = ++latestRequest.current;
       void load()
@@ -55,13 +60,21 @@ function useAdminData<D>(
           if (alive) commit(request, next);
         })
         .catch(() => {
-          if (alive && request === latestRequest.current) setLoading(false);
+          if (!alive || request !== latestRequest.current) return;
+          setLoading(false);
+          if (intervalMs !== undefined) return;
+          // Nothing else reloads unpolled data if the page opens before the server is ready.
+          retryTimer = setTimeout(() => {
+            if (request === latestRequest.current) tick();
+          }, retryDelay);
+          retryDelay = Math.min(retryDelay * 2, MAX_LOAD_RETRY_MS);
         });
     };
     tick();
     if (intervalMs === undefined) {
       return () => {
         alive = false;
+        clearTimeout(retryTimer);
       };
     }
     const id = setInterval(tick, intervalMs);
@@ -399,6 +412,7 @@ export function useStatus(
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let reached = false;
     const delayFor = (status: StatusInfo | undefined) => {
       const mcpLoading =
         status === undefined ||
@@ -407,6 +421,7 @@ export function useStatus(
         );
       return mcpLoading ? loadingIntervalMs : intervalMs;
     };
+    const failureDelay = () => (reached ? intervalMs : loadingIntervalMs);
     const schedule = (delay: number) => {
       if (alive) timer = setTimeout(() => void tick(), delay);
     };
@@ -414,6 +429,7 @@ export function useStatus(
       const request = ++latestRequest.current;
       try {
         const status = await client.getStatus();
+        reached = true;
         const current = alive && request === latestRequest.current;
         if (current) {
           setState((prev) => ({ status: status ?? prev.status, reachable: true }));
@@ -429,14 +445,14 @@ export function useStatus(
     const tick = async () => {
       const result = await load();
       if (!result.current) return;
-      schedule("status" in result ? delayFor(result.status) : intervalMs);
+      schedule("status" in result ? delayFor(result.status) : failureDelay());
     };
 
     manualRefresh.current = async () => {
       if (timer !== undefined) clearTimeout(timer);
       const result = await load();
       if (result.current) {
-        schedule("status" in result ? delayFor(result.status) : intervalMs);
+        schedule("status" in result ? delayFor(result.status) : failureDelay());
       }
       if ("error" in result) throw result.error;
       return result.status;

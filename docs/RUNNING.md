@@ -8,11 +8,12 @@ npm install
 npm run build
 ```
 
-A running backend needs access to at least one model provider. Configure one of
+A running backend needs access to at least one model provider. The app offers to set
+one up on first launch, or configure one of
 the [supported providers](../README.md#model-providers) under **Settings > Providers**.
 Desktop-managed secrets are protected with Electron
-`safeStorage`; a standalone server stores environment-variable references
-rather than secret values.
+`safeStorage`; a standalone server saves pasted keys in a plaintext file only its
+own user can read, or takes references such as `${MY_API_KEY}`.
 
 ## Desktop development
 

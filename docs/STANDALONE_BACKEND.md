@@ -175,9 +175,15 @@ desktop settings do not appear automatically.
 
 - Configure AWS profiles and non-secret provider settings under **Settings >
   Providers**. Profiles are discovered on the backend host.
-- API-key providers require the key in the backend process environment and
-  persist only an environment-variable reference. Export the variable before
-  starting the server or put it in `<PIZZA_DATA_ROOT>/.env.local`.
+- Paste API keys under **Settings > Providers**; they work without a restart. This
+  needs HTTPS or a browser on the same machine. The server saves them in plaintext
+  in `<PIZZA_DATA_ROOT>/provider-keys.json`, so protect that file and any backup of
+  the data root. See [Security](../SECURITY.md#credentials-and-secrets).
+- To manage keys yourself, export a variable before starting the server or put it
+  in `<PIZZA_DATA_ROOT>/.env.local`, then enter a reference such as
+  `${MY_API_KEY}`. Set `PIZZA_KEY_STORAGE=off` to accept only references.
+- If a proxy terminates TLS, have it send `X-Forwarded-Proto: https` so clients
+  that send no `Origin` can also save keys.
 - MCP servers are configured in `<PIZZA_DATA_ROOT>/.mcp.json`. Environment
   references in that file expand from the backend process environment.
 - Local-folder grants are paths on the backend host, not the connected desktop.

@@ -1,6 +1,5 @@
 import { pathToFileURL } from "node:url";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { isIP } from "node:net";
 import path from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -23,6 +22,7 @@ import { lifecycleRoutes } from "./routes-lifecycle.js";
 import { providerRoutes } from "./routes-providers.js";
 import { threadRoutes } from "./routes-threads.js";
 import { pluginRoutes } from "./routes-plugins.js";
+import { isLoopbackHost, resolveKeyStorage, type KeyStorage } from "./key-entry.js";
 import { statusRoutes } from "./routes-status.js";
 import { toolsRoutes } from "./routes-tools.js";
 import { runsRoutes } from "./routes-runs.js";
@@ -58,6 +58,7 @@ export interface ApiSecurityOptions {
   apiToken?: string;
   allowLocalFolderConfiguration?: boolean;
   localFolderBrowseRoots?: string[];
+  keyStorage?: KeyStorage;
 }
 
 export interface ApiLoggingOptions {
@@ -117,6 +118,7 @@ export function resolveServerNetworkConfig(
       ? { allowLocalFolderConfiguration: true }
       : {}),
     ...(localFolderBrowseRoots.length > 0 ? { localFolderBrowseRoots } : {}),
+    keyStorage: resolveKeyStorage(env.PIZZA_KEY_STORAGE),
   };
 }
 
@@ -271,7 +273,7 @@ export function buildApp(
     }),
   );
   app.route("/", lifecycleRoutes(host));
-  app.route("/", providerRoutes(host));
+  app.route("/", providerRoutes(host, security.keyStorage));
   app.route("/", attachmentRoutes(host));
   if (logging.dataRoot) app.route("/", logRoutes(logging.dataRoot));
   return app;
@@ -396,12 +398,6 @@ function isQuietRoute(method: string, path: string): boolean {
 
 function parseOrigins(value: string | undefined): string[] {
   return [...new Set((value ?? "").split(",").map((origin) => origin.trim()).filter(Boolean))];
-}
-
-function isLoopbackHost(hostname: string): boolean {
-  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (normalized === "localhost" || normalized === "::1") return true;
-  return isIP(normalized) === 4 && normalized.split(".", 1)[0] === "127";
 }
 
 function sameSecret(presented: string, expected: string): boolean {

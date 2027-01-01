@@ -42,6 +42,7 @@ export interface ChatPaneProps {
   onModelChange?: (modelId: string) => void;
   favoriteModels?: ModelFavorites;
   onOpenModelSettings?: () => void;
+  setup?: { blocked: boolean; onOpen: () => void };
   client: ApiClient;
   title?: string;
   composerRef?: React.RefObject<HTMLTextAreaElement | null>;
@@ -70,6 +71,7 @@ export function ChatPane({
   onModelChange,
   favoriteModels,
   onOpenModelSettings,
+  setup,
   client,
   title,
   composerRef,
@@ -192,6 +194,7 @@ export function ChatPane({
         models={models}
         favoriteModels={favoriteModels}
         onOpenModelSettings={onOpenModelSettings}
+        {...(setup ? { setup } : {})}
         initialModel={initialModel}
         onModelChange={trackModel}
         client={client}

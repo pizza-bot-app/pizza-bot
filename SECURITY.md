@@ -48,6 +48,22 @@ the safe defaults, and the choices that weaken them.
   `safeStorage` can select the `basic_text` backend when no compatible secret
   store is available; in that configuration the value on disk is not
   meaningfully encrypted.
+- **Keys pasted into a standalone server are stored in plaintext.** A server the
+  desktop app does not manage saves them in `<data-root>/provider-keys.json`,
+  which only its own OS user can read (on Windows, folder permissions apply).
+  Anyone who can read that user's files, or a backup or copy of the data root,
+  can read the keys, as with keys in `.env.local`. Anyone who can sign in can use
+  them, and can recover them by adding a plugin or MCP server that runs commands.
+  The desktop app is the safer choice when you can use it. On a shared server, set
+  `PIZZA_KEY_STORAGE=off` to accept only environment references; keys already
+  saved keep working until you remove the provider.
+  - Keys are accepted only over HTTPS or from the same machine, never returned by
+    the API, redacted from logs, and left out of the backup Pizza Bot makes before
+    an upgrade. SQLite holds only a generated reference.
+  - Changing a provider's base URL requires entering the key or its reference
+    again, and saved keys cannot be named in other settings. Someone who can
+    change settings can still name a variable you exported and send it to an
+    address they choose, so protect API access itself.
 - **Remote backend tokens use the same protection.** A bearer token entered in
   the desktop Connection settings is encrypted with Electron `safeStorage`
   before it is written to `desktop-connection.json`. It is exposed only to the
@@ -55,8 +71,8 @@ the safe defaults, and the choices that weaken them.
   connections outside loopback require HTTPS.
 - **AWS/Bedrock credentials use the same secret boundary.** Named profiles use
   the standard AWS credential chain. Access keys and Bedrock API keys entered in
-  the desktop app use `safeStorage` like other provider secrets; server-side
-  configuration stores only environment-variable references.
+  the desktop app use `safeStorage` like other provider secrets; those pasted
+  into a standalone server are saved as described above.
 - **Google Workspace credentials live in the OS keychain.** The
   `google-workspace` plugin stores its OAuth client and refresh token directly
   in the OS keychain (service `pizza-bot-google-workspace`), not in
@@ -87,9 +103,10 @@ By default, durable application state lives under `<PIZZA_DATA_ROOT>` (default
 - `logs/` — rotated application logs.
 - `secrets.json` and `desktop-connection.json` — `safeStorage`-protected desktop
   secrets and backend selection.
+- `provider-keys.json` — plaintext provider keys pasted into a standalone server.
 
-The data root is created with user-only POSIX permissions; databases,
-attachments, MCP configuration, and logs are also restricted to user-only
+The data root is created with user-only POSIX permissions; databases, pasted
+provider keys, attachments, MCP configuration, and logs are also restricted to user-only
 modes. Other content is not encrypted beyond what your filesystem provides.
 Anyone who gains access as your user can read conversations and long-term
 memory, and the Linux `basic_text` fallback does not protect desktop secrets

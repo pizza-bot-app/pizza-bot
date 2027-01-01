@@ -30,6 +30,7 @@ import {
   type ThreadActivityOutcome,
   attentionCount,
   DEFAULT_TITLE,
+  isStoredKeyName,
   prepareGraphInput,
   type GraphSpec,
   type ToolCatalog,
@@ -69,6 +70,7 @@ import {
   type IndexableMessage,
   type Persistence,
   type CapabilityPreferenceKey,
+  ProviderKeyStore,
   type UpgradeBackupOptions,
 } from "@pizza-bot/storage";
 import {
@@ -89,6 +91,7 @@ import {
   type McpConnectionEvent,
   type LoadedPlugins,
 } from "@pizza-bot/plugin-sdk";
+import { testModelConnection, type ModelTestResult } from "./model-test.js";
 import { McpHealthMonitor, type McpClientLike } from "./mcp-health-monitor.js";
 import {
   pluginNameSchema,
@@ -136,7 +139,7 @@ import {
   type GraphGeneratorTool,
 } from "./graph-generator.js";
 import { toJsonSchema } from "@langchain/core/utils/json_schema";
-import { getLogger, redactDiagnosticText } from "@pizza-bot/logging";
+import { addLogSecrets, getLogger, redactDiagnosticText } from "@pizza-bot/logging";
 
 const mcpLog = getLogger("mcp");
 const LAST_RESORT_MODEL = "bedrock:global.anthropic.claude-sonnet-5";
@@ -545,6 +548,7 @@ export class AgentHost {
     warm: (host: AgentHost) => Promise<GraphManager>,
     pushSend: PushSend | undefined,
     upgradeBackup: UpgradeBackupOptions | undefined,
+    readonly providerKeys: ProviderKeyStore,
   ) {
     this.runs = new RunManager((input, opts) => this.streamRunReady(input, opts));
     // All app stores share one SQLite handle and one close owner.
@@ -1331,6 +1335,22 @@ export class AgentHost {
   async listModelCatalog(refresh = false) {
     await this.warmup;
     return this.graphs!.listModelCatalog(refresh);
+  }
+
+  /** `PIZZA_MODEL` or the embedder chose the model, so there is no default to pick. */
+  get modelPinned(): boolean {
+    return this.explicitModelId !== null;
+  }
+
+  /** Sends one short real request, because a model can be listed with a key that cannot call it. */
+  async testModel(modelId: string, signal?: AbortSignal): Promise<ModelTestResult> {
+    await this.warmup;
+    const graphs = this.graphs!;
+    const saved = this.providerConfigs.getConfig(modelId.slice(0, modelId.indexOf(":")));
+    const secrets = Object.values(saved?.values ?? {})
+      .filter((value) => value.includes("${"))
+      .map((value) => expandMcpEnvVars(value));
+    return testModelConnection(() => graphs.buildModel(modelId), { ...(signal ? { signal } : {}), secrets });
   }
 
   async listDecisionModels(): Promise<ModelDescriptor[]> {
@@ -2488,6 +2508,15 @@ export class AgentHost {
     const appDbPath = isMemory ? ":memory:" : resolveLayout(opts.dataRoot).appDb;
     const attachmentsDir = isMemory ? false : resolveLayout(opts.dataRoot).attachmentsDir;
 
+    const providerKeys = new ProviderKeyStore(
+      isMemory ? undefined : resolveLayout(opts.dataRoot).providerKeys,
+    );
+    for (const [name, key] of Object.entries(providerKeys.entries())) {
+      // The environment wins: on a shared data root the desktop app supplies its own copy.
+      if (isStoredKeyName(name)) process.env[name] ??= key;
+    }
+    addLogSecrets(Object.values(providerKeys.entries()));
+
     return new AgentHost(
       lazyPersistence,
       opts.dataRoot,
@@ -2505,6 +2534,7 @@ export class AgentHost {
               ...(agentsDir ? { agents: agentsDir } : {}),
             },
           },
+      providerKeys,
     );
   }
 

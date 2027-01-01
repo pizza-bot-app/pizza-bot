@@ -15,8 +15,11 @@ The desktop app protects entered secrets with Electron `safeStorage`. On Linux,
 `safeStorage` can fall back to `basic_text` when a compatible secret store is
 unavailable; that fallback is not meaningful encryption.
 
-Standalone configuration should store environment-variable references rather
-than literal secrets. Do not commit provider keys, MCP credentials, or bearer
+A standalone server accepts pasted provider keys over HTTPS or from the same
+machine and saves them in plaintext in `provider-keys.json` in its data root,
+readable only by its own user. Backups of the data root include them. Entering an
+environment-variable reference such as `${MY_API_KEY}` avoids that, and
+`PIZZA_KEY_STORAGE=off` allows nothing else. Do not commit provider keys, MCP credentials, or bearer
 tokens.
 
 ## Plugins and MCP servers

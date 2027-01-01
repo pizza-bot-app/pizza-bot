@@ -1227,7 +1227,10 @@ secrets pass through the desktop shell's `safeStorage` bridge and are never sent
 back to the browser after storage. On Linux, `safeStorage` can fall back to
 `basic_text` when no compatible secret store is available; see
 [Security](../SECURITY.md). The desktop main process updates the embedded
-sidecar's environment over its private child-process IPC channel.
+sidecar's environment over its private child-process IPC channel. A standalone
+server keeps pasted keys in `provider-keys.json` and loads them into its own
+environment under the same generated names, so saved configuration holds a
+`${REFERENCE}` in both cases.
 
 ---
 

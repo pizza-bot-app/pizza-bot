@@ -14,6 +14,7 @@ export interface DataRootLayout {
   checkpointsDb: string;
   storeDb: string;
   appDb: string;
+  providerKeys: string;
   attachmentsDir: string;
   logsDir: string;
   backupsDir: string;
@@ -33,6 +34,7 @@ export function resolveLayout(root: string): DataRootLayout {
     checkpointsDb: path.join(root, "checkpoints.sqlite"),
     storeDb: path.join(root, "store.sqlite"),
     appDb: path.join(root, "app.sqlite"),
+    providerKeys: path.join(root, "provider-keys.json"),
     attachmentsDir: path.join(root, "attachments"),
     logsDir: path.join(root, "logs"),
     backupsDir: path.join(root, "backups"),

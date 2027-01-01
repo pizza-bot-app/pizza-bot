@@ -13,14 +13,21 @@ const MAX_ARRAY = 100;
 const MAX_KEYS = 100;
 
 export interface Redactor {
+  /** Also redacts these values from now on. */
+  addSecrets(values: readonly string[]): void;
   value(value: unknown, key?: string): LogValue;
   text(text: string): string;
   error(error: unknown): LogError;
 }
 
 export function createRedactor(knownSecrets: readonly string[] = []): Redactor {
-  const secrets = [...new Set(knownSecrets.filter((value) => value.length >= 4))]
-    .sort((a, b) => b.length - a.length);
+  let secrets: string[] = [];
+
+  function addSecrets(values: readonly string[]): void {
+    secrets = [...new Set([...secrets, ...values.filter((value) => value.length >= 4)])]
+      .sort((a, b) => b.length - a.length);
+  }
+  addSecrets(knownSecrets);
 
   function text(input: string): string {
     let out = input.slice(0, MAX_STRING);
@@ -84,7 +91,7 @@ export function createRedactor(knownSecrets: readonly string[] = []): Redactor {
     return { name: "Error", message: text(rendered ?? String(input)) };
   }
 
-  return { value, text, error };
+  return { addSecrets, value, text, error };
 }
 
 export function secretsFromEnv(env: NodeJS.ProcessEnv): string[] {

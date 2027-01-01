@@ -49,7 +49,7 @@ function fakeHost(
     }),
     listDecisionModels: async () => [],
     mcpHealthSnapshot: () => ({}),
-    providerConfigs: { getConfig: () => undefined },
+    providerConfigs: { getDefaultModel: () => undefined, getAutomaticModel: () => undefined, getConfig: () => undefined },
     contextWindow: async () => undefined,
     agent: {
       async getState(threadId: string) {
@@ -90,6 +90,7 @@ function fakeHost(
       },
     },
     threadStore: {
+      list: () => [],
       get: (threadId: string) =>
         threadId === "work-thread"
           ? { threadId, background: true }
@@ -261,6 +262,7 @@ describe("api-server: network safety", () => {
   it("defaults to loopback with a fixed local origin allowlist", () => {
     expect(resolveServerNetworkConfig({})).toEqual({
       hostname: "127.0.0.1",
+      keyStorage: "server",
       allowedOrigins: ["http://localhost:5173", "http://127.0.0.1:5173"],
     });
   });
@@ -288,6 +290,11 @@ describe("api-server: network safety", () => {
     ).toThrow("shorter than 32 characters");
   });
 
+  it("refuses to start with a key storage setting it does not know", () => {
+    expect(resolveServerNetworkConfig({ PIZZA_KEY_STORAGE: "off" }).keyStorage).toBe("off");
+    expect(() => resolveServerNetworkConfig({ PIZZA_KEY_STORAGE: "no" })).toThrow(/PIZZA_KEY_STORAGE/);
+  });
+
   it("allows an authenticated, origin-restricted remote configuration", () => {
     const apiToken = "a".repeat(32);
     expect(
@@ -298,6 +305,7 @@ describe("api-server: network safety", () => {
       }),
     ).toEqual({
       hostname: "0.0.0.0",
+      keyStorage: "server",
       apiToken,
       allowedOrigins: ["https://pizza.example", "https://admin.example"],
     });
