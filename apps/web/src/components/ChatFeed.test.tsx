@@ -39,6 +39,57 @@ describe("InterruptConfirmation", () => {
     expect(html).not.toContain("Reject");
   });
 
+  it("offers a question's choices as labelled buttons beside an other answer", () => {
+    const html = renderToStaticMarkup(
+      <InterruptConfirmation
+        part={approvalPart({
+          type: "tool-ask_user",
+          input: { question: "Which seat?", choices: ["Aisle", "Window"] },
+          allowedDecisions: ["respond"],
+        })}
+      />,
+    );
+    expect(html).toContain('role="group" aria-label="Which seat?"');
+    expect(html).toMatch(/<button[^>]*>Aisle<\/button>/);
+    expect(html).toMatch(/<button[^>]*>Window<\/button>/);
+    expect(html).toContain('aria-label="Other answer"');
+    expect(html).not.toContain('type="radio"');
+  });
+
+  it("lists multiple choices as checkboxes that wait for Send answer", () => {
+    const html = renderToStaticMarkup(
+      <InterruptConfirmation
+        part={approvalPart({
+          type: "tool-ask_user",
+          input: { question: "Which days?", choices: ["Mon", "Tue"], multiple: true },
+          allowedDecisions: ["respond"],
+        })}
+      />,
+    );
+    expect(html.match(/type="checkbox"/g)).toHaveLength(2);
+    expect(html).toContain("Which days? (pick any)</legend>");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Send answer<\/button>/);
+  });
+
+  it("holds a batched question's single choice until the batch is sent", () => {
+    const html = renderToStaticMarkup(
+      <InterruptConfirmation
+        part={approvalPart({
+          type: "tool-ask_user",
+          input: {},
+          allowedDecisions: ["respond"],
+          batch: [
+            { toolName: "ask_user", args: { question: "Which seat?", choices: ["Aisle", "Window"] }, allowedDecisions: ["respond"] },
+            { toolName: "ask_user", args: { question: "How many nights?" }, allowedDecisions: ["respond"] },
+          ],
+        })}
+      />,
+    );
+    expect(html.match(/type="radio"/g)).toHaveLength(2);
+    expect(html).toContain('aria-label="Which seat? (Other answer)"');
+    expect(html).toContain('aria-label="How many nights?"');
+  });
+
   it("asks every question of a batch with its own answer box, and no approval", () => {
     const html = renderToStaticMarkup(
       <InterruptConfirmation

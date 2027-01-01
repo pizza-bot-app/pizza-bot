@@ -2,6 +2,7 @@
 import { CronTime } from "cron";
 import {
   TODO_NOTE_MAX,
+  answerText,
   TODO_NOTIFY_LIMIT_PER_DAY,
   checkInMarker,
   eventsSinceLastCheckIn,
@@ -729,8 +730,8 @@ export function answerNote(answer: unknown): string {
   if (!Array.isArray(record.decisions)) {
     return typeof record.response === "string" && record.response.trim() ? `answered: ${record.response.trim()}` : "answered";
   }
-  const phrases = (record.decisions as Array<{ decision?: string; message?: string }>).map(({ decision, message }) => {
-    const said = message?.trim();
+  const phrases = (record.decisions as Array<{ decision?: string; message?: string; picked?: string[] }>).map(({ decision, message, picked }) => {
+    const said = answerText(picked ?? [], message, "; ");
     if (decision === "respond") return said ? `answered: ${said}` : "answered";
     if (decision === "reject") return said ? `declined: ${said}` : "declined it";
     if (decision === "edit") return "approved it with changes";

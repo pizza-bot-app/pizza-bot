@@ -12,7 +12,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
-import type { UIMessageLike } from "@/projection";
+import type { QuestionAnswer, UIMessageLike } from "@/projection";
 import { protocolStreamStore as streamStore, type ThreadSnapshot } from "../../protocol-stream-store.js";
 import { sessionForCheckIn, workSessions, type WorkSession, type WorkStep } from "../../lib/work-sessions.js";
 import { InterruptConfirmation } from "../ChatFeed.js";
@@ -58,7 +58,7 @@ export function WorkSessionCard(props: WorkSessionCardProps) {
     editedArgs?: unknown,
     editedName?: string,
     message?: string,
-    answers?: ReadonlyArray<string | undefined>,
+    answers?: ReadonlyArray<QuestionAnswer | undefined>,
   ) => {
     if (!pending || sending) return;
     const interruptId = pending.card.toolCallId;

@@ -217,7 +217,7 @@ describe("Pizza Bot graph assembly", () => {
         tools: [send, expect.objectContaining({ name: "ask_user" })],
         interruptOn: {
           outlook__send: { allowedDecisions: ["approve", "edit", "reject"] },
-          ask_user: { allowedDecisions: ["respond"] },
+          ask_user: expect.objectContaining({ allowedDecisions: ["respond"] }),
         },
       }),
     );

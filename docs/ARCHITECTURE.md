@@ -315,7 +315,12 @@ in `core/src/protocol-types.ts`:
 - **`ask_user`** (`runtime-langgraph/src/ask-user.ts`): every checkpointed agent —
   the orchestrator, an agent thread's root agent, a background check-in, a graph's
   agent node, and each subagent — holds `ask_user`, paused by the same middleware
-  with only `respond` allowed. The typed answer becomes the tool's result, so a
+  with only `respond` allowed. A question can offer `choices` (`multiple` for more
+  than one), and the user can always type another answer instead. Picks travel by
+  label in the decision's `picked`; `resolvePickedAnswers` checks them against the
+  paused question before the run resumes. A call whose choices break the tool's
+  limits skips the pause, so the schema error goes back to the model. The answer
+  becomes the tool's result, so a
   subagent that asks resumes in place under its `task` call instead of returning
   early and losing its work. A pause marks the thread `awaitingAction` like an
   approval, so it lists under Waiting; the chat and graph panes show a question

@@ -554,6 +554,69 @@ describe("streamRun ask_user", () => {
     expect(messages.at(-1)?.content).toBe("Booked aisle.");
   });
 
+  describe("with choices", () => {
+    type Answer = Extract<Extract<RunInput, { command: unknown }>["command"], { decisions: unknown }>["decisions"][number];
+    const start = async (name: string, args: Record<string, unknown>, ...rest: AIMessage[]) => {
+      const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
+        model: new ScriptedModel([callTool("ask-c", "ask_user", args), ...rest, new AIMessage({ content: "Noted." })]),
+        checkpointer: new MemorySaver(),
+      });
+      const threadId = newThread(name);
+      const chunks = await collect(agent.streamRun(say("plan it"), { threadId }));
+      const [interrupt] = rootInterrupts(chunks);
+      const answer = (decision: Omit<Answer, "decision">) =>
+        collect(agent.streamRun({
+          command: { interruptId: interrupt!.id, decisions: [{ decision: "respond", ...decision }] },
+        }, { threadId }));
+      return { agent, threadId, chunks, interrupt, answer };
+    };
+    const result = (chunks: Parameters<typeof lastRootValues>[0], id = "ask-c") =>
+      (lastRootValues(chunks)?.messages as Array<{ content: unknown; tool_call_id?: string; status?: string }>)
+        .find((message) => message.tool_call_id === id);
+    const seat = { question: "Which seat?", choices: ["Aisle", "Window"] };
+    const days = { question: "Which days?", choices: ["Mon", "Tue", "Wed"], multiple: true };
+
+    it("returns the picked choice, or a typed answer that was never offered", async () => {
+      const picked = await start("choice_one", seat);
+      expect(actionRequests(picked.interrupt)).toMatchObject([{ name: "ask_user", args: seat }]);
+      expect(result(await picked.answer({ picked: ["Window"] }))).toMatchObject({ content: "Window", status: "success" });
+      const typed = await start("choice_other", seat);
+      expect(result(await typed.answer({ message: "Exit row" }))?.content).toBe("Exit row");
+    });
+
+    it("returns several choices in the offered order with the typed answer beside them", async () => {
+      const { answer } = await start("choice_many", days);
+      expect(result(await answer({ picked: ["Wed", "Mon"], message: "Fri" }))?.content).toBe("Mon\nWed\nOther: Fri");
+    });
+
+    it.each<[string, Record<string, unknown>, Omit<Answer, "decision">, string]>([
+      ["a choice that was not offered", seat, { picked: ["Cockpit"] }, "was not offered"],
+      ["two answers to a single choice", seat, { picked: ["Aisle", "Window"] }, "one choice or a typed answer"],
+      ["a choice and a typed answer to a single choice", seat, { picked: ["Aisle"], message: "x" }, "one choice or a typed answer"],
+      ["a repeated choice", days, { picked: ["Mon", "Mon"] }, "repeats a choice"],
+      ["an empty answer", days, { picked: [], message: " " }, "it is empty"],
+      ["a pick that is not a list", days, { picked: "Mon" as never }, "must be a list"],
+      ["a pick for a question without choices", { question: "Why?" }, { picked: ["Mon"] }, "no choices"],
+    ])("refuses %s and keeps the question pending", async (_case, args, decision, problem) => {
+      const { agent, threadId, interrupt, answer } = await start("choice_bad", args);
+      await expect(answer(decision)).rejects.toThrow(problem);
+      const state = await agent.getState(threadId);
+      expect(state.awaitingInput).toBe(true);
+      expect(state.interrupts?.[0]?.id).toBe(interrupt!.id);
+    });
+
+    it.each([
+      ["too many", Array.from({ length: 11 }, (_, i) => `Option ${i}`)],
+      ["overlong", ["x".repeat(201)]],
+      ["repeated", ["Same", "Same "]],
+    ])("sends %s choices back to the model instead of the user", async (_case, choices) => {
+      const { chunks, interrupt, agent, threadId } = await start("choice_schema", { question: "Which?", choices });
+      expect(interrupt).toBeUndefined();
+      expect((await agent.getState(threadId)).awaitingInput).toBe(false);
+      expect(result(chunks)?.status).toBe("error");
+    });
+  });
+
   it("pauses parallel questions as one batch that resumes with an answer each", async () => {
     const agent = await createPizzaBotAgent(PIZZA_BOT_AGENT.systemPrompt, {
       model: new ScriptedModel([
@@ -636,7 +699,7 @@ describe("streamRun ask_user", () => {
     const model = new ScriptedModel([
       delegate("task-ask", "book a flight"),
       callTool("search-1", "travel__search"),
-      askUser("ask-sub-1", "Morning or evening?"),
+      callTool("ask-sub-1", "ask_user", { question: "Morning or evening?", choices: ["Morning", "Evening"] }),
       new AIMessage({ content: "Booked the evening flight." }),
       new AIMessage({ content: "Your evening flight is booked." }),
     ]);
@@ -654,7 +717,13 @@ describe("streamRun ask_user", () => {
     expect(actionRequests(interrupts[0])?.[0]).toMatchObject({ name: "ask_user", args: { question: "Morning or evening?" } });
     expect(paused.some((c) => c.mode === "tools" && (c.data as { event?: string }).event === "on_tool_error")).toBe(false);
 
-    const resumed = await collect(agent.streamRun(respond(interrupts[0]!.id, "Evening"), { threadId }));
+    const resumed = await collect(agent.streamRun({
+      command: { interruptId: interrupts[0]!.id, decisions: [{ decision: "respond", picked: ["Evening"] }] },
+    }, { threadId }));
+    const subagentMessages = resumed
+      .filter((c) => c.mode === "values" && c.namespace.length > 0)
+      .flatMap((c) => (c.data as { messages?: Array<{ content: unknown; tool_call_id?: string }> }).messages ?? []);
+    expect(subagentMessages.find((m) => m.tool_call_id === "ask-sub-1")?.content).toBe("Evening");
     expect(lookups).toBe(1);
     const messages = lastRootValues(resumed)?.messages as Array<{ content: unknown; tool_call_id?: string }>;
     expect(messages.find((m) => m.tool_call_id === "task-ask")?.content).toBe("Booked the evening flight.");

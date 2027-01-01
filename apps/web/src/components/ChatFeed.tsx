@@ -10,14 +10,17 @@ import { ExternalLink, FileText, MessageCircle } from "lucide-react";
 import {
   DISMISSED_ANSWER,
   copyTextAt,
+  isAnswered,
   isForkableTurn,
   isQuestionAction,
   questionText,
   rawIndexOf,
+  typeAnswer,
+  type QuestionAnswer,
   type UIMessageLike,
   type UIPartLike,
 } from "@/projection";
-import type { HitlDecision } from "@pizza-bot/core";
+import { questionChoices, type HitlDecision } from "@pizza-bot/core";
 import { errorMessage, type AgentInfo, type ApiClient } from "@/api-client";
 import {
   Conversation,
@@ -64,6 +67,7 @@ import {
 } from "@/components/chat/confirmation";
 import { PartErrorBoundary } from "@/components/PartErrorBoundary";
 import { Avatar } from "./Avatar.js";
+import { QuestionChoicePicker } from "./ChoicePicker.js";
 import { CopyMessageAction } from "./CopyMessageAction.js";
 import { ForwardAction } from "./ForwardAction.js";
 import {
@@ -94,8 +98,8 @@ export type DecisionHandler = (
   editedArgs?: unknown,
   editedName?: string,
   message?: string,
-  /** One per batched action; only questions read theirs. */
-  answers?: ReadonlyArray<string | undefined>,
+  /** One per action; only questions read theirs. */
+  answers?: ReadonlyArray<QuestionAnswer | undefined>,
 ) => Promise<void>;
 
 export interface ChatFeedProps {
@@ -528,8 +532,8 @@ export function InterruptConfirmation({
 
   const questionCount = isBatch ? batch!.filter(isQuestionAction).length : 0;
   const allQuestions = isBatch && questionCount === batch!.length;
-  const [answers, setAnswers] = useState<string[]>([]);
-  const setAnswer = (index: number, value: string) =>
+  const [answers, setAnswers] = useState<QuestionAnswer[]>([]);
+  const setAnswer = (index: number, value: QuestionAnswer) =>
     setAnswers((prev) => Object.assign([...prev], { [index]: value }));
 
   const decide = (
@@ -537,13 +541,13 @@ export function InterruptConfirmation({
     editedArgs?: unknown,
     editedName?: string,
     message?: string,
-    batchAnswers: ReadonlyArray<string | undefined> = answers,
+    sentAnswers: ReadonlyArray<QuestionAnswer | undefined> = answers,
   ) => {
     if (!onDecision || submitting) return;
     setSubmitting(true);
     setSubmitError(undefined);
     Promise.resolve()
-      .then(() => onDecision(part.toolCallId, decision, editedArgs, editedName, message, isBatch ? batchAnswers : undefined))
+      .then(() => onDecision(part.toolCallId, decision, editedArgs, editedName, message, sentAnswers))
       .catch((err: unknown) => {
         setSubmitting(false);
         setSubmitError(errorMessage(err) || "Could not send your decision.");
@@ -572,8 +576,15 @@ export function InterruptConfirmation({
     decide("respond", undefined, undefined, responseDraft.trim());
   };
 
+  const submitAnswers = (sent: QuestionAnswer[] = answers) => {
+    if (sent.some(isAnswered)) decide("respond", undefined, undefined, undefined, sent);
+  };
+
   if (!isBatch && allowed.length === 1 && allowed[0] === "respond") {
     const question = questionText(part.input);
+    const offered = questionChoices(part.input);
+    const typed = answers[0]?.text ?? "";
+    const inputLabel = offered ? L.agentQuestionOther : L.agentQuestionPlaceholder;
     return (
       <Confirmation
         approval={{ id: part.toolCallId }}
@@ -589,34 +600,44 @@ export function InterruptConfirmation({
           ) : (
             <ApprovalArguments value={part.input} />
           )}
+          {offered && (
+            <QuestionChoicePicker
+              question={question ?? L.agentQuestion}
+              offered={offered}
+              answer={answers[0]}
+              disabled={submitting}
+              onChange={(answer) => setAnswer(0, answer)}
+              onAnswer={(answer) => submitAnswers([answer])}
+            />
+          )}
           <div className="hitl-response-wrap">
             <textarea
               disabled={submitting}
-              className="hitl-response-editor"
-              rows={3}
-              aria-label={L.agentQuestionPlaceholder}
+              className={offered ? "hitl-response-editor hitl-other-editor" : "hitl-response-editor"}
+              rows={offered ? 1 : 3}
+              aria-label={inputLabel}
               data-answer-field=""
-              value={responseDraft}
-              onChange={(e) => setResponseDraft(e.target.value)}
+              value={typed}
+              onChange={(e) => setAnswer(0, typeAnswer(answers[0], offered, e.target.value))}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  submitRespond();
+                  submitAnswers();
                 }
               }}
-              placeholder={L.agentQuestionPlaceholder}
+              placeholder={inputLabel}
             />
           </div>
           {submitError && <p className="hitl-submit-error" role="alert">{submitError}</p>}
           <ConfirmationActions className="hitl-actions">
-            <ConfirmationAction disabled={submitting || !responseDraft.trim()} onClick={submitRespond}>
+            <ConfirmationAction disabled={submitting || !isAnswered(answers[0])} onClick={() => submitAnswers()}>
               {L.agentQuestionSend}
             </ConfirmationAction>
             <ConfirmationAction
               variant="outline"
               title="Tell the agent you are not answering"
               disabled={submitting}
-              onClick={() => decide("respond", undefined, undefined, DISMISSED_ANSWER)}
+              onClick={() => decide("respond", undefined, undefined, DISMISSED_ANSWER, [])}
             >
               {L.agentQuestionDismiss}
             </ConfirmationAction>
@@ -626,23 +647,36 @@ export function InterruptConfirmation({
     );
   }
 
-  const answerField = (index: number, question: string | undefined, args: unknown) => (
-    <>
-      {question !== undefined ? <p className="hitl-question">{question}</p> : <ApprovalArguments value={args} />}
-      <div className="hitl-response-wrap">
-        <textarea
-          disabled={submitting}
-          className="hitl-response-editor"
-          rows={2}
-          aria-label={question ?? L.agentQuestionPlaceholder}
-          data-answer-field=""
-          value={answers[index] ?? ""}
-          onChange={(e) => setAnswer(index, e.target.value)}
-          placeholder={L.agentQuestionPlaceholder}
-        />
-      </div>
-    </>
-  );
+  const answerField = (index: number, question: string | undefined, args: unknown) => {
+    const offered = questionChoices(args);
+    const inputLabel = offered ? L.agentQuestionOther : L.agentQuestionPlaceholder;
+    return (
+      <>
+        {question !== undefined ? <p className="hitl-question">{question}</p> : <ApprovalArguments value={args} />}
+        {offered && (
+          <QuestionChoicePicker
+            question={question ?? L.agentQuestion}
+            offered={offered}
+            answer={answers[index]}
+            disabled={submitting}
+            onChange={(answer) => setAnswer(index, answer)}
+          />
+        )}
+        <div className="hitl-response-wrap">
+          <textarea
+            disabled={submitting}
+            className={offered ? "hitl-response-editor hitl-other-editor" : "hitl-response-editor"}
+            rows={offered ? 1 : 2}
+            aria-label={offered && question ? `${question} (${inputLabel})` : (question ?? inputLabel)}
+            data-answer-field=""
+            value={answers[index]?.text ?? ""}
+            onChange={(e) => setAnswer(index, typeAnswer(answers[index], offered, e.target.value))}
+            placeholder={inputLabel}
+          />
+        </div>
+      </>
+    );
+  };
 
   if (allQuestions) {
     return (
@@ -659,7 +693,7 @@ export function InterruptConfirmation({
           {submitError && <p className="hitl-submit-error" role="alert">{submitError}</p>}
           <ConfirmationActions className="hitl-actions">
             <ConfirmationAction
-              disabled={submitting || !answers.some((answer) => answer?.trim())}
+              disabled={submitting || !answers.some(isAnswered)}
               onClick={() => decide("respond")}
             >
               {L.agentQuestionSend}

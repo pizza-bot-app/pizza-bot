@@ -840,6 +840,7 @@ button.sidebar-folder-row:hover,
   min-height: 88px; max-height: 220px; padding: 10px 12px;
   resize: vertical; font: inherit; line-height: 1.45;
 }
+.hitl-other-editor { min-height: 42px; }
 .hitl-actions {
   width: 100%; align-self: stretch; flex-wrap: wrap; padding-top: 2px;
 }
@@ -2434,11 +2435,16 @@ select:focus-visible,
   background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
 }
 .graph-request-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
-.graph-choices { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.graph-choice { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1.4; }
-.graph-choice:hover { background: var(--panel-2); }
-.graph-choice input { margin-top: 3px; flex-shrink: 0; }
-.graph-choices-empty { margin: 0; font-size: 13px; color: var(--dim); }
+.choice-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.choice-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1.4; }
+.choice-item:hover { background: var(--panel-2); }
+.choice-item input { margin-top: 3px; flex-shrink: 0; }
+.choice-buttons { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.choice-button {
+  height: auto; min-height: 32px; max-width: 100%; padding-block: 6px;
+  text-align: left; white-space: normal; overflow-wrap: anywhere;
+}
+.choice-empty { margin: 0; font-size: 13px; color: var(--dim); }
 .graph-request-hint { margin-right: auto; min-width: 0; font-size: 12px; color: var(--dim); }
 .graph-request-actions .btn-primary { flex-shrink: 0; white-space: nowrap; }
 .graph-request-hint kbd {

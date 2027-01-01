@@ -331,6 +331,7 @@ describe("TodoService ambient access", () => {
 
   it("phrases each kind of answer", () => {
     expect(answerNote({ decisions: [{ decision: "respond", message: " Teams of 4. " }] })).toBe("answered: Teams of 4.");
+    expect(answerNote({ decisions: [{ decision: "respond", picked: ["Mon", "Wed"], message: "Fri" }] })).toBe("answered: Mon; Wed; Other: Fri");
     expect(answerNote({ decisions: [{ decision: "reject", message: "Not that venue" }] })).toBe("declined: Not that venue");
     expect(answerNote({ decisions: [{ decision: "reject" }] })).toBe("declined it");
     expect(answerNote({ decisions: [{ decision: "edit" }, { decision: "approve" }] })).toBe("approved it with changes; approved it");

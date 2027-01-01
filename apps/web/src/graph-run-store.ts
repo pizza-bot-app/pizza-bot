@@ -15,6 +15,7 @@ import {
   taskFramesFromHistory,
   type GraphNodeRuns,
   type PendingInterrupt,
+  type QuestionAnswer,
   type RawMessage,
   type TaskFrame,
   type UIMessageLike,
@@ -109,7 +110,7 @@ export class GraphRunStore {
     threadId: string,
     interrupt: PendingInterrupt,
     decision: "approve" | "reject" | "respond",
-    answers?: ReadonlyArray<string | undefined>,
+    answers?: ReadonlyArray<QuestionAnswer | undefined>,
   ): Promise<void> {
     const e = this.entries.get(threadId);
     if (!e) return;

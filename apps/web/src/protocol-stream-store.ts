@@ -19,6 +19,7 @@ import {
   parseInterruptActions,
   interruptCard,
   type InterruptAction,
+  type QuestionAnswer,
   type UIPartLike,
   type ThreadSlice,
   type StreamStatus,
@@ -225,7 +226,7 @@ export class ProtocolStreamStore {
     editedArgs?: unknown,
     editedName?: string,
     message?: string,
-    answers?: ReadonlyArray<string | undefined>,
+    answers?: ReadonlyArray<QuestionAnswer | undefined>,
   ): Promise<void> {
     const command = buildBatchResumeCommand(
       pending.card.toolCallId,
@@ -946,7 +947,7 @@ export class ProtocolStreamStore {
     editedArgs?: unknown,
     editedName?: string,
     message?: string,
-    answers?: ReadonlyArray<string | undefined>,
+    answers?: ReadonlyArray<QuestionAnswer | undefined>,
   ): Promise<void> {
     const e = this.entries.get(threadId);
     if (!e) return;

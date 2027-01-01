@@ -13,6 +13,7 @@ import type {
   ThreadStateValues,
   ThreadTask,
 } from "@pizza-bot/core";
+import { resolvePickedAnswers } from "./ask-user.js";
 import { toLangGraphInput } from "./run-input.js";
 import { streamRunChunks, type StreamRunChunk } from "./stream-run.js";
 
@@ -191,6 +192,9 @@ export class LangGraphThreadGraph implements AgentHandle {
       if ("response" in input.command && isHumanRequest(target.value) && target.value.choices) {
         const problem = choiceResponseProblem(input.command.response, target.value);
         if (problem) throw new Error(`Invalid answer to human step ${target.value.nodeId}: ${problem}.`);
+      }
+      if ("decisions" in input.command) {
+        return toLangGraphInput({ command: resolvePickedAnswers(input.command, target.value) }, { keyDecisions: true });
       }
     }
     const continuing =

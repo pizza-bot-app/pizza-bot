@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { HitlDecision, AttachmentMeta } from "@pizza-bot/core";
-import type { UIMessageLike } from "@/projection";
+import type { QuestionAnswer, UIMessageLike } from "@/projection";
 import {
   protocolStreamStore as streamStore,
   type ProtocolThreadMeta,
@@ -20,6 +20,7 @@ export interface ThreadBinding extends ProtocolThreadSlice {
     editedArgs?: unknown,
     editedName?: string,
     message?: string,
+    answers?: ReadonlyArray<QuestionAnswer | undefined>,
   ) => Promise<void>;
 }
 
@@ -66,7 +67,7 @@ export function useThreadSlice(
       editedArgs?: unknown,
       editedName?: string,
       message?: string,
-      answers?: ReadonlyArray<string | undefined>,
+      answers?: ReadonlyArray<QuestionAnswer | undefined>,
     ) => streamStore.decide(threadId, interruptId, decision, editedArgs, editedName, message, answers),
     [threadId],
   );

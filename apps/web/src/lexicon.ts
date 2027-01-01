@@ -151,6 +151,7 @@ export const L = {
   todoUnsnooze: "Unsnooze",
   agentQuestion: "Question",
   agentQuestionPlaceholder: "Your answer",
+  agentQuestionOther: "Other answer",
   agentQuestionSend: "Send answer",
   agentQuestionDismiss: "Dismiss",
 

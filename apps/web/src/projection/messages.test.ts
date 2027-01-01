@@ -7,6 +7,9 @@ import {
   buildBatchResumeCommand,
   isQuestionAction,
   parseInterruptActions,
+  isAnswered,
+  toggleChoice,
+  typeAnswer,
   overlayInterrupt,
   sealOpenToolCalls,
   sealPendingApprovals,
@@ -128,7 +131,7 @@ describe("buildBatchResumeCommand", () => {
   const gatedCall = { allowedDecisions: ["approve", "reject"] as HitlDecision[] };
 
   it("answers each question in a batch with its own reply", () => {
-    expect(buildBatchResumeCommand("q", "respond", [question, question], undefined, undefined, undefined, ["Lisbon", "Two"])).toEqual({
+    expect(buildBatchResumeCommand("q", "respond", [question, question], undefined, undefined, undefined, [{ text: "Lisbon" }, { text: "Two" }])).toEqual({
       interruptId: "q",
       decisions: [
         { decision: "respond", message: "Lisbon" },
@@ -138,18 +141,49 @@ describe("buildBatchResumeCommand", () => {
   });
 
   it("answers the questions of a mixed batch and applies the decision to the rest", () => {
-    const { decisions } = buildBatchResumeCommand("m", "approve", [question, gatedCall], undefined, undefined, undefined, ["Friday"]);
+    const { decisions } = buildBatchResumeCommand("m", "approve", [question, gatedCall], undefined, undefined, undefined, [{ text: "Friday" }]);
     expect(decisions).toEqual([{ decision: "respond", message: "Friday" }, { decision: "approve" }]);
   });
 
+  it("sends picked choices by label, with any typed answer beside them", () => {
+    const answers = [{ picked: ["Mon", "Wed"], text: " Fri morning " }, { picked: ["Aisle"] }];
+    expect(buildBatchResumeCommand("c", "respond", [question, question], undefined, undefined, undefined, answers).decisions).toEqual([
+      { decision: "respond", picked: ["Mon", "Wed"], message: "Fri morning" },
+      { decision: "respond", picked: ["Aisle"] },
+    ]);
+  });
+
   it("sends a blank or dismissed question as dismissed, never as an approval", () => {
-    expect(buildBatchResumeCommand("r", "reject", [question, gatedCall], undefined, undefined, "no", [" "]).decisions).toEqual([
+    expect(buildBatchResumeCommand("r", "reject", [question, gatedCall], undefined, undefined, "no", [{ text: " " }]).decisions).toEqual([
       { decision: "respond", message: DISMISSED_ANSWER },
       { decision: "reject", message: "no" },
     ]);
     expect(buildBatchResumeCommand("d", "respond", [question, question], undefined, undefined, DISMISSED_ANSWER, []).decisions).toEqual([
       { decision: "respond", message: DISMISSED_ANSWER },
       { decision: "respond", message: DISMISSED_ANSWER },
+    ]);
+  });
+});
+
+describe("question answers", () => {
+  const days = { choices: ["Mon", "Tue", "Wed"], multiple: true };
+  const seat = { choices: ["Aisle", "Window"], multiple: false };
+
+  it("toggles multiple choices in the offered order and keeps the typed answer", () => {
+    const both = toggleChoice(toggleChoice({ text: "Fri" }, days, "Wed"), days, "Mon");
+    expect(both).toEqual({ text: "Fri", picked: ["Mon", "Wed"] });
+    expect(toggleChoice(both, days, "Mon").picked).toEqual(["Wed"]);
+    expect(typeAnswer(both, days, "Sat")).toEqual({ text: "Sat", picked: ["Mon", "Wed"] });
+  });
+
+  it("lets a single choice and a typed answer replace each other", () => {
+    expect(toggleChoice({ text: "Any" }, seat, "Aisle")).toEqual({ picked: ["Aisle"] });
+    expect(typeAnswer({ picked: ["Aisle"] }, seat, "Any")).toEqual({ text: "Any" });
+  });
+
+  it("counts only a pick or real words as an answer", () => {
+    expect([undefined, {}, { picked: [] }, { text: " " }, { picked: ["A"] }, { text: "x" }].map(isAnswered)).toEqual([
+      false, false, false, false, true, true,
     ]);
   });
 });
