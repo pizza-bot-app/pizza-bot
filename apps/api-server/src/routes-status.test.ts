@@ -46,6 +46,14 @@ describe("setup status", () => {
     expect(await inference("openai:pinned")).toMatchObject({ setupRequired: false, modelChosen: true });
   });
 
+  it("remembers after a restart that a model was available", async () => {
+    host = await AgentHost.create({ dataRoot, pluginsDir });
+    await host.whenReady();
+    host.providerConfigs.setAutomaticModel("ollama:small");
+    await host.close();
+    expect(await inference()).toMatchObject({ setupRequired: true, modelChosen: false, modelSeen: true });
+  });
+
   it("rejects a model test that names no model", async () => {
     host = await AgentHost.create({ dataRoot, pluginsDir });
     const response = await buildApp(host).request("/models/test", {

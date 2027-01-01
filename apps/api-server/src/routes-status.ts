@@ -79,6 +79,7 @@ export function statusRoutes(host: AgentHost): Hono {
         available: chatAvailable,
         setupRequired: catalog.models.length === 0 && !host.modelPinned,
         modelChosen: host.modelPinned || host.providerConfigs.getDefaultModel() !== undefined,
+        modelSeen: host.providerConfigs.getAutomaticModel() !== undefined,
         connected: connectedProviders,
         total: providers.length,
         providers,

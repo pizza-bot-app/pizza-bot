@@ -38,11 +38,19 @@ describe("testModelConnection", () => {
     expect(JSON.stringify(result)).not.toContain("abc123secret");
   });
 
+  it("redacts a configured key that the provider echoes back", async () => {
+    const result = await testModelConnection(
+      model(() => Promise.reject(failure("Invalid API key: synthetic-key-value"))),
+      { secrets: ["synthetic-key-value"] },
+    );
+    expect(result).toMatchObject({ message: "Invalid API key: <redacted>" });
+  });
+
   it("gives up on a model that never answers", async () => {
     const hang = model(
       (_input, { signal }) =>
         new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
     );
-    expect(await testModelConnection(hang, undefined, 20)).toMatchObject({ ok: false, code: "TIMEOUT" });
+    expect(await testModelConnection(hang, { timeoutMs: 20 })).toMatchObject({ ok: false, code: "TIMEOUT" });
   });
 });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { errorMessage } from "@/api-client";
 import type { ModelsInfo, ModelTestResult, ProviderView } from "@/api-client";
@@ -68,7 +68,11 @@ export function FirstRunSetup({
                 models={[]}
                 onSave={async (id, config) => {
                   await onSave(id, config);
-                  setStep({ name: "model", providerId: id });
+                  setStep((current) =>
+                    current.name === "connect" && current.providerId === id
+                      ? { name: "model", providerId: id }
+                      : current,
+                  );
                 }}
                 onRemove={() => Promise.resolve()}
                 onLoadFieldOptions={onLoadFieldOptions}
@@ -180,6 +184,13 @@ function ModelStep({
   const [testing, setTesting] = useState(false);
   const [failure, setFailure] = useState<{ message: string; hint?: string }>();
   const selected = picked ?? recommendedModel(models, allModels);
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
 
   const test = async () => {
     if (!selected) return;
@@ -187,6 +198,8 @@ function ModelStep({
     setFailure(undefined);
     try {
       const result = await onTestModel(selected);
+      // Going back or skipping during the test declines this model.
+      if (left.current) return;
       if (!result.ok) {
         const hint = testFailureHint(result.code, provider.label);
         setFailure({ message: result.message, ...(hint ? { hint } : {}) });

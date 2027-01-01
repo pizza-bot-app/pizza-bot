@@ -55,15 +55,18 @@ export function shouldOpenSetup({
 }
 
 /**
- * The composer's "no model" notice. Sending is blocked only when nothing was ever
- * configured: an empty catalog can also mean a configured provider is briefly unreachable.
+ * The composer's "no model" notice. Sending is blocked only when no model was ever
+ * available: an empty catalog can also mean a provider, which may need no saved settings,
+ * is briefly unreachable.
  */
 export function composerSetup(
   inference: StatusInfo["inference"] | undefined,
   providers: readonly ProviderView[],
 ): { blocked: boolean } | undefined {
   if (!inference?.setupRequired) return undefined;
-  return { blocked: providers.length > 0 && nothingChosen(inference, providers) };
+  return {
+    blocked: providers.length > 0 && !inference.modelSeen && nothingChosen(inference, providers),
+  };
 }
 
 function nothingChosen(

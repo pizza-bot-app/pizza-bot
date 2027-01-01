@@ -1,5 +1,5 @@
 import { classifyError, type ErrorCode } from "@pizza-bot/core";
-import { redactDiagnosticText } from "@pizza-bot/logging";
+import { createRedactor, secretsFromEnv } from "@pizza-bot/logging";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 
 export type ModelTestResult = { ok: true } | { ok: false; code: ErrorCode; message: string };
@@ -10,8 +10,11 @@ const MAX_MESSAGE_LENGTH = 400;
 
 export async function testModelConnection(
   build: () => Promise<BaseChatModel>,
-  signal?: AbortSignal,
-  timeoutMs = TEST_TIMEOUT_MS,
+  {
+    signal,
+    secrets = [],
+    timeoutMs = TEST_TIMEOUT_MS,
+  }: { signal?: AbortSignal; secrets?: readonly string[]; timeoutMs?: number } = {},
 ): Promise<ModelTestResult> {
   const deadline = AbortSignal.timeout(timeoutMs);
   try {
@@ -24,18 +27,21 @@ export async function testModelConnection(
     if (deadline.aborted) {
       return { ok: false, code: "TIMEOUT", message: "The model did not answer in time." };
     }
+    // Built per test: the process-wide redactor misses keys added since startup.
+    const redactor = createRedactor([...secrets, ...secretsFromEnv(process.env)]);
     const message = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
       code: codeFromStatus(error) ?? classifyError(error),
-      message: redactDiagnosticText(withoutLangChainLink(message)).slice(0, MAX_MESSAGE_LENGTH),
+      message: redactor.text(withoutLangChainLink(message)).slice(0, MAX_MESSAGE_LENGTH),
     };
   }
 }
 
 /** LangChain appends a link for developers, which does not help someone entering a key. */
 function withoutLangChainLink(message: string): string {
-  return message.replace(/\s*Troubleshooting URL: \S+\s*$/, "");
+  const link = message.lastIndexOf("Troubleshooting URL: ");
+  return link === -1 ? message : message.slice(0, link).trimEnd();
 }
 
 /** Providers word rejections differently, but their SDK errors carry the HTTP status. */

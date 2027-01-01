@@ -53,6 +53,11 @@ describe("composerSetup", () => {
     expect(composerSetup(inference(true, false), [provider("openai", true)])).toEqual({ blocked: false });
   });
 
+  it("only warns when a provider without saved settings worked before", () => {
+    const outage = { ...inference(true, false), modelSeen: true };
+    expect(composerSetup(outage, [provider("ollama")])).toEqual({ blocked: false });
+  });
+
   it("is absent when a model is available", () => {
     expect(composerSetup(inference(false, false), [provider("openai")])).toBeUndefined();
   });

@@ -978,6 +978,8 @@ export interface StatusInfo {
     setupRequired?: boolean;
     /** The default model was chosen rather than picked automatically. */
     modelChosen?: boolean;
+    /** A model has worked as the automatic default before, even if none is listed now. */
+    modelSeen?: boolean;
     connected: number;
     total: number;
     providers: Array<{

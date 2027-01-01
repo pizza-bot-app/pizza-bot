@@ -1343,7 +1343,11 @@ export class AgentHost {
   async testModel(modelId: string, signal?: AbortSignal): Promise<ModelTestResult> {
     await this.warmup;
     const graphs = this.graphs!;
-    return testModelConnection(() => graphs.buildModel(modelId), signal);
+    const saved = this.providerConfigs.getConfig(modelId.slice(0, modelId.indexOf(":")));
+    const secrets = Object.values(saved?.values ?? {})
+      .filter((value) => value.includes("${"))
+      .map((value) => expandMcpEnvVars(value));
+    return testModelConnection(() => graphs.buildModel(modelId), { ...(signal ? { signal } : {}), secrets });
   }
 
   async listDecisionModels(): Promise<ModelDescriptor[]> {

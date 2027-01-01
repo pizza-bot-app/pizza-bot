@@ -49,7 +49,7 @@ function fakeHost(
     }),
     listDecisionModels: async () => [],
     mcpHealthSnapshot: () => ({}),
-    providerConfigs: { getDefaultModel: () => undefined, getConfig: () => undefined },
+    providerConfigs: { getDefaultModel: () => undefined, getAutomaticModel: () => undefined, getConfig: () => undefined },
     contextWindow: async () => undefined,
     agent: {
       async getState(threadId: string) {
