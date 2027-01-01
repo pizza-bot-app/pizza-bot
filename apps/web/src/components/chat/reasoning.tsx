@@ -49,6 +49,8 @@ export type ReasoningProps = Omit<
   "open" | "onOpenChange"
 > & {
   isStreaming?: boolean;
+  /** `false` when thinking was under way before this mounted, so its start is unknown. */
+  timed?: boolean;
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -62,6 +64,7 @@ export const Reasoning = memo(
   ({
     className,
     isStreaming = false,
+    timed = true,
     open,
     defaultOpen,
     onOpenChange,
@@ -90,14 +93,14 @@ export const Reasoning = memo(
     useEffect(() => {
       if (isStreaming) {
         hasEverStreamedRef.current = true;
-        if (startTimeRef.current === null) {
+        if (timed && startTimeRef.current === null) {
           startTimeRef.current = Date.now();
         }
       } else if (startTimeRef.current !== null) {
         setDuration(Math.ceil((Date.now() - startTimeRef.current) / MS_IN_S));
         startTimeRef.current = null;
       }
-    }, [isStreaming, setDuration]);
+    }, [isStreaming, timed, setDuration]);
 
     useEffect(() => {
       if (isStreaming && !isOpen && !isExplicitlyClosed && !userToggled) {

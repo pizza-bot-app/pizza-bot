@@ -81,7 +81,7 @@ export function ChatPane({
   onSearchTargetHandled,
   workThread,
 }: ChatPaneProps) {
-  const { messages: liveMessages, status, errorText, errorCode, blankTurn, retryingCutOff, queued, send, steerNow, cancelQueued, retry, stop, decide } =
+  const { messages: liveMessages, status, runId, errorText, errorCode, blankTurn, retryingCutOff, queued, send, steerNow, cancelQueued, retry, stop, decide } =
     useThreadSlice(threadId, hydrateOnMount);
   const closed = workThread !== undefined && !workThread.owned;
   const messages = useMemo(
@@ -159,6 +159,7 @@ export function ChatPane({
           onSurfacePointerDown={focusChatSurface}
           foldCheckInPrompts={workThread !== undefined}
           streaming={status === "streaming"}
+          joinedRun={runId === undefined}
         />
       )}
       {status === "error" && errorText && (
