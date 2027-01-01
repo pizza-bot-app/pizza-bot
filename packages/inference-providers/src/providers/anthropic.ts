@@ -102,6 +102,8 @@ export class AnthropicLangChainModelProvider implements ModelProvider {
   private readonly fetchFn: typeof fetch;
   private readonly modelsDev: ModelsDevCatalogLoader;
   private readonly descriptors = new Map<string, ModelDescriptor>();
+  /** All a save without a key falls back to; reusing the last saved key could send it to a new address. */
+  private readonly defaultApiKey: string | undefined;
   private apiKey: string | undefined;
   private baseUrl: string | undefined;
   private authMode: AnthropicAuthMode;
@@ -113,6 +115,7 @@ export class AnthropicLangChainModelProvider implements ModelProvider {
     this.baseUrl = normalizeBaseUrl(opts.baseUrl);
     this.fetchFn = opts.fetch ?? fetch;
     this.modelsDev = resolveModelsDevCatalog(opts.modelsDev, opts.modelsDevFetch);
+    this.defaultApiKey = opts.apiKey;
     this.apiKey = opts.apiKey;
     this.authMode = opts.authMode ?? "api-key";
     this.catalogProvider = opts.catalogProvider;
@@ -122,8 +125,7 @@ export class AnthropicLangChainModelProvider implements ModelProvider {
   }
 
   configure(cfg: ResolvedProviderConfig): void {
-    const key = cfg.values.apiKey?.trim();
-    if (key) this.apiKey = key;
+    this.apiKey = cfg.values.apiKey?.trim() || this.defaultApiKey;
     this.baseUrl = normalizeBaseUrl(cfg.values.baseUrl);
     this.authMode = cfg.values.authMode === "bearer" ? "bearer" : "api-key";
     this.catalogProvider = cfg.values.catalogProvider?.trim() || undefined;

@@ -376,6 +376,36 @@ describe("provider routes", () => {
       }
     });
 
+    it.each([
+      ["openai", ""],
+      ["openai", "${UNSET_KEY}"],
+      ["anthropic", "${UNSET_KEY}"],
+      ["requesty", "${UNSET_KEY}"],
+    ])("is not reused by %s when saved with the key %j and a new address", async (id, apiKey) => {
+      vi.stubEnv("UNSET_KEY", undefined);
+      vi.stubEnv(`PIZZA_SECRET_${id.toUpperCase()}_APIKEY`, undefined);
+      const sent: string[] = [];
+      vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+        sent.push(`${String(url)} ${JSON.stringify([...new Headers(init?.headers)])}`);
+        return Response.json({ data: [] });
+      });
+      try {
+        // Providers keep the fetch they were created with.
+        await host.close();
+        host = await AgentHost.create({ dataRoot, pluginsDir });
+        app = buildApp(host);
+        const first = { method: "api-key", values: { apiKey: KEY, baseUrl: "https://one.example/v1" } };
+        expect((await put(id, first, LOCAL)).status).toBe(200);
+        await app.request("/models?refresh=true");
+        expect(sent.some((request) => request.includes("one.example") && request.includes(KEY))).toBe(true);
+        await put(id, { method: "api-key", values: { apiKey, baseUrl: "https://two.example/v1" } }, LOCAL);
+        await app.request("/models?refresh=true");
+        expect(sent.filter((request) => request.includes("two.example") && request.includes(KEY))).toEqual([]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("cannot be sent elsewhere by naming it", async () => {
       await paste({ apiKey: KEY });
       const attempts = [

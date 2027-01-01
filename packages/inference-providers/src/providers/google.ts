@@ -179,6 +179,8 @@ export class GoogleLangChainModelProvider implements ModelProvider {
   private readonly modelsDev: ModelsDevCatalogLoader;
   private readonly models: ModelDescriptor[] | undefined;
   private readonly descriptors = new Map<string, ModelDescriptor>();
+  /** All a save without a key falls back to; reusing the last saved key could send it to a new address. */
+  private readonly defaultApiKey: string | undefined;
   private apiKey: string | undefined;
   private maxOutputTokens: number;
   private platform: GooglePlatformSetting;
@@ -228,6 +230,7 @@ export class GoogleLangChainModelProvider implements ModelProvider {
     this.fetchFn = opts.fetch ?? fetch;
     this.modelsDev = resolveModelsDevCatalog(opts.modelsDev, opts.modelsDevFetch);
     this.models = opts.models;
+    this.defaultApiKey = opts.apiKey;
     this.apiKey = opts.apiKey;
     this.maxOutputTokens =
       positiveInteger(opts.maxOutputTokens) ?? DEFAULT_MAX_OUTPUT_TOKENS;
@@ -240,8 +243,7 @@ export class GoogleLangChainModelProvider implements ModelProvider {
   }
 
   configure(cfg: ResolvedProviderConfig): void {
-    const key = cfg.values.apiKey?.trim();
-    if (key) this.apiKey = key;
+    this.apiKey = cfg.values.apiKey?.trim() || this.defaultApiKey;
     this.maxOutputTokens =
       positiveInteger(cfg.values.maxOutputTokens) ?? DEFAULT_MAX_OUTPUT_TOKENS;
     this.platform = validPlatform(cfg.values.platform) ?? "auto";
