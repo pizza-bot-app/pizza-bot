@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
 import {
   ContributionRegistry,
   FsPluginLoader,
@@ -18,11 +17,6 @@ import { storedZip } from "./test-utils/stored-zip.js";
 import { MAX_SKILL_UPLOAD_BYTES } from "./skill-import.js";
 import { multipartRequestLimit } from "./request-limits.js";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const PLUGIN_FIXTURE = resolve(
-  __dirname,
-  "../../../plugins/google-workspace",
-);
 const roots: string[] = [];
 
 afterEach(async () => {
@@ -49,14 +43,32 @@ async function fixture(
 
 async function realPluginFixture() {
   const skillsDir = await mkdtemp(join(tmpdir(), "pizza-skill-routes-"));
-  roots.push(skillsDir);
+  const pluginDir = await mkdtemp(join(tmpdir(), "pizza-skill-plugin-"));
+  roots.push(skillsDir, pluginDir);
+
+  await mkdir(join(pluginDir, ".claude-plugin"), { recursive: true });
+  await mkdir(join(pluginDir, "skills", "calendar"), { recursive: true });
+  await writeFile(
+    join(pluginDir, ".claude-plugin", "plugin.json"),
+    JSON.stringify({
+      apiVersion: "pizza-bot/v1",
+      name: "calendar-plugin",
+      version: "1.0.0",
+      capabilities: { required: ["skills/v1"] },
+      skills: "./skills/",
+    }),
+  );
+  await writeFile(
+    join(pluginDir, "skills", "calendar", "SKILL.md"),
+    "---\nname: calendar\ndescription: Look up the user's calendar schedule.\n---\n\n# Calendar\n",
+  );
 
   const loader = new FsPluginLoader();
   const registry = new ContributionRegistry();
   const manifest = await loader.readManifest(
-    join(PLUGIN_FIXTURE, ".claude-plugin", "plugin.json"),
+    join(pluginDir, ".claude-plugin", "plugin.json"),
   );
-  await loader.load(manifest, PLUGIN_FIXTURE, registry);
+  await loader.load(manifest, pluginDir, registry);
   const pluginSkills = await loadSkillCatalog(registry);
   let catalog = pluginSkills;
 
