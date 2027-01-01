@@ -131,7 +131,7 @@ export function providerRoutes(host: AgentHost, keyStorage: KeyStorage = "server
       if (typeof value !== "string") continue;
       if (!secrets.has(key)) {
         // Every field expands references, so an address could otherwise carry a saved key away.
-        if (value.includes("${PIZZA_SECRET_")) {
+        if (/\$\{PIZZA_SECRET_/i.test(value)) {
           return c.json({ error: `"${key}" cannot refer to a saved key.` }, 400);
         }
         values[key] = value;

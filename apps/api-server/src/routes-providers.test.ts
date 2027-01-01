@@ -381,6 +381,8 @@ describe("provider routes", () => {
       const attempts = [
         { apiKey: `\${${NAME}}`, baseUrl: "https://two.example" },
         { apiKey: "other-key", baseUrl: `https://two.example/\${${NAME}}` },
+        { apiKey: `\${${NAME.toLowerCase()}}`, baseUrl: "https://two.example" },
+        { apiKey: "other-key", baseUrl: `https://two.example/\${${NAME.toLowerCase()}}` },
       ];
       for (const values of attempts) expect((await paste(values)).status).toBe(400);
     });

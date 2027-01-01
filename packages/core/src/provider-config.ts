@@ -17,7 +17,8 @@ export function envReferenceName(value: string): string | undefined {
 
 /** Names generated for keys a user typed, as opposed to variables they exported. */
 export function isStoredKeyName(name: string): boolean {
-  return /^PIZZA_SECRET_[A-Za-z0-9_]+$/.test(name);
+  // Windows ignores case when it reads an environment variable.
+  return /^PIZZA_SECRET_[A-Za-z0-9_]+$/i.test(name);
 }
 
 export function storedKeyName(providerId: string, fieldKey: string): string {
