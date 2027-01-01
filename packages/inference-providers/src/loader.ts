@@ -22,6 +22,7 @@ import { HaryAiLangChainModelProvider } from "./providers/haryai.js";
 import { Bf16LangChainModelProvider } from "./providers/bf16.js";
 import { NodecodeLangChainModelProvider } from "./providers/nodecode.js";
 import { AiApiNetworkLangChainModelProvider } from "./providers/wagent-aiapi-network.js";
+import { VoightLangChainModelProvider } from "./providers/voight.js";
 import { LiteLLMLangChainModelProvider } from "./providers/litellm.js";
 import { OllamaLangChainModelProvider } from "./providers/ollama.js";
 import { LlamaAppLangChainModelProvider, LlamaCppLangChainModelProvider } from "./providers/llamacpp.js";
@@ -50,6 +51,7 @@ const FACTORIES: readonly ProviderFactory[] = [
   () => new Bf16LangChainModelProvider(),
   () => new NodecodeLangChainModelProvider(),
   () => new AiApiNetworkLangChainModelProvider(),
+  () => new VoightLangChainModelProvider(),
   () => new LiteLLMLangChainModelProvider(),
   () => new OllamaLangChainModelProvider(),
   () => new LlamaCppLangChainModelProvider(),
