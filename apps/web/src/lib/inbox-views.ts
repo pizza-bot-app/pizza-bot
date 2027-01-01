@@ -31,6 +31,42 @@ export function todoRow(item: InboxTodoItem): ThreadInfo {
 
 export type InboxFilter = "all" | "waiting" | "unfiled" | `folder:${string}`;
 
+/** Auto-expand once custom folders exist or a folder-scoped filter is active; stay compact otherwise until toggled. */
+export function resolveFoldersExpanded(
+  userExpanded: boolean | null,
+  folderCount: number,
+  filter: InboxFilter = "waiting",
+): boolean {
+  return userExpanded ?? (folderCount > 0 || filter === "unfiled" || filter.startsWith("folder:"));
+}
+
+/** Collapsing folders clears only folder-scoped filters; Waiting and All stay put. */
+export function filterAfterCollapsingFolders(filter: InboxFilter): InboxFilter {
+  return filter === "unfiled" || filter.startsWith("folder:") ? "all" : filter;
+}
+
+export function emptyInboxMessage(
+  filter: InboxFilter,
+  folderName?: string,
+): { title: string; sub: string } {
+  if (filter === "unfiled") {
+    return {
+      title: "No unfiled conversations",
+      sub: "Start a new conversation here or move one out of a folder.",
+    };
+  }
+  if (filter.startsWith("folder:")) {
+    return {
+      title: folderName ? `No conversations in ${folderName}` : "No conversations in this folder",
+      sub: "Start a new conversation here or move one into this folder.",
+    };
+  }
+  return {
+    title: "No conversations yet",
+    sub: "Create a new conversation to get started",
+  };
+}
+
 type FilterableThread = Pick<
   ThreadInfo,
   | "threadId"

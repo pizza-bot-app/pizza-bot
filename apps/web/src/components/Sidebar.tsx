@@ -16,7 +16,6 @@ import {
   MoreHorizontal,
   Pencil,
   Check,
-  SlidersHorizontal,
   ArrowRight,
   ListTodo,
   MessageSquare,
@@ -55,6 +54,8 @@ import { FolderNameDialog } from "./FolderNameDialog.js";
 import { activeSnooze } from "../lib/todo-ownership.js";
 import { SnoozeMenu } from "./SnoozeMenu.js";
 import {
+  emptyInboxMessage,
+  filterAfterCollapsingFolders,
   formatSnoozeTime,
   inboxThreads,
   isListed,
@@ -62,6 +63,7 @@ import {
   isWaiting,
   mergeThreadRows,
   nextWaitingThread,
+  resolveFoldersExpanded,
   todoIdOfRow,
   todoRow,
   waitingReason,
@@ -104,6 +106,7 @@ export interface SidebarProps {
   revealToken?: number;
   listRef?: React.RefObject<HTMLDivElement | null>;
   onFocusComposer?: () => void;
+  initialFilter?: InboxFilter;
 }
 
 type Filter = InboxFilter;
@@ -132,6 +135,7 @@ export function Sidebar({
   revealToken = 0,
   listRef,
   onFocusComposer,
+  initialFilter = "waiting",
 }: SidebarProps) {
   const notify = useAppToast();
   const localKnown = useKnownThreadIds();
@@ -142,8 +146,8 @@ export function Sidebar({
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
-  const [filter, setFilter] = useState<Filter>("waiting");
-  const [foldersVisible, setFoldersVisible] = useState(true);
+  const [filter, setFilter] = useState<Filter>(initialFilter);
+  const [foldersExpanded, setFoldersExpanded] = useState<boolean | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () => new Set<string>(["Last Week", "This Month", "Older"]),
   );
@@ -278,7 +282,10 @@ export function Sidebar({
             : await client.renameFolder(editor.folder.folderId, name);
         setFolderEditor(null);
         await refresh();
-        if (editor.mode === "create") setFilter(`folder:${folder.folderId}`);
+        if (editor.mode === "create") {
+          setFoldersExpanded(true);
+          setFilter(`folder:${folder.folderId}`);
+        }
       } catch (error) {
         setFolderError(error instanceof Error ? error.message : "Folder update failed");
       } finally {
@@ -296,7 +303,10 @@ export function Sidebar({
     try {
       await client.deleteFolder(folder.folderId);
       setConfirmFolderDelete(null);
-      if (filter === `folder:${folder.folderId}`) setFilter("unfiled");
+      if (filter === `folder:${folder.folderId}`) {
+        setFoldersExpanded(true);
+        setFilter("unfiled");
+      }
       await refresh();
     } catch (error) {
       setFolderError(error instanceof Error ? error.message : "Folder deletion failed");
@@ -431,10 +441,20 @@ export function Sidebar({
     () => listedRows.filter(isUnfiled).length,
     [listedRows],
   );
+  const foldersOpen = resolveFoldersExpanded(foldersExpanded, folders.length, filter);
   const toggleFolders = useCallback(() => {
-    if (foldersVisible) setFilter("all");
-    setFoldersVisible((visible) => !visible);
-  }, [foldersVisible]);
+    if (foldersOpen) {
+      setFilter((current) => filterAfterCollapsingFolders(current));
+    }
+    setFoldersExpanded(!foldersOpen);
+  }, [foldersOpen]);
+  const activeFolder = useMemo(
+    () =>
+      filter.startsWith("folder:")
+        ? folders.find((f) => f.folderId === filter.slice("folder:".length))
+        : undefined,
+    [filter, folders],
+  );
 
   const groups = useMemo(() => {
     const pinned = visibleRows.filter((t) => t.pinned);
@@ -647,97 +667,108 @@ export function Sidebar({
             All
           </button>
         </div>
-        <button
-          type="button"
-          className={`sidebar-filter-more${foldersVisible ? " active" : ""}`}
-          title={foldersVisible ? "Hide folder filters" : "Show folder filters"}
-          aria-label={foldersVisible ? "Hide folder filters" : "Show folder filters"}
-          aria-pressed={foldersVisible}
-          onClick={toggleFolders}
-        >
-          <SlidersHorizontal size={15} />
-        </button>
       </div>
 
-      {foldersVisible && (
-        <div className="sidebar-folders">
-          <div className="sidebar-folders-head">
+      <div className={`sidebar-folders${foldersOpen ? "" : " collapsed"}`}>
+        <div className="sidebar-folders-head">
+          <button
+            type="button"
+            className="sidebar-folders-toggle"
+            aria-expanded={foldersOpen}
+            aria-controls="sidebar-folder-list"
+            onClick={toggleFolders}
+          >
+            <ChevronDown
+              size={12}
+              className={`sidebar-folders-chevron${foldersOpen ? "" : " collapsed"}`}
+              aria-hidden="true"
+            />
             <span>Folders</span>
-            <button
-              type="button"
-              className="sidebar-folder-add"
-              aria-label="Create folder"
-              title="Create folder"
-              onClick={() => {
-                setFolderError(null);
-                setFolderEditor({ mode: "create" });
-              }}
-            >
-              <FolderPlus size={15} />
-            </button>
-          </div>
-          <div className="sidebar-folder-list">
+            {folders.length > 0 && (
+              <span className="sidebar-folders-count">({folders.length})</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="sidebar-folder-add"
+            aria-label="Create folder"
+            title="Create folder"
+            onClick={() => {
+              setFolderError(null);
+              setFolderEditor({ mode: "create" });
+            }}
+          >
+            <FolderPlus size={15} />
+          </button>
+        </div>
+        {foldersOpen && (
+          <div className="sidebar-folder-list" id="sidebar-folder-list">
             <button
               type="button"
               className={`sidebar-folder-row${filter === "unfiled" ? " active" : ""}`}
+              aria-current={filter === "unfiled" ? "true" : undefined}
               onClick={() => setFilter("unfiled")}
             >
-              <FolderOpen size={15} />
+              <FolderOpen size={15} aria-hidden="true" />
               <span className="sidebar-folder-name">Unfiled</span>
               <span className="sidebar-folder-count">{unfiledCount}</span>
             </button>
-            {folders.map((folder) => (
-              <div
-                className={`sidebar-folder-row${filter === `folder:${folder.folderId}` ? " active" : ""}`}
-                key={folder.folderId}
-              >
-                <button
-                  type="button"
-                  className="sidebar-folder-select"
-                  onClick={() => setFilter(`folder:${folder.folderId}`)}
+            {folders.map((folder) => {
+              const isActive = filter === `folder:${folder.folderId}`;
+              return (
+                <div
+                  className={`sidebar-folder-row${isActive ? " active" : ""}`}
+                  key={folder.folderId}
                 >
-                  <Folder size={15} />
-                  <span className="sidebar-folder-name">{folder.name}</span>
-                </button>
-                <span className="sidebar-folder-count">
-                  {folderCounts.get(folder.folderId) ?? 0}
-                </span>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      className="sidebar-folder-actions"
-                      aria-label={`Manage ${folder.name}`}
-                      title="Folder actions"
-                    >
-                      <MoreHorizontal size={15} />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="thread-folder-menu">
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setFolderError(null);
-                        setFolderEditor({ mode: "rename", folder });
-                      }}
-                    >
-                      <Pencil /> Rename
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onSelect={() => {
-                        setFolderError(null);
-                        setConfirmFolderDelete(folder);
-                      }}
-                    >
-                      <Trash2 /> Delete
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            ))}
+                  <button
+                    type="button"
+                    className="sidebar-folder-select"
+                    aria-current={isActive ? "true" : undefined}
+                    onClick={() => setFilter(`folder:${folder.folderId}`)}
+                  >
+                    <Folder size={15} aria-hidden="true" />
+                    <span className="sidebar-folder-name">{folder.name}</span>
+                  </button>
+                  <span className="sidebar-folder-count">
+                    {folderCounts.get(folder.folderId) ?? 0}
+                  </span>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        className="sidebar-folder-actions"
+                        aria-label={`Manage ${folder.name}`}
+                        title="Folder actions"
+                      >
+                        <MoreHorizontal size={15} />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="thread-folder-menu">
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          setFolderError(null);
+                          setFolderEditor({ mode: "rename", folder });
+                        }}
+                      >
+                        <Pencil /> Rename
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onSelect={() => {
+                          setFolderError(null);
+                          setConfirmFolderDelete(folder);
+                        }}
+                      >
+                        <Trash2 /> Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              );
+            })}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {otherWaiting.length > 0 && !(activeRow && isWaiting(activeRow, now)) && (
         <button type="button" className="sidebar-next-waiting" onClick={openNextWaiting}>
@@ -794,10 +825,15 @@ export function Sidebar({
               </div>
             </div>
           ) : (
-            <div className="sidebar-empty">
-              <div className="sidebar-empty-title">No conversations yet</div>
-              <div className="sidebar-empty-sub">Create a new conversation to get started</div>
-            </div>
+            (() => {
+              const empty = emptyInboxMessage(filter, activeFolder?.name);
+              return (
+                <div className="sidebar-empty">
+                  <div className="sidebar-empty-title">{empty.title}</div>
+                  <div className="sidebar-empty-sub">{empty.sub}</div>
+                </div>
+              );
+            })()
           )
         ) : (
           <div

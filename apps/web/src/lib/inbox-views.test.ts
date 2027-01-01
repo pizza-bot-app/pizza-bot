@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { inboxThreads, isUnfiled, isWaiting, mergeThreadRows, nextWaitingThread, todoIdOfRow, todoRow, waitingReason } from "./inbox-views.js";
+import {
+  emptyInboxMessage,
+  filterAfterCollapsingFolders,
+  inboxThreads,
+  isUnfiled,
+  isWaiting,
+  mergeThreadRows,
+  nextWaitingThread,
+  resolveFoldersExpanded,
+  todoIdOfRow,
+  todoRow,
+  waitingReason,
+} from "./inbox-views.js";
 import type { ThreadInfo } from "@/api-client";
 
 const base = { createdAt: "2026-01-01T00:00:00Z", title: "Thread" };
@@ -118,5 +130,46 @@ describe("todo rows", () => {
     expect(inboxThreads([...rows, row], "unfiled").map((r) => r.threadId)).not.toContain(row.threadId);
     expect(isUnfiled(row)).toBe(false);
     expect(isUnfiled({ threadId: "chat" })).toBe(true);
+  });
+});
+
+describe("folder section state & empty messages", () => {
+  it("starts collapsed when no custom folders exist and expanded once folders exist, while honoring explicit toggles", () => {
+    expect(resolveFoldersExpanded(null, 0, "waiting")).toBe(false);
+    expect(resolveFoldersExpanded(null, 0, "all")).toBe(false);
+    expect(resolveFoldersExpanded(null, 2, "waiting")).toBe(true);
+    expect(resolveFoldersExpanded(true, 0, "waiting")).toBe(true);
+    expect(resolveFoldersExpanded(false, 2, "waiting")).toBe(false);
+  });
+
+  it("stays expanded when a folder-scoped filter is active even if custom folder count drops to zero", () => {
+    expect(resolveFoldersExpanded(null, 0, "unfiled")).toBe(true);
+    expect(resolveFoldersExpanded(null, 0, "folder:work")).toBe(true);
+  });
+
+  it("never resets Waiting or All when collapsing folders, and falls back to All from folder filters", () => {
+    expect(filterAfterCollapsingFolders("waiting")).toBe("waiting");
+    expect(filterAfterCollapsingFolders("all")).toBe("all");
+    expect(filterAfterCollapsingFolders("unfiled")).toBe("all");
+    expect(filterAfterCollapsingFolders("folder:work")).toBe("all");
+  });
+
+  it("provides tailored empty copy for folders, unfiled, and all", () => {
+    expect(emptyInboxMessage("folder:work", "Work")).toEqual({
+      title: "No conversations in Work",
+      sub: "Start a new conversation here or move one into this folder.",
+    });
+    expect(emptyInboxMessage("folder:missing")).toEqual({
+      title: "No conversations in this folder",
+      sub: "Start a new conversation here or move one into this folder.",
+    });
+    expect(emptyInboxMessage("unfiled")).toEqual({
+      title: "No unfiled conversations",
+      sub: "Start a new conversation here or move one out of a folder.",
+    });
+    expect(emptyInboxMessage("all")).toEqual({
+      title: "No conversations yet",
+      sub: "Create a new conversation to get started",
+    });
   });
 });
