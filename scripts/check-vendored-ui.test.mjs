@@ -27,3 +27,8 @@ test("reports real changes on either side", () => {
     '+  size = "default"',
   ]);
 });
+
+test("normalizes the Windows paths the CLI prints", () => {
+  const drift = parseDrift("├ src\\components\\ui\\select.tsx (overwrite)");
+  assert.deepEqual([...drift.keys()], ["src/components/ui/select.tsx"]);
+});

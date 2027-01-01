@@ -18,7 +18,8 @@ export function parseDrift(output) {
     const file = /^├ (\S+) \(/.exec(raw);
     if (file) {
       lines = [];
-      drift.set(file[1], lines);
+      // The CLI prints native separators, so Windows paths arrive with backslashes.
+      drift.set(file[1].replaceAll("\\", "/"), lines);
       continue;
     }
     const change = /^│ │ ([-+])(?!\1\1 )(.*)$/.exec(raw);
