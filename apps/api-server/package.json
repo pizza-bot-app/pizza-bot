@@ -27,7 +27,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
-    "@langchain/core": "^1.5.5",
+    "@langchain/core": "^1.5.7",
     "@langchain/langgraph-sdk": "~1.18.3",
     "@pizza-bot/core": "*",
     "@pizza-bot/inference-providers": "*",

@@ -14,9 +14,9 @@
     "@pizza-bot/runtime-langgraph": "*"
   },
   "devDependencies": {
-    "@langchain/anthropic": "^1.6.9",
-    "@langchain/core": "^1.5.5",
-    "@langchain/langgraph": "^1.8.1",
+    "@langchain/anthropic": "^1.6.12",
+    "@langchain/core": "^1.5.7",
+    "@langchain/langgraph": "^1.8.2",
     "@langchain/langgraph-checkpoint-sqlite": "^1.1.1",
     "@langchain/quickjs": "0.6.7",
     "deepagents": "^1.18.0",
