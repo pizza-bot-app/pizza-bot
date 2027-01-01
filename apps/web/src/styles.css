@@ -197,10 +197,10 @@ body {
   opacity: 0; background: var(--panel-2);
 }
 .sidebar-folder-row:hover .sidebar-folder-actions,
-.sidebar-folder-row:focus-within .sidebar-folder-actions,
+.sidebar-folder-row:has(:focus-visible) .sidebar-folder-actions,
 .sidebar-folder-actions[aria-expanded="true"] { opacity: 1; }
 .sidebar-folder-row:has(.sidebar-folder-actions):hover .sidebar-folder-count,
-.sidebar-folder-row:has(.sidebar-folder-actions:focus) .sidebar-folder-count,
+.sidebar-folder-row:has(.sidebar-folder-actions):has(:focus-visible) .sidebar-folder-count,
 .sidebar-folder-row:has(.sidebar-folder-actions[aria-expanded="true"]) .sidebar-folder-count {
   opacity: 0;
 }
@@ -209,7 +209,7 @@ body {
     position: static; opacity: 1; background: transparent; margin-right: -4px;
   }
   .sidebar-folder-row:has(.sidebar-folder-actions):hover .sidebar-folder-count,
-  .sidebar-folder-row:has(.sidebar-folder-actions:focus) .sidebar-folder-count,
+  .sidebar-folder-row:has(.sidebar-folder-actions):has(:focus-visible) .sidebar-folder-count,
   .sidebar-folder-row:has(.sidebar-folder-actions[aria-expanded="true"]) .sidebar-folder-count {
     opacity: 1;
   }
