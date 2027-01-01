@@ -15,6 +15,16 @@ export function envReferenceName(value: string): string | undefined {
   return isEnvReference(value) ? value.slice(2, -1) : undefined;
 }
 
+/** Names generated for keys a user typed, as opposed to variables they exported. */
+export function isStoredKeyName(name: string): boolean {
+  return /^PIZZA_SECRET_[A-Za-z0-9_]+$/.test(name);
+}
+
+export function storedKeyName(providerId: string, fieldKey: string): string {
+  const sanitize = (part: string) => part.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
+  return `PIZZA_SECRET_${sanitize(providerId)}_${sanitize(fieldKey)}`;
+}
+
 export interface ProviderConfigPort {
   getConfig(providerId: string): SavedProviderConfig | undefined;
   listConfigs(): Record<string, SavedProviderConfig>;

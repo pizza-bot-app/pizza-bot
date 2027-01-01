@@ -316,6 +316,8 @@ async function spawnOnce(
         `${DESKTOP_RENDERER_ORIGIN},http://localhost:5173,http://127.0.0.1:5173`,
       PIZZA_DATA_ROOT: opts.dataRoot,
       PIZZA_ALLOW_LOCAL_FOLDER_CONFIGURATION: "1",
+      // Typed keys go to the encrypted desktop store, never to a plaintext file.
+      PIZZA_KEY_STORAGE: "desktop",
     },
     // Piped (not "inherit") so a native crash's stderr survives the process,
     // not just the terminal it happened to be attached to.

@@ -121,6 +121,7 @@ export class OpenAiCompatibleProvider implements ModelProvider {
       type: "text",
       required: false,
       default: spec.defaultBaseUrl,
+      receivesSecrets: true,
     };
     this.authSchema = [{
       id: "api-key",

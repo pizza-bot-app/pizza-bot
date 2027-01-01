@@ -226,6 +226,8 @@ export interface ProviderAuthField {
   default?: string;
   /** Shown beneath the field: when it is needed and what to enter. */
   hint?: string;
+  /** Names the address the secrets are sent to, so changing it requires entering them again. */
+  receivesSecrets?: boolean;
 }
 
 export interface ProviderFieldOption {

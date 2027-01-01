@@ -1289,6 +1289,8 @@ export interface ProviderView {
   availableWithoutConfig: boolean;
   authSchema?: readonly ProviderAuthMethod[];
   config?: ProviderConfigView;
+  /** Absent on a server too old to save keys. */
+  acceptsKeys?: boolean;
 }
 
 export interface ProviderFieldOptionsView {

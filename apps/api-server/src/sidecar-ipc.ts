@@ -1,4 +1,5 @@
 /** Private parent/child messages used by the embedded desktop sidecar. */
+import { isStoredKeyName } from "@pizza-bot/core";
 
 export interface SidecarSecretUpdate {
   type: "secrets.update";
@@ -27,9 +28,7 @@ export function isSidecarStartupFailure(value: unknown): value is SidecarStartup
   );
 }
 
-export function isDesktopSecretName(name: string): boolean {
-  return /^PIZZA_SECRET_[A-Za-z0-9_]+$/.test(name);
-}
+export { isStoredKeyName as isDesktopSecretName };
 
 export function isSidecarSecretUpdate(value: unknown): value is SidecarSecretUpdate {
   if (
@@ -47,7 +46,7 @@ export function isSidecarSecretUpdate(value: unknown): value is SidecarSecretUpd
       !Array.isArray(values) &&
       Object.entries(values).every(
         ([name, secret]) =>
-          isDesktopSecretName(name) && (typeof secret === "string" || secret === null),
+          isStoredKeyName(name) && (typeof secret === "string" || secret === null),
       ),
   );
 }

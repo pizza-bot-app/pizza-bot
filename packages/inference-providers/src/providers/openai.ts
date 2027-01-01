@@ -88,7 +88,7 @@ const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
     label: "API key",
     fields: [
       { key: "apiKey", label: "API key", type: "password", required: false },
-      { key: "baseUrl", label: "Base URL", type: "text", required: false },
+      { key: "baseUrl", label: "Base URL", type: "text", required: false, receivesSecrets: true },
       {
         key: "apiMode",
         label: "API",

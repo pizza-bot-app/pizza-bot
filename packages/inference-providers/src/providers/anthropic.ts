@@ -71,7 +71,7 @@ const AUTH_SCHEMA: readonly ProviderAuthMethod[] = [
         type: "password",
         required: true,
       },
-      { key: "baseUrl", label: "Base URL", type: "text", required: false },
+      { key: "baseUrl", label: "Base URL", type: "text", required: false, receivesSecrets: true },
       {
         key: "authMode",
         label: "Authentication",

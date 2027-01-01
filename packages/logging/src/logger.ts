@@ -69,6 +69,12 @@ export function redactDiagnosticText(text: string): string {
   return activeRedactor.text(text);
 }
 
+/** For secrets that arrive after startup, such as a key pasted into Settings. */
+export function addLogSecrets(values: readonly string[]): void {
+  activeRedactor ??= createRedactor(secretsFromEnv(process.env));
+  activeRedactor.addSecrets(values);
+}
+
 export function getLogger(component?: string): Logger {
   if (!rootLogger) return new DeferredLogger(component);
   return component ? rootLogger.child({ component }) : rootLogger;

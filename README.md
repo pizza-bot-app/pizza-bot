@@ -198,8 +198,9 @@ On a new install the web and desktop apps walk you through connecting one and te
 it with a short request. You can also
 configure providers in **Settings > Providers** and select a model with
 `PIZZA_MODEL=<provider>:<id>`, such as `bedrock:global.anthropic.claude-sonnet-5`.
-The desktop protects entered secrets with Electron `safeStorage`; server
-configuration persists only environment-variable references.
+Paste a key there, or enter a reference such as `${MY_API_KEY}`. The desktop app
+protects keys with Electron `safeStorage`; a standalone server saves them in a
+plaintext file only its own user can read. See [Security](SECURITY.md#credentials-and-secrets).
 
 | Provider | `<provider>` | Setup beyond an API key |
 | --- | --- | --- |

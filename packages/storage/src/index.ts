@@ -9,6 +9,7 @@ export * from "./attachments.js";
 export * from "./search.js";
 export * from "./settings.js";
 export * from "./provider-configs.js";
+export * from "./provider-keys.js";
 export * from "./app-db.js";
 export type { UpgradeBackupOptions } from "./upgrade-backup.js";
 export * from "./title.js";

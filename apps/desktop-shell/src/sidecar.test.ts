@@ -147,6 +147,17 @@ describe("startSidecar (real api-server)", () => {
       }),
     });
     expect(providerSave.status).toBe(200);
+    const plaintextKey = await fetch(`${sidecar.baseUrl}/providers/openai`, {
+      method: "PUT",
+      headers: {
+        authorization: "Bearer sidecar-secret",
+        "content-type": "application/json",
+        origin: DESKTOP_RENDERER_ORIGIN,
+      },
+      body: JSON.stringify({ method: "api-key", values: { apiKey: "synthetic-key" } }),
+    });
+    expect(plaintextKey.status).toBe(400);
+    expect(existsSync(path.join(dataRoot, "provider-keys.json"))).toBe(false);
     const preferenceSave = await fetch(
       `${sidecar.baseUrl}/settings/favorite-models`,
       {
