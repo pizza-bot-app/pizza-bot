@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
@@ -24,10 +24,6 @@ export function FolderNameDialog({
   const [name, setName] = useState(initialName);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    inputRef.current?.select();
-  }, []);
-
   const submit = () => {
     const trimmed = name.trim();
     if (trimmed) onConfirm(trimmed);
@@ -42,7 +38,15 @@ export function FolderNameDialog({
     >
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="sidebar-modal-backdrop" />
-        <DialogPrimitive.Content className="sidebar-modal" aria-busy={busy}>
+        <DialogPrimitive.Content
+          className="sidebar-modal"
+          aria-busy={busy}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            inputRef.current?.focus();
+            inputRef.current?.select();
+          }}
+        >
           <div className="sidebar-modal-head">
             <DialogPrimitive.Title className="sidebar-modal-title">
               {title}

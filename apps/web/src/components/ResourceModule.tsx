@@ -146,9 +146,7 @@ export function ResourceModule<T>({
     });
   };
 
-  const detail = detailOpen
-    ? renderDetail({ selection, selected, setSelection, confirmAction })
-    : null;
+  const detail = renderDetail({ selection, selected, setSelection, confirmAction });
 
   const cancelConfirmation = () => {
     if (confirming) return;
@@ -209,12 +207,15 @@ export function ResourceModule<T>({
           ) : undefined
         }
         detail={
-          detail ?? (
-            <div className="module-detail-empty">
-              {emptyIcon}
-              <p>{emptyText}</p>
-            </div>
-          )
+          <>
+            {detail}
+            {!detailOpen && (
+              <div className="module-detail-empty">
+                {emptyIcon}
+                <p>{emptyText}</p>
+              </div>
+            )}
+          </>
         }
       />
       {confirmation && (

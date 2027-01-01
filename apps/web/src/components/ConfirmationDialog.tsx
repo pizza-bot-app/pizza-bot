@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
@@ -22,6 +23,8 @@ export function ConfirmationDialog({
   onCancel,
   onConfirm,
 }: ConfirmationDialogProps) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
   return (
     <DialogPrimitive.Root
       open
@@ -34,6 +37,10 @@ export function ConfirmationDialog({
         <DialogPrimitive.Content
           className="sidebar-modal"
           aria-busy={busy}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            cancelRef.current?.focus();
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing || busy) return;
             event.preventDefault();
@@ -66,7 +73,7 @@ export function ConfirmationDialog({
           )}
           <div className="sidebar-modal-actions">
             <DialogPrimitive.Close asChild>
-              <button type="button" className="sidebar-modal-btn" disabled={busy}>
+              <button ref={cancelRef} type="button" className="sidebar-modal-btn" disabled={busy}>
                 Cancel
               </button>
             </DialogPrimitive.Close>
