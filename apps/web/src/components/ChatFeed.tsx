@@ -88,6 +88,45 @@ function subagentTypeOf(input: unknown): string | undefined {
   return undefined;
 }
 
+function hasVisiblePart(part: UIPartLike): boolean {
+  if (part.type === "text") return part.text.trim().length > 0;
+  if (part.type === "reasoning") return true;
+  if (part.type === "source-url") return part.url.length > 0;
+  if (part.type === "file") return true;
+  return part.type.startsWith("tool-");
+}
+
+/** Where a pending thinking indicator belongs during an active stream before assistant output arrives. */
+export function pendingAssistantTurn(
+  messages: readonly UIMessageLike[],
+  streaming: boolean,
+  previousReplyId?: string,
+): "trailing" | "inline" | null {
+  if (!streaming) return null;
+  const last = messages.at(-1);
+  if (!last || last.role === "user") return "trailing";
+  if (previousReplyId !== undefined && last.id === previousReplyId) return "trailing";
+  return last.parts.some(hasVisiblePart) ? null : "inline";
+}
+
+function PendingThinkingIndicator() {
+  return (
+    <div
+      className="chat-thinking-indicator"
+      role="status"
+      aria-live="polite"
+      data-testid="chat-thinking-indicator"
+    >
+      <span className="chat-thinking-dots" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </span>
+      <span className="chat-thinking-label">Thinking…</span>
+    </div>
+  );
+}
+
 export type DecisionHandler = (
   interruptId: string,
   decision: HitlDecision,
@@ -150,6 +189,7 @@ export function ChatFeed({
     if (element) searchTargetsRef.current.set(messageId, element);
     else searchTargetsRef.current.delete(messageId);
   }, []);
+  const pendingTurn = pendingAssistantTurn(messages, streaming, run.previousReplyId);
 
   return (
     <Conversation
@@ -166,105 +206,131 @@ export function ChatFeed({
         onSearchTargetHandled={onSearchTargetHandled}
       />
       <ConversationContent>
-        {messages.length === 0 ? (
+        {messages.length === 0 && pendingTurn === null ? (
           <ConversationEmptyState
             icon={<MessageCircle size={48} strokeWidth={1} />}
             title="Ask Pizza Bot something"
             description="Type a message below to start the conversation"
           />
         ) : (
-          messages.map((m, index) => {
-            const rawIndex = rawIndexOf(m.id);
-            const prev = messages[index - 1];
-            const next = messages[index + 1];
-            const showAuthor = m.role === "assistant" && prev?.role !== "assistant";
-            const isEndOfAssistantGroup = m.role !== "assistant" || next?.role !== "assistant";
-            const hasSubstantiveContent = m.parts.some(
-              (p) => (p.type === "text" && p.text.trim().length > 0) || p.type === "file",
-            );
-            const showFork =
-              onFork &&
-              rawIndex !== null &&
-              isForkableTurn(m) &&
-              (m.role === "user" || hasSubstantiveContent || isEndOfAssistantGroup);
-            const isStreamingReply = streaming && m.role === "assistant" && !next;
-            const partViews = m.parts.map((part, i) => (
-              <PartErrorBoundary key={i}>
-                <PartView
-                  part={part}
-                  isStreaming={
-                    isStreamingReply && m.id !== run.previousReplyId && i === m.parts.length - 1
-                  }
-                  timed={!joinedRun && m.id !== run.openedOnReplyId}
-                  literalHtml={m.role === "user"}
-                  client={client}
-                  onDecision={onDecision}
-                  searchTargetMessageId={searchTarget?.messageId}
-                  registerSearchTarget={registerSearchTarget}
-                />
-              </PartErrorBoundary>
-            ));
-            const folded = foldCheckInPrompts && m.role === "user";
-            const copyText = folded || isStreamingReply ? null : copyTextAt(messages, index);
-            // Two deliberate departures from shadcn's example: no `scrollAnchor`, because a queued
-            // message would pull readers away from their place; and content-visibility stays off,
-            // because estimated heights make search jumps miss and its clipping cuts highlights.
-            return (
-              <ConversationItem
-                key={m.id}
-                messageId={m.sourceMessageId ?? m.id}
-                className={
-                  m.role === "assistant" && prev?.role === "assistant"
-                    ? "[content-visibility:visible] -mt-3"
-                    : "[content-visibility:visible]"
-                }
-              >
-                <Message
-                  from={m.role}
-                  ref={
-                    m.sourceMessageId
-                      ? (element) => registerSearchTarget(m.sourceMessageId!, element)
-                      : undefined
+          <>
+            {messages.map((m, index) => {
+              const rawIndex = rawIndexOf(m.id);
+              const prev = messages[index - 1];
+              const next = messages[index + 1];
+              const showAuthor = m.role === "assistant" && prev?.role !== "assistant";
+              const isEndOfAssistantGroup = m.role !== "assistant" || next?.role !== "assistant";
+              const hasSubstantiveContent = m.parts.some(
+                (p) => (p.type === "text" && p.text.trim().length > 0) || p.type === "file",
+              );
+              const showFork =
+                onFork &&
+                rawIndex !== null &&
+                isForkableTurn(m) &&
+                (m.role === "user" || hasSubstantiveContent || isEndOfAssistantGroup);
+              const isStreamingReply = streaming && m.role === "assistant" && !next;
+              const isInlinePending = pendingTurn === "inline" && !next;
+              const partViews = m.parts.map((part, i) => (
+                <PartErrorBoundary key={i}>
+                  <PartView
+                    part={part}
+                    isStreaming={
+                      isStreamingReply && m.id !== run.previousReplyId && i === m.parts.length - 1
+                    }
+                    timed={!joinedRun && m.id !== run.openedOnReplyId}
+                    literalHtml={m.role === "user"}
+                    client={client}
+                    onDecision={onDecision}
+                    searchTargetMessageId={searchTarget?.messageId}
+                    registerSearchTarget={registerSearchTarget}
+                  />
+                </PartErrorBoundary>
+              ));
+              const folded = foldCheckInPrompts && m.role === "user";
+              const copyText = folded || isStreamingReply ? null : copyTextAt(messages, index);
+              // Two deliberate departures from shadcn's example: no `scrollAnchor`, because a queued
+              // message would pull readers away from their place; and content-visibility stays off,
+              // because estimated heights make search jumps miss and its clipping cuts highlights.
+              return (
+                <ConversationItem
+                  key={m.id}
+                  messageId={m.sourceMessageId ?? m.id}
+                  className={
+                    m.role === "assistant" && prev?.role === "assistant"
+                      ? "[content-visibility:visible] -mt-3"
+                      : "[content-visibility:visible]"
                   }
                 >
-                  {showAuthor && (
-                    <MessageHeader className="gap-2 px-0">
-                      <Avatar
-                        label={assistantName}
-                        {...(assistantAvatar ? { avatar: assistantAvatar } : {})}
-                        size={20}
-                      />
-                      <span className="message-author-name">{assistantName}</span>
-                    </MessageHeader>
-                  )}
-                  <MessageContent>
-                    {folded ? (
-                      <details className="work-prompt">
-                        <summary>Check-in prompt</summary>
-                        {partViews}
-                      </details>
-                    ) : (
-                      partViews
+                  <Message
+                    from={m.role}
+                    ref={
+                      m.sourceMessageId
+                        ? (element) => registerSearchTarget(m.sourceMessageId!, element)
+                        : undefined
+                    }
+                  >
+                    {showAuthor && (
+                      <MessageHeader className="gap-2 px-0">
+                        <Avatar
+                          label={assistantName}
+                          {...(assistantAvatar ? { avatar: assistantAvatar } : {})}
+                          size={20}
+                        />
+                        <span className="message-author-name">{assistantName}</span>
+                      </MessageHeader>
                     )}
+                    <MessageContent>
+                      {isInlinePending ? (
+                        <PendingThinkingIndicator />
+                      ) : folded ? (
+                        <details className="work-prompt">
+                          <summary>Check-in prompt</summary>
+                          {partViews}
+                        </details>
+                      ) : (
+                        partViews
+                      )}
+                    </MessageContent>
+                    {(copyText || showFork) && (
+                      <MessageFooter className="px-0 pt-0.5">
+                        <MessageActions>
+                          {copyText && <CopyMessageAction text={copyText} />}
+                          {showFork && (
+                            <ForwardAction
+                              options={forwardTo}
+                              {...(currentAgentId ? { currentAgentId } : {})}
+                              onForward={(option) => onFork(rawIndex, option)}
+                            />
+                          )}
+                        </MessageActions>
+                      </MessageFooter>
+                    )}
+                  </Message>
+                </ConversationItem>
+              );
+            })}
+            {pendingTurn === "trailing" && (
+              <ConversationItem
+                key="__pending-assistant__"
+                messageId="__pending-assistant__"
+                className="[content-visibility:visible]"
+              >
+                <Message from="assistant">
+                  <MessageHeader className="gap-2 px-0">
+                    <Avatar
+                      label={assistantName}
+                      {...(assistantAvatar ? { avatar: assistantAvatar } : {})}
+                      size={20}
+                    />
+                    <span className="message-author-name">{assistantName}</span>
+                  </MessageHeader>
+                  <MessageContent>
+                    <PendingThinkingIndicator />
                   </MessageContent>
-                  {(copyText || showFork) && (
-                    <MessageFooter className="px-0 pt-0.5">
-                      <MessageActions>
-                        {copyText && <CopyMessageAction text={copyText} />}
-                        {showFork && (
-                          <ForwardAction
-                            options={forwardTo}
-                            {...(currentAgentId ? { currentAgentId } : {})}
-                            onForward={(option) => onFork(rawIndex, option)}
-                          />
-                        )}
-                      </MessageActions>
-                    </MessageFooter>
-                  )}
                 </Message>
               </ConversationItem>
-            );
-          })
+            )}
+          </>
         )}
       </ConversationContent>
       <ConversationScrollButton />

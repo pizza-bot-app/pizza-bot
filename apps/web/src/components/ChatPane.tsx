@@ -136,7 +136,7 @@ export function ChatPane({
         onBack={onBack}
         actions={headerActions}
       />
-      {messages.length === 0 ? (
+      {messages.length === 0 && status !== "streaming" ? (
         <div
           className="feed-scroll"
           data-hotkey-zone="chat"
