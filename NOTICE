@@ -8,12 +8,11 @@ Third-Party Notices
 
 Portions of the following files are derived from AI Elements:
 
-apps/web/src/components/ai-elements/confirmation.tsx
-apps/web/src/components/ai-elements/conversation.tsx
-apps/web/src/components/ai-elements/message.tsx
-apps/web/src/components/ai-elements/reasoning.tsx
-apps/web/src/components/ai-elements/shimmer.tsx
-apps/web/src/components/ai-elements/tool.tsx
+apps/web/src/components/chat/confirmation.tsx
+apps/web/src/components/chat/conversation.tsx
+apps/web/src/components/chat/message.tsx
+apps/web/src/components/chat/reasoning.tsx
+apps/web/src/components/chat/tool.tsx
 
 AI Elements
 Copyright 2023 Vercel, Inc.

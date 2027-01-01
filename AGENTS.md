@@ -201,6 +201,12 @@ first line of documentation.
   `darwin-x64` build, and keep the `x64` macOS job in
   `.github/workflows/package.yml`. Dropping Intel is the repository owner's
   decision, not a side effect of an upgrade.
+- `apps/web/src/components/ui` is vendored shadcn code. Keep each file exactly as
+  the CLI writes it, plus its one-line provenance header, so a refresh is a file
+  swap (`npx shadcn@latest add <component> --dry-run --diff` in `apps/web` shows
+  drift). Put our changes in a component that wraps it or at the call site.
+  `components/chat` is ours: it follows shadcn's AI Elements examples on top of
+  `ui`, and is edited like any other app code.
 - Don't add standalone design docs to `docs/` for routine work — fold durable
   decisions into `docs/ARCHITECTURE.md`, `README.md`, or the relevant
   `packages/*/README.md`. Keep the maintained-doc set small.

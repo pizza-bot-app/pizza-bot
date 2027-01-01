@@ -1,5 +1,5 @@
 import { Forward } from "lucide-react";
-import { MessageAction } from "@/components/ai-elements/message";
+import { MessageAction } from "@/components/chat/message";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,

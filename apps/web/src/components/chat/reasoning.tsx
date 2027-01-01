@@ -85,6 +85,7 @@ export const Reasoning = memo(
 
     const hasEverStreamedRef = useRef(isStreaming);
     const [hasAutoClosed, setHasAutoClosed] = useState(false);
+    const [userToggled, setUserToggled] = useState(false);
     const startTimeRef = useRef<number | null>(null);
 
     useEffect(() => {
@@ -100,17 +101,18 @@ export const Reasoning = memo(
     }, [isStreaming, setDuration]);
 
     useEffect(() => {
-      if (isStreaming && !isOpen && !isExplicitlyClosed) {
+      if (isStreaming && !isOpen && !isExplicitlyClosed && !userToggled) {
         setIsOpen(true);
       }
-    }, [isStreaming, isOpen, setIsOpen, isExplicitlyClosed]);
+    }, [isStreaming, isOpen, setIsOpen, isExplicitlyClosed, userToggled]);
 
     useEffect(() => {
       if (
         hasEverStreamedRef.current &&
         !isStreaming &&
         isOpen &&
-        !hasAutoClosed
+        !hasAutoClosed &&
+        !userToggled
       ) {
         const timer = setTimeout(() => {
           setIsOpen(false);
@@ -119,10 +121,11 @@ export const Reasoning = memo(
 
         return () => clearTimeout(timer);
       }
-    }, [isStreaming, isOpen, setIsOpen, hasAutoClosed]);
+    }, [isStreaming, isOpen, setIsOpen, hasAutoClosed, userToggled]);
 
     const handleOpenChange = useCallback(
       (newOpen: boolean) => {
+        setUserToggled(true);
         setIsOpen(newOpen);
       },
       [setIsOpen]
@@ -163,7 +166,7 @@ const defaultGetThinkingMessage = (isStreaming: boolean, duration?: number) => {
   if (duration === undefined) {
     return "Thought for a few seconds";
   }
-  return `Thought for ${duration} seconds`;
+  return `Thought for ${duration} ${duration === 1 ? "second" : "seconds"}`;
 };
 
 export const ReasoningTrigger = memo(

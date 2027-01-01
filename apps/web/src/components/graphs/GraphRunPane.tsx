@@ -19,7 +19,7 @@ import { graphRunStore, type GraphRunSnapshot } from "../../graph-run-store.js";
 import { useAgentTranscript, useGraphRun } from "../../use-graph-run.js";
 import { ChatHeader } from "../ChatHeader.js";
 import { outputText, SubagentTranscript } from "../ActivityRail.js";
-import { MessageResponse } from "@/components/ai-elements/message";
+import { MessageResponse } from "@/components/chat/message";
 import { GraphCanvas } from "./GraphCanvas.js";
 import { GRAPH_NODE_TYPE_LABEL, GRAPH_STATUS_LABEL } from "./graph-labels.js";
 

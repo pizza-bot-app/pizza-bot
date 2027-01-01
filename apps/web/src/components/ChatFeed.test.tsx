@@ -160,3 +160,36 @@ describe("copy action", () => {
     expect(copyButtons({ foldCheckInPrompts: true })).toBe(1);
   });
 });
+
+describe("thinking section", () => {
+  const thinking: UIPartLike = { type: "reasoning", text: "Weighing the options" };
+  const render = (parts: UIPartLike[], streaming: boolean) =>
+    renderToStaticMarkup(
+      <AppToastProvider>
+        <ChatFeed
+          messages={[
+            { id: "h_0", role: "user", parts: [{ type: "text", text: "Question" }] },
+            { id: "h_1", role: "assistant", parts },
+          ]}
+          client={{} as ApiClient}
+          streaming={streaming}
+        />
+      </AppToastProvider>,
+    );
+
+  it("opens and shows progress while the model is thinking", () => {
+    const html = render([thinking], true);
+    expect(html).toContain("Thinking…");
+    expect(html).toContain("Weighing the options");
+  });
+
+  it("stops once the answer starts", () => {
+    expect(render([thinking, { type: "text", text: "Answer" }], true)).not.toContain("Thinking…");
+  });
+
+  it("stays closed in a finished reply", () => {
+    const html = render([thinking], false);
+    expect(html).not.toContain("Thinking…");
+    expect(html).not.toContain("Weighing the options");
+  });
+});

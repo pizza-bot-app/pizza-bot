@@ -26,7 +26,7 @@ import {
   ConversationItem,
   ConversationScrollButton,
   useMessageScroller,
-} from "@/components/ai-elements/conversation";
+} from "@/components/chat/conversation";
 import {
   Message,
   MessageActions,
@@ -34,7 +34,7 @@ import {
   MessageFooter,
   MessageHeader,
   MessageResponse,
-} from "@/components/ai-elements/message";
+} from "@/components/chat/message";
 import {
   Attachment,
   AttachmentContent,
@@ -46,7 +46,7 @@ import {
   Reasoning,
   ReasoningContent,
   ReasoningTrigger,
-} from "@/components/ai-elements/reasoning";
+} from "@/components/chat/reasoning";
 import {
   Tool,
   ToolHeader,
@@ -54,14 +54,14 @@ import {
   ToolInput,
   ToolOutput,
   type ToolPart,
-} from "@/components/ai-elements/tool";
+} from "@/components/chat/tool";
 import {
   Confirmation,
   ConfirmationTitle,
   ConfirmationRequest,
   ConfirmationActions,
   ConfirmationAction,
-} from "@/components/ai-elements/confirmation";
+} from "@/components/chat/confirmation";
 import { PartErrorBoundary } from "@/components/PartErrorBoundary";
 import { Avatar } from "./Avatar.js";
 import { CopyMessageAction } from "./CopyMessageAction.js";
@@ -175,10 +175,12 @@ export function ChatFeed({
               rawIndex !== null &&
               isForkableTurn(m) &&
               (m.role === "user" || hasSubstantiveContent || isEndOfAssistantGroup);
+            const isStreamingReply = streaming && m.role === "assistant" && !next;
             const partViews = m.parts.map((part, i) => (
               <PartErrorBoundary key={i}>
                 <PartView
                   part={part}
+                  isStreaming={isStreamingReply && i === m.parts.length - 1}
                   literalHtml={m.role === "user"}
                   client={client}
                   onDecision={onDecision}
@@ -188,7 +190,6 @@ export function ChatFeed({
               </PartErrorBoundary>
             ));
             const folded = foldCheckInPrompts && m.role === "user";
-            const isStreamingReply = streaming && m.role === "assistant" && !next;
             const copyText = folded || isStreamingReply ? null : copyTextAt(messages, index);
             return (
               <ConversationItem
@@ -320,6 +321,7 @@ function SearchTargetScroller({
 
 function PartView({
   part,
+  isStreaming,
   literalHtml,
   client,
   onDecision,
@@ -327,6 +329,7 @@ function PartView({
   registerSearchTarget,
 }: {
   part: UIPartLike;
+  isStreaming: boolean;
   literalHtml: boolean;
   client: ApiClient;
   onDecision?: DecisionHandler;
@@ -337,7 +340,7 @@ function PartView({
 
   if (part.type === "reasoning") {
     return (
-      <Reasoning>
+      <Reasoning isStreaming={isStreaming}>
         <ReasoningTrigger />
         <ReasoningContent>{part.text}</ReasoningContent>
       </Reasoning>
