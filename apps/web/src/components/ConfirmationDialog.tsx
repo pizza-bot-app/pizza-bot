@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 export interface ConfirmationDialogProps {
@@ -40,9 +41,21 @@ export function ConfirmationDialog({
             onConfirm();
           }}
         >
-          <DialogPrimitive.Title className="sidebar-modal-title">
-            {title}
-          </DialogPrimitive.Title>
+          <div className="sidebar-modal-head">
+            <DialogPrimitive.Title className="sidebar-modal-title">
+              {title}
+            </DialogPrimitive.Title>
+            <DialogPrimitive.Close asChild>
+              <button
+                type="button"
+                className="sidebar-modal-close"
+                aria-label="Close"
+                disabled={busy}
+              >
+                <X size={15} />
+              </button>
+            </DialogPrimitive.Close>
+          </div>
           <DialogPrimitive.Description className="sidebar-modal-body">
             {message}
           </DialogPrimitive.Description>

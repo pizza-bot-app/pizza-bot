@@ -65,7 +65,7 @@ export function SkillsModule({
       icon={<BookOpen size={18} />}
       emptyIcon={<BookOpen size={40} strokeWidth={1} />}
       title={L.skillsSection}
-      newLabel={`New ${L.skill}`}
+      newLabel={`New ${L.skill.toLowerCase()}`}
       emptyText={`Select a ${L.skill.toLowerCase()} to see its details, or create a new one.`}
       renderHeaderActions={({ setSelection }) => (
         <SkillImportControl

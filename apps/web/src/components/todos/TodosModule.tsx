@@ -244,11 +244,12 @@ export function TodosModule({
                 </form>
               )}
               <div className="sidebar-search-wrap">
-                <Search size={16} className="sidebar-search-icon" />
+                <Search size={15} className="sidebar-search-icon" />
                 <input
                   ref={listNavigation.searchInputRef}
                   className="sidebar-search"
                   placeholder={`Search ${L.todos.toLowerCase()}...`}
+                  aria-label={`Search ${L.todos.toLowerCase()}`}
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />

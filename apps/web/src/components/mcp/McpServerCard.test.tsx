@@ -34,12 +34,15 @@ describe("McpServerCard", () => {
     expect(html).toMatch(/<header[^>]*>(?:(?!<\/header>)[\s\S])*id="managed"[\s\S]*<\/header>/);
   });
 
-  it("leaves plugin attribution to the header action instead of repeating it", () => {
+  it("renders provenance inside the header when provided", () => {
     const html = renderToStaticMarkup(
-      <McpServerCard server={server({ source: "plugin", pluginName: "outlook-suite" })} />,
+      <McpServerCard
+        server={server({ source: "plugin", pluginName: "outlook-suite" })}
+        provenance={<span id="plugin-provenance">from plugin outlook-suite</span>}
+      />,
     );
     expect(html).toContain('class="provenance-badge plugin"');
-    expect(html).not.toContain("outlook-suite");
+    expect(html).toMatch(/<header[^>]*>(?:(?!<\/header>)[\s\S])*id="plugin-provenance"[\s\S]*<\/header>/);
   });
 
   it("renders the load-error slot above the enablement control", () => {

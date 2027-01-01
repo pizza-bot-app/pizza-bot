@@ -214,7 +214,7 @@ export function LogsModule({ client }: { client: ApiClient }) {
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search messages and context"
+            placeholder="Search messages and context..."
             aria-label="Search logs"
           />
         </label>

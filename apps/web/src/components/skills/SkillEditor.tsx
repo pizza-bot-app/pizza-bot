@@ -92,7 +92,7 @@ export function SkillEditor({ skill, onSave, onGenerate, removalAction, customiz
         onBack={onCancel}
       />
       <header className="resource-editor-head">
-        <h2 className="resource-editor-title">{isNew ? `New ${L.skill}` : `${customizing ? "Customize" : "Edit"} ${skill?.name}`}</h2>
+        <h2 className="resource-editor-title">{isNew ? `New ${L.skill.toLowerCase()}` : `${customizing ? "Customize" : "Edit"} ${skill?.name}`}</h2>
       </header>
 
       <div className="resource-editor-body">

@@ -117,7 +117,7 @@ export function TriggerModule({
           ]}
         />
       }
-      newLabel={`New ${ui.noun}`}
+      newLabel={`New ${ui.noun.toLowerCase()}`}
       emptyText={`Select a ${ui.noun.toLowerCase()} to see it, or create a new one.`}
       moduleClassName="schedules-module"
       renderList={({ selectedId, onSelect }) => (

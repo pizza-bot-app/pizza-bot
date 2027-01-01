@@ -69,4 +69,21 @@ describe("Composer", () => {
     );
     expect(html).toContain("US Claude Sonnet 4.5");
   });
+
+  it("formats the streaming steer shortcut for the active platform instead of hardcoding ⌘/Ctrl", () => {
+    const html = renderToStaticMarkup(
+      <HotkeyProvider>
+        <Composer
+          threadId="composer-shortcut-test"
+          streaming
+          onSend={vi.fn(async () => {})}
+          models={models}
+          initialModel="bedrock:us.anthropic.claude-sonnet-4-5"
+          client={{} as ApiClient}
+        />
+      </HotkeyProvider>,
+    );
+    expect(html).not.toContain("⌘/Ctrl+Enter");
+    expect(html).toMatch(/(⌘Enter|Ctrl\+Enter) to send now/);
+  });
 });

@@ -146,7 +146,9 @@ export function ResourceModule<T>({
     });
   };
 
-  const detail = renderDetail({ selection, selected, setSelection, confirmAction });
+  const detail = detailOpen
+    ? renderDetail({ selection, selected, setSelection, confirmAction })
+    : null;
 
   const cancelConfirmation = () => {
     if (confirming) return;

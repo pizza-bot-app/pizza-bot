@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 export interface FolderNameDialogProps {
@@ -42,9 +43,21 @@ export function FolderNameDialog({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="sidebar-modal-backdrop" />
         <DialogPrimitive.Content className="sidebar-modal" aria-busy={busy}>
-          <DialogPrimitive.Title className="sidebar-modal-title">
-            {title}
-          </DialogPrimitive.Title>
+          <div className="sidebar-modal-head">
+            <DialogPrimitive.Title className="sidebar-modal-title">
+              {title}
+            </DialogPrimitive.Title>
+            <DialogPrimitive.Close asChild>
+              <button
+                type="button"
+                className="sidebar-modal-close"
+                aria-label="Close"
+                disabled={busy}
+              >
+                <X size={15} />
+              </button>
+            </DialogPrimitive.Close>
+          </div>
           <DialogPrimitive.Description className="sr-only">
             Enter a folder name.
           </DialogPrimitive.Description>
@@ -55,6 +68,7 @@ export function FolderNameDialog({
             maxLength={80}
             disabled={busy}
             aria-label="Folder name"
+            placeholder="Folder name"
             onChange={(event) => setName(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.nativeEvent.isComposing || busy) return;

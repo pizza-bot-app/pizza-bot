@@ -64,6 +64,7 @@ export function ScheduleEditor({
   const [enabled, setEnabled] = useState(trigger?.enabled ?? true);
   const [name, setName] = useState(trigger?.name ?? "");
   const [prompt, setPrompt] = useState(trigger?.prompt ?? "");
+  const [promptTouched, setPromptTouched] = useState(false);
   const [target, setTarget] = useState<Target>(trigger?.graphId ? "graph" : "prompt");
   const [graphId, setGraphId] = useState(trigger?.graphId ?? "");
   const [agentId, setAgentId] = useState(trigger?.agentId ?? "");
@@ -330,12 +331,12 @@ export function ScheduleEditor({
             </div>
             <span
               className={`field-hint${
-                webhookSecretDirty || !webhookSecretValid ? " warn" : ""
+                (!isNew && webhookSecretDirty) || !webhookSecretValid ? " warn" : ""
               }`}
             >
               {!webhookSecretValid
                 ? "Webhook secrets must be at least 16 characters."
-                : webhookSecretDirty
+                : !isNew && webhookSecretDirty
                   ? "Save changes to activate this replacement secret."
                   : !webhookSecret && hasStoredWebhookSecret
                     ? "The stored secret cannot be shown. Use your saved copy, or regenerate and save a replacement."
@@ -350,16 +351,24 @@ export function ScheduleEditor({
             {(kind === "webhook" || runsGraph) && <span className="field-optional"> (optional)</span>}
           </span>
           <textarea
-            className={`field-input${promptValid ? "" : " invalid"}`}
+            className={`field-input${!promptValid && (!isNew || promptTouched) ? " invalid" : ""}`}
             rows={3}
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
+            onChange={(e) => {
+              setPrompt(e.target.value);
+              if (!promptTouched) setPromptTouched(true);
+            }}
+            onBlur={() => setPromptTouched(true)}
             placeholder={runsGraph ? "Passed to the graph as input.prompt" : "What should the agent do when this fires?"}
             required={kind === "cron" && !runsGraph}
-            aria-invalid={!promptValid}
+            aria-invalid={!promptValid && (!isNew || promptTouched)}
           />
           {kind === "cron" && !promptValid && (
-            <span className="field-hint error">A seed prompt is required for scheduled runs.</span>
+            <span className={`field-hint${!isNew || promptTouched ? " error" : ""}`}>
+              {!isNew || promptTouched
+                ? "A seed prompt is required for scheduled runs."
+                : "Required for scheduled runs."}
+            </span>
           )}
           {runsGraph && (
             <span className="field-hint">
@@ -376,10 +385,17 @@ export function ScheduleEditor({
         </label>
 
         {isNew && (
-          <label className="field field-checkbox">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span>Enabled</span>
-          </label>
+          <div className="schedule-enabled-row">
+            <span className="schedule-enabled-label" id="schedule-enabled-label">Enabled</span>
+            <button
+              type="button"
+              role="switch"
+              className="switch"
+              aria-checked={enabled}
+              aria-labelledby="schedule-enabled-label"
+              onClick={() => setEnabled((current) => !current)}
+            />
+          </div>
         )}
 
         {error && <div className="schedule-editor-error">{error}</div>}

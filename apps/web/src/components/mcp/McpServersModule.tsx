@@ -65,10 +65,10 @@ export function McpServersModule({
           onSelect={onSelect}
           matches={matches}
           label={L.mcpServers}
-          searchPlaceholder={`Search ${L.mcpServers.toLowerCase()}...`}
+          searchPlaceholder={`Search ${L.mcpServers}...`}
           emptyTitle={L.noMcpServers}
           emptySub="No MCP servers are configured."
-          noMatchSub={(q) => `No ${L.mcpServers.toLowerCase()} match “${q}”`}
+          noMatchSub={(q) => `No ${L.mcpServers} match “${q}”`}
           getRowClassName={(server) => (!server.enabled ? "disabled" : undefined)}
           renderRow={(s) => (
             <span className="resource-row-main">
@@ -236,14 +236,17 @@ function McpServerDetail({
             {...(onCreateAgent ? { onCreateAgent: () => onCreateAgent(selected.id) } : {})}
           />
         }
-        headerAction={
+        provenance={
           selected.source === "plugin" && selected.pluginName ? (
             <PluginLink
-              prefix="Managed by plugin"
+              prefix="from plugin"
               pluginName={selected.pluginName}
               onOpenPlugin={onOpenPlugin}
             />
-          ) : isUser ? (
+          ) : undefined
+        }
+        headerAction={
+          isUser ? (
             <EditAction onEdit={() => setSelection({ mode: "edit", id: selected.id })} />
           ) : undefined
         }
