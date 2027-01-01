@@ -131,7 +131,7 @@ export function AgentEditor({
       />
       <header className="resource-editor-head">
         <h2 className="resource-editor-title">
-          {isNew ? `New ${L.agent}` : `${customizing ? "Customize" : "Edit"} ${agent?.name}`}
+          {isNew ? `New ${L.agent.toLowerCase()}` : `${customizing ? "Customize" : "Edit"} ${agent?.name}`}
         </h2>
       </header>
 

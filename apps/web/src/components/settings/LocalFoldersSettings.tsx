@@ -312,12 +312,15 @@ export function LocalFoldersSettings({
             </div>
           ))
         ) : snapshot ? (
-          <div className="settings-connection-notice">No local folders configured.</div>
+          <div className="settings-connection-notice">
+            No local folders configured.
+            {!snapshot.configurable && " Folder access is managed by the backend operator."}
+          </div>
         ) : (
           <div className="settings-connection-notice">Loading local folders...</div>
         )}
 
-        {snapshot && !snapshot.configurable && (
+        {snapshot && snapshot.folders.length > 0 && !snapshot.configurable && (
           <div className="settings-connection-notice">
             Folder access is managed by the backend operator.
           </div>

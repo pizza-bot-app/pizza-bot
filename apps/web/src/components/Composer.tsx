@@ -38,6 +38,7 @@ import { reconcileSelectedModel, type ModelFavorites } from "../model-options.js
 import { ModelCombobox } from "./ModelCombobox.js";
 import { useAttachmentSrc } from "../attachment-src.js";
 import { composerDraftStore } from "../composer-draft-store.js";
+import { useHotkeyContext } from "../hotkeys/index.js";
 
 export function Composer({
   threadId,
@@ -86,6 +87,8 @@ export function Composer({
   /** Optional header strip docked inside the top of the composer card (e.g. To: picker). */
   header?: ReactNode;
 }) {
+  const { platform } = useHotkeyContext();
+  const sendNowShortcut = platform === "mac" ? "⌘Enter" : "Ctrl+Enter";
   const initialDraft = useRef(composerDraftStore.get(threadId)).current;
   const [text, setText] = useState(initialDraft.text);
   const [model, setModel] = useState<string>(initialDraft.model || initialModel || "");
@@ -380,7 +383,7 @@ export function Composer({
                 interrupted
                   ? "Queue until you respond above…"
                   : streaming
-                    ? "Steer… Enter to queue, ⌘/Ctrl+Enter to send now"
+                    ? `Steer… Enter to queue, ${sendNowShortcut} to send now`
                     : `Message ${recipientName}…`
               }
               rows={1}
@@ -464,7 +467,7 @@ export function Composer({
                     interrupted
                       ? "Queue until you respond above"
                       : streaming
-                        ? "Queue for next turn (⌘/Ctrl+Enter to send now)"
+                        ? `Queue for next turn (${sendNowShortcut} to send now)`
                         : "Send"
                   }
                 >

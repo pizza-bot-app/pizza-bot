@@ -80,7 +80,7 @@ export function AgentsModule(props: AgentsModuleProps) {
       icon={<Bot size={18} />}
       emptyIcon={<Bot size={40} strokeWidth={1} />}
       title={L.agentsSection}
-      newLabel={`New ${L.agent}`}
+      newLabel={`New ${L.agent.toLowerCase()}`}
       emptyText={`Select an ${L.agent.toLowerCase()} to see its details, or create a new one.`}
       renderList={({ selectedId, onSelect }) => (
         <ResourceList

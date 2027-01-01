@@ -8,7 +8,6 @@ import {
   Moon,
   Server,
   Settings,
-  SlidersHorizontal,
   Sun,
 } from "lucide-react";
 import type { ProviderView, ModelsInfo, StatusInfo } from "@/api-client";
@@ -322,7 +321,7 @@ export function SettingsModule({
           : ""
       }`}
     >
-      <ModuleHeader icon={<SlidersHorizontal size={18} />} title={L.settingsSection} />
+      <ModuleHeader icon={<Settings size={18} />} title={L.settingsSection} />
       <div className="module-body settings-module-body">
         <nav className="settings-nav" aria-label={L.settingsCategoriesLabel}>
           {categories.map(({ id, label, icon: Icon }) => (

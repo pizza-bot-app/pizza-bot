@@ -207,12 +207,15 @@ export function ResourceModule<T>({
           ) : undefined
         }
         detail={
-          detail ?? (
-            <div className="module-detail-empty">
-              {emptyIcon}
-              <p>{emptyText}</p>
-            </div>
-          )
+          <>
+            {detail}
+            {!detailOpen && (
+              <div className="module-detail-empty">
+                {emptyIcon}
+                <p>{emptyText}</p>
+              </div>
+            )}
+          </>
         }
       />
       {confirmation && (

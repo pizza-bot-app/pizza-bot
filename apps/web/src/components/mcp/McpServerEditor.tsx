@@ -185,11 +185,11 @@ export function McpServerEditor({
         </label>
 
         <div className="field">
-          <span className="field-label">Transport</span>
-          <div className="mcp-transport-toggle">
+          <span className="field-label" id="mcp-transport-label">Transport</span>
+          <div className="segmented mcp-transport-toggle" role="group" aria-labelledby="mcp-transport-label">
             <button
               type="button"
-              className={`btn-secondary${transport === "stdio" ? " active" : ""}`}
+              className={`segmented-btn${transport === "stdio" ? " active" : ""}`}
               aria-pressed={transport === "stdio"}
               onClick={() => setTransport("stdio")}
             >
@@ -197,7 +197,7 @@ export function McpServerEditor({
             </button>
             <button
               type="button"
-              className={`btn-secondary${transport === "url" ? " active" : ""}`}
+              className={`segmented-btn${transport === "url" ? " active" : ""}`}
               aria-pressed={transport === "url"}
               onClick={() => setTransport("url")}
             >

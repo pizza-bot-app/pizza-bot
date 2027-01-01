@@ -1,3 +1,5 @@
+import { useRef } from "react";
+import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 export interface ConfirmationDialogProps {
@@ -21,6 +23,8 @@ export function ConfirmationDialog({
   onCancel,
   onConfirm,
 }: ConfirmationDialogProps) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
   return (
     <DialogPrimitive.Root
       open
@@ -33,16 +37,33 @@ export function ConfirmationDialog({
         <DialogPrimitive.Content
           className="sidebar-modal"
           aria-busy={busy}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            cancelRef.current?.focus();
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing || busy) return;
+            if (event.target instanceof HTMLElement && event.target.closest(".sidebar-modal-close")) return;
             event.preventDefault();
             event.stopPropagation();
             onConfirm();
           }}
         >
-          <DialogPrimitive.Title className="sidebar-modal-title">
-            {title}
-          </DialogPrimitive.Title>
+          <div className="sidebar-modal-head">
+            <DialogPrimitive.Title className="sidebar-modal-title">
+              {title}
+            </DialogPrimitive.Title>
+            <DialogPrimitive.Close asChild>
+              <button
+                type="button"
+                className="sidebar-modal-close"
+                aria-label="Close"
+                disabled={busy}
+              >
+                <X size={15} />
+              </button>
+            </DialogPrimitive.Close>
+          </div>
           <DialogPrimitive.Description className="sidebar-modal-body">
             {message}
           </DialogPrimitive.Description>
@@ -53,7 +74,7 @@ export function ConfirmationDialog({
           )}
           <div className="sidebar-modal-actions">
             <DialogPrimitive.Close asChild>
-              <button type="button" className="sidebar-modal-btn" disabled={busy}>
+              <button ref={cancelRef} type="button" className="sidebar-modal-btn" disabled={busy}>
                 Cancel
               </button>
             </DialogPrimitive.Close>

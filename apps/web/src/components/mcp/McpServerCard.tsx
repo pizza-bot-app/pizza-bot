@@ -32,6 +32,7 @@ export function mcpStatusLabel(server: McpServerRow): string {
 export interface McpServerCardProps {
   server: McpServerRow;
   onGetTools?: (id: string) => Promise<McpToolInfo[]>;
+  provenance?: ReactNode;
   headerAction?: ReactNode;
   enablement?: ReactNode;
   reconnectControl?: ReactNode;
@@ -41,6 +42,7 @@ export interface McpServerCardProps {
 
 export function McpServerCard({
   server,
+  provenance,
   headerAction,
   enablement,
   reconnectControl,
@@ -80,6 +82,7 @@ export function McpServerCard({
           )}
         </>
       }
+      provenance={provenance}
       headerAction={headerAction}
     >
       {loadError}

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 export interface FolderNameDialogProps {
@@ -23,10 +24,6 @@ export function FolderNameDialog({
   const [name, setName] = useState(initialName);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    inputRef.current?.select();
-  }, []);
-
   const submit = () => {
     const trimmed = name.trim();
     if (trimmed) onConfirm(trimmed);
@@ -41,10 +38,30 @@ export function FolderNameDialog({
     >
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="sidebar-modal-backdrop" />
-        <DialogPrimitive.Content className="sidebar-modal" aria-busy={busy}>
-          <DialogPrimitive.Title className="sidebar-modal-title">
-            {title}
-          </DialogPrimitive.Title>
+        <DialogPrimitive.Content
+          className="sidebar-modal"
+          aria-busy={busy}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            inputRef.current?.focus();
+            inputRef.current?.select();
+          }}
+        >
+          <div className="sidebar-modal-head">
+            <DialogPrimitive.Title className="sidebar-modal-title">
+              {title}
+            </DialogPrimitive.Title>
+            <DialogPrimitive.Close asChild>
+              <button
+                type="button"
+                className="sidebar-modal-close"
+                aria-label="Close"
+                disabled={busy}
+              >
+                <X size={15} />
+              </button>
+            </DialogPrimitive.Close>
+          </div>
           <DialogPrimitive.Description className="sr-only">
             Enter a folder name.
           </DialogPrimitive.Description>
@@ -55,6 +72,7 @@ export function FolderNameDialog({
             maxLength={80}
             disabled={busy}
             aria-label="Folder name"
+            placeholder="Folder name"
             onChange={(event) => setName(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.nativeEvent.isComposing || busy) return;

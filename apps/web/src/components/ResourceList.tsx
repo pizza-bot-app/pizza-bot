@@ -52,11 +52,12 @@ export function ResourceList<T>({
     <div className="resource-list">
       <div className="resource-list-header">
         <div className="sidebar-search-wrap">
-          <Search size={16} className="sidebar-search-icon" />
+          <Search size={15} className="sidebar-search-icon" />
           <input
             ref={listNavigation.searchInputRef}
             className="sidebar-search"
             placeholder={searchPlaceholder}
+            aria-label={searchPlaceholder.replace(/(\.\.\.|…)$/, "")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />

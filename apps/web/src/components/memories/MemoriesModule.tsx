@@ -32,7 +32,7 @@ export function MemoriesModule({ memories, onCreate, onUpdate, onDelete, onGetCo
       icon={<Brain size={18} />}
       emptyIcon={<Brain size={40} strokeWidth={1} />}
       title={L.memoriesSection}
-      newLabel={`New ${L.memory}`}
+      newLabel={`New ${L.memory.toLowerCase()}`}
       emptyText={`Select a ${L.memory.toLowerCase()} to see it, or create a new one.`}
       renderList={({ selectedId, onSelect }) => (
         <ResourceList
@@ -241,7 +241,7 @@ function MemoryEditor({
         onBack={onCancel}
       />
       <header className="resource-editor-head">
-        <h2 className="resource-editor-title">{isNew ? `New ${L.memory}` : `Edit ${id}`}</h2>
+        <h2 className="resource-editor-title">{isNew ? `New ${L.memory.toLowerCase()}` : `Edit ${id}`}</h2>
       </header>
 
       <div className="resource-editor-body">
