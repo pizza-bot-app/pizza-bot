@@ -31,9 +31,9 @@ function fakeHost(
     skillsDirectory: async () => null,
     listMcpServers: async () => [],
     listProviders: async () => [
-      { id: "bedrock", availableWithoutConfig: false },
-      { id: "anthropic", availableWithoutConfig: false },
-      { id: "ollama", availableWithoutConfig: true },
+      { id: "bedrock", label: "Amazon Bedrock", availableWithoutConfig: false },
+      { id: "anthropic", label: "Anthropic", availableWithoutConfig: false },
+      { id: "ollama", label: "Ollama", availableWithoutConfig: true },
     ],
     listModelCatalog: async () => ({
       models: [
@@ -43,7 +43,7 @@ function fakeHost(
       ],
       providers: [
         { provider: "bedrock", status: "ready", modelCount: 1, stale: false },
-        { provider: "anthropic", status: "error", modelCount: 0, stale: false },
+        { provider: "anthropic", status: "error", code: "credentials", modelCount: 0, stale: false, message: "Anthropic credentials are not available to the server.", retryable: false },
         { provider: "ollama", status: "ready", modelCount: 2, stale: false },
       ],
     }),
@@ -183,12 +183,109 @@ describe("api-server: health probe", () => {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       inference: {
         available: true,
-        connected: 1,
+        connected: 2,
         total: 3,
         providers: [
-          { name: "bedrock", status: "unavailable", modelCount: 1 },
-          { name: "anthropic", status: "unavailable", modelCount: 0 },
+          { name: "bedrock", status: "connected", modelCount: 1 },
+          { name: "anthropic", status: "unconfigured", modelCount: 0 },
           { name: "ollama", status: "connected", modelCount: 2 },
+        ],
+      },
+    });
+  });
+
+  it("GET /status distinguishes unconfigured, env-connected, configured, and unavailable providers", async () => {
+    const host = fakeHost();
+    Object.assign(host, {
+      listProviders: async () => [
+        { id: "google", label: "Google", availableWithoutConfig: false },
+        { id: "anthropic", label: "Anthropic", availableWithoutConfig: false },
+        { id: "openai", label: "OpenAI", availableWithoutConfig: false },
+        { id: "openrouter", label: "OpenRouter", availableWithoutConfig: false },
+        { id: "bedrock", label: "Amazon Bedrock", availableWithoutConfig: false },
+        { id: "ollama", label: "Ollama", availableWithoutConfig: true },
+      ],
+      listModelCatalog: async () => ({
+        models: [
+          { id: "google:gemini", displayName: "Gemini", provider: "google" },
+          { id: "bedrock:stale-sonnet", displayName: "Sonnet", provider: "bedrock" },
+        ],
+        providers: [
+          { provider: "google", status: "ready", modelCount: 1, stale: false },
+          {
+            provider: "anthropic",
+            status: "error",
+            code: "credentials",
+            modelCount: 0,
+            stale: false,
+            message: "Anthropic credentials are not available to the server.",
+            retryable: false,
+          },
+          {
+            provider: "openai",
+            status: "error",
+            code: "authentication",
+            modelCount: 0,
+            stale: false,
+            message: "OpenAI rejected the configured credentials.",
+            retryable: false,
+          },
+          {
+            provider: "openrouter",
+            status: "error",
+            code: "credentials",
+            modelCount: 0,
+            stale: false,
+            message: "OpenRouter credentials are not available to the server.",
+            retryable: false,
+          },
+          {
+            provider: "bedrock",
+            status: "error",
+            code: "network",
+            modelCount: 1,
+            stale: true,
+            message: "Amazon Bedrock model discovery could not reach its endpoint.",
+            retryable: true,
+          },
+          {
+            provider: "ollama",
+            status: "error",
+            code: "network",
+            modelCount: 0,
+            stale: false,
+            message: "Ollama is not reachable.",
+            retryable: true,
+          },
+        ],
+      }),
+      providerConfigs: {
+        getConfig: (id: string) =>
+          id === "openrouter" || id === "bedrock"
+            ? { method: "api-key", values: {} }
+            : undefined,
+      },
+    });
+    const res = await buildApp(host).request("/status");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      inference: {
+        available: true,
+        connected: 2,
+        total: 6,
+        providers: [
+          // Ambient env credentials with live models
+          { name: "google", status: "connected", modelCount: 1 },
+          // No saved config and missing credentials
+          { name: "anthropic", status: "unconfigured", modelCount: 0 },
+          // Ambient env credentials rejected by upstream with no models
+          { name: "openai", status: "unavailable", modelCount: 0 },
+          // Saved config whose secret env ref is missing
+          { name: "openrouter", status: "unavailable", modelCount: 0 },
+          // Saved config serving cached last-known models during a transient listing error
+          { name: "bedrock", status: "connected", modelCount: 1 },
+          // availableWithoutConfig provider that is unreachable with no models
+          { name: "ollama", status: "unavailable", modelCount: 0 },
         ],
       },
     });

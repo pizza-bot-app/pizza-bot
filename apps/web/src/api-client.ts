@@ -972,7 +972,7 @@ export interface StatusInfo {
     providers: Array<{
       name: string;
       label: string;
-      status: "connected" | "unavailable";
+      status: "connected" | "unavailable" | "unconfigured";
       modelCount: number;
       decisionModelCount?: number;
     }>;

@@ -157,10 +157,9 @@ export function App() {
   );
   const selectableModels = useMemo(
     () =>
-      availableModels(
-        configuredModels(models, providersAdmin.providers),
-        serverStatus?.inference.providers,
-      ),
+      serverStatus?.inference.providers
+        ? availableModels(models, serverStatus.inference.providers)
+        : configuredModels(models, providersAdmin.providers),
     [models, providersAdmin.providers, serverStatus?.inference.providers],
   );
 

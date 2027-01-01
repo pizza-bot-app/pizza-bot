@@ -14,7 +14,7 @@ interface McpServerStatus {
 interface InferenceProviderStatus {
   name: string;
   label: string;
-  status: "connected" | "unavailable";
+  status: "connected" | "unavailable" | "unconfigured";
   modelCount: number;
   decisionModelCount: number;
 }
@@ -45,17 +45,40 @@ export function statusRoutes(host: AgentHost): Hono {
     const total = servers.length - disabled;
     const modelCounts = countByProvider(catalog.models);
     const decisionModelCounts = countByProvider(decisionModels);
+    const catalogByProvider = new Map(
+      catalog.providers.map((entry) => [entry.provider, entry]),
+    );
     const providers: InferenceProviderStatus[] = providerRows.map((provider) => {
       const modelCount = modelCounts.get(provider.id) ?? 0;
       const decisionModelCount = decisionModelCounts.get(provider.id) ?? 0;
+      const catalogStatus = catalogByProvider.get(provider.id);
+      const savedConfig = host.providerConfigs.getConfig(provider.id) !== undefined;
+      const missingCredentials =
+        catalogStatus?.status === "error" && catalogStatus.code === "credentials";
+      // Ambient environment credentials are active when the provider passed its
+      // credential check (ready, degraded, or failed for a non-credential reason).
+      const activeViaEnv =
+        catalogStatus !== undefined
+          ? !missingCredentials &&
+            (catalogStatus.status !== "error" || catalogStatus.code !== undefined)
+          : modelCount + decisionModelCount > 0;
       const configured =
-        provider.availableWithoutConfig ||
-        host.providerConfigs.getConfig(provider.id) !== undefined;
+        savedConfig || provider.availableWithoutConfig || activeViaEnv;
+      // Keep providers serving cached last-known models connected through transient
+      // listing failures so pickers do not evict an open thread's model; Settings
+      // reads catalog status directly to surface the listing error.
+      const hasModels =
+        (modelCount > 0 && !missingCredentials) || decisionModelCount > 0;
+      // A server running only a decision model is reachable, though it cannot chat.
+      const status: InferenceProviderStatus["status"] = !configured
+        ? "unconfigured"
+        : hasModels
+          ? "connected"
+          : "unavailable";
       return {
         name: provider.id,
         label: provider.label,
-        // A server running only a decision model is reachable, though it cannot chat.
-        status: configured && modelCount + decisionModelCount > 0 ? "connected" : "unavailable",
+        status,
         modelCount,
         decisionModelCount,
       };

@@ -74,6 +74,12 @@ export const L = {
   notifyOnUnreadHint: "Alert when a run finishes, fails, or times out and its result waits in Unread.",
 
   providersTitle: "Inference providers",
+  providersActiveGroup: "Active",
+  providersMoreGroup: "More providers",
+  providerSearchLabel: "Search providers",
+  providerSearchPlaceholder: "Search providers…",
+  providerSearchClear: "Clear provider search",
+  providerSearchEmpty: "No providers match your search.",
   defaultModelLabel: "Default model",
   defaultModelHint: "The model new conversations use unless one is picked in the composer.",
   defaultModelServerFallback: "Automatic (recommended)",

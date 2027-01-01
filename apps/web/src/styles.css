@@ -1404,11 +1404,11 @@ button.sidebar-folder-row:hover,
 .settings-group { max-width: 720px; margin: 0 auto 28px; }
 .settings-module-body { grid-template-columns: 220px minmax(0, 1fr); }
 .settings-nav {
-  display: flex; flex-direction: column; gap: 2px; padding: 8px;
+  display: flex; flex-direction: column; gap: 2px; min-height: 0; padding: 8px;
   border-right: 1px solid var(--border); background: var(--sidebar-bg); overflow-y: auto;
 }
 .settings-nav-item {
-  display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 8px 10px;
+  display: flex; align-items: center; flex: 0 0 auto; gap: 10px; min-height: 40px; padding: 8px 10px;
   border: 0; border-right: 2px solid transparent; border-radius: 7px;
   background: transparent; color: var(--text); font-size: 13px; font-weight: 600;
   text-align: left; cursor: pointer; transition: background .12s; outline: none;
@@ -1419,10 +1419,15 @@ button.sidebar-folder-row:hover,
 .settings-nav-item.active > svg { color: var(--brand); }
 .settings-nav-item:focus-visible { box-shadow: inset 0 0 0 2px var(--brand); }
 .settings-provider-nav {
-  display: flex; flex-direction: column; gap: 2px; padding: 2px 0 4px 26px;
+  display: flex; flex-direction: column; flex: 0 1 auto; gap: 2px; min-height: 0;
+  margin-left: 18px; padding: 2px 0 4px 10px;
+  border-left: 1px solid var(--border); overflow-y: auto;
+}
+.settings-provider-nav-divider {
+  flex: 0 0 auto; height: 1px; margin: 4px 10px; background: var(--border);
 }
 .settings-provider-nav-item {
-  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 6px 10px;
+  display: flex; align-items: center; flex: 0 0 auto; gap: 9px; width: 100%; min-height: 34px; padding: 6px 10px;
   border: 0; border-right: 2px solid transparent; border-radius: 7px;
   background: transparent; color: var(--dim); font: inherit; font-size: 12.5px;
   text-align: left; cursor: pointer; outline: none; transition: background .12s, color .12s;
@@ -1438,7 +1443,7 @@ button.sidebar-folder-row:hover,
   border-radius: 50%; background: transparent;
 }
 .settings-provider-status-dot.configured { border-color: var(--brand); background: var(--brand); }
-.settings-provider-status-dot.available { border-color: var(--success, #3a9b63); background: var(--success, #3a9b63); }
+.settings-provider-status-dot.available { border-color: var(--ok, #3a9b63); background: var(--ok, #3a9b63); }
 .settings-provider-status-dot.unavailable { border-color: var(--dim); background: var(--dim); }
 .settings-provider-status-dot.error { border-color: var(--danger, #e5484d); background: var(--danger, #e5484d); }
 .settings-connection-mode { flex: 0 0 auto; width: min(100%, 360px); }
@@ -1630,7 +1635,19 @@ button.sidebar-folder-row:hover,
 .settings-provider-actions {
   display: flex; align-items: center; justify-content: flex-end; gap: 8px;
 }
-.settings-provider-overview { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.settings-provider-search { margin-top: 14px; }
+.settings-provider-sections { display: flex; flex-direction: column; gap: 18px; margin-top: 14px; }
+.settings-provider-section { display: flex; flex-direction: column; gap: 8px; }
+.settings-provider-section-title {
+  margin: 0; color: var(--dim);
+  font-size: 11px; font-weight: 600;
+  letter-spacing: .06em; text-transform: uppercase;
+}
+.settings-provider-overview { display: flex; flex-direction: column; gap: 8px; }
+.settings-provider-empty {
+  padding: 20px 16px; border: 1px dashed var(--border); border-radius: 8px;
+  color: var(--dim); font-size: 13px; text-align: center;
+}
 .settings-provider-summary {
   display: flex; align-items: center; gap: 16px; width: 100%; padding: 14px 16px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
@@ -1685,6 +1702,11 @@ button.sidebar-folder-row:hover,
   color: var(--brand);
   border-color: color-mix(in srgb, var(--brand) 40%, transparent);
   background: color-mix(in srgb, var(--brand) 12%, transparent);
+}
+.provenance-badge.available {
+  color: var(--ok, #3a9b63);
+  border-color: color-mix(in srgb, var(--ok, #3a9b63) 40%, transparent);
+  background: color-mix(in srgb, var(--ok, #3a9b63) 12%, transparent);
 }
 .provenance-badge.error {
   color: var(--danger, #e5484d);
