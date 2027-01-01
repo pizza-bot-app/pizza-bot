@@ -21,7 +21,7 @@
     "langchain": "^1.6.12"
   },
   "devDependencies": {
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.18"
   },
   "optionalDependencies": {
     "@langchain/quickjs": "0.6.7"
