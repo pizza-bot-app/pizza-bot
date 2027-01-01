@@ -196,6 +196,11 @@ first line of documentation.
 ## Conventions
 
 - Match surrounding code (naming, idiom, structure).
+- Intel Macs (macOS x64) are a supported desktop target. Before upgrading
+  Electron, a native module, or a bundled binary, confirm it still ships a
+  `darwin-x64` build, and keep the `x64` macOS job in
+  `.github/workflows/package.yml`. Dropping Intel is the repository owner's
+  decision, not a side effect of an upgrade.
 - Don't add standalone design docs to `docs/` for routine work — fold durable
   decisions into `docs/ARCHITECTURE.md`, `README.md`, or the relevant
   `packages/*/README.md`. Keep the maintained-doc set small.
