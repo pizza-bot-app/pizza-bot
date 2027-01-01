@@ -27,8 +27,8 @@ const askUserSchema = z.object({
     .max(ASK_USER_CHOICES_MAX)
     .refine((choices) => new Set(choices).size === choices.length, "choices must be different from each other")
     .optional()
-    .describe("Short answers to offer as buttons. The user can always type another, so never add an \"other\" choice."),
-  multiple: z.boolean().optional().describe("Whether the user may pick more than one of the choices."),
+    .describe(`Up to ${ASK_USER_CHOICES_MAX} short answers to offer. The user can always type another, so never add an "other" choice.`),
+  multiple: z.boolean().optional().describe("Set to true whenever more than one choice could apply. Otherwise the user can pick only one."),
 });
 
 /** `ask_user` pauses before it runs, and the user's answer becomes its result. */
