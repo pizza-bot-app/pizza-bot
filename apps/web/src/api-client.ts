@@ -718,8 +718,8 @@ export class ApiClient {
   }
 
   /**
-   * Secret fields accept an `${ENV_REF}` name or {@link SECRET_UNCHANGED}, never
-   * a raw credential.
+   * A secret field holds a key, which the server saves and never returns, a
+   * `${ENV_REF}`, or {@link SECRET_UNCHANGED} to keep the saved one.
    */
   async updateProvider(
     id: string,
